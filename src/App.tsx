@@ -203,7 +203,7 @@ const SUITE_MODULES = [
     name: 'project-r-gameserver',
     output: 'ProjectR_GS.dll',
     endpoint: '127.0.0.1:7777 (60 Hz UDP)',
-    scope: 'C++20 UE reflection server, BR/ZB/Reload/Creative/STW, AI Bots, Match Rewards',
+    scope: 'C++20 UE reflection server, BR/ZB/Reload/Creative/STW, bot-fill placeholder, Match Rewards',
   },
   {
     name: 'project-r-backporter',
@@ -213,15 +213,54 @@ const SUITE_MODULES = [
   },
 ];
 
+interface IosStatus {
+  platform: string;
+  label: string;
+  bundleIdentifier: string;
+  version: string;
+  publicBaseUrl: string;
+  ipaAvailable: boolean;
+  rootCaAvailable: boolean;
+  ipaUrl: string;
+  rootCaUrl: string;
+  manifestUrl: string;
+  otaInstallUrl: string;
+  patchScriptUrl: string;
+  distHint: string;
+}
+
 interface DevicePlatformSpec {
   id: string;
   label: string;
-  family: 'Windows & Laptops' | 'Linux & Handhelds' | 'Apple (Mac)' | 'Consoles (LAN Bridge)';
+  family:
+    | 'Windows & Laptops'
+    | 'Workstations'
+    | 'Linux & Handhelds'
+    | 'Apple (Mac)'
+    | 'Apple (iOS)'
+    | 'Android (APK)'
+    | 'Nintendo (Homebrew)'
+    | 'Consoles (LAN Bridge)';
   requiresLanBridge: boolean;
   artifact: string;
   notes: string[];
   tutorialSteps: string[];
   terminalSnippet?: string;
+}
+
+function isPrivateLanIp(raw: string): boolean {
+  const clean = raw.trim();
+  if (clean === '127.0.0.1') return true;
+  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(clean)) return false;
+  const octets = clean.split('.').map((part) => Number(part));
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  const [a, b] = octets;
+  return (
+    a === 10 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
 }
 
 const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
@@ -239,7 +278,7 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
       'Download ProjectR-Windows-x64.zip from GitHub Actions and extract everything into C:\\ProjectR\\.',
       'Keep any archived Fortnite build (OT1 – v44.10) containing FortniteClient-Win64-Shipping.exe.',
       'Right-click ProjectR-Launcher.exe -> Run as Administrator, browse to your Fortnite folder, and click Auto-Detect Version.',
-      'Click Prepare & Clone Client once, pick your Playlist + AI Bots (0–99), and click Play Offline Session.',
+      'Click Prepare & Clone Client once, pick your Playlist and Bot Fill (0–99), and click Play Offline Session.',
     ],
     terminalSnippet:
       '.\\ProjectR-Launcher.exe --e2e-test --mock-verify\n# Or launch ProjectR-Bot alongside:\n$env:DISCORD_BOT_TOKEN = "YOUR_BOT_TOKEN"; .\\ProjectR-Bot.exe',
@@ -252,13 +291,45 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     artifact: 'ProjectR-Windows-x64.zip',
     notes: [
       'Pre-tuned 1080p Borderless 144Hz+ DX12 profile with VSync disabled for low-latency laptop panels.',
-      'Supports full Locker V4, ShopAI, STW PL 145, and 0–99 AI Bot Fill.',
+      'Supports full Locker V4, ShopAI, STW PL 145, and 0–99 Bot Fill.',
     ],
     tutorialSteps: [
       'Plug in AC power, switch your laptop to Performance/Turbo mode, and enable Discrete GPU / MUX if supported.',
       'Extract ProjectR-Windows-x64.zip to C:\\ProjectR\\ and run ProjectR-Launcher.exe as Administrator.',
       'Select Gaming Laptop (144Hz–240Hz DX12) in Play & Setup and click Prepare & Clone Client.',
       'Optional: under Windows Settings -> Display -> Graphics, set ProjectRClient-Win64-Shipping.exe to High Performance GPU.',
+    ],
+  },
+  {
+    id: 'workstation_desktop',
+    label: 'Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)',
+    family: 'Workstations',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Windows-x64.zip / ProjectR-Linux-x64.tar.gz',
+    notes: [
+      'High-end profile: 4K (3840×2160) DX12, VSync off, 240 FPS limit for Xeon / Threadripper / Core i9 / Ryzen 9 workstations with RTX or Radeon Pro GPUs.',
+      'Runs the local backend, launcher, and game on 127.0.0.1 with Unlock All, ShopAI, STW PL 145, and 0–99 Bot Fill.',
+    ],
+    tutorialSteps: [
+      'Download ProjectR-Windows-x64.zip (or ProjectR-Linux-x64.tar.gz for a Linux workstation) and extract it to C:\\ProjectR\\ or ~/Applications/ProjectR/.',
+      'Keep your archived Fortnite build with FortniteClient-Win64-Shipping.exe on a fast SSD.',
+      'Run ProjectR-Launcher, browse to the build folder, select Workstation Desktop, and click Prepare & Clone Client.',
+      'Click Play Offline Session. On Linux, start ./ProjectR-Backend and launch the client through Proton with the offline flags.',
+    ],
+  },
+  {
+    id: 'workstation_laptop',
+    label: 'Workstation Laptop (Mobile Workstation)',
+    family: 'Workstations',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Windows-x64.zip / ProjectR-Linux-x64.tar.gz',
+    notes: [
+      'Mobile workstation profile: 2560×1600 DX12, VSync off, 165 FPS limit, tuned for RTX Ada / Radeon Pro mobile GPUs.',
+    ],
+    tutorialSteps: [
+      'Plug in AC power and set the laptop to Performance mode.',
+      'Run ProjectR-Launcher, browse to your Fortnite build folder, select Workstation Laptop, and click Prepare & Clone Client.',
+      'Copy DefaultEngine.ini and GameUserSettings.ini into FortniteGame/Config/, then click Play Offline Session.',
     ],
   },
   {
@@ -344,30 +415,31 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     requiresLanBridge: false,
     artifact: 'ProjectR-macOS-Universal.tar.gz',
     notes: [
-      'Native Universal macOS binary (arm64 Apple M1–M6+ & x86_64 Intel) packaged via lipo.',
-      'Launch Fortnite macOS builds natively or Win64 builds via Metal / CrossOver / Whisky / Game Porting Toolkit.',
+      'Native Universal macOS binary (MacBook, iMac, Mac mini, Mac Studio, Mac Pro — arm64 Apple M1–M6+ & x86_64 Intel) packaged via lipo.',
+      'Native Mac builds (up to v13.40) are detected at FortniteGame/Binaries/Mac/FortniteClient-Mac-Shipping.app/Contents/MacOS/FortniteClient-Mac-Shipping; Win64 builds run via Metal / CrossOver / Whisky / Game Porting Toolkit.',
     ],
     tutorialSteps: [
       'Extract ProjectR-macOS-Universal.tar.gz to ~/Applications/ProjectR/ and run xattr -cr ~/Applications/ProjectR to clear macOS Gatekeeper quarantine.',
-      'Run ./ProjectR-Launcher, select Mac (Apple M1–M6+ & Intel macOS), click Export Device Config, and click Play Offline Session.',
-      'Copy DefaultEngine.ini into your Fortnite build at FortniteGame/Config/DefaultEngine.ini.',
-      'Run a macOS native Fortnite build directly, OR open FortniteClient-Win64-Shipping.exe in CrossOver / Whisky / GPTK (D3DMetal + MSync enabled) with the offline launch flags.',
+      'Run ./ProjectR-Launcher, select Mac (Apple M1–M6+ & Intel macOS), browse to your Fortnite build folder, and click Prepare & Clone Client. Native Mac builds are detected automatically.',
+      'Copy DefaultEngine.ini and GameUserSettings.ini into your Mac build FortniteGame/Saved/Config/MacClient/ (create the folder if needed), then click Play Offline Session to launch FortniteClient-Mac-Shipping.app.',
+      'Win64 builds: open FortniteClient-Win64-Shipping.exe in CrossOver / Whisky / GPTK (D3DMetal + MSync enabled) with DefaultEngine.ini at FortniteGame/Config/DefaultEngine.ini and the offline launch flags.',
     ],
     terminalSnippet:
       'xattr -cr ~/Applications/ProjectR\nchmod +x ~/Applications/ProjectR/ProjectR-*\n~/Applications/ProjectR/ProjectR-Launcher',
   },
   {
     id: 'xbox_dev_mode',
-    label: 'Xbox Dev Mode (Series X|S / Xbox One UWP)',
+    label: 'Xbox Dev Mode (Series X|S, One X|S, One UWP)',
     family: 'Consoles (LAN Bridge)',
     requiresLanBridge: true,
     artifact: 'LAN Bridge + DefaultEngine.ini',
     notes: [
+      'Works on every Xbox model that can activate Developer Mode: Xbox Series X, Series S, Xbox One X, Xbox One S, and the original Xbox One.',
       'Upload UWP/GDK build + DefaultEngine.ini through Xbox Device Portal (https://<xbox-ip>:11443).',
       'Enable lan_bridge_enabled = true in ProjectR.toml so your Xbox reaches ProjectR-Backend on your private LAN IP.',
     ],
     tutorialSteps: [
-      'Switch your Xbox to Developer Mode and open its Remote Access portal in a browser (https://<XBOX_IP>:11443).',
+      'Activate Developer Mode on your Xbox with the Xbox Dev Mode Activation app (all Xbox One and Series models) and open its Remote Access portal in a browser (https://<XBOX_IP>:11443).',
       'On your host PC/Mac/Linux machine, enter your Host LAN IP above, select Xbox Dev Mode in ProjectR-Launcher, and click Export Device Config.',
       'Place the generated DefaultEngine.ini into your UWP/GDK build FortniteGame/Config/ and install it via Xbox Device Portal.',
       'Start Play Offline Session on your host machine so the LAN Bridge listens on :3551/:3552, then launch Fortnite on Xbox.',
@@ -375,20 +447,97 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
   },
   {
     id: 'ps5_jailbroken',
-    label: 'Jailbroken PS5 (etaHEN / kstuff + Itemzflow)',
+    label: 'Jailbroken PS5 (PS5 / Slim / Pro — etaHEN + Itemzflow)',
     family: 'Consoles (LAN Bridge)',
     requiresLanBridge: true,
     artifact: 'Loose Folder + Itemzflow (No .pkg)',
     notes: [
+      'Covers PS5, PS5 Slim, and PS5 Pro on jailbreakable firmware with etaHEN + kstuff.',
       'Skip .pkg building on native PS5 dumps (repacked .pkg fails with CE-100028-1 / license errors).',
       'Use etaHEN + kstuff + Itemzflow with your unpacked game folder over FTP (/data/games/ProjectR/) or exFAT USB (/mnt/usb0/ProjectR/).',
     ],
     tutorialSteps: [
-      'On your PS5, verify both etaHEN and kstuff are enabled in etaHEN Toolbox so decrypted eboot.bin runs cleanly.',
+      'On your PS5 (PS5, PS5 Slim, or PS5 Pro), verify both etaHEN and kstuff are enabled in etaHEN Toolbox so decrypted eboot.bin runs cleanly.',
       'On your host PC/Mac/Linux machine, select Jailbroken PS5, enter your Host LAN IP, click Export Device Config, and start Play Offline Session.',
       'Copy the unpacked decrypted game folder (no .pkg) over FTP (:1337/:2121) to /data/games/ProjectR/ or exFAT USB /mnt/usb0/ProjectR/.',
       'Copy DefaultEngine.ini into FortniteGame/Saved/Config/PS5/ (and FortniteGame/Config/), then open Itemzflow -> Scan Path -> Change App Type (PS5 App) -> Launch.',
     ],
+  },
+  {
+    id: 'ps4_jailbroken',
+    label: 'Jailbroken PS4 (PS4 / Slim / Pro — GoldHEN)',
+    family: 'Consoles (LAN Bridge)',
+    requiresLanBridge: true,
+    artifact: 'PS4 fPKG + DefaultEngine.ini',
+    notes: [
+      'Works on jailbroken PS4, PS4 Slim, and PS4 Pro with GoldHEN.',
+      'Use a PS4 Fake PKG (fPKG) built with orbis-pub-gen, or an unpacked GoldHEN build. Put DefaultEngine.ini inside Image0/FortniteGame/Config/ before packaging.',
+    ],
+    tutorialSteps: [
+      'Jailbreak your PS4 with GoldHEN and enable the FTP server (or connect an exFAT/FAT32 USB drive).',
+      'On your host PC/Mac/Linux machine, enter your Host LAN IP, select Jailbroken PS4 in ProjectR-Launcher, click Export Device Config, and click Play Offline Session.',
+      'Place DefaultEngine.ini inside Image0/FortniteGame/Config/ and build the fPKG with orbis-pub-gen (or copy your unpacked build over FTP).',
+      'Install and launch the fPKG on the PS4 while the host LAN Bridge listens on :3551/:3552.',
+    ],
+  },
+  {
+    id: 'switch_jailbroken',
+    label: 'Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)',
+    family: 'Nintendo (Homebrew)',
+    requiresLanBridge: true,
+    artifact: 'Switch build + DefaultEngine.ini (LAN Bridge)',
+    notes: [
+      'Switch 1 (unpatched) and modchipped Switch Lite / OLED with Atmosphere homebrew. Switch 2 has no public homebrew yet; the platform profile is ready for when one exists.',
+      'Keep the host backend running on your PC/Mac/Linux machine and connect the Switch over your private LAN.',
+    ],
+    tutorialSteps: [
+      'On your host PC/Mac/Linux machine, enter your Host LAN IP, select Nintendo Switch in ProjectR-Launcher, click Export Device Config, and click Play Offline Session.',
+      'Copy your Switch Fortnite build and DefaultEngine.ini (FortniteGame/Config/) to the SD card (/switch/ProjectR/).',
+      'Boot Atmosphere with LayeredFS and launch the game while the host LAN Bridge listens on :3551 (HTTP) and :3552 (XMPP).',
+      'Make sure the build matches a supported version and the host port is reachable from the Switch.',
+    ],
+  },
+  {
+    id: 'ios_ch1_s3',
+    label: 'iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)',
+    family: 'Apple (iOS)',
+    requiresLanBridge: true,
+    artifact: 'ProjectR-3.5.ipa + Root CA',
+    notes: [
+      'Use a decrypted Chapter 1 Season 3 (v3.5) .ipa. Encrypted App Store .ipa files crash at launch.',
+      'Redirect iOS traffic with a Wi-Fi HTTP proxy (Surge, Shadowrocket, or a LAN proxy on your host) plus your trusted Root CA. No binary patching is needed for v3.5.',
+      'Host the patched .ipa in the portal ios-dist/ folder so the portal can serve the OTA manifest.plist and direct downloads.',
+    ],
+    tutorialSteps: [
+      'Get a decrypted Chapter 1 Season 3 (v3.5) .ipa and patch Payload/FortniteClient.app/ue4commandline.txt: append -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING. Or run: python3 patch_ios_ipa.py Fortnite-3.5-decrypted.ipa ProjectR-3.5.ipa.',
+      'Sign the patched .ipa with your own certificate (Sideloadly, AltStore, SideStore, or an Enterprise/Developer cert for OTA installs).',
+      'On your PC/Mac/Linux host: select iOS (Chapter 1 Season 3), enter your Host LAN IP, click Export Device Config, then click Play Offline Session to start the LAN Bridge on :3551/:3552.',
+      'Put ProjectR-3.5.ipa and projectr-root-ca.crt in the portal ios-dist/ folder and serve the portal over HTTPS. The portal publishes /api/ios/manifest.plist for OTA installs.',
+      'On the iPhone/iPad: set the Wi-Fi HTTP Proxy to your host, install projectr-root-ca.crt, and trust it in Settings > General > VPN & Device Management, then Settings > General > About > Certificate Trust Settings.',
+      'Install the game: tap Install on iOS (OTA) in the portal, or sideload ProjectR-3.5.ipa from a PC/Mac with Sideloadly / AltStore / SideStore (or ideviceinstaller -i ProjectR-3.5.ipa).',
+    ],
+    terminalSnippet:
+      'python3 patch_ios_ipa.py Fortnite-3.5-decrypted.ipa ProjectR-3.5.ipa\n# Optional USB sideload (libimobiledevice):\nideviceinstaller -i ProjectR-3.5.ipa\n# Root CA (self-signed, for the proxy + trust step):\nopenssl req -x509 -newkey rsa:2048 -nodes -keyout projectr-ca.key -out projectr-root-ca.crt -days 3650 -subj "/CN=Project R Root CA"',
+  },
+  {
+    id: 'android',
+    label: 'Android (APK — LAN Bridge)',
+    family: 'Android (APK)',
+    requiresLanBridge: true,
+    artifact: 'Patch Script + LAN Bridge',
+    notes: [
+      'Use a Fortnite Android .apk that matches a supported version (for example v5.41, v7.40, v8.51, v10.40, v12.61, v14.60, or v17.50).',
+      'No certificate service is needed: re-sign the patched APK with your own key (zipalign + apksigner) and install it.',
+      'Keep the phone on the same Wi-Fi as the host, or connect both to a private Tailscale network.',
+    ],
+    tutorialSteps: [
+      'On your host PC/Mac/Linux machine, select Android (APK), enter your Host LAN IP, click Export Device Config, and click Play Offline Session so the LAN Bridge listens on :3551 (HTTP) and :3552 (XMPP).',
+      'Patch the APK: python3 patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk 5.41 (use the version of your build). The script adds assets/UE4CommandLine.txt with the offline launch flags.',
+      'Align and sign the APK with your own key: zipalign -f 4 ProjectR-Fortnite.apk aligned.apk, then apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk aligned.apk.',
+      'Uninstall any old Fortnite app (the signing key changes), install ProjectR-Fortnite-signed.apk, then open it while the host LAN Bridge is running.',
+    ],
+    terminalSnippet:
+      'python3 patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk 5.41\nzipalign -f 4 ProjectR-Fortnite.apk ProjectR-Fortnite-aligned.apk\napksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortnite-aligned.apk\nadb install -r ProjectR-Fortnite-signed.apk',
   },
 ];
 
@@ -440,6 +589,15 @@ const CATEGORY_TO_SLOT: Partial<Record<LockerItem['category'], keyof EquippedLoa
 };
 
 type ActiveView = 'download' | 'locker-stats' | 'bot-linking' | 'slash-commands' | 'devices' | 'suite-map';
+
+const NAV_ITEMS: { id: ActiveView; label: string; hint: string; icon: typeof Download }[] = [
+  { id: 'download', label: 'Download & Install', hint: 'One-click setup for every platform', icon: Download },
+  { id: 'locker-stats', label: 'Locker & Stats', hint: 'Edit cosmetics, V-Bucks, and stats without the game open', icon: Trophy },
+  { id: 'bot-linking', label: 'Discord Bot & Servers', hint: 'Link Discord, invite the bot, and manage servers', icon: Link2 },
+  { id: 'slash-commands', label: 'Slash Commands', hint: '12 Discord commands for the launcher and backend', icon: Terminal },
+  { id: 'devices', label: 'Hardware & Tutorials', hint: 'Setup guides for PC, Mac, Linux, workstations, consoles, and mobile', icon: Gamepad2 },
+  { id: 'suite-map', label: 'Suite Architecture', hint: 'Binaries, loopback ports, and data flow', icon: ShieldCheck },
+];
 type CommandCategoryFilter = 'All' | SlashCommandSpec['category'];
 type LockerCategoryFilter = 'All' | LockerItem['category'];
 
@@ -471,6 +629,7 @@ export default function App() {
   const [syncingCommands, setSyncingCommands] = useState(false);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('mac_apple');
   const [lanHostIp, setLanHostIp] = useState<string>('192.168.1.50');
+  const [iosStatus, setIosStatus] = useState<IosStatus | null>(null);
 
   const [vault, setVault] = useState<PortalVaultState | null>(null);
   const [vaultCacheStats, setVaultCacheStats] = useState<{
@@ -579,6 +738,16 @@ export default function App() {
         }
       } catch {
         // Non-blocking metadata load
+      }
+    })();
+    void (async () => {
+      try {
+        const resp = await fetch('/api/ios/status');
+        if (resp.ok) {
+          setIosStatus((await resp.json()) as IosStatus);
+        }
+      } catch {
+        // Non-blocking iOS hosting status load
       }
     })();
   }, [loadStatus, loadVault]);
@@ -926,9 +1095,7 @@ export default function App() {
 
   const effectiveLanIp = useMemo(() => {
     const clean = lanHostIp.trim();
-    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1)/.test(clean)
-      ? clean
-      : '127.0.0.1';
+    return isPrivateLanIp(clean) ? clean : '127.0.0.1';
   }, [lanHostIp]);
 
   const deviceEngineIni = useMemo(() => {
@@ -954,117 +1121,76 @@ export default function App() {
     [],
   );
 
+  const currentNav = NAV_ITEMS.find((item) => item.id === activeView) ?? NAV_ITEMS[0];
+
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col md:flex-row">
+    <div className="pr-shell min-h-screen text-white flex flex-col md:flex-row">
       {/* Left Navigation Sidebar */}
-      <aside className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-zinc-800 bg-black flex flex-col justify-between">
+      <aside className="pr-sidebar w-full md:w-72 shrink-0 flex flex-col justify-between">
         <div>
-          <div className="px-5 py-4 border-b border-zinc-800">
-            <div className="text-sm font-semibold tracking-tight text-white">Project R</div>
-            <div className="text-xs font-mono text-zinc-400 mt-0.5">OT1 – v44.10 Suite</div>
+          <div className="px-5 pt-5 pb-4 flex items-center gap-3">
+            <div className="pr-logo" aria-hidden="true">
+              R
+            </div>
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold tracking-tight text-white leading-tight">Project R</div>
+              <div className="text-[11px] font-medium text-zinc-500 mt-0.5">Offline Preservation Suite</div>
+            </div>
           </div>
 
-          <nav className="p-3 space-y-1">
-            <button
-              type="button"
-              onClick={() => setActiveView('download')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                activeView === 'download'
-                  ? 'bg-zinc-900 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-              }`}
-            >
-              <Download className="w-4 h-4 shrink-0 text-white" />
-              <span className="truncate">Download &amp; Install</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('locker-stats')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                activeView === 'locker-stats'
-                  ? 'bg-zinc-900 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-              }`}
-            >
-              <Trophy className="w-4 h-4 shrink-0 text-white" />
-              <span className="truncate">Locker &amp; Stats</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('bot-linking')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                activeView === 'bot-linking'
-                  ? 'bg-zinc-900 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-              }`}
-            >
-              <Link2 className="w-4 h-4 shrink-0 text-white" />
-              <span className="truncate">Discord Bot &amp; Servers</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('slash-commands')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                activeView === 'slash-commands'
-                  ? 'bg-zinc-900 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-              }`}
-            >
-              <Terminal className="w-4 h-4 shrink-0 text-white" />
-              <span className="truncate">Slash Commands</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('devices')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                activeView === 'devices'
-                  ? 'bg-zinc-900 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-              }`}
-            >
-              <Gamepad2 className="w-4 h-4 shrink-0 text-white" />
-              <span className="truncate">Hardware &amp; Tutorials</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('suite-map')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                activeView === 'suite-map'
-                  ? 'bg-zinc-900 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0 text-white" />
-              <span className="truncate">Suite Architecture</span>
-            </button>
+          <div className="pr-sidebar-label px-6 pt-2 pb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-600">
+            Workspace
+          </div>
+          <nav className="px-3 pb-4 space-y-1" aria-label="Portal sections">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setActiveView(item.id)}
+                  className={`pr-nav-item ${active ? 'pr-nav-item-active' : ''}`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
           </nav>
         </div>
 
-        <div className="p-4 border-t border-zinc-800 text-xs space-y-2.5 bg-black/80">
-          <div className="flex items-center justify-between pb-1.5 border-b border-zinc-800">
-            <div className="flex items-center gap-1.5 text-white font-medium">
-              <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+        <div className="pr-sidebar-status m-3 p-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] text-xs space-y-2.5">
+          <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
+            <div className="flex items-center gap-2 text-white font-semibold text-[12px]">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+              </span>
               <span>ProjectR-Shield Active</span>
             </div>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-white font-mono">Synced</span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/10 border border-emerald-400/25 text-emerald-300 font-mono">
+              Synced
+            </span>
           </div>
-          <div className="flex items-center justify-between text-zinc-400">
+          <div className="flex items-center justify-between text-zinc-500">
             <span>Discord Bot</span>
-            <span className={gatewayStatus?.connected ? 'text-white font-medium' : 'text-zinc-400'}>
+            <span className={gatewayStatus?.connected ? 'text-emerald-300 font-medium' : 'text-zinc-400'}>
               {gatewayStatus?.connected ? `Online (${gatewayStatus.botTag || 'Bot'})` : 'Standby'}
             </span>
           </div>
-          <div className="flex items-center justify-between text-zinc-400">
+          <div className="flex items-center justify-between text-zinc-500">
             <span>Account Link</span>
-            <span className={status?.connected ? 'text-white font-medium' : 'text-zinc-400'}>
+            <span className={status?.connected ? 'text-emerald-300 font-medium' : 'text-zinc-400'}>
               {loadingStatus ? 'Checking' : status?.connected ? 'Connected' : 'Not Linked'}
             </span>
           </div>
-          <div className="flex items-center justify-between text-zinc-400">
+          <div className="flex items-center justify-between text-zinc-500">
             <span>Slash Commands</span>
-            <span className="font-mono tabular-nums text-zinc-300">{slashCommands.length || 12} / 12 Ready</span>
+            <span className="font-mono tabular-nums text-zinc-200">{slashCommands.length || 12} / 12 Ready</span>
           </div>
-          <div className="flex items-center justify-between text-zinc-400">
+          <div className="flex items-center justify-between text-zinc-500">
             <span>Active Season</span>
             <span className="font-mono tabular-nums text-zinc-200">
               {(vault?.buildVersion || '44.10').toUpperCase().startsWith('OT')
@@ -1077,31 +1203,19 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract */}
-        <header className="h-14 px-6 border-b border-zinc-800 bg-black/70 flex items-center justify-between gap-4">
-          <div className="text-sm text-zinc-300 truncate">
-            <span className="text-zinc-500">Project R /</span>{' '}
-            <span className="font-medium text-white">
-              {activeView === 'download'
-                ? 'One-Click Download & Install'
-                : activeView === 'locker-stats'
-                  ? 'Locker, Career Stats & Item Shop (Syncs Without Game Open)'
-                  : activeView === 'bot-linking'
-                    ? 'Discord Bot Linking & Server Invite'
-                    : activeView === 'slash-commands'
-                      ? 'Launcher & Fortnite Slash Commands (12)'
-                      : activeView === 'devices'
-                        ? 'Hardware Tutorials: Windows, Linux, Mac (M1–M6+), Handhelds, Xbox & PS5'
-                        : 'Suite Binaries & Loopback Ports'}
-            </span>
+        {/* Top Bar */}
+        <header className="pr-topbar sticky top-0 z-20 h-16 px-5 lg:px-8 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-300/80">Project R</div>
+            <div className="text-sm font-semibold text-white truncate">{currentNav.label}</div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {status?.connected && status.user ? (
               <button
                 type="button"
                 onClick={handleDisconnect}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200 whitespace-nowrap shrink-0"
+                className="pr-btn pr-btn-ghost pr-btn-sm"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Disconnect {status.user.displayName}
@@ -1111,10 +1225,10 @@ export default function App() {
                 type="button"
                 onClick={() => void handleConnectDiscord(false)}
                 disabled={connecting}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black whitespace-nowrap shrink-0"
+                className="pr-btn pr-btn-primary pr-btn-sm"
               >
                 <Link2 className="w-3.5 h-3.5" />
-                {connecting ? 'Connecting...' : 'Connect Discord Account'}
+                {connecting ? 'Connecting...' : 'Connect Discord'}
               </button>
             )}
 
@@ -1123,7 +1237,7 @@ export default function App() {
                 href={inviteUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap shrink-0"
+                className="pr-btn pr-btn-accent pr-btn-sm"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 Add Bot to Server
@@ -1132,11 +1246,11 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-6">
+        <main className="pr-main relative flex-1 px-4 sm:px-6 lg:px-8 py-6 lg:py-8 max-w-6xl w-full mx-auto space-y-6">
           {errorMsg && (
             <div
               role="alert"
-              className="border border-red-900/80 bg-red-950/40 text-red-200 px-4 py-3 rounded-md text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              className="rounded-2xl border border-red-500/30 bg-red-500/10 text-red-200 px-4 py-3 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <span>{errorMsg}</span>
               {/cookie|oauth|iframe|state/i.test(errorMsg) && (
@@ -1144,7 +1258,7 @@ export default function App() {
                   href={window.location.origin}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap shrink-0"
+                  className="pr-btn pr-btn-primary pr-btn-sm whitespace-nowrap shrink-0"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   Open in New Tab to Connect
@@ -1153,27 +1267,31 @@ export default function App() {
             </div>
           )}
           {noticeMsg && (
-            <div className="border border-zinc-700 bg-zinc-900 text-zinc-200 px-4 py-3 rounded-md text-sm">
+            <div className="pr-card-soft text-zinc-200 px-4 py-3 text-sm">
               {noticeMsg}
             </div>
           )}
 
           {activeView === 'download' ? (
             <section className="space-y-6">
-              {/* Simple 3-Step Hero */}
-              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-6 space-y-4">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="space-y-1.5">
-                    <h1 className="text-xl font-semibold text-white">
-                      Install Project R in 3 Simple Steps
+              {/* Hero */}
+              <div className="pr-card pr-card-hero p-6 lg:p-8 space-y-5">
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+                  <div className="space-y-2.5 max-w-2xl">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-indigo-400/25 bg-indigo-400/10 px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-indigo-200">
+                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-300" />
+                      Offline Preservation Suite · OT1 – v44.10
+                    </div>
+                    <h1 className="pr-hero-title text-2xl lg:text-[32px] font-bold tracking-tight leading-[1.15]">
+                      Install Project R in 3 simple steps
                     </h1>
-                    <p className="text-sm text-zinc-400 max-w-2xl">
-                      No terminal commands, no editing config files, and no complicated setup. Just download the installer for your device, run it, and click Play.
+                    <p className="text-sm text-zinc-400 max-w-xl leading-relaxed">
+                      Download the installer for PC, Mac, or Linux, run it, and press Play. No terminal commands and no manual config files. Console, iOS, and Android guides are below.
                     </p>
                   </div>
-                  <div className="w-full lg:w-72 space-y-1 shrink-0">
+                  <div className="w-full lg:w-72 space-y-1.5 shrink-0">
                     <label htmlFor="gh-repo-slug" className="block text-[11px] font-medium text-zinc-400">
-                      GitHub Repo for EXE Releases (Optional)
+                      GitHub repo for EXE releases (optional)
                     </label>
                     <input
                       id="gh-repo-slug"
@@ -1189,26 +1307,26 @@ export default function App() {
                         }
                       }}
                       placeholder="username/project-r"
-                      className="w-full px-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
+                      className="pr-input w-full font-mono text-xs"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
-                    <div className="text-xs font-mono text-white">STEP 1</div>
+                  <div className="pr-step p-4 space-y-1">
+                    <div className="pr-eyebrow pr-eyebrow-strong">STEP 1</div>
                     <div className="text-sm font-semibold text-white">Download your file</div>
-                    <div className="text-xs text-zinc-400">Pick Windows, Mac, or Linux below.</div>
+                    <div className="text-xs text-zinc-400">Pick your platform below: Windows, macOS, Linux, Android, and more.</div>
                   </div>
-                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
-                    <div className="text-xs font-mono text-white">STEP 2</div>
+                  <div className="pr-step p-4 space-y-1">
+                    <div className="pr-eyebrow pr-eyebrow-strong">STEP 2</div>
                     <div className="text-sm font-semibold text-white">Double-click to install</div>
-                    <div className="text-xs text-zinc-400">Sets up shortcuts, settings, and bot ID automatically.</div>
+                    <div className="text-xs text-zinc-400">Sets up shortcuts, settings, and the bot ID for you.</div>
                   </div>
-                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
-                    <div className="text-xs font-mono text-white">STEP 3</div>
+                  <div className="pr-step p-4 space-y-1">
+                    <div className="pr-eyebrow pr-eyebrow-strong">STEP 3</div>
                     <div className="text-sm font-semibold text-white">Pick Fortnite folder &amp; Play</div>
-                    <div className="text-xs text-zinc-400">Select any build (OT1 – v44.10) and press Play.</div>
+                    <div className="text-xs text-zinc-400">Select your Fortnite folder (OT1 – v44.10) and press Play.</div>
                   </div>
                 </div>
               </div>
@@ -1223,9 +1341,9 @@ export default function App() {
                 return (
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                     {/* Windows EXE Card */}
-                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div className="pr-card p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-200">
+                        <div className="pr-eyebrow pr-eyebrow-strong">
                           Recommended • Windows
                         </div>
                         <h2 className="text-lg font-semibold text-white">Windows Installer (.exe)</h2>
@@ -1239,27 +1357,27 @@ export default function App() {
                             href={releaseUrl('ProjectR-Setup-Windows-x64.exe')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                            className="pr-btn pr-btn-primary pr-btn-lg w-full"
                           >
                             <Download className="w-4 h-4" />
                             Download ProjectR-Setup.exe
                           </a>
                         ) : (
-                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                          <div className="pr-card-soft px-3 py-2 text-[11px] text-zinc-300">
                             Sync to GitHub once to auto-build <span className="font-mono text-zinc-200">ProjectR-Setup-Windows-x64.exe</span> on your Releases tab, then enter <span className="font-mono text-white">username/repo</span> above.
                           </div>
                         )}
                         <div className="flex items-center gap-2">
                           <a
                             href="/api/downloads/Install-ProjectR.bat"
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                            className="flex-1 pr-btn pr-btn-ghost"
                           >
                             <Download className="w-3.5 h-3.5" />
                             1-Click Installer (.bat)
                           </a>
                           <a
                             href="/api/downloads/ProjectR.toml"
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                            className="pr-btn pr-btn-ghost"
                           >
                             Config
                           </a>
@@ -1268,9 +1386,9 @@ export default function App() {
                     </div>
 
                     {/* Mac Card */}
-                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div className="pr-card p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-400">
+                        <div className="pr-eyebrow">
                           Apple M1–M6+ &amp; Intel
                         </div>
                         <h2 className="text-lg font-semibold text-white">macOS Universal</h2>
@@ -1284,19 +1402,19 @@ export default function App() {
                             href={releaseUrl('ProjectR-macOS-Universal.tar.gz')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                            className="pr-btn pr-btn-primary pr-btn-lg w-full"
                           >
                             <Download className="w-4 h-4" />
                             Download for Mac
                           </a>
                         ) : (
-                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                          <div className="pr-card-soft px-3 py-2 text-[11px] text-zinc-300">
                             Auto-built as <span className="font-mono text-zinc-200">ProjectR-macOS-Universal.tar.gz</span> on GitHub Releases.
                           </div>
                         )}
                         <a
                           href="/api/downloads/Install-ProjectR.command"
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                          className="w-full pr-btn pr-btn-ghost"
                         >
                           <Download className="w-3.5 h-3.5" />
                           1-Click Mac Installer (.command)
@@ -1305,9 +1423,9 @@ export default function App() {
                     </div>
 
                     {/* Linux & Steam Deck Card */}
-                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div className="pr-card p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-400">
+                        <div className="pr-eyebrow">
                           Linux &amp; SteamOS
                         </div>
                         <h2 className="text-lg font-semibold text-white">Linux &amp; Steam Deck</h2>
@@ -1321,19 +1439,19 @@ export default function App() {
                             href={releaseUrl('ProjectR-Linux-x64.tar.gz')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                            className="pr-btn pr-btn-primary pr-btn-lg w-full"
                           >
                             <Download className="w-4 h-4" />
                             Download for Linux / Steam Deck
                           </a>
                         ) : (
-                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                          <div className="pr-card-soft px-3 py-2 text-[11px] text-zinc-300">
                             Auto-built as <span className="font-mono text-zinc-200">ProjectR-Linux-x64.tar.gz</span> on GitHub Releases.
                           </div>
                         )}
                         <a
                           href="/api/downloads/install-projectr.sh"
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                          className="w-full pr-btn pr-btn-ghost"
                         >
                           <Download className="w-3.5 h-3.5" />
                           1-Click Linux Installer (.sh)
@@ -1344,25 +1462,146 @@ export default function App() {
                 );
               })()}
 
+              {/* iOS Chapter 1 Season 3 (v3.5) Card */}
+              <div className="pr-card p-5 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="pr-eyebrow">
+                      Apple (iOS) • Chapter 1 Season 3 (v3.5)
+                    </div>
+                    <h2 className="text-lg font-semibold text-white">iPhone &amp; iPad</h2>
+                    <p className="text-xs text-zinc-400 leading-relaxed max-w-3xl">
+                      Patch a decrypted v3.5 <span className="font-mono text-zinc-200">.ipa</span> with{' '}
+                      <span className="font-mono text-zinc-200">-skippatchcheck</span>, point the iPhone Wi-Fi HTTP Proxy at your host, trust the Project R Root CA, then install OTA or sideload with Sideloadly / AltStore.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDeviceId('ios_ch1_s3');
+                      setActiveView('devices');
+                    }}
+                    className="pr-btn pr-btn-ghost pr-btn-sm shrink-0 whitespace-nowrap"
+                  >
+                    Open iOS Guide
+                  </button>
+                </div>
+                {iosStatus ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-2">
+                      {iosStatus.ipaAvailable ? (
+                        <>
+                          <a
+                            href={iosStatus.otaInstallUrl}
+                            className="pr-btn pr-btn-primary"
+                          >
+                            <Download className="w-4 h-4" />
+                            Install on iOS (OTA)
+                          </a>
+                          <a
+                            href={iosStatus.ipaUrl}
+                            download
+                            className="pr-btn pr-btn-ghost"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            ProjectR-3.5.ipa
+                          </a>
+                        </>
+                      ) : (
+                        <div className="pr-card-soft px-3 py-2 text-[11px] text-zinc-300">
+                          Not hosted yet. Put <span className="font-mono text-zinc-200">ProjectR-3.5.ipa</span> and{' '}
+                          <span className="font-mono text-zinc-200">projectr-root-ca.crt</span> in the portal{' '}
+                          <span className="font-mono text-zinc-200">ios-dist/</span> folder.
+                        </div>
+                      )}
+                      {iosStatus.rootCaAvailable && (
+                        <a
+                          href={iosStatus.rootCaUrl}
+                          download
+                          className="pr-btn pr-btn-ghost"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          Root CA (.crt)
+                        </a>
+                      )}
+                      <a
+                        href={iosStatus.patchScriptUrl}
+                        download
+                        className="pr-btn pr-btn-ghost"
+                      >
+                        <Terminal className="w-3.5 h-3.5" />
+                        patch_ios_ipa.py
+                      </a>
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      OTA needs an Apple Developer/Enterprise-signed .ipa and HTTPS. Free-account users: sideload the direct .ipa with Sideloadly, AltStore, or SideStore. Public URL: <span className="font-mono text-zinc-400">{iosStatus.publicBaseUrl}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-zinc-500">
+                    iOS hosting status unavailable. Open the portal to configure <span className="font-mono text-zinc-300">IOS_PUBLIC_BASE_URL</span>.
+                  </div>
+                )}
+              </div>
+
+              {/* Android (APK) Card */}
+              <div className="pr-card p-5 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="pr-eyebrow">
+                      Android • APK Builds (LAN Bridge)
+                    </div>
+                    <h2 className="text-lg font-semibold text-white">Android Phones &amp; Tablets</h2>
+                    <p className="text-xs text-zinc-400 leading-relaxed max-w-3xl">
+                      Patch a Fortnite Android <span className="font-mono text-zinc-200">.apk</span> with{' '}
+                      <span className="font-mono text-zinc-200">assets/UE4CommandLine.txt</span>, re-sign it with your own key, and connect to the host LAN Bridge over Wi-Fi or a private Tailscale network.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDeviceId('android');
+                      setActiveView('devices');
+                    }}
+                    className="pr-btn pr-btn-ghost pr-btn-sm shrink-0 whitespace-nowrap"
+                  >
+                    Open Android Guide
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href="/api/downloads/patch_android_apk.py"
+                    download
+                    className="pr-btn pr-btn-ghost"
+                  >
+                    <Terminal className="w-3.5 h-3.5" />
+                    patch_android_apk.py
+                  </a>
+                </div>
+                <div className="text-[11px] text-zinc-500">
+                  No certificate service is needed. Align and sign the patched APK with <span className="font-mono text-zinc-400">zipalign</span> + <span className="font-mono text-zinc-400">apksigner</span>, uninstall the old Fortnite app, then install it.
+                </div>
+              </div>
+
               {/* Quick Info Strip for Consoles & No-Launch Locker */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex items-start justify-between gap-4">
+                <div className="pr-card p-5 flex items-start justify-between gap-4">
                   <div className="space-y-1">
-                    <h3 className="text-sm font-semibold text-white">Xbox Dev Mode &amp; Jailbroken PS5</h3>
+                    <h3 className="text-sm font-semibold text-white">Xbox Dev Mode, PS4/PS5, Switch, iOS &amp; Android</h3>
                     <p className="text-xs text-zinc-400">
-                      Install Project R on your PC/Mac/Linux first, then open Hardware &amp; Tutorials for the copy-paste config and PS5 Itemzflow loose-folder fix (no <span className="font-mono text-zinc-200">.pkg</span> needed).
+                      Install Project R on your PC/Mac/Linux first, then open Hardware &amp; Tutorials for the copy-paste config, PS5 Itemzflow loose-folder fix (no <span className="font-mono text-zinc-200">.pkg</span> needed), the iOS v3.5 patch + Root CA steps, the Android APK patch + re-sign steps, the PS4 fPKG steps, and the Switch homebrew notes.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveView('devices')}
-                    className="shrink-0 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200 whitespace-nowrap"
+                    className="pr-btn pr-btn-ghost pr-btn-sm shrink-0 whitespace-nowrap"
                   >
                     Open Guide
                   </button>
                 </div>
 
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex items-start justify-between gap-4">
+                <div className="pr-card p-5 flex items-start justify-between gap-4">
                   <div className="space-y-1">
                     <h3 className="text-sm font-semibold text-white">Edit Locker &amp; Stats Without Installing</h3>
                     <p className="text-xs text-zinc-400">
@@ -1372,7 +1611,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveView('locker-stats')}
-                    className="shrink-0 px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap"
+                    className="pr-btn pr-btn-primary pr-btn-sm shrink-0 whitespace-nowrap"
                   >
                     Open Locker
                   </button>
@@ -1382,19 +1621,20 @@ export default function App() {
           ) : activeView === 'locker-stats' ? (
             <section className="space-y-5">
               {/* Account Header & Mode Bar */}
-              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1">
+              <div className="pr-card p-5 space-y-4">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h2 className="text-base font-semibold text-white">
                       {vault?.displayName || 'ProjectRPlayer'} — Offline Locker &amp; Career Stats
                     </h2>
-                    <span className="text-xs font-mono text-white">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-emerald-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                       {gatewayStatus?.connected
                         ? `Bot Online (@${gatewayStatus.botTag || 'ProjectR-Bot'})`
                         : 'Portal Vault Ready'}
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-400">
+                  <p className="text-xs text-zinc-400 max-w-3xl leading-relaxed">
                     Modify Cosmetics, V-Bucks, Career Stats, Seasons, and Item Shop directly here or with Discord slash commands without launching Fortnite.
                     {vault?.lastModifiedBy ? (
                       <span className="text-zinc-300"> Last synced by {vault.lastModifiedBy}.</span>
@@ -1402,7 +1642,7 @@ export default function App() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <select
                     aria-label="Active Season Version"
                     value={vault?.buildVersion || '44.10'}
@@ -1414,7 +1654,7 @@ export default function App() {
                         `Switched active season to ${e.target.value.toUpperCase().startsWith('OT') ? e.target.value : `v${e.target.value}`}.`,
                       )
                     }
-                    className="px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white focus:outline-none focus:border-white"
+                    className="pr-input font-mono text-xs"
                   >
                     {SEASON_OPTIONS.map((s) => (
                       <option key={s.version} value={s.version}>
@@ -1423,7 +1663,7 @@ export default function App() {
                     ))}
                   </select>
 
-                  <div className="inline-flex rounded-md border border-zinc-800 overflow-hidden text-xs">
+                  <div className="pr-segmented inline-flex text-xs">
                     <button
                       type="button"
                       disabled={vaultBusy}
@@ -1434,10 +1674,8 @@ export default function App() {
                           'Unlock All active: maxed V-Bucks (1M), BP Level 1000, STW PL 145, and all released OT1–v44.10 cosmetics (unreleased excluded).',
                         )
                       }
-                      className={`px-3 py-1.5 font-medium ${
-                        vault?.progressionMode !== 'progression'
-                          ? 'bg-white text-black font-semibold'
-                          : 'bg-black text-zinc-300 hover:bg-zinc-950'
+                      className={`pr-seg-btn ${
+                        vault?.progressionMode !== 'progression' ? 'pr-seg-btn-active' : ''
                       }`}
                     >
                       Unlock All
@@ -1452,10 +1690,8 @@ export default function App() {
                           'Locker mode set to Progression.',
                         )
                       }
-                      className={`px-3 py-1.5 font-medium ${
-                        vault?.progressionMode === 'progression'
-                          ? 'bg-white text-black font-semibold'
-                          : 'bg-black text-zinc-300 hover:bg-zinc-950'
+                      className={`pr-seg-btn ${
+                        vault?.progressionMode === 'progression' ? 'pr-seg-btn-active' : ''
                       }`}
                     >
                       Progression
@@ -1465,7 +1701,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void loadVault()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                    className="pr-btn pr-btn-ghost pr-btn-sm"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Sync with Bot
@@ -1476,7 +1712,7 @@ export default function App() {
               {/* V-Bucks, Career Stats & Progressive Skins */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 {/* V-Bucks & Economy */}
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="pr-card p-5 space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                       <Coins className="w-4 h-4 text-white" />
@@ -1504,7 +1740,7 @@ export default function App() {
                       value={vbucksInput}
                       onChange={(e) => setVbucksInput(e.target.value)}
                       aria-label="V-Bucks Amount"
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono tabular-nums text-white focus:outline-none focus:border-white"
+                      className="pr-input flex-1 min-w-0 font-mono tabular-nums"
                     />
                     <button
                       type="button"
@@ -1516,7 +1752,7 @@ export default function App() {
                           `Set V-Bucks balance to ${Number(vbucksInput || 0).toLocaleString()}.`,
                         )
                       }
-                      className="px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                      className="pr-btn pr-btn-primary pr-btn-sm"
                     >
                       Set
                     </button>
@@ -1530,7 +1766,7 @@ export default function App() {
                         const next = Math.min(1_000_000, (vault?.vbucks ?? 0) + 5000);
                         void mutateVault('/api/vault/vbucks', { amount: next }, `Added 5,000 V-Bucks.`);
                       }}
-                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       +5,000
                     </button>
@@ -1540,7 +1776,7 @@ export default function App() {
                       onClick={() =>
                         void mutateVault('/api/vault/vbucks', { amount: 100000 }, 'Set V-Bucks balance to 100,000.')
                       }
-                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       100,000
                     </button>
@@ -1550,7 +1786,7 @@ export default function App() {
                       onClick={() =>
                         void mutateVault('/api/vault/vbucks', { amount: 13500 }, 'Reset V-Bucks balance to 13,500.')
                       }
-                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       13,500
                     </button>
@@ -1558,7 +1794,7 @@ export default function App() {
                 </div>
 
                 {/* Career Stats & Battle Pass */}
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                <div className="pr-card p-5 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                       <Trophy className="w-4 h-4 text-white" />
@@ -1578,7 +1814,7 @@ export default function App() {
                         max={100000}
                         value={winsInput}
                         onChange={(e) => setWinsInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
+                        className="pr-input w-full font-mono tabular-nums"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1589,7 +1825,7 @@ export default function App() {
                         max={1000000}
                         value={elimsInput}
                         onChange={(e) => setElimsInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
+                        className="pr-input w-full font-mono tabular-nums"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1600,7 +1836,7 @@ export default function App() {
                         max={1000000}
                         value={matchesInput}
                         onChange={(e) => setMatchesInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
+                        className="pr-input w-full font-mono tabular-nums"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1611,12 +1847,12 @@ export default function App() {
                         max={1000}
                         value={bpLevelInput}
                         onChange={(e) => setBpLevelInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
+                        className="pr-input w-full font-mono tabular-nums"
                       />
                     </label>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-zinc-800">
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06]">
                     <button
                       type="button"
                       disabled={vaultBusy}
@@ -1633,7 +1869,7 @@ export default function App() {
                           'Saved Career Stats & Battle Pass Level.',
                         )
                       }
-                      className="flex-1 px-3 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                      className="pr-btn pr-btn-primary flex-1"
                     >
                       Save Stats
                     </button>
@@ -1645,7 +1881,7 @@ export default function App() {
                         setBpLevelInput(String(next));
                         void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Level +1 (Level ${next}).`);
                       }}
-                      className="px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-semibold text-zinc-200"
+                      className="pr-btn pr-btn-ghost"
                     >
                       +1 BP Lvl (950 V)
                     </button>
@@ -1657,7 +1893,7 @@ export default function App() {
                         setBpLevelInput(String(next));
                         void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Bundles +10 (Level ${next}).`);
                       }}
-                      className="px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-semibold text-zinc-200"
+                      className="pr-btn pr-btn-ghost"
                     >
                       +10 Levels
                     </button>
@@ -1668,7 +1904,7 @@ export default function App() {
                         setBpLevelInput('1000');
                         void mutateVault('/api/vault/stats', { battlePassLevel: 1000 }, 'Maxed Battle Pass Level to 1000 (80M XP).');
                       }}
-                      className="px-3 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                      className="pr-btn pr-btn-primary"
                     >
                       Max BP (1000)
                     </button>
@@ -1676,10 +1912,10 @@ export default function App() {
                 </div>
 
                 {/* Progressive Styles */}
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
-                  <div className="flex items-center justify-between">
+                <div className="pr-card p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">Progressive Skin Levels</h3>
-                    <span className="text-xs font-mono text-zinc-400">
+                    <span className="text-[11px] font-mono text-zinc-400 text-right whitespace-nowrap">
                       {vault?.progressionMode === 'unlock_all' && (vaultCacheStats?.releasedCount ?? 0) > 100
                         ? `${vaultCacheStats!.releasedCount!.toLocaleString()} Released Items`
                         : `${vault?.grantedItems.length ?? 0} Featured Items`}
@@ -1718,7 +1954,7 @@ export default function App() {
                           solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
                         })
                       }
-                      className="w-full accent-white"
+                      className="w-full accent-indigo-400"
                     />
                   </div>
 
@@ -1753,7 +1989,7 @@ export default function App() {
                           scratched8BallPercent: Number((e.target as HTMLInputElement).value),
                         })
                       }
-                      className="w-full accent-white"
+                      className="w-full accent-indigo-400"
                     />
                   </div>
 
@@ -1768,8 +2004,8 @@ export default function App() {
               <LockerCheckerPanel />
 
               {/* Active Equipped Loadout + Locker Inventory */}
-              <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
-                <div className="px-5 py-4 border-b border-zinc-800 space-y-4">
+              <div className="pr-card overflow-hidden">
+                <div className="px-5 py-4 border-b border-white/[0.06] space-y-4">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div>
                       <h3 className="text-base font-semibold text-white">Active Loadout &amp; Locker Inventory</h3>
@@ -1797,12 +2033,12 @@ export default function App() {
                         value={grantTemplateInput}
                         onChange={(e) => setGrantTemplateInput(e.target.value)}
                         placeholder="AthenaCharacter:CID_028_..."
-                        className="flex-1 md:w-72 px-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
+                        className="pr-input flex-1 w-full font-mono text-xs"
                       />
                       <button
                         type="submit"
                         disabled={vaultBusy || !grantTemplateInput.trim()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-xs font-semibold text-slate-950 whitespace-nowrap"
+                        className="pr-btn pr-btn-accent disabled:opacity-50 whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Grant Item
@@ -1815,7 +2051,7 @@ export default function App() {
                     {equippedSlotSummary.map((slot) => (
                       <div
                         key={slot.slot}
-                        className="p-2.5 rounded border border-zinc-800 bg-black/70 space-y-0.5"
+                        className="pr-card-soft p-2.5 space-y-0.5"
                       >
                         <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
                           {slot.label}
@@ -1858,7 +2094,7 @@ export default function App() {
                               `Granted ${item.label} to Locker.`,
                             )
                           }
-                          className="px-2 py-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-[11px] text-white"
+                          className="pr-chip pr-chip-xs"
                         >
                           ★ {item.label}
                         </button>
@@ -1880,7 +2116,7 @@ export default function App() {
                                 `Granted ${preset.label} to Locker.`,
                               )
                             }
-                            className="px-2 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-[11px] text-zinc-200"
+                            className="pr-chip pr-chip-xs"
                           >
                             + {preset.label}
                           </button>
@@ -1894,14 +2130,14 @@ export default function App() {
                           value={lockerSearch}
                           onChange={(e) => setLockerSearch(e.target.value)}
                           placeholder="Search Locker items..."
-                          className="w-full pl-8 pr-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
+                          className="pr-input pr-search w-full pr-3 text-xs"
                         />
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="px-5 py-2.5 border-b border-zinc-800 flex flex-wrap items-center gap-4 bg-zinc-950/40">
+                <div className="px-5 py-2.5 border-b border-white/[0.06] flex flex-wrap items-center gap-4">
                   {(
                     [
                       'All',
@@ -1920,11 +2156,7 @@ export default function App() {
                       key={cat}
                       type="button"
                       onClick={() => setLockerCategory(cat)}
-                      className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
-                        lockerCategory === cat
-                          ? 'border-white text-white'
-                          : 'border-transparent text-zinc-400 hover:text-zinc-200'
-                      }`}
+                      className={`pr-tab ${lockerCategory === cat ? 'pr-tab-active' : ''}`}
                     >
                       {cat}
                     </button>
@@ -1934,7 +2166,7 @@ export default function App() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/30">
+                      <tr className="pr-table-head border-b border-white/[0.06]">
                         <th className="py-2.5 px-5 font-medium">Cosmetic</th>
                         <th className="py-2.5 px-4 font-medium">Category</th>
                         <th className="py-2.5 px-4 font-medium">Rarity</th>
@@ -1942,7 +2174,7 @@ export default function App() {
                         <th className="py-2.5 px-5 font-medium text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-800/70 text-xs">
+                    <tbody className="divide-y divide-white/[0.06] text-xs">
                       {filteredLockerItems.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="py-8 text-center text-zinc-400">
@@ -1956,7 +2188,7 @@ export default function App() {
                             Boolean(targetSlot) &&
                             vault?.equipped[targetSlot!]?.toLowerCase() === item.templateId.toLowerCase();
                           return (
-                            <tr key={`${item.templateId}-${idx}`} className="hover:bg-zinc-900/30">
+                            <tr key={`${item.templateId}-${idx}`} className="pr-row">
                               <td className="py-2.5 px-5 font-medium text-white whitespace-nowrap">
                                 {item.name}
                               </td>
@@ -1977,11 +2209,7 @@ export default function App() {
                                         `Equipped ${item.name}.`,
                                       )
                                     }
-                                    className={`px-2.5 py-1 rounded text-xs font-medium ${
-                                      isEquipped
-                                        ? 'bg-white/10 border border-white/30 text-white'
-                                        : 'border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-200'
-                                    }`}
+                                    className={`pr-chip ${isEquipped ? 'pr-chip-active' : ''}`}
                                   >
                                     {isEquipped ? 'Equipped' : 'Equip'}
                                   </button>
@@ -1997,7 +2225,7 @@ export default function App() {
                                     )
                                   }
                                   title="Remove from Locker"
-                                  className="inline-flex items-center p-1.5 rounded border border-zinc-800 hover:border-red-900/70 hover:text-red-300 text-zinc-400"
+                                  className="pr-chip p-1.5 hover:text-red-300 text-zinc-400"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -2013,7 +2241,7 @@ export default function App() {
 
               {/* 24h ProjectR-ShopAI + STW Missions */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="pr-card p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-semibold text-white flex items-center gap-2">
@@ -2030,7 +2258,7 @@ export default function App() {
                       onClick={() =>
                         void mutateVault('/api/vault/shop/rotate', {}, 'Rotated 24h AI Item Shop offers.')
                       }
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Rotate Shop
@@ -2045,7 +2273,7 @@ export default function App() {
                       return (
                         <div
                           key={offer.offerId}
-                          className="p-3 rounded-md border border-zinc-800 bg-black/70 flex flex-col justify-between gap-2.5"
+                          className="pr-code flex flex-col justify-between gap-2.5"
                         >
                           <div>
                             <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
@@ -2062,11 +2290,7 @@ export default function App() {
                               type="button"
                               disabled={vaultBusy || Boolean(alreadyOwned)}
                               onClick={() => void mutateVault('/api/vault/shop/buy', { offerId: offer.offerId })}
-                              className={`px-2.5 py-1 rounded text-xs font-semibold ${
-                                alreadyOwned
-                                  ? 'border border-white/30 bg-white/10 text-white'
-                                  : 'bg-white hover:bg-zinc-200 text-black font-semibold'
-                              }`}
+                              className={`pr-chip pr-chip-xs font-semibold ${alreadyOwned ? 'pr-chip-active' : 'pr-chip-primary'}`}
                             >
                               {alreadyOwned ? 'Owned' : 'Buy'}
                             </button>
@@ -2077,7 +2301,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="pr-card p-5 space-y-4">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
                       Save the World Missions (PL {vault?.stwPowerLevel ?? 145} • Twine Peaks Unlocked)
@@ -2090,14 +2314,14 @@ export default function App() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
+                        <tr className="pr-table-head border-b border-white/[0.06]">
                           <th className="py-2 pr-3 font-medium">Zone</th>
                           <th className="py-2 pr-3 font-medium">Mission</th>
                           <th className="py-2 pr-3 font-medium">Power</th>
                           <th className="py-2 font-medium text-right">Reward</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-zinc-800/70 text-xs">
+                      <tbody className="divide-y divide-white/[0.06] text-xs">
                         {stwMissions.map((m) => (
                           <tr key={m.missionName}>
                             <td className="py-2.5 pr-3 text-zinc-300 whitespace-nowrap">{m.zone}</td>
@@ -2119,7 +2343,7 @@ export default function App() {
               {/* Step 1 + Step 2 Flat Grid */}
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Account & OAuth Card */}
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="pr-card p-5 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold text-white">1. Link Discord Account</h2>
@@ -2130,16 +2354,16 @@ export default function App() {
                   </div>
 
                   {status?.connected && status.user ? (
-                    <div className="flex items-center justify-between gap-3 border border-zinc-800 bg-zinc-950/70 rounded-md p-3">
+                    <div className="pr-card-soft flex items-center justify-between gap-3 p-3">
                       <div className="flex items-center gap-3 min-w-0">
                         {status.user.avatarUrl ? (
                           <img
                             src={status.user.avatarUrl}
                             alt={status.user.displayName}
-                            className="w-10 h-10 rounded-md object-cover border border-zinc-800 shrink-0"
+                            className="pr-avatar object-cover shrink-0"
                           />
                         ) : (
-                          <div className="w-10 h-10 rounded-md bg-zinc-900 border border-zinc-700 flex items-center justify-center text-sm font-semibold text-white shrink-0">
+                          <div className="pr-avatar text-sm font-semibold text-white shrink-0">
                             {status.user.displayName.slice(0, 2).toUpperCase()}
                           </div>
                         )}
@@ -2155,7 +2379,7 @@ export default function App() {
                       <span className="text-xs font-medium text-white shrink-0">Verified</span>
                     </div>
                   ) : (
-                    <div className="border border-zinc-800 bg-zinc-950/50 rounded-md p-4 space-y-3">
+                    <div className="pr-card-soft p-4 space-y-3">
                       <p className="text-xs text-zinc-300 leading-relaxed">
                         {status && !status.oauthConfigured
                           ? 'Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in the local environment and register the callback URL below in the Discord Developer Portal.'
@@ -2165,7 +2389,7 @@ export default function App() {
                         type="button"
                         onClick={() => void handleConnectDiscord(false)}
                         disabled={connecting}
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black"
+                        className="pr-btn pr-btn-primary"
                       >
                         <Link2 className="w-3.5 h-3.5" />
                         {connecting ? 'Waiting for Discord...' : 'Connect Discord Account'}
@@ -2174,7 +2398,7 @@ export default function App() {
                   )}
 
                   {status?.linkedBinding && (
-                    <div className="border border-zinc-700 bg-zinc-900/30 rounded-md p-3 text-xs space-y-1">
+                    <div className="pr-card-soft p-3 text-xs space-y-1">
                       <div className="font-semibold text-zinc-200">Active Server Binding</div>
                       <div className="text-zinc-300">
                         Server: <span className="font-medium text-white">{status.linkedBinding.guildName}</span>{' '}
@@ -2188,7 +2412,7 @@ export default function App() {
                 </div>
 
                 {/* Bot Invite & Permissions Builder */}
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="pr-card p-5 space-y-4">
                   <div>
                     <h2 className="text-base font-semibold text-white">2. Bot Application &amp; Invite URL</h2>
                     <p className="text-xs text-zinc-400 mt-1">
@@ -2207,7 +2431,7 @@ export default function App() {
                       value={botClientId}
                       onChange={(e) => setBotClientId(e.target.value)}
                       placeholder="1290000000000000000"
-                      className="w-full px-3 py-2 rounded-md border border-zinc-800 bg-black text-sm font-mono tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
+                      className="pr-input w-full font-mono tabular-nums"
                     />
                   </div>
 
@@ -2225,7 +2449,7 @@ export default function App() {
                         return (
                           <label
                             key={perm.id}
-                            className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-zinc-800 bg-zinc-950/60 text-xs text-zinc-200 cursor-pointer hover:border-zinc-800"
+                            className="pr-card-soft flex items-center gap-2 px-2.5 py-1.5 text-xs text-zinc-200 cursor-pointer"
                           >
                             <input
                               type="checkbox"
@@ -2247,7 +2471,7 @@ export default function App() {
                           type="button"
                           onClick={() => void handleConnectDiscord(true)}
                           disabled={connecting}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black"
+                          className="pr-btn pr-btn-primary"
                         >
                           <Link2 className="w-3.5 h-3.5" />
                           {selectedGuild ? `Authorize & Add Bot to ${selectedGuild.name}` : 'Add Bot via Code Grant'}
@@ -2259,7 +2483,7 @@ export default function App() {
                             href={inviteUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                            className="pr-btn pr-btn-primary"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             {selectedGuild ? `Direct Invite (${selectedGuild.name})` : 'Direct Bot Invite'}
@@ -2267,7 +2491,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => void copyText('invite', inviteUrl)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                            className="pr-btn pr-btn-ghost"
                           >
                             {copiedKey === 'invite' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                             {copiedKey === 'invite' ? 'Copied Invite URL' : 'Copy Invite Link'}
@@ -2283,8 +2507,8 @@ export default function App() {
               </section>
 
               {/* Server Table */}
-              <section className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
-                <div className="px-5 py-4 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <section className="pr-card overflow-hidden">
+                <div className="px-5 py-4 border-b border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-semibold text-white">3. Choose a Discord Server</h2>
                     <p className="text-xs text-zinc-400 mt-0.5">
@@ -2298,7 +2522,7 @@ export default function App() {
                       value={guildSearch}
                       onChange={(e) => setGuildSearch(e.target.value)}
                       placeholder="Filter servers..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
+                      className="pr-input pr-search w-full pr-3 text-xs"
                     />
                   </div>
                 </div>
@@ -2319,28 +2543,28 @@ export default function App() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/40">
+                        <tr className="pr-table-head border-b border-white/[0.06]">
                           <th className="py-2.5 px-5 font-medium">Server</th>
                           <th className="py-2.5 px-4 font-medium">Server ID</th>
                           <th className="py-2.5 px-4 font-medium">Access</th>
                           <th className="py-2.5 px-5 font-medium text-right">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-zinc-800/70 text-xs">
+                      <tbody className="divide-y divide-white/[0.06] text-xs">
                         {filteredGuilds.map((guild) => {
                           const isSelected = selectedGuildId === guild.id;
                           return (
-                            <tr key={guild.id} className="hover:bg-zinc-900/30">
+                            <tr key={guild.id} className="pr-row">
                               <td className="py-2.5 px-5">
                                 <div className="flex items-center gap-2.5">
                                   {guild.iconUrl ? (
                                     <img
                                       src={guild.iconUrl}
                                       alt={guild.name}
-                                      className="w-7 h-7 rounded border border-zinc-800 object-cover shrink-0"
+                                      className="pr-avatar-sm object-cover shrink-0"
                                     />
                                   ) : (
-                                    <div className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 flex items-center justify-center text-[11px] font-semibold text-zinc-300 shrink-0">
+                                    <div className="pr-avatar-sm text-[11px] font-semibold text-zinc-300 shrink-0">
                                       {guild.name.slice(0, 2).toUpperCase()}
                                     </div>
                                   )}
@@ -2366,11 +2590,7 @@ export default function App() {
                                   type="button"
                                   disabled={!guild.canManage || linkingGuild}
                                   onClick={() => void handleBindServer(guild)}
-                                  className={`px-3 py-1 rounded text-xs font-medium whitespace-nowrap ${
-                                    isSelected
-                                      ? 'bg-white/10 border border-white/40 text-white'
-                                      : 'border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-200 disabled:opacity-40'
-                                  }`}
+                                  className={`pr-chip whitespace-nowrap ${isSelected ? 'pr-chip-active' : 'disabled:opacity-40'}`}
                                 >
                                   {isSelected ? 'Selected & Linked' : 'Select & Link'}
                                 </button>
@@ -2386,13 +2606,13 @@ export default function App() {
 
               {/* ProjectR.toml Sync, Gateway Launch & OAuth Redirect Reference */}
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                <div className="pr-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">Local ProjectR.toml [discord] Block</h3>
                     <button
                       type="button"
                       onClick={() => void copyText('toml', tomlSnippet)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       {copiedKey === 'toml' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'toml' ? 'Copied' : 'Copy'}
@@ -2401,18 +2621,18 @@ export default function App() {
                   <p className="text-xs text-zinc-400">
                     Paste this into <span className="font-mono text-zinc-200">ProjectR.toml</span> next to <span className="font-mono text-zinc-200">ProjectR-Bot.exe</span> so Gateway Slash Commands target your linked server immediately.
                   </p>
-                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                  <pre className="pr-code text-xs overflow-x-auto">
                     {tomlSnippet}
                   </pre>
                 </div>
 
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                <div className="pr-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">Bring Bot Online on Windows</h3>
                     <button
                       type="button"
                       onClick={() => void copyText('ps', powershellRunSnippet)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       {copiedKey === 'ps' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'ps' ? 'Copied' : 'Copy PowerShell'}
@@ -2421,7 +2641,7 @@ export default function App() {
                   <p className="text-xs text-zinc-400">
                     Discord bots go online automatically on launch or from this portal. With <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> active, all 12 commands run live and update Locker &amp; Stats even without Fortnite launched.
                   </p>
-                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                  <pre className="pr-code text-xs overflow-x-auto">
                     {powershellRunSnippet}
                   </pre>
                   <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
@@ -2443,7 +2663,7 @@ export default function App() {
             </>
           ) : activeView === 'slash-commands' ? (
             <section className="space-y-5">
-              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="pr-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="text-base font-semibold text-white">
                     Launcher &amp; Game Slash Commands ({slashCommands.length || 12})
@@ -2457,7 +2677,7 @@ export default function App() {
                     type="button"
                     disabled={!status?.connected || !status?.hasBotToken || syncingCommands}
                     onClick={() => void handleRegisterCommands(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-45 text-xs font-semibold text-black whitespace-nowrap"
+                    className="pr-btn pr-btn-primary whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingCommands ? 'animate-spin' : ''}`} />
                     {syncingCommands ? 'Syncing Commands...' : 'Sync Commands & Remove Duplicates'}
@@ -2466,24 +2686,20 @@ export default function App() {
               </div>
 
               {!status?.hasBotToken && (
-                <div className="border border-zinc-800 bg-zinc-950/60 rounded-lg px-4 py-3 text-xs text-zinc-300 leading-relaxed">
+                <div className="pr-card-soft px-4 py-3 text-xs text-zinc-300 leading-relaxed">
                   <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-zinc-200">ProjectR-Bot</span> with <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all 12 commands globally without duplicates.
                 </div>
               )}
 
-              <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
-                <div className="px-5 py-3 border-b border-zinc-800 flex flex-wrap items-center gap-4 bg-zinc-950/40">
+              <div className="pr-card overflow-hidden">
+                <div className="px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center gap-4">
                   {(['All', 'Launcher', 'Game & Locker', 'Shop & STW', 'Diagnostics'] as CommandCategoryFilter[]).map(
                     (cat) => (
                       <button
                         key={cat}
                         type="button"
                         onClick={() => setCommandCategory(cat)}
-                        className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
-                          commandCategory === cat
-                            ? 'border-white text-white'
-                            : 'border-transparent text-zinc-400 hover:text-zinc-200'
-                        }`}
+                        className={`pr-tab ${commandCategory === cat ? 'pr-tab-active' : ''}`}
                       >
                         {cat}
                       </button>
@@ -2494,16 +2710,16 @@ export default function App() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/30">
+                      <tr className="pr-table-head border-b border-white/[0.06]">
                         <th className="py-2.5 px-5 font-medium">Command</th>
                         <th className="py-2.5 px-4 font-medium">Area</th>
                         <th className="py-2.5 px-4 font-medium">Action in Launcher / Fortnite</th>
                         <th className="py-2.5 px-5 font-medium">Example Usage</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-800/70 text-xs">
+                    <tbody className="divide-y divide-white/[0.06] text-xs">
                       {filteredCommands.map((cmd) => (
-                        <tr key={cmd.name} className="hover:bg-zinc-900/30 align-top">
+                        <tr key={cmd.name} className="pr-row align-top">
                           <td className="py-3 px-5 whitespace-nowrap">
                             <span className="font-mono font-semibold text-zinc-200">/{cmd.name}</span>
                             {cmd.options && cmd.options.length > 0 && (
@@ -2520,7 +2736,7 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => void copyText(`cmd-${cmd.name}`, cmd.example)}
-                                className="shrink-0 p-1 rounded border border-zinc-800 hover:border-zinc-800 text-zinc-300"
+                                className="pr-chip shrink-0 p-1 text-zinc-300"
                                 title="Copy command example"
                               >
                                 {copiedKey === `cmd-${cmd.name}` ? (
@@ -2540,7 +2756,7 @@ export default function App() {
             </section>
           ) : activeView === 'devices' ? (
             <section className="space-y-5">
-              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+              <div className="pr-card p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold text-white">Supported Hardware &amp; Setup Tutorials</h2>
@@ -2558,7 +2774,7 @@ export default function App() {
                       value={lanHostIp}
                       onChange={(e) => setLanHostIp(e.target.value)}
                       placeholder="192.168.1.50"
-                      className="w-36 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono tabular-nums text-white focus:outline-none focus:border-white"
+                      className="pr-input w-36 font-mono tabular-nums"
                     />
                   </div>
                 </div>
@@ -2571,13 +2787,9 @@ export default function App() {
                         key={dev.id}
                         type="button"
                         onClick={() => setSelectedDeviceId(dev.id)}
-                        className={`text-left p-3.5 rounded-md border transition-colors ${
-                          active
-                            ? 'border-white/70 bg-zinc-900/30'
-                            : 'border-zinc-800 bg-zinc-950/50 hover:border-zinc-800'
-                        }`}
+                        className={`pr-device-tile text-left p-3.5 ${active ? 'pr-device-tile-active' : ''}`}
                       >
-                        <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+                        <div className="pr-eyebrow">
                           {dev.family}
                         </div>
                         <div className="text-sm font-semibold text-white mt-0.5">{dev.label}</div>
@@ -2589,7 +2801,7 @@ export default function App() {
               </div>
 
               {/* Full Step-by-Step Tutorial Card for Selected Hardware */}
-              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+              <div className="pr-card p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
@@ -2603,7 +2815,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void copyText('tutorial-cmd', activeDevice.terminalSnippet || '')}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200 self-start"
+                      className="pr-chip self-start"
                     >
                       {copiedKey === 'tutorial-cmd' ? (
                         <Check className="w-3.5 h-3.5 text-white" />
@@ -2622,14 +2834,14 @@ export default function App() {
                 </ol>
 
                 {activeDevice.terminalSnippet && (
-                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                  <pre className="pr-code text-xs overflow-x-auto">
                     {activeDevice.terminalSnippet}
                   </pre>
                 )}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                <div className="pr-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">
                       {activeDevice.label} — Setup Notes
@@ -2637,7 +2849,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void copyText('platform-toml', devicePlatformToml)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       {copiedKey === 'platform-toml' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'platform-toml' ? 'Copied' : 'Copy [platform]'}
@@ -2648,18 +2860,18 @@ export default function App() {
                       <li key={line}>{line}</li>
                     ))}
                   </ul>
-                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                  <pre className="pr-code text-xs overflow-x-auto">
                     {devicePlatformToml}
                   </pre>
                 </div>
 
-                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                <div className="pr-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">Generated DefaultEngine.ini Override</h3>
                     <button
                       type="button"
                       onClick={() => void copyText('engine-ini', deviceEngineIni)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                      className="pr-chip"
                     >
                       {copiedKey === 'engine-ini' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'engine-ini' ? 'Copied INI' : 'Copy INI'}
@@ -2670,14 +2882,69 @@ export default function App() {
                       ? `Points ${activeDevice.label} directly at your host LAN bridge (${effectiveLanIp}:3551 HTTP & :3552 XMPP).`
                       : `Runs locally on 127.0.0.1 loopback for ${activeDevice.label}. Or run /platform inside Discord to update live.`}
                   </p>
-                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                  <pre className="pr-code text-xs overflow-x-auto">
                     {deviceEngineIni}
                   </pre>
                 </div>
               </div>
 
+              {activeDevice.id === 'ps4_jailbroken' && (
+                <div className="pr-card p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-200">
+                      PS4 fPKG (GoldHEN) — Build, Install, Launch
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      PS4, PS4 Slim, and PS4 Pro use a PS4 Fake PKG (fPKG) instead of a PS5 loose folder. The console needs GoldHEN active.
+                    </p>
+                  </div>
+                  <ol className="text-xs text-zinc-300 space-y-2 list-decimal pl-4">
+                    <li>
+                      Enable the GoldHEN FTP server on the PS4, or prepare a FAT32 / exFAT USB drive.
+                    </li>
+                    <li>
+                      Put <span className="font-mono text-zinc-200">DefaultEngine.ini</span> in{' '}
+                      <span className="font-mono text-zinc-200">Image0/FortniteGame/Config/</span> inside your unpacked PS4 build.
+                    </li>
+                    <li>
+                      Build the fPKG with <span className="font-mono text-zinc-200">orbis-pub-gen</span> and Fake PKG Tools, or copy an unpacked GoldHEN build over FTP.
+                    </li>
+                    <li>
+                      Install the fPKG on the PS4 and launch it while <span className="font-mono text-zinc-200">Play Offline Session</span> runs on the host (LAN Bridge on <span className="font-mono text-zinc-200">:3551</span> and <span className="font-mono text-zinc-200">:3552</span>).
+                    </li>
+                  </ol>
+                </div>
+              )}
+
+              {activeDevice.id === 'switch_jailbroken' && (
+                <div className="pr-card p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-200">
+                      Switch Homebrew (Atmosphere + LayeredFS)
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Homebrew works on unpatched Switch 1 consoles and on Switch Lite / Switch OLED with a modchip. Switch 2 has no public homebrew yet; this profile is ready for when one exists.
+                    </p>
+                  </div>
+                  <ol className="text-xs text-zinc-300 space-y-2 list-decimal pl-4">
+                    <li>
+                      Copy your Switch Fortnite build to the SD card, for example under <span className="font-mono text-zinc-200">/switch/ProjectR/</span>.
+                    </li>
+                    <li>
+                      Place <span className="font-mono text-zinc-200">DefaultEngine.ini</span> in <span className="font-mono text-zinc-200">FortniteGame/Config/</span> so the build points at your host LAN IP.
+                    </li>
+                    <li>
+                      Boot Atmosphere with LayeredFS and launch the game while <span className="font-mono text-zinc-200">Play Offline Session</span> runs on the host.
+                    </li>
+                    <li>
+                      Confirm the Switch can reach the host on <span className="font-mono text-zinc-200">:3551</span> (HTTP) and <span className="font-mono text-zinc-200">:3552</span> (XMPP).
+                    </li>
+                  </ol>
+                </div>
+              )}
+
               {activeDevice.id === 'ps5_jailbroken' && (
-                <div className="border border-zinc-700 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="pr-card p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-semibold text-zinc-200">
@@ -2716,7 +2983,7 @@ export default function App() {
                               `{\n  "applicationCategoryType": 0,\n  "contentId": "UP1477-PPSA01922_00-PROJECTROFFLINE0",\n  "localizedParameters": {\n    "defaultLanguage": "en-US",\n    "en-US": { "titleName": "Project R Offline" }\n  },\n  "titleId": "PPSA01922",\n  "contentVersion": "01.000.000"\n}`,
                             )
                           }
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                          className="pr-chip"
                         >
                           {copiedKey === 'ps5-param' ? (
                             <Check className="w-3.5 h-3.5 text-white" />
@@ -2726,7 +2993,7 @@ export default function App() {
                           {copiedKey === 'ps5-param' ? 'Copied JSON' : 'Copy param.json'}
                         </button>
                       </div>
-                      <pre className="p-3 rounded-md border border-zinc-800 bg-black text-[11px] font-mono text-zinc-200 overflow-x-auto">
+                      <pre className="pr-code text-[11px] overflow-x-auto">
 {`{
   "applicationCategoryType": 0,
   "contentId": "UP1477-PPSA01922_00-PROJECTROFFLINE0",
@@ -2742,10 +3009,138 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {activeDevice.id === 'ios_ch1_s3' && (
+                <div className="pr-card p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-200">
+                      iOS Chapter 1 Season 3 (v3.5) — Patch, Redirect, Install
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      The launcher Export writes <span className="font-mono text-zinc-200">ue4commandline.txt</span>,{' '}
+                      <span className="font-mono text-zinc-200">manifest.plist</span>,{' '}
+                      <span className="font-mono text-zinc-200">DefaultEngine.ini</span>, and{' '}
+                      <span className="font-mono text-zinc-200">patch_ios_ipa.py</span> into{' '}
+                      <span className="font-mono text-zinc-200">ProjectR_Data/Devices/ios_ch1_s3/</span>.
+                    </p>
+                  </div>
+                  <ol className="text-xs text-zinc-300 space-y-2 list-decimal pl-4">
+                    <li>
+                      Verify the <span className="font-mono text-zinc-200">.ipa</span> binary is decrypted (FairPlay DRM removed). Encrypted App Store files crash at launch.
+                    </li>
+                    <li>
+                      Patch <span className="font-mono text-zinc-200">Payload/FortniteClient.app/ue4commandline.txt</span>: append{' '}
+                      <span className="font-mono text-zinc-200">-skippatchcheck -epicapp=Fortnite -epicenv=Prod -epicportal -nossl -NOSSLPINNING</span>, then re-sign and re-zip the Payload folder. Or run{' '}
+                      <span className="font-mono text-zinc-200">python3 patch_ios_ipa.py Fortnite-3.5-decrypted.ipa ProjectR-3.5.ipa</span>.
+                    </li>
+                    <li>
+                      Redirect Epic HTTPS/WebSocket traffic to your host ({effectiveLanIp}:3551 HTTP, :3552 XMPP) with an on-device HTTP proxy or DNS rule, and disable certificate checks by trusting your Root CA. v3.5 predates v14.00 pinning, so no dylib patch is needed.
+                    </li>
+                    <li>
+                      Install and trust <span className="font-mono text-zinc-200">projectr-root-ca.crt</span> in Settings → General → VPN &amp; Device Management, then enable it in Settings → General → About → Certificate Trust Settings.
+                    </li>
+                    <li>
+                      Host the signed <span className="font-mono text-zinc-200">.ipa</span> and Root CA in the portal <span className="font-mono text-zinc-200">ios-dist/</span> folder over HTTPS. Install via OTA manifest or sideload with Sideloadly / AltStore / SideStore / <span className="font-mono text-zinc-200">ideviceinstaller -i ProjectR-3.5.ipa</span>.
+                    </li>
+                  </ol>
+                  <div className="flex flex-wrap gap-2">
+                    {iosStatus?.ipaAvailable && (
+                      <>
+                        <a
+                          href={iosStatus.otaInstallUrl}
+                          className="pr-btn pr-btn-primary"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Install on iOS (OTA)
+                        </a>
+                        <a
+                          href={iosStatus.ipaUrl}
+                          download
+                          className="pr-btn pr-btn-ghost"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          ProjectR-3.5.ipa
+                        </a>
+                      </>
+                    )}
+                    {iosStatus?.rootCaAvailable && (
+                      <a
+                        href={iosStatus.rootCaUrl}
+                        download
+                        className="pr-btn pr-btn-ghost"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Root CA (.crt)
+                      </a>
+                    )}
+                    <a
+                      href={iosStatus?.patchScriptUrl || '/api/downloads/patch_ios_ipa.py'}
+                      download
+                      className="pr-btn pr-btn-ghost"
+                    >
+                      <Terminal className="w-3.5 h-3.5" />
+                      patch_ios_ipa.py
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              {activeDevice.id === 'android' && (
+                <div className="pr-card p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-200">
+                      Android (APK) — Patch, Re-sign, Install
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      The launcher Export writes <span className="font-mono text-zinc-200">UE4CommandLine.txt</span>,{' '}
+                      <span className="font-mono text-zinc-200">DefaultEngine.ini</span>,{' '}
+                      <span className="font-mono text-zinc-200">GameUserSettings.ini</span>, and{' '}
+                      <span className="font-mono text-zinc-200">patch_android_apk.py</span> into{' '}
+                      <span className="font-mono text-zinc-200">ProjectR_Data/Devices/android/</span>.
+                    </p>
+                  </div>
+                  <ol className="text-xs text-zinc-300 space-y-2 list-decimal pl-4">
+                    <li>
+                      Use a Fortnite Android <span className="font-mono text-zinc-200">.apk</span> for a supported version (for example{' '}
+                      <span className="font-mono text-zinc-200">v5.41</span>, <span className="font-mono text-zinc-200">v7.40</span>,{' '}
+                      <span className="font-mono text-zinc-200">v8.51</span>, <span className="font-mono text-zinc-200">v10.40</span>,{' '}
+                      <span className="font-mono text-zinc-200">v12.61</span>, <span className="font-mono text-zinc-200">v14.60</span>, or{' '}
+                      <span className="font-mono text-zinc-200">v17.50</span>).
+                    </li>
+                    <li>
+                      Patch the APK: <span className="font-mono text-zinc-200">python3 patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk 5.41</span>.
+                      The script writes <span className="font-mono text-zinc-200">assets/UE4CommandLine.txt</span> with the offline launch flags and removes old signatures.
+                    </li>
+                    <li>
+                      Align and sign the output with your own key:{' '}
+                      <span className="font-mono text-zinc-200">zipalign -f 4 ProjectR-Fortnite.apk aligned.apk</span>, then{' '}
+                      <span className="font-mono text-zinc-200">apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk aligned.apk</span>.
+                    </li>
+                    <li>
+                      Uninstall any old Fortnite app (the signing key changes), install the signed APK, and keep the phone on the same Wi-Fi as this host or on a private Tailscale network.
+                    </li>
+                    <li>
+                      Start Play Offline Session on the host so the LAN Bridge listens on{' '}
+                      <span className="font-mono text-zinc-200">{effectiveLanIp}:3551</span> (HTTP) and{' '}
+                      <span className="font-mono text-zinc-200">:3552</span> (XMPP), then open Fortnite.
+                    </li>
+                  </ol>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href="/api/downloads/patch_android_apk.py"
+                      download
+                      className="pr-btn pr-btn-ghost"
+                    >
+                      <Terminal className="w-3.5 h-3.5" />
+                      patch_android_apk.py
+                    </a>
+                  </div>
+                </div>
+              )}
             </section>
           ) : (
-            <section className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
-              <div className="px-5 py-4 border-b border-zinc-800">
+            <section className="pr-card overflow-hidden">
+              <div className="px-5 py-4 border-b border-white/[0.06]">
                 <h2 className="text-base font-semibold text-white">Project R Suite Architecture (OT1 – v44.10)</h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
                   Strict loopback bindings across Rust, C++20 MSVC, and .NET 10 components supporting Online Test Alpha builds (OT1) through Current Season (v44.10).
@@ -2754,16 +3149,16 @@ export default function App() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/40">
+                    <tr className="pr-table-head border-b border-white/[0.06]">
                       <th className="py-2.5 px-5 font-medium">Module</th>
                       <th className="py-2.5 px-4 font-medium">Artifact</th>
                       <th className="py-2.5 px-4 font-medium">Loopback / Host</th>
                       <th className="py-2.5 px-5 font-medium">Capabilities</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-800/70 text-xs">
+                  <tbody className="divide-y divide-white/[0.06] text-xs">
                     {SUITE_MODULES.map((mod) => (
-                      <tr key={mod.name} className="hover:bg-zinc-900/30">
+                      <tr key={mod.name} className="pr-row">
                         <td className="py-3 px-5 font-mono font-medium text-white whitespace-nowrap">{mod.name}</td>
                         <td className="py-3 px-4 font-mono text-zinc-200 whitespace-nowrap">{mod.output}</td>
                         <td className="py-3 px-4 font-mono tabular-nums text-zinc-300 whitespace-nowrap">{mod.endpoint}</td>

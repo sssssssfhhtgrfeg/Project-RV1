@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 pub struct CatalogEntrySeed {
     pub template_id: &'static str,
-    pub era: &'static str,
     pub variants: Vec<(&'static str, &'static str, Vec<&'static str>)>,
     pub extra_attributes: serde_json::Value,
 }
@@ -18,56 +17,47 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         // 2011–2017 Alpha / Online Test (OT1–OT11) / Beta / Founder exclusives
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_001_Athena_Commando_F_Default",
-            era: "Alpha_OT1",
             variants: vec![],
             extra_attributes: json!({ "era": "2011_2017_OT1", "favorite": false }),
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_Alpha_OT3_Recon_Specialist",
-            era: "Alpha_OT3",
             variants: vec![],
             extra_attributes: json!({ "era": "OT3", "lego_style": "Juno_OT3_Recon" }),
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_Alpha_OT6_Outlander_Prototype",
-            era: "Alpha_OT6",
             variants: vec![],
             extra_attributes: json!({ "era": "OT6", "lego_style": "Juno_OT6_Outlander" }),
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_Alpha_OT11_Constructor_Vanguard",
-            era: "Alpha_OT11",
             variants: vec![],
             extra_attributes: json!({ "era": "OT11", "lego_style": "Juno_OT11_Constructor" }),
         },
         CatalogEntrySeed {
             template_id: "AthenaGlider:Glider_Founder_Umbrella",
-            era: "Founder_2017",
             variants: vec![],
             extra_attributes: json!({ "era": "Founder" }),
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_017_Athena_Commando_M_AerialAssault",
-            era: "Season1_Beta",
             variants: vec![],
             extra_attributes: json!({ "lego_style": "Juno_CID_017_Aerial" }),
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider",
-            era: "Season1_Beta",
             variants: vec![("Material", "Checkered", vec!["Default", "Checkered"])],
             extra_attributes: json!({ "lego_style": "Juno_CID_028_Renegade" }),
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_035_Athena_Commando_M_Medieval",
-            era: "Season2_BlackKnight",
             variants: vec![],
             extra_attributes: json!({ "lego_style": "Juno_CID_035_BlackKnight" }),
         },
         // 100% Scratched 8-Ball
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_563_Athena_Commando_M_8Ball",
-            era: "Chapter2_Season1",
             variants: vec![(
                 "Corrupted",
                 "100_Scratched",
@@ -82,7 +72,6 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         // 100% Solid Gold Peely (Level 350) & Midas
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold",
-            era: "Chapter2_Season2",
             variants: vec![(
                 "Progressive",
                 "Stage4_SolidGold",
@@ -92,7 +81,6 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_694_Athena_Commando_M_BananaAgent_Gold",
-            era: "Chapter2_Season2",
             variants: vec![(
                 "Progressive",
                 "SolidGold_Level350",
@@ -107,7 +95,6 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         // Chapter 5 Season 4 (v31.40) + Super Levels + Backported Cosmetics
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_C5S4_Doom_Armor",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![(
                 "SuperLevel",
                 "Doom_Pandora_Super",
@@ -117,7 +104,6 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_C5S4_WarMachine_MK2",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![(
                 "SuperLevel",
                 "IronPatriot_Super",
@@ -127,7 +113,6 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         },
         CatalogEntrySeed {
             template_id: "AthenaCharacter:CID_C5S4_Gwenpool_Backport",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![(
                 "Style",
                 "DarkGwen_Super",
@@ -137,99 +122,83 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         },
         CatalogEntrySeed {
             template_id: "AthenaPickaxe:Pickaxe_ID_013_Teslacoil",
-            era: "Season1_Beta",
             variants: vec![],
             extra_attributes: json!({ "raiders_revenge": true }),
         },
         CatalogEntrySeed {
             template_id: "AthenaPickaxe:DefaultPickaxe",
-            era: "Base",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "AthenaGlider:DefaultGlider",
-            era: "Base",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "AthenaSkyDiveContrail:Contrail_C5S4_Latverian_Energy",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "AthenaDance:EID_Floss",
-            era: "Season2",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "AthenaItemWrap:Wrap_C5S4_ArcaneForge",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "AthenaMusicPack:MusicPack_C5S4_AbsoluteDoom",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![],
             extra_attributes: json!({}),
         },
         // Rocket Racing / Cars
         CatalogEntrySeed {
             template_id: "VehicleCosmetics_Body:CarBody_Octane_Classic",
-            era: "Chapter5_Racing",
             variants: vec![("Paint", "TitaniumWhite", vec!["Stock", "TitaniumWhite", "Gold"])],
             extra_attributes: json!({ "vehicle_class": "SportsCar" }),
         },
         CatalogEntrySeed {
             template_id: "VehicleCosmetics_Wheel:Wheel_OEM_Gold",
-            era: "Chapter5_Racing",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "VehicleCosmetics_Booster:Boost_Nitrous_Doom",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![],
             extra_attributes: json!({}),
         },
         // Fortnite Festival Instruments & Jam Tracks
         CatalogEntrySeed {
             template_id: "SparksGuitar:Sparks_Guitar_Classic",
-            era: "Chapter5_Festival",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "SparksBass:Sparks_Bass_Latveria",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "SparksDrums:Sparks_Drums_Titanium",
-            era: "Chapter5_Festival",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "SparksMic:Sparks_Mic_StagePro",
-            era: "Chapter5_Festival",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "SparksKeyboard:Sparks_Keytar_SynthWave",
-            era: "Chapter5_Festival",
             variants: vec![],
             extra_attributes: json!({}),
         },
         CatalogEntrySeed {
             template_id: "SparksSong:JamTrack_ProjectR_Anthem_v31_40",
-            era: "Chapter5_Season4_v31_40",
             variants: vec![],
             extra_attributes: json!({ "bpm": 128, "key": "Am" }),
         },

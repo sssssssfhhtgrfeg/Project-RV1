@@ -373,7 +373,7 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
   },
   {
     name: 'platform',
-    description: 'Configure target device (Linux, Mac M1-M6+, Xbox Dev Mode, PS5, Laptop, Handheld)',
+    description: 'Configure target device (PC, Workstations, Handhelds, Linux, Mac, Xbox, PS4, PS5, Switch, iOS, Android)',
     type: 1,
     category: 'Launcher',
     example: '/platform device:Linux Desktop (Ubuntu / Fedora / Arch / Proton)',
@@ -386,17 +386,23 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
         choices: [
           { name: 'Windows Desktop (x64)', value: 'windows_desktop' },
           { name: 'Gaming Laptop (144Hz+ DX12)', value: 'gaming_laptop' },
+          { name: 'Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)', value: 'workstation_desktop' },
+          { name: 'Workstation Laptop (Mobile Workstation)', value: 'workstation_laptop' },
           { name: 'Windows Handheld (ROG Ally / Legion Go / Claw)', value: 'handheld_windows' },
           { name: 'Linux Desktop (Ubuntu / Fedora / Arch / Proton)', value: 'linux_desktop' },
           { name: 'Steam Deck / Linux Handheld (SteamOS)', value: 'handheld_linux' },
-          { name: 'Mac (Apple Silicon M1-M6+ & Intel)', value: 'mac_apple' },
-          { name: 'Xbox Dev Mode (Series X|S / One)', value: 'xbox_dev_mode' },
-          { name: 'Jailbroken PS5 (etaHEN / kstuff + Itemzflow)', value: 'ps5_jailbroken' },
+          { name: 'Mac (MacBook / iMac / mini / Studio / Pro — M1-M6+ & Intel)', value: 'mac_apple' },
+          { name: 'Xbox Dev Mode (Series X|S, One X|S, One)', value: 'xbox_dev_mode' },
+          { name: 'Jailbroken PS4 (PS4 / Slim / Pro — GoldHEN)', value: 'ps4_jailbroken' },
+          { name: 'Jailbroken PS5 (PS5 / Slim / Pro — etaHEN + Itemzflow)', value: 'ps5_jailbroken' },
+          { name: 'Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)', value: 'switch_jailbroken' },
+          { name: 'iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)', value: 'ios_ch1_s3' },
+          { name: 'Android (APK — LAN Bridge)', value: 'android' },
         ],
       },
       {
         name: 'host_ip',
-        description: 'Private LAN IP of host Mac/PC (e.g. 192.168.1.50) for Xbox Dev Mode or PS5',
+        description: 'Private LAN IP of host PC/Mac/phone (e.g. 192.168.1.50 or a Tailscale 100.x address) for Xbox Dev Mode, PS4/PS5, Switch, iOS, or Android',
         type: 3,
         required: false,
       },
@@ -447,7 +453,7 @@ function rateLimit(req: express.Request, res: express.Response, maxHits: number,
       ? req.path
       : req.path.startsWith('/auth/callback')
         ? 'oauth-callback'
-        : req.path.startsWith('/api/downloads/')
+        : req.path.startsWith('/api/downloads/') || req.path.startsWith('/api/ios/')
           ? 'downloads'
           : 'api';
   const key = `${address}:${routeGroup}`;
@@ -468,6 +474,7 @@ function rateLimit(req: express.Request, res: express.Response, maxHits: number,
 
 function isPublicApiPath(req: express.Request): boolean {
   if (req.method === 'GET' && req.path.startsWith('/api/downloads/')) return true;
+  if (req.method === 'GET' && req.path.startsWith('/api/ios/')) return true;
   if (req.method === 'GET' && req.path.startsWith('/auth/callback')) return true;
   if (req.path.startsWith('/api/vault')) return true;
   if (req.path.startsWith('/api/locker')) return true;
@@ -478,7 +485,11 @@ function isPublicApiPath(req: express.Request): boolean {
 app.use((req, res, next) => {
   if (req.path === '/api/auth/url' || req.path === '/api/bot/invite-url') {
     if (!rateLimit(req, res, 10, 10 * 60 * 1000)) return;
-  } else if (req.path.startsWith('/auth/callback') || req.path.startsWith('/api/downloads/')) {
+  } else if (
+    req.path.startsWith('/auth/callback') ||
+    req.path.startsWith('/api/downloads/') ||
+    req.path.startsWith('/api/ios/')
+  ) {
     if (!rateLimit(req, res, 30, 60 * 1000)) return;
   } else if (req.path.startsWith('/api/')) {
     if (!rateLimit(req, res, 120, 60 * 1000)) return;
@@ -582,6 +593,16 @@ const DOWNLOAD_ALLOWLIST: Record<string, { diskPath: string; contentType: string
     contentType: 'text/plain; charset=utf-8',
     downloadName: 'ProjectR.toml',
   },
+  'patch_ios_ipa.py': {
+    diskPath: 'installers/patch_ios_ipa.py',
+    contentType: 'text/x-python; charset=utf-8',
+    downloadName: 'patch_ios_ipa.py',
+  },
+  'patch_android_apk.py': {
+    diskPath: 'installers/patch_android_apk.py',
+    contentType: 'text/x-python; charset=utf-8',
+    downloadName: 'patch_android_apk.py',
+  },
 };
 
 app.get('/api/downloads/:file', (req, res) => {
@@ -607,6 +628,97 @@ app.get('/api/downloads/:file', (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="${entry.downloadName}"`);
   res.send(body);
 });
+
+// iOS Chapter 1 Season 3 (v3.5) hosting. Put the patched, decrypted IPA and your
+// Root CA in ios-dist/ (or IOS_DIST_DIR). Never commit the IPA to this repository.
+const IOS_DIST_DIR = path.resolve(process.env['IOS_DIST_DIR'] || 'ios-dist');
+const IOS_IPA_FILENAME = 'ProjectR-3.5.ipa';
+const IOS_ROOT_CA_FILENAME = 'projectr-root-ca.crt';
+const IOS_BUNDLE_ID = 'com.epicgames.FortniteGame';
+const IOS_BUILD_VERSION = '3.5';
+
+function iosPublicBaseUrl(req: express.Request): string {
+  const configured = (process.env['IOS_PUBLIC_BASE_URL'] || process.env['APP_URL'] || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (configured) return configured;
+  return `${req.protocol}://${req.get('host')}`;
+}
+
+function xmlEscape(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildIosManifestPlist(baseUrl: string): string {
+  const ipaUrl = `${baseUrl}/ios/${IOS_IPA_FILENAME}`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict>
+          <key>kind</key>
+          <string>software-package</string>
+          <key>url</key>
+          <string>${xmlEscape(ipaUrl)}</string>
+        </dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>
+        <string>${IOS_BUNDLE_ID}</string>
+        <key>bundle-version</key>
+        <string>${IOS_BUILD_VERSION}</string>
+        <key>kind</key>
+        <string>software</string>
+        <key>title</key>
+        <string>Project R — Chapter 1 Season 3 (v3.5)</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+`;
+}
+
+app.get('/api/ios/status', (req, res) => {
+  const baseUrl = iosPublicBaseUrl(req);
+  const ipaUrl = `${baseUrl}/ios/${IOS_IPA_FILENAME}`;
+  const rootCaUrl = `${baseUrl}/ios/${IOS_ROOT_CA_FILENAME}`;
+  const manifestUrl = `${baseUrl}/api/ios/manifest.plist`;
+  res.json({
+    platform: 'ios_ch1_s3',
+    label: 'iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)',
+    bundleIdentifier: IOS_BUNDLE_ID,
+    version: IOS_BUILD_VERSION,
+    publicBaseUrl: baseUrl,
+    ipaAvailable: fs.existsSync(path.join(IOS_DIST_DIR, IOS_IPA_FILENAME)),
+    rootCaAvailable: fs.existsSync(path.join(IOS_DIST_DIR, IOS_ROOT_CA_FILENAME)),
+    ipaUrl,
+    rootCaUrl,
+    manifestUrl,
+    otaInstallUrl: `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`,
+    patchScriptUrl: `${baseUrl}/api/downloads/patch_ios_ipa.py`,
+    distHint: `Place ${IOS_IPA_FILENAME} and ${IOS_ROOT_CA_FILENAME} in the portal ios-dist/ folder and serve this portal over HTTPS for OTA installs.`,
+  });
+});
+
+app.get('/api/ios/manifest.plist', (req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Content-Disposition', 'inline; filename="manifest.plist"');
+  res.send(buildIosManifestPlist(iosPublicBaseUrl(req)));
+});
+
+app.use('/ios', express.static(IOS_DIST_DIR, { index: false, dotfiles: 'deny' }));
 
 // Persistent Cloud/Portal Locker & Stats API (works without launching the game)
 app.get('/api/vault', (_req, res) => {

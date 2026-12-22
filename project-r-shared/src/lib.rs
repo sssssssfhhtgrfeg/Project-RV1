@@ -491,13 +491,19 @@ impl Default for DiscordSection {
 pub enum TargetDevicePlatform {
     WindowsDesktop,
     GamingLaptop,
+    WorkstationDesktop,
+    WorkstationLaptop,
     HandheldWindows,
     LinuxDesktop,
     HandheldLinux,
     Chromebook,
     MacAppleSilicon,
     XboxDevMode,
+    Ps4Jailbroken,
     Ps5Jailbroken,
+    SwitchJailbroken,
+    IosChapter1S3,
+    Android,
 }
 
 impl Default for TargetDevicePlatform {
@@ -511,13 +517,19 @@ impl TargetDevicePlatform {
         &[
             Self::WindowsDesktop,
             Self::GamingLaptop,
+            Self::WorkstationDesktop,
+            Self::WorkstationLaptop,
             Self::HandheldWindows,
             Self::LinuxDesktop,
             Self::HandheldLinux,
             Self::Chromebook,
             Self::MacAppleSilicon,
             Self::XboxDevMode,
+            Self::Ps4Jailbroken,
             Self::Ps5Jailbroken,
+            Self::SwitchJailbroken,
+            Self::IosChapter1S3,
+            Self::Android,
         ]
     }
 
@@ -525,13 +537,19 @@ impl TargetDevicePlatform {
         match self {
             Self::WindowsDesktop => "windows_desktop",
             Self::GamingLaptop => "gaming_laptop",
+            Self::WorkstationDesktop => "workstation_desktop",
+            Self::WorkstationLaptop => "workstation_laptop",
             Self::HandheldWindows => "handheld_windows",
             Self::LinuxDesktop => "linux_desktop",
             Self::HandheldLinux => "handheld_linux",
             Self::Chromebook => "chromebook",
             Self::MacAppleSilicon => "mac_apple",
             Self::XboxDevMode => "xbox_dev_mode",
+            Self::Ps4Jailbroken => "ps4_jailbroken",
             Self::Ps5Jailbroken => "ps5_jailbroken",
+            Self::SwitchJailbroken => "switch_jailbroken",
+            Self::IosChapter1S3 => "ios_ch1_s3",
+            Self::Android => "android",
         }
     }
 
@@ -539,6 +557,10 @@ impl TargetDevicePlatform {
         match raw.trim().to_ascii_lowercase().as_str() {
             "windows" | "windows_desktop" | "pc" => Some(Self::WindowsDesktop),
             "laptop" | "gaming_laptop" | "gaming-laptop" => Some(Self::GamingLaptop),
+            "workstation" | "workstation_desktop" | "workstation_pc" | "xeon" | "threadripper" => {
+                Some(Self::WorkstationDesktop)
+            }
+            "workstation_laptop" | "mobile_workstation" => Some(Self::WorkstationLaptop),
             "handheld" | "handheld_windows" | "rog_ally" | "legion_go" | "msi_claw" => {
                 Some(Self::HandheldWindows)
             }
@@ -550,9 +572,22 @@ impl TargetDevicePlatform {
             }
             "chromebook" | "chromeos" | "crostini" => Some(Self::Chromebook),
             "mac" | "macos" | "mac_apple" | "apple_silicon" | "m1" | "m2" | "m3" | "m4"
-            | "m5" | "m6" => Some(Self::MacAppleSilicon),
-            "xbox" | "xbox_dev" | "xbox_dev_mode" => Some(Self::XboxDevMode),
-            "ps5" | "ps5_jailbroken" | "ps5_etahen" => Some(Self::Ps5Jailbroken),
+            | "m5" | "m6" | "macbook" | "imac" | "mac_mini" | "mac_studio" | "mac_pro" => {
+                Some(Self::MacAppleSilicon)
+            }
+            "xbox" | "xbox_dev" | "xbox_dev_mode" | "xbox_one" | "xbox_one_x" | "xbox_one_s"
+            | "xbox_series" | "xbox_series_x" | "xbox_series_s" => Some(Self::XboxDevMode),
+            "ps4" | "ps4_jailbroken" | "ps4_fat" | "ps4_slim" | "ps4_pro" => {
+                Some(Self::Ps4Jailbroken)
+            }
+            "ps5" | "ps5_jailbroken" | "ps5_etahen" | "ps5_slim" | "ps5_pro" => {
+                Some(Self::Ps5Jailbroken)
+            }
+            "switch" | "switch_jailbroken" | "nintendo_switch" | "switch_1" | "switch_lite"
+            | "switch_oled" | "switch_2" => Some(Self::SwitchJailbroken),
+            "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone"
+            | "ipad" => Some(Self::IosChapter1S3),
+            "android" | "apk" | "android_apk" => Some(Self::Android),
             _ => None,
         }
     }
@@ -561,24 +596,41 @@ impl TargetDevicePlatform {
         match self {
             Self::WindowsDesktop => "Windows Desktop (x64)",
             Self::GamingLaptop => "Gaming Laptop (144Hz–240Hz DX12)",
+            Self::WorkstationDesktop => "Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)",
+            Self::WorkstationLaptop => "Workstation Laptop (Mobile Workstation)",
             Self::HandheldWindows => "Windows Handheld (ROG Ally / Legion Go / Claw)",
             Self::LinuxDesktop => "Linux Desktop (Ubuntu / Fedora / Arch / Proton)",
             Self::HandheldLinux => "Steam Deck / Linux Handheld (SteamOS / Proton)",
             Self::Chromebook => "Chromebook (ChromeOS Linux / Crostini / Android)",
-            Self::MacAppleSilicon => "Mac (Apple M1–M6+ & Intel macOS)",
-            Self::XboxDevMode => "Xbox Dev Mode (Series X|S / One UWP)",
-            Self::Ps5Jailbroken => "Jailbroken PS5 (etaHEN / kstuff + Itemzflow)",
+            Self::MacAppleSilicon => "Mac (MacBook / iMac / mini / Studio / Pro — M1–M6+ & Intel)",
+            Self::XboxDevMode => "Xbox Dev Mode (Series X|S, One X|S, One)",
+            Self::Ps4Jailbroken => "Jailbroken PS4 (PS4 / Slim / Pro — GoldHEN)",
+            Self::Ps5Jailbroken => "Jailbroken PS5 (PS5 / Slim / Pro — etaHEN + Itemzflow)",
+            Self::SwitchJailbroken => "Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)",
+            Self::IosChapter1S3 => "iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)",
+            Self::Android => "Android (APK — LAN Bridge)",
         }
     }
 
     pub fn requires_lan_bridge(self) -> bool {
-        matches!(self, Self::XboxDevMode | Self::Ps5Jailbroken)
+        matches!(
+            self,
+            Self::XboxDevMode
+                | Self::Ps4Jailbroken
+                | Self::Ps5Jailbroken
+                | Self::SwitchJailbroken
+                | Self::IosChapter1S3
+                | Self::Android
+        )
     }
 
     pub fn delivery_method(self) -> &'static str {
         match self {
             Self::WindowsDesktop | Self::GamingLaptop | Self::HandheldWindows => {
                 "Local Win64 client + ProjectR_Hook.dll + ProjectR_GS.dll"
+            }
+            Self::WorkstationDesktop | Self::WorkstationLaptop => {
+                "Native Win64/Linux x64 backend + high-end DX12 workstation profile (127.0.0.1 loopback)"
             }
             Self::LinuxDesktop => {
                 "Native Linux x64 Backend/Launcher/Bot + Proton/Wine/Lutris Win64 client (127.0.0.1 loopback)"
@@ -593,10 +645,22 @@ impl TargetDevicePlatform {
                 "Native macOS Universal Backend/Launcher (Apple M1–M6+ / Intel) + Metal / CrossOver / Whisky / GPTK"
             }
             Self::XboxDevMode => {
-                "Xbox Device Portal (https://<xbox-ip>:11443) UWP/GDK sideload -> Host LAN Bridge"
+                "Xbox Device Portal (https://<xbox-ip>:11443) UWP/GDK sideload on Series X|S, One X|S, or One -> Host LAN Bridge"
+            }
+            Self::Ps4Jailbroken => {
+                "PS4 Fake PKG (orbis-pub-gen) or unpacked build via GoldHEN on PS4 / Slim / Pro -> Host LAN Bridge"
             }
             Self::Ps5Jailbroken => {
-                "Unpacked loose folder via Itemzflow + etaHEN/kstuff (no .pkg needed — avoids CE-100028-1) -> Host LAN Bridge"
+                "Unpacked loose folder via Itemzflow + etaHEN/kstuff (no .pkg needed — avoids CE-100028-1) on PS5 / Slim / Pro -> Host LAN Bridge"
+            }
+            Self::SwitchJailbroken => {
+                "Homebrew Switch build (Atmosphere / LayeredFS) on Switch 1 / Lite / OLED -> Host LAN Bridge"
+            }
+            Self::IosChapter1S3 => {
+                "Patched ProjectR-3.5.ipa (ue4commandline.txt + -skippatchcheck) via OTA manifest.plist or USB sideload -> Host LAN Bridge"
+            }
+            Self::Android => {
+                "Patched Fortnite .apk (assets/UE4CommandLine.txt launch flags, own-key re-sign) -> Host LAN Bridge"
             }
         }
     }
@@ -633,13 +697,15 @@ impl Default for PlatformSection {
     }
 }
 
+/// Returns true for loopback, RFC 1918 LAN addresses, and the 100.64.0.0/10
+/// range that Tailscale assigns to devices on a private tailnet.
 pub fn is_private_lan_ipv4(ip: &str) -> bool {
-    let trimmed = ip.trim();
-    if let Ok(addr) = trimmed.parse::<std::net::Ipv4Addr>() {
-        addr.is_loopback() || addr.is_private()
-    } else {
-        false
-    }
+    let Ok(addr) = ip.trim().parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let octets = addr.octets();
+    let is_tailscale = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
+    addr.is_loopback() || addr.is_private() || is_tailscale
 }
 
 pub fn generate_device_engine_ini(host_ip: &str, http_port: u16, xmpp_port: u16) -> String {
@@ -650,6 +716,83 @@ pub fn generate_device_engine_ini(host_ip: &str, http_port: u16, xmpp_port: u16)
     };
     format!(
         "[OnlineSubsystemMcp]\nMcpUrl=\"http://{host}:{http_port}\"\nXmppServerUrl=\"ws://{host}:{xmpp_port}\"\n\n[OnlineSubsystemMcp.OnlineIdentityMcp]\nDomain=\"projectr.local\"\n\n[/Script/Engine.NetworkSettings]\nn.VerifyPeer=False\n"
+    )
+}
+
+pub const IOS_BUNDLE_IDENTIFIER: &str = "com.epicgames.FortniteGame";
+pub const IOS_IPA_FILE_NAME: &str = "ProjectR-3.5.ipa";
+pub const IOS_ROOT_CA_FILE_NAME: &str = "projectr-root-ca.crt";
+pub const IOS_BUILD_VERSION: &str = "3.5";
+
+/// Offline launch arguments used by the iOS and Android mobile clients.
+pub fn fortnite_offline_arguments(build_version: &str) -> String {
+    format!(
+        "-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version={build_version}"
+    )
+}
+
+/// Ready-to-append line for `Payload/FortniteClient.app/ue4commandline.txt`.
+pub fn generate_ios_ue4commandline(build_version: &str) -> String {
+    format!(
+        "../../../FortniteGame/FortniteGame.uproject {}\n",
+        fortnite_offline_arguments(build_version)
+    )
+}
+
+/// Ready-to-write `assets/UE4CommandLine.txt` for a Fortnite Android APK.
+pub fn generate_android_ue4commandline(build_version: &str) -> String {
+    format!(
+        "../../../FortniteGame/FortniteGame.uproject {}\n",
+        fortnite_offline_arguments(build_version)
+    )
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Apple Over-The-Air `manifest.plist` pointing at the hosted `.ipa`.
+pub fn generate_ios_ota_manifest_plist(ipa_url: &str, build_version: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>items</key>\n\
+  <array>\n\
+    <dict>\n\
+      <key>assets</key>\n\
+      <array>\n\
+        <dict>\n\
+          <key>kind</key>\n\
+          <string>software-package</string>\n\
+          <key>url</key>\n\
+          <string>{ipa_url}</string>\n\
+        </dict>\n\
+      </array>\n\
+      <key>metadata</key>\n\
+      <dict>\n\
+        <key>bundle-identifier</key>\n\
+        <string>{bundle_id}</string>\n\
+        <key>bundle-version</key>\n\
+        <string>{version}</string>\n\
+        <key>kind</key>\n\
+        <string>software</string>\n\
+        <key>title</key>\n\
+        <string>Project R — Chapter 1 Season 3 (v{version})</string>\n\
+      </dict>\n\
+    </dict>\n\
+  </array>\n\
+</dict>\n\
+</plist>\n",
+        ipa_url = xml_escape(ipa_url),
+        bundle_id = IOS_BUNDLE_IDENTIFIER,
+        version = xml_escape(build_version)
     )
 }
 
@@ -664,6 +807,32 @@ pub fn generate_device_game_user_settings_ini(
     ue_gen: UeGeneration,
 ) -> &'static str {
     match device {
+        TargetDevicePlatform::WorkstationDesktop => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX12
+bPreferD3D12InGame=True
+bUseDynamicResolution=False
+bUseVSync=False
+FullscreenMode=1
+ResolutionSizeX=3840
+ResolutionSizeY=2160
+FrameRateLimit=240.000000
+"
+        }
+        TargetDevicePlatform::WorkstationLaptop => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX12
+bPreferD3D12InGame=True
+bUseDynamicResolution=False
+bUseVSync=False
+FullscreenMode=1
+ResolutionSizeX=2560
+ResolutionSizeY=1600
+FrameRateLimit=165.000000
+"
+        }
         TargetDevicePlatform::HandheldWindows | TargetDevicePlatform::HandheldLinux => {
             "\
 [/Script/FortniteGame.FortGameUserSettings]
@@ -718,7 +887,9 @@ ResolutionSizeY=1600
 FrameRateLimit=120.000000
 "
         }
-        TargetDevicePlatform::XboxDevMode | TargetDevicePlatform::Ps5Jailbroken => {
+        TargetDevicePlatform::XboxDevMode
+        | TargetDevicePlatform::Ps4Jailbroken
+        | TargetDevicePlatform::Ps5Jailbroken => {
             "\
 [/Script/FortniteGame.FortGameUserSettings]
 bUseDynamicResolution=False
@@ -726,6 +897,24 @@ bUseVSync=True
 ResolutionSizeX=1920
 ResolutionSizeY=1080
 FrameRateLimit=120.000000
+"
+        }
+        TargetDevicePlatform::SwitchJailbroken => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+bUseDynamicResolution=False
+bUseVSync=True
+ResolutionSizeX=1280
+ResolutionSizeY=720
+FrameRateLimit=60.000000
+"
+        }
+        TargetDevicePlatform::IosChapter1S3 | TargetDevicePlatform::Android => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+bUseDynamicResolution=False
+bUseVSync=False
+FrameRateLimit=60.000000
 "
         }
         TargetDevicePlatform::WindowsDesktop => match ue_gen {
@@ -1360,4 +1549,67 @@ pub struct LauncherRemoteRequest {
     pub target_device: Option<TargetDevicePlatform>,
     pub lan_host_ip: Option<String>,
     pub requested_by: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_private_lan_ipv4;
+
+    #[test]
+    fn accepts_loopback_lan_and_tailscale_addresses() {
+        for ip in [
+            "127.0.0.1",
+            "192.168.1.50",
+            "10.0.0.8",
+            "172.16.4.2",
+            "100.64.0.1",
+            "100.101.102.103",
+        ] {
+            assert!(is_private_lan_ipv4(ip), "{ip}");
+        }
+    }
+
+    #[test]
+    fn rejects_public_addresses_and_values_outside_the_tailscale_range() {
+        for ip in [
+            "8.8.8.8",
+            "100.63.255.255",
+            "100.128.0.1",
+            "203.0.113.9",
+            "example.com",
+            "",
+        ] {
+            assert!(!is_private_lan_ipv4(ip), "{ip}");
+        }
+    }
+
+    #[test]
+    fn parses_all_console_models_and_workstations() {
+        use super::TargetDevicePlatform;
+        for (raw, id) in [
+            ("xbox_series_x", "xbox_dev_mode"),
+            ("xbox_series_s", "xbox_dev_mode"),
+            ("xbox_one_x", "xbox_dev_mode"),
+            ("xbox_one_s", "xbox_dev_mode"),
+            ("xbox_one", "xbox_dev_mode"),
+            ("ps4", "ps4_jailbroken"),
+            ("ps4_slim", "ps4_jailbroken"),
+            ("ps4_pro", "ps4_jailbroken"),
+            ("ps5", "ps5_jailbroken"),
+            ("ps5_slim", "ps5_jailbroken"),
+            ("ps5_pro", "ps5_jailbroken"),
+            ("switch_1", "switch_jailbroken"),
+            ("switch_lite", "switch_jailbroken"),
+            ("switch_oled", "switch_jailbroken"),
+            ("switch_2", "switch_jailbroken"),
+            ("workstation", "workstation_desktop"),
+            ("mobile_workstation", "workstation_laptop"),
+        ] {
+            let parsed = TargetDevicePlatform::parse(raw).unwrap_or_else(|| panic!("{raw}"));
+            assert_eq!(parsed.id(), id, "{raw}");
+        }
+        assert!(TargetDevicePlatform::parse("ps4_pro").unwrap().requires_lan_bridge());
+        assert!(TargetDevicePlatform::parse("switch_oled").unwrap().requires_lan_bridge());
+        assert!(!TargetDevicePlatform::parse("workstation").unwrap().requires_lan_bridge());
+    }
 }
