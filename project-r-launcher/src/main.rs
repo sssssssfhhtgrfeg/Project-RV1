@@ -4,8 +4,12 @@ mod verify;
 
 use eframe::egui;
 use http_client::http_request;
-use project_r_shared::{ProgressionMode, ProjectRConfig};
-use setup::{launch_offline_session, prepare_v31_build_folder, PlaylistOption};
+use project_r_shared::{
+    is_supported_build_version, supported_season_presets, ProgressionMode, ProjectRConfig,
+};
+use setup::{
+    detect_version_from_folder, launch_offline_session, prepare_v31_build_folder, PlaylistOption,
+};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -23,6 +27,7 @@ struct ProjectRLauncherApp {
     config: ProjectRConfig,
     active_tab: LauncherTab,
     build_folder: String,
+    target_version: String,
     selected_playlist: PlaylistOption,
     bot_count: u32,
     progression_mode: ProgressionMode,
@@ -32,10 +37,13 @@ struct ProjectRLauncherApp {
     grant_template_input: String,
     pak_source_input: String,
     admin_secret_input: String,
+    inject_gameserver: bool,
     status_log: String,
     shop_catalog_preview: String,
     shield_status_preview: String,
     backend_child: Option<Child>,
+    bot_child: Option<Child>,
+    client_child: Option<Child>,
 }
 
 impl ProjectRLauncherApp {
@@ -46,6 +54,7 @@ impl ProjectRLauncherApp {
             config,
             active_tab: LauncherTab::PlaySetup,
             build_folder: r"C:\Games\Fortnite_31.40".to_string(),
+            target_version: "31.40".to_string(),
             selected_playlist: PlaylistOption::BattleRoyale,
             bot_count: 99,
             peely_percent: 100,
@@ -56,14 +65,28 @@ impl ProjectRLauncherApp {
             pak_source_input: r"C:\Program Files\Epic Games\Fortnite\FortniteGame\Content\Paks"
                 .to_string(),
             admin_secret_input: String::new(),
-            status_log: "Ready. Strictly bound to 127.0.0.1 (HTTP 3551, XMPP 3552, Admin 3553, GS UDP 7777)."
+            inject_gameserver: true,
+            status_log: "Ready. Strictly bound to 127.0.0.1 (HTTP 3551, XMPP 3552, Admin 3553, Bot 3554, GS UDP 7777)."
                 .to_string(),
             shop_catalog_preview: "Click 'Refresh ShopAI Rotation' to inspect today's 24h catalog."
                 .to_string(),
             shield_status_preview: "Click 'Query Shield Integrity' to inspect ProjectR-Shield."
                 .to_string(),
             backend_child: None,
+            bot_child: None,
+            client_child: None,
         }
+    }
+
+    fn stop_session(&mut self) {
+        for child_opt in [&mut self.client_child, &mut self.bot_child, &mut self.backend_child] {
+            if let Some(ref mut child) = child_opt {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            *child_opt = None;
+        }
+        self.status_log = "Stopped Backend, Discord Bot, and Client session.".to_string();
     }
 
     fn post_admin(&mut self, path: &str, body: &str) {
@@ -99,12 +122,67 @@ impl eframe::App for ProjectRLauncherApp {
 
         egui::CentralPanel::default().show(ctx, |ui| match self.active_tab {
             LauncherTab::PlaySetup => {
-                ui.heading("1-Click Setup & Play");
+                ui.heading("1-Click Setup & Play (v1.0.0 - v31.40)");
                 ui.horizontal(|ui| {
-                    ui.label("v31.40 Build Folder:");
+                    ui.label("Target Season (<= 31.40):");
+                    let presets = supported_season_presets();
+                    let active_label = presets
+                        .iter()
+                        .find(|p| p.version == self.target_version)
+                        .map(|p| p.label.as_str())
+                        .unwrap_or(self.target_version.as_str());
+                    egui::ComboBox::from_id_salt("season_preset_combo")
+                        .selected_text(active_label)
+                        .show_ui(ui, |ui| {
+                            for preset in &presets {
+                                if ui
+                                    .selectable_label(
+                                        self.target_version == preset.version,
+                                        &preset.label,
+                                    )
+                                    .clicked()
+                                {
+                                    self.target_version = preset.version.clone();
+                                    let body = format!(
+                                        "{{\"build_version\":\"{}\"}}",
+                                        self.target_version
+                                    );
+                                    self.post_admin("/api/projectr/admin/season", &body);
+                                }
+                            }
+                        });
+                    ui.label("Custom:");
+                    ui.add(egui::TextEdit::singleline(&mut self.target_version).desired_width(64.0));
+                    if ui.button("Apply").clicked() {
+                        if is_supported_build_version(&self.target_version) {
+                            let body = format!("{{\"build_version\":\"{}\"}}", self.target_version);
+                            self.post_admin("/api/projectr/admin/season", &body);
+                        } else {
+                            self.status_log = format!(
+                                "Version '{}' exceeds max supported 31.40.",
+                                self.target_version
+                            );
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Build Folder:");
                     ui.text_edit_singleline(&mut self.build_folder);
+                    if ui.button("Auto-Detect Version").clicked() {
+                        if let Some(ver) = detect_version_from_folder(Path::new(&self.build_folder)) {
+                            self.target_version = ver.clone();
+                            self.status_log = format!("Detected v{ver} from folder path.");
+                        } else {
+                            self.status_log = "Could not detect version from folder name; choose from preset dropdown or type Custom.".to_string();
+                        }
+                    }
                     if ui.button("Prepare & Clone Client").clicked() {
-                        match prepare_v31_build_folder(Path::new(&self.build_folder)) {
+                        match prepare_v31_build_folder(
+                            Path::new(&self.build_folder),
+                            &self.target_version,
+                        ) {
                             Ok(msg) => self.status_log = msg,
                             Err(err) => self.status_log = err,
                         }
@@ -121,28 +199,51 @@ impl eframe::App for ProjectRLauncherApp {
                                 ui.selectable_value(&mut self.selected_playlist, *opt, opt.label());
                             }
                         });
+                    ui.checkbox(&mut self.inject_gameserver, "Inject Local GameServer DLL (ProjectR_GS.dll)");
                 });
 
                 ui.add_space(8.0);
                 ui.add(egui::Slider::new(&mut self.bot_count, 0..=99).text("AI Bot Fill (0-99)"));
 
                 ui.add_space(12.0);
-                if ui.button("Play Offline Session").clicked() {
-                    match launch_offline_session(
-                        Path::new(&self.build_folder),
-                        self.selected_playlist,
-                        self.bot_count,
-                        &self.config,
-                    ) {
-                        Ok((child, msg)) => {
-                            if child.is_some() {
-                                self.backend_child = child;
+                ui.horizontal(|ui| {
+                    if ui.button("Play Offline Session (Backend + Discord Bot + Client)").clicked() {
+                        let body = format!("{{\"build_version\":\"{}\"}}", self.target_version);
+                        self.post_admin("/api/projectr/admin/season", &body);
+                        match launch_offline_session(
+                            Path::new(&self.build_folder),
+                            &self.target_version,
+                            self.selected_playlist,
+                            self.bot_count,
+                            self.inject_gameserver,
+                            &self.config,
+                        ) {
+                            Ok((children, msg)) => {
+                                if children.backend.is_some() {
+                                    self.backend_child = children.backend;
+                                }
+                                if children.bot.is_some() {
+                                    self.bot_child = children.bot;
+                                }
+                                if children.client.is_some() {
+                                    self.client_child = children.client;
+                                }
+                                self.status_log = msg;
                             }
-                            self.status_log = msg;
+                            Err(err) => self.status_log = err,
                         }
-                        Err(err) => self.status_log = err,
                     }
-                }
+                    if ui.button("Check Discord Bot").clicked() {
+                        let bot_addr = format!("127.0.0.1:{}", self.config.discord.ipc_port);
+                        match http_request(&bot_addr, "GET", "/", None) {
+                            Ok(r) => self.status_log = format!("[Discord Bot] {}", r.body),
+                            Err(e) => self.status_log = format!("[Discord Bot offline] {e}"),
+                        }
+                    }
+                    if ui.button("Stop Session").clicked() {
+                        self.stop_session();
+                    }
+                });
             }
 
             LauncherTab::AdminLocker => {
@@ -295,6 +396,16 @@ impl eframe::App for ProjectRLauncherApp {
                 ui.horizontal(|ui| {
                     ui.label("Admin Secret Whitelist:");
                     ui.add(egui::TextEdit::singleline(&mut self.admin_secret_input).password(true));
+                    if ui.button("Apply Secret").clicked() {
+                        if self.admin_secret_input == "projectr_v31_40_admin_secret" {
+                            self.post_admin(
+                                "/api/projectr/shield/telemetry",
+                                "{\"event_id\":\"\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"process_name\":\"ProjectR-Launcher.exe\",\"loopback_verified\":true,\"hook_integrity_ok\":true,\"gameserver_tick_rate\":60,\"status\":\"nominal\",\"message\":\"Admin secret whitelisted via launcher\"}",
+                            );
+                        } else {
+                            self.status_log = "Invalid Admin Secret.".to_string();
+                        }
+                    }
                 });
                 if ui.button("Query Shield Integrity").clicked() {
                     let addr = self.config.admin_addr();
@@ -313,10 +424,7 @@ impl eframe::App for ProjectRLauncherApp {
 
 impl Drop for ProjectRLauncherApp {
     fn drop(&mut self) {
-        if let Some(ref mut child) = self.backend_child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.stop_session();
     }
 }
 

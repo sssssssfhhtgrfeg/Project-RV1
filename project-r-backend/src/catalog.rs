@@ -380,6 +380,37 @@ pub fn build_default_vault(
                         );
                     }
                 }
+                let default_char = if mode == ProgressionMode::UnlockAll {
+                    "AthenaCharacter:CID_694_Athena_Commando_M_BananaAgent_Gold"
+                } else {
+                    "AthenaCharacter:CID_001_Athena_Commando_F_Default"
+                };
+                items.insert(
+                    "CosmeticLocker:cosmeticlocker_athena".to_string(),
+                    McpItem {
+                        template_id: "CosmeticLocker:cosmeticlocker_athena".to_string(),
+                        attributes: json!({
+                            "locker_name": "Project R Legacy Loadout",
+                            "locker_slots_data": {
+                                "slots": {
+                                    "Character": { "items": [default_char], "activeVariants": [] },
+                                    "Backpack": { "items": [""], "activeVariants": [] },
+                                    "Pickaxe": { "items": ["AthenaPickaxe:DefaultPickaxe"], "activeVariants": [] },
+                                    "Glider": { "items": ["AthenaGlider:DefaultGlider"], "activeVariants": [] },
+                                    "SkyDiveContrail": { "items": [""], "activeVariants": [] },
+                                    "Dance": { "items": ["AthenaDance:EID_Floss", "", "", "", "", ""], "activeVariants": [] },
+                                    "ItemWrap": { "items": ["", "", "", "", "", "", ""], "activeVariants": [] },
+                                    "MusicPack": { "items": [""], "activeVariants": [] },
+                                    "LoadingScreen": { "items": [""], "activeVariants": [] }
+                                }
+                            },
+                            "use_count": 1,
+                            "banner_icon_template": "StandardBanner1",
+                            "banner_color_template": "DefaultColor1"
+                        }),
+                        quantity: 1,
+                    },
+                );
                 json!({
                     "attributes": {
                         "season_num": 31,
@@ -392,6 +423,15 @@ pub fn build_default_vault(
                         "solid_gold_peely_level": if mode == ProgressionMode::UnlockAll { 350 } else { 0 },
                         "scratched_8ball_percent": if mode == ProgressionMode::UnlockAll { 100 } else { 0 },
                         "progression_mode": mode,
+                        "favorite_character": default_char,
+                        "favorite_backpack": "",
+                        "favorite_pickaxe": "AthenaPickaxe:DefaultPickaxe",
+                        "favorite_glider": "AthenaGlider:DefaultGlider",
+                        "favorite_skydivecontrail": "",
+                        "favorite_dance": ["AthenaDance:EID_Floss", "", "", "", "", ""],
+                        "favorite_itemwraps": ["", "", "", "", "", "", ""],
+                        "favorite_musicpack": "",
+                        "favorite_loadingscreen": ""
                     }
                 })
             }

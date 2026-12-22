@@ -70,6 +70,7 @@ fn verify_hook_dll_exports(exe_dir: &Path) -> Result<(), String> {
         .chain(std::iter::once(0))
         .collect();
 
+    std::env::set_var("PROJECTR_HOOK_VERIFY_ONLY", "1");
     unsafe {
         let hmod = LoadLibraryW(PCWSTR(wide.as_ptr()))
             .map_err(|e| format!("LoadLibraryW(ProjectR_Hook.dll) failed: {e}"))?;
@@ -91,6 +92,7 @@ fn verify_hook_dll_exports(exe_dir: &Path) -> Result<(), String> {
 
         let _ = FreeLibrary(hmod);
     }
+    std::env::remove_var("PROJECTR_HOOK_VERIFY_ONLY");
 
     Ok(())
 }
@@ -242,6 +244,67 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
             return Err(format!("Match reward endpoint returned {}", reward_res.status));
         }
         println!("[OK] Match Reward (+50/elim, +500/win) endpoint verified");
+
+        // Verify seasons under 31.40 (v12.61, v8.51) and legacy Chapter 1-4 MCP locker commands
+        let seasons_res = http_request(&http_addr, "GET", "/api/projectr/seasons", None)?;
+        if seasons_res.status != 200 || !seasons_res.body.contains("12.61") || !seasons_res.body.contains("8.51") {
+            return Err("Supported seasons (<= 31.40) endpoint verification failed".to_string());
+        }
+        for ver in ["31.40", "27.00", "14.60", "12.61", "8.51", "3.50"] {
+            let vc = http_request(
+                &http_addr,
+                "GET",
+                &format!("/fortnite/api/v2/versioncheck/Windows?version={ver}"),
+                None,
+            )?;
+            if vc.status != 200 || !vc.body.contains("NO_UPDATE") {
+                return Err(format!("VersionCheck failed for v{ver}: {}", vc.body));
+            }
+        }
+        let legacy_equip = http_request(
+            &http_addr,
+            "POST",
+            "/fortnite/api/game/v2/profile/ProjectR_OfflineUser/client/EquipBattleRoyaleCustomization?profileId=athena",
+            Some("{\"slotName\":\"Character\",\"itemToSlot\":\"AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider\"}"),
+        )?;
+        if legacy_equip.status != 200 {
+            return Err("Legacy Ch1 EquipBattleRoyaleCustomization failed".to_string());
+        }
+        let ch2_slot = http_request(
+            &http_addr,
+            "POST",
+            "/fortnite/api/game/v2/profile/ProjectR_OfflineUser/client/SetCosmeticLockerSlot?profileId=athena",
+            Some("{\"category\":\"Character\",\"itemToSlot\":\"AthenaCharacter:CID_563_Athena_Commando_M_8Ball\",\"slotIndex\":0}"),
+        )?;
+        if ch2_slot.status != 200 {
+            return Err("Legacy Ch2-4 SetCosmeticLockerSlot failed".to_string());
+        }
+        let timeline = http_request(&http_addr, "GET", "/fortnite/api/calendar/v1/timeline", None)?;
+        if timeline.status != 200 || !timeline.body.contains("seasonNumber") {
+            return Err("Calendar timeline endpoint failed".to_string());
+        }
+        let ticket = http_request(
+            &http_addr,
+            "GET",
+            "/fortnite/api/game/v2/matchmakingservice/ticket/player/ProjectR_OfflineUser",
+            None,
+        )?;
+        if ticket.status != 200 || !ticket.body.contains("127.0.0.1:3552") {
+            return Err("Matchmaking ticket endpoint failed".to_string());
+        }
+        println!("[OK] Multi-season support (v1.8.0 - v31.40) & Chapter 1/2 boot endpoints verified");
+
+        let bot_bin = exe_dir.join(if cfg!(windows) { "ProjectR-Bot.exe" } else { "ProjectR-Bot" });
+        if bot_bin.exists() {
+            let status = Command::new(&bot_bin)
+                .arg("--once")
+                .status()
+                .map_err(|e| format!("Failed executing ProjectR-Bot --once: {e}"))?;
+            if !status.success() {
+                return Err(format!("ProjectR-Bot --once exited with {status}"));
+            }
+            println!("[OK] ProjectR-Bot Discord companion verified");
+        }
 
         Ok(())
     })();

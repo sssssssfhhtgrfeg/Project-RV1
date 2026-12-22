@@ -9,9 +9,10 @@ use tracing::{info, warn};
 
 pub fn build_profile_refresh_stanza(account_id: &str, reason: &str) -> String {
     let mut writer = Writer::new(Cursor::new(Vec::new()));
+    let to_jid = format!("{account_id}@projectr.local");
     let mut msg = BytesStart::new("message");
     msg.push_attribute(("from", "xmpp-admin@projectr.local"));
-    msg.push_attribute(("to", format!("{account_id}@projectr.local").as_str()));
+    msg.push_attribute(("to", to_jid.as_str()));
     msg.push_attribute(("type", "chat"));
     let _ = writer.write_event(Event::Start(msg));
 

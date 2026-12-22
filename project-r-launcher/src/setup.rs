@@ -1,7 +1,20 @@
-use project_r_shared::ProjectRConfig;
+use project_r_shared::{
+    detect_ue_generation, is_supported_build_version, saved_dir_suffix_for_version,
+    supported_season_presets, ProjectRConfig, UeGeneration,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+
+pub fn detect_version_from_folder(build_folder: &Path) -> Option<String> {
+    let text = build_folder.to_string_lossy();
+    for preset in supported_season_presets() {
+        if text.contains(&preset.version) {
+            return Some(preset.version);
+        }
+    }
+    None
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaylistOption {
@@ -52,14 +65,21 @@ impl PlaylistOption {
     }
 }
 
-pub fn saved_projectr_v31_dir() -> PathBuf {
+pub fn saved_projectr_dir(build_version: &str) -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("FortniteGame").join("Saved_ProjectR_v31")
+    base.join("FortniteGame")
+        .join(saved_dir_suffix_for_version(build_version))
 }
 
-pub fn prepare_v31_build_folder(build_folder: &Path) -> Result<String, String> {
+pub fn prepare_v31_build_folder(build_folder: &Path, build_version: &str) -> Result<String, String> {
+    if !is_supported_build_version(build_version) {
+        return Err(format!(
+            "Unsupported build version '{build_version}': Project R supports seasons <= 31.40."
+        ));
+    }
+
     let shipping_src = build_folder
         .join("FortniteGame")
         .join("Binaries")
@@ -90,14 +110,16 @@ pub fn prepare_v31_build_folder(build_folder: &Path) -> Result<String, String> {
         ));
     }
 
-    let cfg_dir = saved_projectr_v31_dir()
+    let cfg_dir = saved_projectr_dir(build_version)
         .join("Config")
         .join("WindowsClient");
     fs::create_dir_all(&cfg_dir)
         .map_err(|e| format!("Failed creating {}: {e}", cfg_dir.display()))?;
 
+    let ue_gen = detect_ue_generation(build_version);
     let game_user_settings = cfg_dir.join("GameUserSettings.ini");
-    let ini_content = "\
+    let ini_content = match ue_gen {
+        UeGeneration::Ue5Early | UeGeneration::Ue5Four => "\
 [/Script/FortniteGame.FortGameUserSettings]
 PreferredRHI=DX12
 bUseNanite=True
@@ -108,23 +130,54 @@ FrameRateLimit=144.000000
 
 [D3DRHIPreference]
 bPreferD3D12InGame=True
-";
+",
+        UeGeneration::Ue4Late => "\
+[/Script/FortniteGame.FortGameUserSettings]
+bPreferD3D12InGame=True
+bUseDynamicResolution=False
+FrameRateLimit=144.000000
+",
+        UeGeneration::Ue4Legacy => "\
+[/Script/FortniteGame.FortGameUserSettings]
+bUseDynamicResolution=False
+FrameRateLimit=144.000000
+",
+    };
+
     fs::write(&game_user_settings, ini_content)
         .map_err(|e| format!("Failed writing {}: {e}", game_user_settings.display()))?;
     report.push(format!(
-        "Wrote DX12 + Nanite + Lumen settings to {}",
+        "Wrote {} settings for v{} to {}",
+        match ue_gen {
+            UeGeneration::Ue4Legacy | UeGeneration::Ue4Late => "UE4",
+            UeGeneration::Ue5Early | UeGeneration::Ue5Four => "UE5 DX12+Nanite+Lumen",
+        },
+        build_version,
         game_user_settings.display()
     ));
 
     Ok(report.join("\n"))
 }
 
+pub struct SessionChildren {
+    pub backend: Option<Child>,
+    pub bot: Option<Child>,
+    pub client: Option<Child>,
+}
+
 pub fn launch_offline_session(
     build_folder: &Path,
+    build_version: &str,
     playlist: PlaylistOption,
     bot_count: u32,
+    inject_gameserver: bool,
     cfg: &ProjectRConfig,
-) -> Result<(Option<Child>, String), String> {
+) -> Result<(SessionChildren, String), String> {
+    if !is_supported_build_version(build_version) {
+        return Err(format!(
+            "Build version '{build_version}' is above maximum supported 31.40."
+        ));
+    }
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
@@ -145,6 +198,17 @@ pub fn launch_offline_session(
         None
     };
 
+    let bot_exe = exe_dir.join(if cfg!(windows) {
+        "ProjectR-Bot.exe"
+    } else {
+        "ProjectR-Bot"
+    });
+    let bot_child = if cfg.discord.enabled && bot_exe.exists() {
+        Command::new(&bot_exe).spawn().ok()
+    } else {
+        None
+    };
+
     let client_exe = build_folder
         .join("FortniteGame")
         .join("Binaries")
@@ -153,39 +217,59 @@ pub fn launch_offline_session(
 
     if !client_exe.exists() {
         return Ok((
-            backend_child,
+            SessionChildren {
+                backend: backend_child,
+                bot: bot_child,
+                client: None,
+            },
             format!(
-                "Backend active at http://{}. Setup build folder first to launch {}.",
-                cfg.http_addr(),
+                "Backend (127.0.0.1:3551) & Discord Bot active. Prepare build folder first to launch {}.",
                 client_exe.display()
             ),
         ));
     }
 
     let launch_args = [
-        format!("-AUTH_LOGIN=ProjectRUser@projectr.local"),
-        format!("-AUTH_PASSWORD=projectr_offline"),
-        format!("-AUTH_TYPE=epic"),
-        format!("-epicapp=Fortnite"),
-        format!("-epicenv=Prod"),
-        format!("-epicportal"),
-        format!("-skippatchcheck"),
-        format!("-nossl"),
+        "-AUTH_LOGIN=ProjectRUser@projectr.local".to_string(),
+        "-AUTH_PASSWORD=projectr_offline".to_string(),
+        "-AUTH_TYPE=epic".to_string(),
+        "-epicapp=Fortnite".to_string(),
+        "-epicenv=Prod".to_string(),
+        "-epicportal".to_string(),
+        "-skippatchcheck".to_string(),
+        "-nossl".to_string(),
+        "-NOSSLPINNING".to_string(),
         format!("-projectr-playlist={}", playlist.playlist_id()),
         format!("-projectr-bots={bot_count}"),
         format!("-projectr-tickrate={}", cfg.network.net_tick_rate),
+        format!("-projectr-version={build_version}"),
     ];
 
     let hook_dll = exe_dir.join(&cfg.launcher.hook_dll);
-    let _child = spawn_client_with_hook(&client_exe, &launch_args, &hook_dll)?;
+    let gs_dll = exe_dir.join(&cfg.launcher.gameserver_dll);
+    let saved_suffix = saved_dir_suffix_for_version(build_version);
+    let client_child = spawn_client_with_hook(
+        &client_exe,
+        &launch_args,
+        &hook_dll,
+        if inject_gameserver { Some(&gs_dll) } else { None },
+        build_version,
+        &saved_suffix,
+    )?;
 
     Ok((
-        backend_child,
+        SessionChildren {
+            backend: backend_child,
+            bot: bot_child,
+            client: Some(client_child),
+        },
         format!(
-            "Launched ProjectRClient-Win64-Shipping.exe ({}, bots={}, tick={})",
+            "Launched ProjectRClient (v{}, {}, bots={}, tick={}, DiscordBot={})",
+            build_version,
             playlist.playlist_id(),
             bot_count,
-            cfg.network.net_tick_rate
+            cfg.network.net_tick_rate,
+            if bot_exe.exists() { "on" } else { "missing" }
         ),
     ))
 }
@@ -195,9 +279,14 @@ fn spawn_client_with_hook(
     client_exe: &Path,
     args: &[String],
     hook_dll: &Path,
+    gs_dll: Option<&Path>,
+    build_version: &str,
+    saved_suffix: &str,
 ) -> Result<Child, String> {
     let mut cmd = Command::new(client_exe);
     cmd.args(args);
+    cmd.env("PROJECTR_BUILD_VERSION", build_version);
+    cmd.env("PROJECTR_SAVED_DIR", saved_suffix);
     if hook_dll.exists() {
         cmd.env("PROJECTR_HOOK_DLL", hook_dll);
     }
@@ -208,6 +297,11 @@ fn spawn_client_with_hook(
     if hook_dll.exists() {
         let _ = inject_dll_into_pid(child.id(), hook_dll);
     }
+    if let Some(gs) = gs_dll {
+        if gs.exists() {
+            let _ = inject_dll_into_pid(child.id(), gs);
+        }
+    }
     Ok(child)
 }
 
@@ -216,9 +310,14 @@ fn spawn_client_with_hook(
     client_exe: &Path,
     args: &[String],
     _hook_dll: &Path,
+    _gs_dll: Option<&Path>,
+    build_version: &str,
+    saved_suffix: &str,
 ) -> Result<Child, String> {
     Command::new(client_exe)
         .args(args)
+        .env("PROJECTR_BUILD_VERSION", build_version)
+        .env("PROJECTR_SAVED_DIR", saved_suffix)
         .spawn()
         .map_err(|e| format!("Failed spawning client: {e}"))
 }

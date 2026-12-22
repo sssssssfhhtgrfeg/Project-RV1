@@ -47,6 +47,8 @@ pub mod win {
 
     type CurlEasySetoptFn = unsafe extern "C" fn(*mut c_void, c_int, *const c_void) -> c_int;
     type SslCtxSetVerifyFn = unsafe extern "C" fn(*mut c_void, c_int, *const c_void);
+    type WinHttpConnectFn =
+        unsafe extern "system" fn(*mut c_void, PCWSTR, u16, u32) -> *mut c_void;
     type WinHttpOpenRequestFn = unsafe extern "system" fn(
         *mut c_void,
         PCWSTR,
@@ -59,8 +61,37 @@ pub mod win {
 
     static CURL_SETOPT_HOOK: OnceLock<GenericDetour<CurlEasySetoptFn>> = OnceLock::new();
     static SSL_VERIFY_HOOK: OnceLock<GenericDetour<SslCtxSetVerifyFn>> = OnceLock::new();
+    static WINHTTP_CONNECT_HOOK: OnceLock<GenericDetour<WinHttpConnectFn>> = OnceLock::new();
     static WINHTTP_REQ_HOOK: OnceLock<GenericDetour<WinHttpOpenRequestFn>> = OnceLock::new();
     static REWRITTEN_URLS: OnceLock<Mutex<VecDeque<CString>>> = OnceLock::new();
+    static REDIRECTED_CONNS: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+
+    fn track_redirected_conn(handle: *mut c_void) {
+        if handle.is_null() {
+            return;
+        }
+        let store = REDIRECTED_CONNS.get_or_init(|| Mutex::new(Vec::new()));
+        if let Ok(mut guard) = store.lock() {
+            let addr = handle as usize;
+            if !guard.contains(&addr) {
+                if guard.len() >= 128 {
+                    guard.remove(0);
+                }
+                guard.push(addr);
+            }
+        }
+    }
+
+    fn is_redirected_conn(handle: *mut c_void) -> bool {
+        if handle.is_null() {
+            return false;
+        }
+        REDIRECTED_CONNS
+            .get()
+            .and_then(|s| s.lock().ok())
+            .map(|guard| guard.contains(&(handle as usize)))
+            .unwrap_or(false)
+    }
 
     fn stash_cstring(s: String) -> *const c_char {
         let store = REWRITTEN_URLS.get_or_init(|| Mutex::new(VecDeque::with_capacity(64)));
@@ -140,6 +171,32 @@ pub mod win {
         }
     }
 
+    unsafe extern "system" fn hooked_winhttp_connect(
+        hsession: *mut c_void,
+        server_name: PCWSTR,
+        server_port: u16,
+        reserved: u32,
+    ) -> *mut c_void {
+        let Some(detour) = WINHTTP_CONNECT_HOOK.get() else {
+            return std::ptr::null_mut();
+        };
+        if !server_name.0.is_null() {
+            let mut len = 0usize;
+            while *server_name.0.add(len) != 0 {
+                len += 1;
+            }
+            let host = String::from_utf16_lossy(std::slice::from_raw_parts(server_name.0, len))
+                .to_ascii_lowercase();
+            if host.contains("epicgames") || host.contains("unrealengine") {
+                let loopback: Vec<u16> = "127.0.0.1".encode_utf16().chain(std::iter::once(0)).collect();
+                let conn = detour.call(hsession, PCWSTR(loopback.as_ptr()), 3551, reserved);
+                track_redirected_conn(conn);
+                return conn;
+            }
+        }
+        detour.call(hsession, server_name, server_port, reserved)
+    }
+
     unsafe extern "system" fn hooked_winhttp_open_request(
         hconnect: *mut c_void,
         verb: PCWSTR,
@@ -150,8 +207,11 @@ pub mod win {
         flags: u32,
     ) -> *mut c_void {
         if let Some(detour) = WINHTTP_REQ_HOOK.get() {
-            // Strip WINHTTP_FLAG_SECURE so redirected loopback HTTP works cleanly.
-            let cleaned_flags = flags & !WINHTTP_FLAG_SECURE;
+            let cleaned_flags = if is_redirected_conn(hconnect) {
+                flags & !WINHTTP_FLAG_SECURE
+            } else {
+                flags
+            };
             return detour.call(
                 hconnect,
                 verb,
@@ -169,6 +229,15 @@ pub mod win {
         let mut installed = 0usize;
 
         if let Ok(winhttp) = GetModuleHandleA(PCSTR(b"winhttp.dll\0".as_ptr())) {
+            if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpConnect\0".as_ptr())) {
+                let target: WinHttpConnectFn = std::mem::transmute(addr);
+                if let Ok(detour) = GenericDetour::new(target, hooked_winhttp_connect) {
+                    if detour.enable().is_ok() {
+                        let _ = WINHTTP_CONNECT_HOOK.set(detour);
+                        installed += 1;
+                    }
+                }
+            }
             if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpOpenRequest\0".as_ptr())) {
                 let target: WinHttpOpenRequestFn = std::mem::transmute(addr);
                 if let Ok(detour) = GenericDetour::new(target, hooked_winhttp_open_request) {

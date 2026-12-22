@@ -14,6 +14,7 @@ std::atomic<uint32_t> g_tick_rate{60};
 std::atomic<uint64_t> g_tick_count{0};
 std::mutex g_playlist_mtx;
 std::string g_playlist_id = "Playlist_DefaultSolo";
+std::string g_build_version = "31.40";
 std::thread g_tick_thread;
 SOCKET g_udp_socket = INVALID_SOCKET;
 } // namespace
@@ -77,6 +78,16 @@ void GameModeManager::Stop() {
 void GameModeManager::SetPlaylist(const std::string& playlist_id) {
     std::lock_guard<std::mutex> lock(g_playlist_mtx);
     g_playlist_id = playlist_id;
+}
+
+void GameModeManager::SetBuildVersion(const std::string& version) {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    g_build_version = version;
+}
+
+std::string GameModeManager::CurrentBuildVersion() const {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    return g_build_version;
 }
 
 std::string GameModeManager::CurrentPlaylist() const {

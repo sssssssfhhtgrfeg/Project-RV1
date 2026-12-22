@@ -22,6 +22,12 @@ __declspec(dllexport) void ProjectR_GS_SetPlaylist(const char* playlist_id) {
     }
 }
 
+__declspec(dllexport) void ProjectR_GS_SetBuildVersion(const char* version) {
+    if (version) {
+        ProjectR::Server::GameModeManager::Instance().SetBuildVersion(version);
+    }
+}
+
 __declspec(dllexport) void ProjectR_GS_SetBotCount(uint32_t count) {
     ProjectR::Server::BotManager::Instance().ConfigureBotFill(count);
 }

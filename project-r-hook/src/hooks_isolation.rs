@@ -10,20 +10,28 @@ pub fn rewrite_mutex_name(name: &str) -> String {
     }
 }
 
+pub fn active_saved_folder_name() -> String {
+    std::env::var("PROJECTR_SAVED_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Saved_ProjectR_v31".to_string())
+}
+
 pub fn redirect_saved_path(path: &str) -> Option<String> {
+    let folder = active_saved_folder_name();
     let lower = path.to_ascii_lowercase();
-    if lower.contains("saved_projectr_v31") {
+    if lower.contains("saved_projectr_") {
         return None;
     }
     if let Some(idx) = lower.find("fortnitegame\\saved") {
         let prefix = &path[..idx];
         let suffix = &path[idx + "fortnitegame\\saved".len()..];
-        return Some(format!("{prefix}FortniteGame\\Saved_ProjectR_v31{suffix}"));
+        return Some(format!("{prefix}FortniteGame\\{folder}{suffix}"));
     }
     if let Some(idx) = lower.find("fortnitegame/saved") {
         let prefix = &path[..idx];
         let suffix = &path[idx + "fortnitegame/saved".len()..];
-        return Some(format!("{prefix}FortniteGame/Saved_ProjectR_v31{suffix}"));
+        return Some(format!("{prefix}FortniteGame/{folder}{suffix}"));
     }
     None
 }

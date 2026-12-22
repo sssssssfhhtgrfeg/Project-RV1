@@ -13,6 +13,8 @@ pub struct ProjectRConfig {
     pub economy: EconomySection,
     pub shop_ai: ShopAiSection,
     pub shield: ShieldSection,
+    #[serde(default)]
+    pub discord: DiscordSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,9 +22,224 @@ pub struct ProjectSection {
     pub name: String,
     pub edition: String,
     pub build_version: String,
+    #[serde(default = "default_supported_range")]
+    pub supported_version_range: String,
+    #[serde(default = "default_true")]
+    pub auto_detect_client_version: bool,
     pub engine_version: String,
     pub mode: String,
     pub progression_mode: ProgressionMode,
+}
+
+fn default_supported_range() -> String {
+    "1.0.0 - 31.40".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UeGeneration {
+    Ue4Legacy,     // v1.0 - v11.x (UE 4.16 - 4.24)
+    Ue4Late,       // v12.0 - v18.40 (UE 4.25 - 4.27)
+    Ue5Early,      // v19.0 - v27.11 (UE 5.0 - 5.3)
+    Ue5Four,       // v28.0 - v31.40 (UE 5.4)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeasonPreset {
+    pub version: String,
+    pub season_num: u32,
+    pub label: String,
+    pub engine_label: String,
+    pub ue_generation: UeGeneration,
+    pub uses_locker_v4: bool,
+    pub uses_iostore: bool,
+    pub default_playlist: String,
+}
+
+pub fn parse_major_minor(version: &str) -> (u32, u32) {
+    let cleaned = version.trim().trim_start_matches('v').trim_start_matches('V');
+    let mut parts = cleaned.split('.');
+    let major = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(31);
+    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(40);
+    (major, minor)
+}
+
+pub fn is_supported_build_version(version: &str) -> bool {
+    let (major, minor) = parse_major_minor(version);
+    major < 31 || (major == 31 && minor <= 40)
+}
+
+pub fn detect_ue_generation(version: &str) -> UeGeneration {
+    let (major, _) = parse_major_minor(version);
+    match major {
+        0..=11 => UeGeneration::Ue4Legacy,
+        12..=18 => UeGeneration::Ue4Late,
+        19..=27 => UeGeneration::Ue5Early,
+        _ => UeGeneration::Ue5Four,
+    }
+}
+
+pub fn season_num_from_version(version: &str) -> u32 {
+    let (major, _) = parse_major_minor(version);
+    major.clamp(1, 31)
+}
+
+pub fn saved_dir_suffix_for_version(version: &str) -> String {
+    let (major, minor) = parse_major_minor(version);
+    if major == 31 {
+        "Saved_ProjectR_v31".to_string()
+    } else {
+        format!("Saved_ProjectR_v{major}_{minor:02}")
+    }
+}
+
+pub fn supported_season_presets() -> Vec<SeasonPreset> {
+    vec![
+        SeasonPreset {
+            version: "31.40".to_string(),
+            season_num: 31,
+            label: "Chapter 5 Season 4 (v31.40)".to_string(),
+            engine_label: "UE 5.4".to_string(),
+            ue_generation: UeGeneration::Ue5Four,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "29.40".to_string(),
+            season_num: 29,
+            label: "Chapter 5 Season 2 (v29.40)".to_string(),
+            engine_label: "UE 5.4".to_string(),
+            ue_generation: UeGeneration::Ue5Four,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "27.00".to_string(),
+            season_num: 27,
+            label: "Chapter 4 Season OG (v27.00)".to_string(),
+            engine_label: "UE 5.3".to_string(),
+            ue_generation: UeGeneration::Ue5Early,
+            uses_locker_v4: false,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "24.40".to_string(),
+            season_num: 24,
+            label: "Chapter 4 Season 2 (v24.40)".to_string(),
+            engine_label: "UE 5.1".to_string(),
+            ue_generation: UeGeneration::Ue5Early,
+            uses_locker_v4: false,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "20.40".to_string(),
+            season_num: 20,
+            label: "Chapter 3 Season 2 (v20.40)".to_string(),
+            engine_label: "UE 5.0".to_string(),
+            ue_generation: UeGeneration::Ue5Early,
+            uses_locker_v4: false,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "17.50".to_string(),
+            season_num: 17,
+            label: "Chapter 2 Season 7 (v17.50)".to_string(),
+            engine_label: "UE 4.27".to_string(),
+            ue_generation: UeGeneration::Ue4Late,
+            uses_locker_v4: false,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "14.60".to_string(),
+            season_num: 14,
+            label: "Chapter 2 Season 4 (v14.60)".to_string(),
+            engine_label: "UE 4.26".to_string(),
+            ue_generation: UeGeneration::Ue4Late,
+            uses_locker_v4: false,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "12.61".to_string(),
+            season_num: 12,
+            label: "Chapter 2 Season 2 (v12.61)".to_string(),
+            engine_label: "UE 4.25".to_string(),
+            ue_generation: UeGeneration::Ue4Late,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "10.40".to_string(),
+            season_num: 10,
+            label: "Chapter 1 Season X (v10.40)".to_string(),
+            engine_label: "UE 4.23".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "8.51".to_string(),
+            season_num: 8,
+            label: "Chapter 1 Season 8 (v8.51)".to_string(),
+            engine_label: "UE 4.22".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "7.40".to_string(),
+            season_num: 7,
+            label: "Chapter 1 Season 7 (v7.40)".to_string(),
+            engine_label: "UE 4.21".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "5.41".to_string(),
+            season_num: 5,
+            label: "Chapter 1 Season 5 (v5.41)".to_string(),
+            engine_label: "UE 4.20".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "3.50".to_string(),
+            season_num: 3,
+            label: "Chapter 1 Season 3 (v3.50)".to_string(),
+            engine_label: "UE 4.19".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "1.8.0".to_string(),
+            season_num: 1,
+            label: "Chapter 1 Season 1 (v1.8.0)".to_string(),
+            engine_label: "UE 4.16".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,14 +301,35 @@ pub struct ShieldSection {
     pub telemetry_interval_secs: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscordSection {
+    pub enabled: bool,
+    pub client_id: String,
+    pub ipc_port: u16,
+    pub presence_update_secs: u64,
+}
+
+impl Default for DiscordSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            client_id: "1290000000000000000".to_string(),
+            ipc_port: 3554,
+            presence_update_secs: 15,
+        }
+    }
+}
+
 impl Default for ProjectRConfig {
     fn default() -> Self {
         Self {
             project: ProjectSection {
                 name: "Project R".to_string(),
-                edition: "Chapter 5 Season 4".to_string(),
+                edition: "Chapter 1 - Chapter 5 Season 4".to_string(),
                 build_version: "31.40".to_string(),
-                engine_version: "UE 5.4".to_string(),
+                supported_version_range: "1.0.0 - 31.40".to_string(),
+                auto_detect_client_version: true,
+                engine_version: "UE 4.16 - UE 5.4".to_string(),
                 mode: "offline_single_player".to_string(),
                 progression_mode: ProgressionMode::UnlockAll,
             },
@@ -135,6 +373,7 @@ impl Default for ProjectRConfig {
                 verify_dll_signatures: true,
                 telemetry_interval_secs: 15,
             },
+            discord: DiscordSection::default(),
         }
     }
 }
@@ -576,6 +815,12 @@ pub enum AdminLockerCommand {
 pub struct AdminModeToggleRequest {
     pub account_id: Option<String>,
     pub progression_mode: ProgressionMode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminSeasonRequest {
+    pub account_id: Option<String>,
+    pub build_version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

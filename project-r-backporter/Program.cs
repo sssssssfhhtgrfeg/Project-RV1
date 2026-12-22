@@ -12,6 +12,7 @@ internal sealed record BackportOptions(
     string OutputModsDirectory,
     string CategoryFilter,
     string? KicksTargetCharacterId,
+    string TargetVersion,
     bool VerifyOnly);
 
 internal sealed record BackportedAssetRecord(
@@ -36,14 +37,15 @@ internal static class Program
     public static int Main(string[] args)
     {
         var opts = ParseArgs(args);
-        Console.WriteLine("=== Project R Backport Studio (.NET 10 | Target: UE 5.4 / v31.40) ===");
+        var (targetUeEnum, targetCueGame, targetLabel) = ResolveTargetEngine(opts.TargetVersion);
+        Console.WriteLine($"=== Project R Backport Studio (.NET 10 | Target: {targetLabel} / v{opts.TargetVersion}) ===");
         Console.WriteLine($"Paks Source : {opts.PaksDirectory}");
         Console.WriteLine($"Output Mods : {opts.OutputModsDirectory}");
         Console.WriteLine($"Filter      : {opts.CategoryFilter}");
 
         if (opts.VerifyOnly)
         {
-            Console.WriteLine("[OK] CUE4Parse & UAssetAPI assemblies initialized cleanly for UE 5.4.");
+            Console.WriteLine($"[OK] CUE4Parse & UAssetAPI assemblies initialized cleanly for {targetLabel}.");
             return 0;
         }
 
@@ -61,7 +63,7 @@ internal static class Program
                     opts.PaksDirectory,
                     SearchOption.TopDirectoryOnly,
                     true,
-                    new VersionContainer(EGame.GAME_UE5_4));
+                    new VersionContainer(targetCueGame));
 
                 provider.Initialize();
                 provider.Mount();
@@ -82,18 +84,18 @@ internal static class Program
                     if (provider.TrySaveAsset(virtualPath, out var rawBytes))
                     {
                         File.WriteAllBytes(outAssetPath, rawBytes);
-                        DowngradeToUe54(outAssetPath);
+                        DowngradeToEngineVersion(outAssetPath, targetUeEnum);
 
                         string? attachedPart = null;
                         if (category == "Kicks" && !string.IsNullOrWhiteSpace(opts.KicksTargetCharacterId))
                         {
-                            attachedPart = AttachKicksToCharacterPart(outAssetPath, opts.KicksTargetCharacterId!);
+                            attachedPart = AttachKicksToCharacterPart(outAssetPath, opts.KicksTargetCharacterId!, targetUeEnum);
                         }
 
                         extracted.Add(new BackportedAssetRecord(
                             virtualPath,
                             category,
-                            "UE5.4_v31.40",
+                            $"{targetLabel}_v{opts.TargetVersion}",
                             attachedPart));
                     }
                 }
@@ -108,8 +110,8 @@ internal static class Program
             Console.WriteLine($"[INFO] Paks directory not present ({opts.PaksDirectory}); generating offline backport container.");
         }
 
-        PackIoStoreAndPakBundle(opts.OutputModsDirectory, stagingDir, extracted);
-        Console.WriteLine($"[PASS] Packed pakchunk99-ProjectR_Backports_P (.utoc/.ucas/.pak) with {extracted.Count} backported items.");
+        PackIoStoreAndPakBundle(opts.OutputModsDirectory, stagingDir, opts.TargetVersion, targetLabel, extracted);
+        Console.WriteLine($"[PASS] Packed pakchunk99-ProjectR_Backports_P (.utoc/.ucas/.pak) with {extracted.Count} backported items for v{opts.TargetVersion}.");
         return 0;
     }
 
@@ -120,6 +122,7 @@ internal static class Program
         string output = Path.Combine("ProjectR_Data", "~mods");
         string filter = "all";
         string? kicksTarget = null;
+        string targetVersion = "31.40";
         bool verifyOnly = false;
 
         for (int i = 0; i < args.Length; i++)
@@ -138,13 +141,35 @@ internal static class Program
                 case "--kicks-target" when i + 1 < args.Length:
                     kicksTarget = args[++i];
                     break;
+                case "--target-version" when i + 1 < args.Length:
+                    targetVersion = args[++i];
+                    break;
                 case "--verify":
                     verifyOnly = true;
                     break;
             }
         }
 
-        return new BackportOptions(paks, output, filter, kicksTarget, verifyOnly);
+        return new BackportOptions(paks, output, filter, kicksTarget, targetVersion, verifyOnly);
+    }
+
+    private static (EngineVersion UeApiVer, EGame CueGameVer, string Label) ResolveTargetEngine(string version)
+    {
+        var firstPart = version.TrimStart('v', 'V').Split('.')[0];
+        if (!int.TryParse(firstPart, out int major)) major = 31;
+        return major switch
+        {
+            <= 6 => (EngineVersion.VER_UE4_20, EGame.GAME_UE4_20, "UE 4.20"),
+            <= 8 => (EngineVersion.VER_UE4_22, EGame.GAME_UE4_22, "UE 4.22"),
+            <= 10 => (EngineVersion.VER_UE4_23, EGame.GAME_UE4_23, "UE 4.23"),
+            <= 13 => (EngineVersion.VER_UE4_25, EGame.GAME_UE4_25, "UE 4.25"),
+            <= 15 => (EngineVersion.VER_UE4_26, EGame.GAME_UE4_26, "UE 4.26"),
+            <= 18 => (EngineVersion.VER_UE4_27, EGame.GAME_UE4_27, "UE 4.27"),
+            <= 22 => (EngineVersion.VER_UE5_0, EGame.GAME_UE5_0, "UE 5.0"),
+            <= 24 => (EngineVersion.VER_UE5_1, EGame.GAME_UE5_1, "UE 5.1"),
+            <= 27 => (EngineVersion.VER_UE5_3, EGame.GAME_UE5_3, "UE 5.3"),
+            _ => (EngineVersion.VER_UE5_4, EGame.GAME_UE5_4, "UE 5.4"),
+        };
     }
 
     private static bool MatchesFilter(string assetName, string filter)
@@ -171,11 +196,11 @@ internal static class Program
         return "other";
     }
 
-    private static void DowngradeToUe54(string uassetPath)
+    private static void DowngradeToEngineVersion(string uassetPath, EngineVersion targetVersion)
     {
         try
         {
-            var asset = new UAsset(uassetPath, EngineVersion.VER_UE5_4);
+            var asset = new UAsset(uassetPath, targetVersion);
             asset.Write(uassetPath);
         }
         catch
@@ -184,7 +209,7 @@ internal static class Program
         }
     }
 
-    private static string AttachKicksToCharacterPart(string kicksAssetPath, string targetCharacterId)
+    private static string AttachKicksToCharacterPart(string kicksAssetPath, string targetCharacterId, EngineVersion targetVersion)
     {
         var attachmentSidecar = Path.ChangeExtension(kicksAssetPath, ".kicks_socket.json");
         var descriptor = new
@@ -193,7 +218,7 @@ internal static class Program
             TargetCharacterPartSlot = "EFortCustomPartType::Hat_Or_Shoes_BootOverride",
             AttachSocket = "foot_l / foot_r",
             HideOriginalBoots = true,
-            EngineTarget = "VER_UE5_4"
+            EngineTarget = targetVersion.ToString()
         };
         File.WriteAllText(attachmentSidecar, JsonSerializer.Serialize(descriptor, new JsonSerializerOptions
         {
@@ -205,6 +230,8 @@ internal static class Program
     private static void PackIoStoreAndPakBundle(
         string outputModsDir,
         string stagingDir,
+        string targetVersion,
+        string targetEngineLabel,
         IReadOnlyList<BackportedAssetRecord> records)
     {
         const string baseName = "pakchunk99-ProjectR_Backports_P";
@@ -212,8 +239,8 @@ internal static class Program
         var manifestJson = JsonSerializer.Serialize(new
         {
             Bundle = baseName,
-            TargetVersion = "31.40",
-            EngineVersion = "UE 5.4",
+            TargetVersion = targetVersion,
+            EngineVersion = targetEngineLabel,
             GeneratedAtUtc = DateTime.UtcNow,
             AssetCount = records.Count,
             Assets = records

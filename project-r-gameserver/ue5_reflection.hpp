@@ -1,8 +1,17 @@
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #include <windows.h>
+#include <cctype>
 #include <cstdint>
 #include <cstddef>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -137,12 +146,22 @@ public:
         auto* dos = reinterpret_cast<PIMAGE_DOS_HEADER>(ImageBase_);
         if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
         auto* nt = reinterpret_cast<PIMAGE_NT_HEADERS64>(ImageBase_ + dos->e_lfanew);
+        if (!nt || nt->Signature != IMAGE_NT_SIGNATURE) return false;
         ImageSize_ = nt->OptionalHeader.SizeOfImage;
 
-        // Pattern-scan UE 5.4 GObjects, GNames (FNamePool), and UObject::ProcessEvent.
+        // Pattern-scan UE 5.0-5.4 and UE 4.x GObjects, GNames (FNamePool / TNameEntryArray), and ProcessEvent.
         GObjectsAddr_ = ResolveRipRelative(FindPattern("48 8B 05 ? ? ? ? 48 8B 0C C8 48 8D 04 D1"), 3, 7);
+        if (!GObjectsAddr_) {
+            GObjectsAddr_ = ResolveRipRelative(FindPattern("48 8B 05 ? ? ? ? 48 8B 0C C8 48 8D 04 D1 EB 03"), 3, 7);
+        }
         GNamesAddr_ = ResolveRipRelative(FindPattern("48 8D 0D ? ? ? ? E8 ? ? ? ? C6 05 ? ? ? ? 01"), 3, 7);
+        if (!GNamesAddr_) {
+            GNamesAddr_ = ResolveRipRelative(FindPattern("48 8B 05 ? ? ? ? 48 85 C0 75 5F"), 3, 7);
+        }
         ProcessEventAddr_ = FindPattern("40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC");
+        if (!ProcessEventAddr_) {
+            ProcessEventAddr_ = FindPattern("40 55 56 57 41 54 41 55 41 56 41 57 48 83 EC");
+        }
 
         Initialized_ = true;
         return true;
@@ -218,15 +237,24 @@ private:
     uintptr_t FindPattern(const char* pattern) const {
         if (!ImageBase_ || !ImageSize_) return 0;
         std::vector<int> bytes;
-        for (const char* p = pattern; *p; ++p) {
-            if (*p == ' ') continue;
+        const char* p = pattern;
+        while (*p) {
+            if (*p == ' ') {
+                ++p;
+                continue;
+            }
             if (*p == '?') {
                 bytes.push_back(-1);
-                if (*(p + 1) == '?') ++p;
+                ++p;
+                if (*p == '?') ++p;
+            } else if (std::isxdigit(static_cast<unsigned char>(*p))) {
+                char* next = nullptr;
+                const unsigned long val = std::strtoul(p, &next, 16);
+                if (next == p) break;
+                bytes.push_back(static_cast<int>(val & 0xFF));
+                p = next;
             } else {
-                bytes.push_back(static_cast<int>(strtoul(p, const_cast<char**>(&p), 16)));
-                if (!*p) break;
-                --p;
+                ++p;
             }
         }
         const auto* data = reinterpret_cast<const uint8_t*>(ImageBase_);
@@ -287,6 +315,8 @@ public:
     bool Start(uint16_t udp_port, uint32_t tick_rate_hz);
     void Stop();
     void SetPlaylist(const std::string& playlist_id);
+    void SetBuildVersion(const std::string& version);
+    std::string CurrentBuildVersion() const;
     std::string CurrentPlaylist() const;
     GamePlaylistMode CurrentMode() const;
     uint32_t TickRate() const;

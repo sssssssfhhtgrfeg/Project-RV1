@@ -65,15 +65,23 @@ pub fn snapshot_json() -> String {
 #[cfg(windows)]
 pub mod win {
     use super::toggle_overlay;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::Duration;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F8, VK_INSERT};
 
+    static WATCHER_STOP: AtomicBool = AtomicBool::new(false);
+
+    pub fn stop_hotkey_watcher() {
+        WATCHER_STOP.store(true, Ordering::SeqCst);
+    }
+
     pub fn spawn_hotkey_watcher() {
+        WATCHER_STOP.store(false, Ordering::SeqCst);
         thread::spawn(|| {
             let mut prev_insert = false;
             let mut prev_f8 = false;
-            loop {
+            while !WATCHER_STOP.load(Ordering::Relaxed) {
                 unsafe {
                     let ins = (GetAsyncKeyState(VK_INSERT.0 as i32) as u16 & 0x8000) != 0;
                     let f8 = (GetAsyncKeyState(VK_F8.0 as i32) as u16 & 0x8000) != 0;

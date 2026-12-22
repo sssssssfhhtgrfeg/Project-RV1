@@ -28,15 +28,6 @@ jobs:
       - name: Setup MSVC C++ Build Tools
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Clone Reference Architectures
-        run: |
-          New-Item -ItemType Directory -Path "refs" -Force
-          git clone https://github.com refs/Erbium
-          git clone https://github.com refs/LawinServerV1
-          git clone https://github.com refs/LawinServerV2
-          git clone https://github.com refs/Reboot-Launcher
-          git clone --recursive https://github.com refs/Athena
-
       - name: Build Rust Workspace
         run: cargo build --release --workspace
 

@@ -69,23 +69,36 @@ pub mod win {
             }
         }
 
-        // Bypass UE 5.4 IoStore (.utoc/.ucas) & .pak RSA signature check via pattern scan.
+        // Bypass UE 5.4 IoStore (.utoc/.ucas) and UE 4.x .pak RSA signature checks via pattern scan.
         if let Ok(exe_mod) = GetModuleHandleA(PCSTR::null()) {
-            // Pattern for UE 5.4 FPakSignatureFile / FIoStoreTocResource signature check prologue
-            let sig_pattern: [Option<u8>; 14] = [
-                Some(0x48), Some(0x89), Some(0x5C), Some(0x24), Some(0x08),
-                Some(0x48), Some(0x89), Some(0x74), Some(0x24), Some(0x10),
-                Some(0x57), Some(0x48), Some(0x83), Some(0xEC),
+            let sig_patterns: [&[Option<u8>]; 2] = [
+                // UE5 FIoStoreTocResource / FPakSignatureFile check
+                &[
+                    Some(0x48), Some(0x89), Some(0x5C), Some(0x24), Some(0x08),
+                    Some(0x48), Some(0x89), Some(0x74), Some(0x24), Some(0x10),
+                    Some(0x57), Some(0x48), Some(0x83), Some(0xEC),
+                ],
+                // UE4 FPakPlatformFile signature verification prologue
+                &[
+                    Some(0x40), Some(0x55), Some(0x56), Some(0x57),
+                    Some(0x41), Some(0x56), Some(0x48), Some(0x8D),
+                    Some(0x6C), Some(0x24), Some(0xD9),
+                ],
             ];
-            if let Some(found) = pattern_scan_module(exe_mod, &sig_pattern) {
-                let target: VerifyChunkSigFn = std::mem::transmute(found);
-                if let Ok(detour) = GenericDetour::new(target, stub_signature_valid) {
-                    if detour.enable().is_ok() {
-                        let _ = IOSTORE_SIG_HOOK.set(detour);
+
+            for pat in sig_patterns {
+                if let Some(found) = pattern_scan_module(exe_mod, pat) {
+                    let target: VerifyChunkSigFn = std::mem::transmute(found);
+                    if let Ok(detour) = GenericDetour::new(target, stub_signature_valid) {
+                        if detour.enable().is_ok() {
+                            let _ = IOSTORE_SIG_HOOK.set(detour);
+                            count += 1;
+                            break;
+                        }
+                    } else if patch_ret_true(found as *mut u8) {
                         count += 1;
+                        break;
                     }
-                } else if patch_ret_true(found as *mut u8) {
-                    count += 1;
                 }
             }
         }

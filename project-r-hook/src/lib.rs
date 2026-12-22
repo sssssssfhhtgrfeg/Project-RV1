@@ -47,6 +47,8 @@ pub extern "C" fn ProjectR_Hook_Init() -> bool {
 pub extern "C" fn ProjectR_Hook_Shutdown() {
     INITIALIZED.store(false, Ordering::SeqCst);
     ACTIVE_HOOK_COUNT.store(0, Ordering::SeqCst);
+    #[cfg(windows)]
+    trainer::win::stop_hotkey_watcher();
 }
 
 #[no_mangle]
@@ -107,9 +109,11 @@ pub extern "system" fn DllMain(
             unsafe {
                 let _ = windows::Win32::System::LibraryLoader::DisableThreadLibraryCalls(hinst_dll);
             }
-            std::thread::spawn(|| {
-                ProjectR_Hook_Init();
-            });
+            if std::env::var("PROJECTR_HOOK_VERIFY_ONLY").as_deref() != Ok("1") {
+                std::thread::spawn(|| {
+                    ProjectR_Hook_Init();
+                });
+            }
         }
         DLL_PROCESS_DETACH => {
             ProjectR_Hook_Shutdown();
