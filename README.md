@@ -12,6 +12,8 @@
 > their ports through a public tunnel or port-forwarding rule. The LAN console bridge, where explicitly
 > enabled, must remain restricted to private IPv4 networks and must not be used as an admin host.
 
+> **Public website:** [project-r-b6qqdc.freebuff.site](https://project-r-b6qqdc.freebuff.site) — landing page, 20-command explorer, hardware list, and setup steps. The site is static and holds no secrets or backend. Source lives in [`website/`](website/README.md). The portal and backend stay on `127.0.0.1`.
+
 ## Quick Start
 
 Project R does not include or download Fortnite game files. You must provide a legally obtained,
@@ -280,7 +282,7 @@ The backend must run on a device that stays on. To keep your Chromebook off, run
 
 ---
 
-## 5. Discord Bot & 12 Slash Commands (Works Without Launching the Game)
+## 5. Discord Bot & 20 Slash Commands (Works Without Launching the Game)
 
 To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or the Web Portal even when Fortnite is closed, and control your launcher:
 
@@ -301,16 +303,26 @@ To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or th
 
 > **Duplicate Command Protection:** Slash commands are synced once globally and per-server overrides are cleared automatically so commands never appear twice in Discord.
 
-### Available Slash Commands (12)
-- `/status` — Live backend/vault status, active season, playlist, bots, and V-Bucks (works even when game is closed)
+### Available Slash Commands (20)
+- `/help` — Show all 20 commands, categories, and quick tips
+- `/status` — Live backend/vault status, active season, playlist, bot fill, and V-Bucks (works even when the game is closed)
 - `/stats [wins] [eliminations] [level]` — View or update Career Victory Royales, Eliminations, and Battle Pass Level without launching Fortnite
+- `/play [playlist] [bots] [version]` — Set playlist, bot fill, or build version and queue an offline game session in one step
 - `/season <version>` — Switch active Fortnite season (`OT1 – 44.10`)
-- `/launcher <action> [playlist] [bots] [version]` — Check status, prepare build folder, start, or stop `ProjectR-Launcher`
+- `/seasons` — List supported build versions and show the active season
+- `/launcher <action> [playlist] [bots] [version]` — Check status, prepare the build folder, start, or stop `ProjectR-Launcher`
 - `/platform <device> [host_ip]` — Switch target hardware (Windows Desktop, Workstation Desktop/Laptop, Gaming Laptop, Handhelds, Linux Desktop, Mac, Chromebook, Xbox Dev Mode, PS4, PS5, Switch, iOS, Android) and output `DefaultEngine.ini`
-- `/locker <mode>` — Toggle `unlock_all` or `progression`
+- `/locker <mode>` — Toggle `unlock_all` or `progression` (no options = generate a locker image)
+- `/search <query> [category] [limit]` — Search the cosmetic index and return template IDs for `/grant` and `/loadout`
 - `/grant <template_id>` — Grant any cosmetic or item ID with live XMPP & Vault sync
+- `/revoke <template_id>` — Remove a granted cosmetic from your offline locker
+- `/loadout [slot] [template_id]` — View your equipped loadout, or equip a cosmetic by slot and template ID
 - `/vbucks <amount>` — Set offline V-Bucks balance
 - `/peely <skin> <percent>` — Set Solid Gold Peely or Scratched 8-Ball completion %
 - `/shop [rotate]` — Inspect or rotate the 24h Item Shop
+- `/buy <item>` — Buy a shop offer with offline V-Bucks
 - `/stw` — List playable Save the World missions (Stonewood through Twine Peaks PL 145)
 - `/shield` — Inspect `ProjectR-Shield` integrity and port bindings
+- `/ping` — Check bot gateway, vault speed, and backend reachability
+
+> **Bot experience:** The TypeScript bot and the Rust `ProjectR-Bot` share the same 20 commands. Every response has an **Open Web Portal** button and a footer. Error messages are visible only to the user who ran the command. `/search` replies privately and can take a few seconds on first use while it builds the cosmetic index. The Rust bot reads `PROJECTR_PORTAL_URL` for the portal button (default `http://127.0.0.1:3000`). **Bot Fill** is a placeholder bot count; it does not run real Creative or NPC AI.

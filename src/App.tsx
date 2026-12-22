@@ -197,7 +197,7 @@ const SUITE_MODULES = [
     name: 'project-r-discord',
     output: 'ProjectR-Bot (.exe / macOS / Linux)',
     endpoint: '127.0.0.1:3554 + Discord Gateway',
-    scope: 'Discord Gateway v10 bot, 12 Slash Commands (/stats, /launcher, /platform, /season, /locker, etc.) & Rich Presence',
+    scope: 'Discord Gateway v10 bot, 20 Slash Commands (/help, /play, /search, /buy, /loadout, etc.) & Rich Presence',
   },
   {
     name: 'project-r-gameserver',
@@ -594,7 +594,7 @@ const NAV_ITEMS: { id: ActiveView; label: string; hint: string; icon: typeof Dow
   { id: 'download', label: 'Download & Install', hint: 'One-click setup for every platform', icon: Download },
   { id: 'locker-stats', label: 'Locker & Stats', hint: 'Edit cosmetics, V-Bucks, and stats without the game open', icon: Trophy },
   { id: 'bot-linking', label: 'Discord Bot & Servers', hint: 'Link Discord, invite the bot, and manage servers', icon: Link2 },
-  { id: 'slash-commands', label: 'Slash Commands', hint: '12 Discord commands for the launcher and backend', icon: Terminal },
+  { id: 'slash-commands', label: 'Slash Commands', hint: '20 Discord commands for the launcher, locker, shop and backend', icon: Terminal },
   { id: 'devices', label: 'Hardware & Tutorials', hint: 'Setup guides for PC, Mac, Linux, workstations, consoles, and mobile', icon: Gamepad2 },
   { id: 'suite-map', label: 'Suite Architecture', hint: 'Binaries, loopback ports, and data flow', icon: ShieldCheck },
 ];
@@ -970,8 +970,8 @@ export default function App() {
       const guildCount = data.syncedGuilds?.filter((g) => g.ok).length ?? 0;
       setNoticeMsg(
         data.scope === 'all'
-          ? `Synced ${data.count ?? 12} unique global slash commands and cleared duplicate server overrides across ${guildCount} server(s).`
-          : `Synced ${data.count ?? 12} slash commands to Discord (${
+          ? `Synced ${data.count ?? slashCommands.length} unique global slash commands and cleared duplicate server overrides across ${guildCount} server(s).`
+          : `Synced ${data.count ?? slashCommands.length} slash commands to Discord (${
               data.scope === 'guild' && selectedGuild ? selectedGuild.name : 'Global Application Scope'
             }).`,
       );
@@ -1188,7 +1188,7 @@ export default function App() {
           </div>
           <div className="flex items-center justify-between text-zinc-500">
             <span>Slash Commands</span>
-            <span className="font-mono tabular-nums text-zinc-200">{slashCommands.length || 12} / 12 Ready</span>
+            <span className="font-mono tabular-nums text-zinc-200">{slashCommands.length || 20} Available</span>
           </div>
           <div className="flex items-center justify-between text-zinc-500">
             <span>Active Season</span>
@@ -2639,7 +2639,7 @@ export default function App() {
                     </button>
                   </div>
                   <p className="text-xs text-zinc-400">
-                    Discord bots go online automatically on launch or from this portal. With <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> active, all 12 commands run live and update Locker &amp; Stats even without Fortnite launched.
+                    Discord bots go online automatically on launch or from this portal. With <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> active, all {slashCommands.length || 20} commands run live and update Locker &amp; Stats even without Fortnite launched.
                   </p>
                   <pre className="pr-code text-xs overflow-x-auto">
                     {powershellRunSnippet}
@@ -2666,7 +2666,7 @@ export default function App() {
               <div className="pr-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="text-base font-semibold text-white">
-                    Launcher &amp; Game Slash Commands ({slashCommands.length || 12})
+                    Launcher &amp; Game Slash Commands ({slashCommands.length || 20})
                   </h2>
                   <p className="text-xs text-zinc-400 max-w-2xl">
                     All commands execute 24/7 against the Project R Locker &amp; Stats vault even when Fortnite is not launched, and automatically clear duplicate per-server command entries.
@@ -2687,7 +2687,7 @@ export default function App() {
 
               {!status?.hasBotToken && (
                 <div className="pr-card-soft px-4 py-3 text-xs text-zinc-300 leading-relaxed">
-                  <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-zinc-200">ProjectR-Bot</span> with <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all 12 commands globally without duplicates.
+                  <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-zinc-200">ProjectR-Bot</span> with <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all {slashCommands.length || 20} commands globally without duplicates.
                 </div>
               )}
 
