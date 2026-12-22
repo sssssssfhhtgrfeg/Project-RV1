@@ -833,7 +833,7 @@ export default function App() {
   const filteredLockerItems = useMemo(() => {
     if (!vault) return [];
     const q = lockerSearch.trim().toLowerCase();
-    const baseItems =
+    const rawItems =
       vault.progressionMode === 'unlock_all' && vault.grantedItems.length < 50
         ? [
             ...vault.grantedItems,
@@ -849,6 +849,14 @@ export default function App() {
             { templateId: 'AthenaGlider:Glider_ID_001_Shark', name: 'Mako', category: 'Glider' as const, rarity: 'Rare' as const, seasonAdded: '1.8.0', grantedAt: '' },
           ]
         : vault.grantedItems;
+
+    const seen = new Set<string>();
+    const baseItems = rawItems.filter((item) => {
+      const key = (item.templateId || '').toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
     return baseItems.filter((item) => {
       if (lockerCategory !== 'All' && item.category !== lockerCategory) return false;
@@ -926,13 +934,13 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col md:flex-row">
+    <div className="min-h-screen bg-black text-white flex flex-col md:flex-row">
       {/* Left Navigation Sidebar */}
-      <aside className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-slate-800/90 bg-[#0c1220] flex flex-col justify-between">
+      <aside className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-zinc-800 bg-black flex flex-col justify-between">
         <div>
-          <div className="px-5 py-4 border-b border-slate-800/90">
+          <div className="px-5 py-4 border-b border-zinc-800">
             <div className="text-sm font-semibold tracking-tight text-white">Project R</div>
-            <div className="text-xs font-mono text-slate-400 mt-0.5">OT1 – v44.10 Suite</div>
+            <div className="text-xs font-mono text-zinc-400 mt-0.5">OT1 – v44.10 Suite</div>
           </div>
 
           <nav className="p-3 space-y-1">
@@ -941,11 +949,11 @@ export default function App() {
               onClick={() => setActiveView('download')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                 activeView === 'download'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
               }`}
             >
-              <Download className="w-4 h-4 shrink-0 text-amber-400" />
+              <Download className="w-4 h-4 shrink-0 text-white" />
               <span className="truncate">Download &amp; Install</span>
             </button>
             <button
@@ -953,11 +961,11 @@ export default function App() {
               onClick={() => setActiveView('locker-stats')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                 activeView === 'locker-stats'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
               }`}
             >
-              <Trophy className="w-4 h-4 shrink-0 text-amber-400" />
+              <Trophy className="w-4 h-4 shrink-0 text-white" />
               <span className="truncate">Locker &amp; Stats</span>
             </button>
             <button
@@ -965,11 +973,11 @@ export default function App() {
               onClick={() => setActiveView('bot-linking')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                 activeView === 'bot-linking'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
               }`}
             >
-              <Link2 className="w-4 h-4 shrink-0 text-amber-400" />
+              <Link2 className="w-4 h-4 shrink-0 text-white" />
               <span className="truncate">Discord Bot &amp; Servers</span>
             </button>
             <button
@@ -977,11 +985,11 @@ export default function App() {
               onClick={() => setActiveView('slash-commands')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                 activeView === 'slash-commands'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
               }`}
             >
-              <Terminal className="w-4 h-4 shrink-0 text-amber-400" />
+              <Terminal className="w-4 h-4 shrink-0 text-white" />
               <span className="truncate">Slash Commands</span>
             </button>
             <button
@@ -989,11 +997,11 @@ export default function App() {
               onClick={() => setActiveView('devices')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                 activeView === 'devices'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
               }`}
             >
-              <Gamepad2 className="w-4 h-4 shrink-0 text-amber-400" />
+              <Gamepad2 className="w-4 h-4 shrink-0 text-white" />
               <span className="truncate">Hardware &amp; Tutorials</span>
             </button>
             <button
@@ -1001,36 +1009,43 @@ export default function App() {
               onClick={() => setActiveView('suite-map')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                 activeView === 'suite-map'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
               }`}
             >
-              <ShieldCheck className="w-4 h-4 shrink-0 text-amber-400" />
+              <ShieldCheck className="w-4 h-4 shrink-0 text-white" />
               <span className="truncate">Suite Architecture</span>
             </button>
           </nav>
         </div>
 
-        <div className="p-4 border-t border-slate-800/90 text-xs space-y-2">
-          <div className="flex items-center justify-between text-slate-400">
+        <div className="p-4 border-t border-zinc-800 text-xs space-y-2.5 bg-black/80">
+          <div className="flex items-center justify-between pb-1.5 border-b border-zinc-800">
+            <div className="flex items-center gap-1.5 text-white font-medium">
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+              <span>ProjectR-Shield Active</span>
+            </div>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-white font-mono">Synced</span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
             <span>Discord Bot</span>
-            <span className={gatewayStatus?.connected ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
+            <span className={gatewayStatus?.connected ? 'text-white font-medium' : 'text-zinc-400'}>
               {gatewayStatus?.connected ? `Online (${gatewayStatus.botTag || 'Bot'})` : 'Standby'}
             </span>
           </div>
-          <div className="flex items-center justify-between text-slate-400">
+          <div className="flex items-center justify-between text-zinc-400">
             <span>Account Link</span>
-            <span className={status?.connected ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
+            <span className={status?.connected ? 'text-white font-medium' : 'text-zinc-400'}>
               {loadingStatus ? 'Checking' : status?.connected ? 'Connected' : 'Not Linked'}
             </span>
           </div>
-          <div className="flex items-center justify-between text-slate-400">
+          <div className="flex items-center justify-between text-zinc-400">
             <span>Slash Commands</span>
-            <span className="font-mono tabular-nums text-slate-300">{slashCommands.length || 12} Ready</span>
+            <span className="font-mono tabular-nums text-zinc-300">{slashCommands.length || 12} / 12 Ready</span>
           </div>
-          <div className="flex items-center justify-between text-slate-400">
+          <div className="flex items-center justify-between text-zinc-400">
             <span>Active Season</span>
-            <span className="font-mono tabular-nums text-amber-300">
+            <span className="font-mono tabular-nums text-zinc-200">
               {(vault?.buildVersion || '44.10').toUpperCase().startsWith('OT')
                 ? vault?.buildVersion
                 : `v${vault?.buildVersion || '44.10'}`}
@@ -1042,9 +1057,9 @@ export default function App() {
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar Contract */}
-        <header className="h-14 px-6 border-b border-slate-800/90 bg-[#0c1220]/70 flex items-center justify-between gap-4">
-          <div className="text-sm text-slate-300 truncate">
-            <span className="text-slate-500">Project R /</span>{' '}
+        <header className="h-14 px-6 border-b border-zinc-800 bg-black/70 flex items-center justify-between gap-4">
+          <div className="text-sm text-zinc-300 truncate">
+            <span className="text-zinc-500">Project R /</span>{' '}
             <span className="font-medium text-white">
               {activeView === 'download'
                 ? 'One-Click Download & Install'
@@ -1065,7 +1080,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleDisconnect}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200 whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Disconnect {status.user.displayName}
@@ -1075,7 +1090,7 @@ export default function App() {
                 type="button"
                 onClick={() => void handleConnectDiscord(false)}
                 disabled={connecting}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black whitespace-nowrap shrink-0"
               >
                 <Link2 className="w-3.5 h-3.5" />
                 {connecting ? 'Connecting...' : 'Connect Discord Account'}
@@ -1087,7 +1102,7 @@ export default function App() {
                 href={inviteUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap shrink-0"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 Add Bot to Server
@@ -1108,7 +1123,7 @@ export default function App() {
                   href={window.location.origin}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap shrink-0"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   Open in New Tab to Connect
@@ -1117,7 +1132,7 @@ export default function App() {
             </div>
           )}
           {noticeMsg && (
-            <div className="border border-emerald-900/80 bg-emerald-950/40 text-emerald-200 px-4 py-3 rounded-md text-sm">
+            <div className="border border-zinc-700 bg-zinc-900 text-zinc-200 px-4 py-3 rounded-md text-sm">
               {noticeMsg}
             </div>
           )}
@@ -1125,18 +1140,18 @@ export default function App() {
           {activeView === 'download' ? (
             <section className="space-y-6">
               {/* Simple 3-Step Hero */}
-              <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-6 space-y-4">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-6 space-y-4">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1.5">
                     <h1 className="text-xl font-semibold text-white">
                       Install Project R in 3 Simple Steps
                     </h1>
-                    <p className="text-sm text-slate-400 max-w-2xl">
+                    <p className="text-sm text-zinc-400 max-w-2xl">
                       No terminal commands, no editing config files, and no complicated setup. Just download the installer for your device, run it, and click Play.
                     </p>
                   </div>
                   <div className="w-full lg:w-72 space-y-1 shrink-0">
-                    <label htmlFor="gh-repo-slug" className="block text-[11px] font-medium text-slate-400">
+                    <label htmlFor="gh-repo-slug" className="block text-[11px] font-medium text-zinc-400">
                       GitHub Repo for EXE Releases (Optional)
                     </label>
                     <input
@@ -1153,26 +1168,26 @@ export default function App() {
                         }
                       }}
                       placeholder="username/project-r"
-                      className="w-full px-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-400"
+                      className="w-full px-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                  <div className="border border-slate-800 bg-slate-950/60 rounded-md p-4 space-y-1">
-                    <div className="text-xs font-mono text-amber-400">STEP 1</div>
+                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-white">STEP 1</div>
                     <div className="text-sm font-semibold text-white">Download your file</div>
-                    <div className="text-xs text-slate-400">Pick Windows, Mac, or Linux below.</div>
+                    <div className="text-xs text-zinc-400">Pick Windows, Mac, or Linux below.</div>
                   </div>
-                  <div className="border border-slate-800 bg-slate-950/60 rounded-md p-4 space-y-1">
-                    <div className="text-xs font-mono text-amber-400">STEP 2</div>
+                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-white">STEP 2</div>
                     <div className="text-sm font-semibold text-white">Double-click to install</div>
-                    <div className="text-xs text-slate-400">Sets up shortcuts, settings, and bot ID automatically.</div>
+                    <div className="text-xs text-zinc-400">Sets up shortcuts, settings, and bot ID automatically.</div>
                   </div>
-                  <div className="border border-slate-800 bg-slate-950/60 rounded-md p-4 space-y-1">
-                    <div className="text-xs font-mono text-amber-400">STEP 3</div>
+                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-white">STEP 3</div>
                     <div className="text-sm font-semibold text-white">Pick Fortnite folder &amp; Play</div>
-                    <div className="text-xs text-slate-400">Select any build (OT1 – v44.10) and press Play.</div>
+                    <div className="text-xs text-zinc-400">Select any build (OT1 – v44.10) and press Play.</div>
                   </div>
                 </div>
               </div>
@@ -1187,13 +1202,13 @@ export default function App() {
                 return (
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                     {/* Windows EXE Card */}
-                    <div className="border border-amber-500/40 bg-[#0f172a] rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <div className="text-xs font-mono uppercase tracking-wider text-amber-300">
+                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-200">
                           Recommended • Windows
                         </div>
                         <h2 className="text-lg font-semibold text-white">Windows Installer (.exe)</h2>
-                        <p className="text-xs text-slate-400 leading-relaxed">
+                        <p className="text-xs text-zinc-400 leading-relaxed">
                           For Windows Desktop, Gaming Laptops, ROG Ally, Legion Go, and MSI Claw. Installs like any normal app with a Desktop shortcut.
                         </p>
                       </div>
@@ -1203,27 +1218,27 @@ export default function App() {
                             href={releaseUrl('ProjectR-Setup-Windows-x64.exe')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
                           >
                             <Download className="w-4 h-4" />
                             Download ProjectR-Setup.exe
                           </a>
                         ) : (
-                          <div className="px-3 py-2 rounded-md border border-slate-800 bg-slate-950 text-[11px] text-slate-300">
-                            Sync to GitHub once to auto-build <span className="font-mono text-amber-300">ProjectR-Setup-Windows-x64.exe</span> on your Releases tab, then enter <span className="font-mono text-white">username/repo</span> above.
+                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                            Sync to GitHub once to auto-build <span className="font-mono text-zinc-200">ProjectR-Setup-Windows-x64.exe</span> on your Releases tab, then enter <span className="font-mono text-white">username/repo</span> above.
                           </div>
                         )}
                         <div className="flex items-center gap-2">
                           <a
                             href="/api/downloads/Install-ProjectR.bat"
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
                           >
                             <Download className="w-3.5 h-3.5" />
                             1-Click Installer (.bat)
                           </a>
                           <a
                             href="/api/downloads/ProjectR.toml"
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
                           >
                             Config
                           </a>
@@ -1232,14 +1247,14 @@ export default function App() {
                     </div>
 
                     {/* Mac Card */}
-                    <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-400">
                           Apple M1–M6+ &amp; Intel
                         </div>
                         <h2 className="text-lg font-semibold text-white">macOS Universal</h2>
-                        <p className="text-xs text-slate-400 leading-relaxed">
-                          Extract the download and double-click <span className="font-mono text-slate-200">Install-ProjectR.command</span>. It unlocks the app automatically and puts Project R in Applications.
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          Extract the download and double-click <span className="font-mono text-zinc-200">Install-ProjectR.command</span>. It unlocks the app automatically and puts Project R in Applications.
                         </p>
                       </div>
                       <div className="space-y-2">
@@ -1248,19 +1263,19 @@ export default function App() {
                             href={releaseUrl('ProjectR-macOS-Universal.tar.gz')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
                           >
                             <Download className="w-4 h-4" />
                             Download for Mac
                           </a>
                         ) : (
-                          <div className="px-3 py-2 rounded-md border border-slate-800 bg-slate-950 text-[11px] text-slate-300">
-                            Auto-built as <span className="font-mono text-amber-300">ProjectR-macOS-Universal.tar.gz</span> on GitHub Releases.
+                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-macOS-Universal.tar.gz</span> on GitHub Releases.
                           </div>
                         )}
                         <a
                           href="/api/downloads/Install-ProjectR.command"
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
                         >
                           <Download className="w-3.5 h-3.5" />
                           1-Click Mac Installer (.command)
@@ -1269,14 +1284,14 @@ export default function App() {
                     </div>
 
                     {/* Linux & Steam Deck Card */}
-                    <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-400">
                           Linux &amp; SteamOS
                         </div>
                         <h2 className="text-lg font-semibold text-white">Linux &amp; Steam Deck</h2>
-                        <p className="text-xs text-slate-400 leading-relaxed">
-                          For Ubuntu, Fedora, Arch, Bazzite, and Steam Deck. Run <span className="font-mono text-slate-200">install-projectr.sh</span> once to add Project R to your app menu and launch it.
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          For Ubuntu, Fedora, Arch, Bazzite, and Steam Deck. Run <span className="font-mono text-zinc-200">install-projectr.sh</span> once to add Project R to your app menu and launch it.
                         </p>
                       </div>
                       <div className="space-y-2">
@@ -1285,19 +1300,19 @@ export default function App() {
                             href={releaseUrl('ProjectR-Linux-x64.tar.gz')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
                           >
                             <Download className="w-4 h-4" />
                             Download for Linux / Steam Deck
                           </a>
                         ) : (
-                          <div className="px-3 py-2 rounded-md border border-slate-800 bg-slate-950 text-[11px] text-slate-300">
-                            Auto-built as <span className="font-mono text-amber-300">ProjectR-Linux-x64.tar.gz</span> on GitHub Releases.
+                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-Linux-x64.tar.gz</span> on GitHub Releases.
                           </div>
                         )}
                         <a
                           href="/api/downloads/install-projectr.sh"
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
                         >
                           <Download className="w-3.5 h-3.5" />
                           1-Click Linux Installer (.sh)
@@ -1310,33 +1325,33 @@ export default function App() {
 
               {/* Quick Info Strip for Consoles & No-Launch Locker */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex items-start justify-between gap-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex items-start justify-between gap-4">
                   <div className="space-y-1">
                     <h3 className="text-sm font-semibold text-white">Xbox Dev Mode &amp; Jailbroken PS5</h3>
-                    <p className="text-xs text-slate-400">
-                      Install Project R on your PC/Mac/Linux first, then open Hardware &amp; Tutorials for the copy-paste config and PS5 Itemzflow loose-folder fix (no <span className="font-mono text-slate-200">.pkg</span> needed).
+                    <p className="text-xs text-zinc-400">
+                      Install Project R on your PC/Mac/Linux first, then open Hardware &amp; Tutorials for the copy-paste config and PS5 Itemzflow loose-folder fix (no <span className="font-mono text-zinc-200">.pkg</span> needed).
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveView('devices')}
-                    className="shrink-0 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 whitespace-nowrap"
+                    className="shrink-0 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200 whitespace-nowrap"
                   >
                     Open Guide
                   </button>
                 </div>
 
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex items-start justify-between gap-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex items-start justify-between gap-4">
                   <div className="space-y-1">
                     <h3 className="text-sm font-semibold text-white">Edit Locker &amp; Stats Without Installing</h3>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-zinc-400">
                       Customize skins, V-Bucks, career stats, seasons, and the Item Shop right inside this site or using Discord commands while the game is closed.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveView('locker-stats')}
-                    className="shrink-0 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 whitespace-nowrap"
+                    className="shrink-0 px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap"
                   >
                     Open Locker
                   </button>
@@ -1346,22 +1361,22 @@ export default function App() {
           ) : activeView === 'locker-stats' ? (
             <section className="space-y-5">
               {/* Account Header & Mode Bar */}
-              <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h2 className="text-base font-semibold text-white">
                       {vault?.displayName || 'ProjectRPlayer'} — Offline Locker &amp; Career Stats
                     </h2>
-                    <span className="text-xs font-mono text-emerald-400">
+                    <span className="text-xs font-mono text-white">
                       {gatewayStatus?.connected
                         ? `Bot Online (@${gatewayStatus.botTag || 'ProjectR-Bot'})`
                         : 'Portal Vault Ready'}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     Modify Cosmetics, V-Bucks, Career Stats, Seasons, and Item Shop directly here or with Discord slash commands without launching Fortnite.
                     {vault?.lastModifiedBy ? (
-                      <span className="text-slate-300"> Last synced by {vault.lastModifiedBy}.</span>
+                      <span className="text-zinc-300"> Last synced by {vault.lastModifiedBy}.</span>
                     ) : null}
                   </p>
                 </div>
@@ -1378,7 +1393,7 @@ export default function App() {
                         `Switched active season to ${e.target.value.toUpperCase().startsWith('OT') ? e.target.value : `v${e.target.value}`}.`,
                       )
                     }
-                    className="px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono text-white focus:outline-none focus:border-amber-400"
+                    className="px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white focus:outline-none focus:border-white"
                   >
                     {SEASON_OPTIONS.map((s) => (
                       <option key={s.version} value={s.version}>
@@ -1387,7 +1402,7 @@ export default function App() {
                     ))}
                   </select>
 
-                  <div className="inline-flex rounded-md border border-slate-700 overflow-hidden text-xs">
+                  <div className="inline-flex rounded-md border border-zinc-800 overflow-hidden text-xs">
                     <button
                       type="button"
                       disabled={vaultBusy}
@@ -1400,8 +1415,8 @@ export default function App() {
                       }
                       className={`px-3 py-1.5 font-medium ${
                         vault?.progressionMode !== 'progression'
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-slate-950 text-slate-300 hover:bg-slate-900'
+                          ? 'bg-white text-black font-semibold'
+                          : 'bg-black text-zinc-300 hover:bg-zinc-950'
                       }`}
                     >
                       Unlock All
@@ -1418,8 +1433,8 @@ export default function App() {
                       }
                       className={`px-3 py-1.5 font-medium ${
                         vault?.progressionMode === 'progression'
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-slate-950 text-slate-300 hover:bg-slate-900'
+                          ? 'bg-white text-black font-semibold'
+                          : 'bg-black text-zinc-300 hover:bg-zinc-950'
                       }`}
                     >
                       Progression
@@ -1429,7 +1444,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void loadVault()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Sync with Bot
@@ -1440,23 +1455,23 @@ export default function App() {
               {/* V-Bucks, Career Stats & Progressive Skins */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 {/* V-Bucks & Economy */}
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <Coins className="w-4 h-4 text-amber-400" />
+                      <Coins className="w-4 h-4 text-white" />
                       V-Bucks &amp; Economy
                     </h3>
-                    <span className="text-xs font-mono text-slate-400">
+                    <span className="text-xs font-mono text-zinc-400">
                       Refunds: {vault?.returnTickets ?? 3}/3
                     </span>
                   </div>
 
                   <div>
-                    <div className="text-2xl font-semibold font-mono tabular-nums text-amber-300">
+                    <div className="text-2xl font-semibold font-mono tabular-nums text-zinc-200">
                       {(vault?.vbucks ?? 1_000_000).toLocaleString()} V-Bucks
                     </div>
-                    <div className="text-xs text-slate-400 mt-1">
-                      Target Device: <span className="font-mono text-slate-200">{vault?.targetDevice || 'windows_desktop'}</span>
+                    <div className="text-xs text-zinc-400 mt-1">
+                      Target Device: <span className="font-mono text-zinc-200">{vault?.targetDevice || 'windows_desktop'}</span>
                     </div>
                   </div>
 
@@ -1468,7 +1483,7 @@ export default function App() {
                       value={vbucksInput}
                       onChange={(e) => setVbucksInput(e.target.value)}
                       aria-label="V-Bucks Amount"
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-amber-400"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono tabular-nums text-white focus:outline-none focus:border-white"
                     />
                     <button
                       type="button"
@@ -1480,7 +1495,7 @@ export default function App() {
                           `Set V-Bucks balance to ${Number(vbucksInput || 0).toLocaleString()}.`,
                         )
                       }
-                      className="px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950"
+                      className="px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
                     >
                       Set
                     </button>
@@ -1494,7 +1509,7 @@ export default function App() {
                         const next = Math.min(1_000_000, (vault?.vbucks ?? 0) + 5000);
                         void mutateVault('/api/vault/vbucks', { amount: next }, `Added 5,000 V-Bucks.`);
                       }}
-                      className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
                       +5,000
                     </button>
@@ -1504,7 +1519,7 @@ export default function App() {
                       onClick={() =>
                         void mutateVault('/api/vault/vbucks', { amount: 100000 }, 'Set V-Bucks balance to 100,000.')
                       }
-                      className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
                       100,000
                     </button>
@@ -1514,7 +1529,7 @@ export default function App() {
                       onClick={() =>
                         void mutateVault('/api/vault/vbucks', { amount: 13500 }, 'Reset V-Bucks balance to 13,500.')
                       }
-                      className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
                       13,500
                     </button>
@@ -1522,65 +1537,65 @@ export default function App() {
                 </div>
 
                 {/* Career Stats & Battle Pass */}
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-3">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <Trophy className="w-4 h-4 text-amber-400" />
+                      <Trophy className="w-4 h-4 text-white" />
                       Career Stats &amp; Battle Pass
                     </h3>
-                    <span className="text-xs font-mono text-slate-400">
+                    <span className="text-xs font-mono text-zinc-400">
                       {(vault?.xp ?? 80_000_000).toLocaleString()} XP
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
                     <label className="space-y-1">
-                      <span className="text-slate-400 block">Victory Royales</span>
+                      <span className="text-zinc-400 block">Victory Royales</span>
                       <input
                         type="number"
                         min={0}
                         max={100000}
                         value={winsInput}
                         onChange={(e) => setWinsInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-slate-400 block">Eliminations</span>
+                      <span className="text-zinc-400 block">Eliminations</span>
                       <input
                         type="number"
                         min={0}
                         max={1000000}
                         value={elimsInput}
                         onChange={(e) => setElimsInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-slate-400 block">Matches Played</span>
+                      <span className="text-zinc-400 block">Matches Played</span>
                       <input
                         type="number"
                         min={0}
                         max={1000000}
                         value={matchesInput}
                         onChange={(e) => setMatchesInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-slate-400 block">Battle Pass Level</span>
+                      <span className="text-zinc-400 block">Battle Pass Level</span>
                       <input
                         type="number"
                         min={1}
                         max={1000}
                         value={bpLevelInput}
                         onChange={(e) => setBpLevelInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
                       />
                     </label>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-slate-800">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-zinc-800">
                     <button
                       type="button"
                       disabled={vaultBusy}
@@ -1597,7 +1612,7 @@ export default function App() {
                           'Saved Career Stats & Battle Pass Level.',
                         )
                       }
-                      className="flex-1 px-3 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                      className="flex-1 px-3 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
                     >
                       Save Stats
                     </button>
@@ -1609,7 +1624,7 @@ export default function App() {
                         setBpLevelInput(String(next));
                         void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Level +1 (Level ${next}).`);
                       }}
-                      className="px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-amber-300"
+                      className="px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-semibold text-zinc-200"
                     >
                       +1 BP Lvl (950 V)
                     </button>
@@ -1621,7 +1636,7 @@ export default function App() {
                         setBpLevelInput(String(next));
                         void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Bundles +10 (Level ${next}).`);
                       }}
-                      className="px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-amber-300"
+                      className="px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-semibold text-zinc-200"
                     >
                       +10 Levels
                     </button>
@@ -1632,7 +1647,7 @@ export default function App() {
                         setBpLevelInput('1000');
                         void mutateVault('/api/vault/stats', { battlePassLevel: 1000 }, 'Maxed Battle Pass Level to 1000 (80M XP).');
                       }}
-                      className="px-3 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950"
+                      className="px-3 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
                     >
                       Max BP (1000)
                     </button>
@@ -1640,10 +1655,10 @@ export default function App() {
                 </div>
 
                 {/* Progressive Styles */}
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-white">Progressive Skin Levels</h3>
-                    <span className="text-xs font-mono text-slate-400">
+                    <span className="text-xs font-mono text-zinc-400">
                       {vault?.progressionMode === 'unlock_all' && (vaultCacheStats?.releasedCount ?? 0) > 100
                         ? `${vaultCacheStats!.releasedCount!.toLocaleString()} Released Items`
                         : `${vault?.grantedItems.length ?? 0} Featured Items`}
@@ -1652,8 +1667,8 @@ export default function App() {
 
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-200 font-medium">Solid Gold Peely</span>
-                      <span className="font-mono tabular-nums text-amber-300">
+                      <span className="text-zinc-200 font-medium">Solid Gold Peely</span>
+                      <span className="font-mono tabular-nums text-zinc-200">
                         {vault?.solidGoldPeelyPercent ?? 100}% (Lvl{' '}
                         {Math.trunc(((vault?.solidGoldPeelyPercent ?? 100) * 350) / 100)}/350)
                       </span>
@@ -1682,14 +1697,14 @@ export default function App() {
                           solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
                         })
                       }
-                      className="w-full accent-amber-400"
+                      className="w-full accent-white"
                     />
                   </div>
 
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-200 font-medium">Scratched 8-Ball Corruption</span>
-                      <span className="font-mono tabular-nums text-amber-300">
+                      <span className="text-zinc-200 font-medium">Scratched 8-Ball Corruption</span>
+                      <span className="font-mono tabular-nums text-zinc-200">
                         {vault?.scratched8BallPercent ?? 100}%
                       </span>
                     </div>
@@ -1717,13 +1732,13 @@ export default function App() {
                           scratched8BallPercent: Number((e.target as HTMLInputElement).value),
                         })
                       }
-                      className="w-full accent-amber-400"
+                      className="w-full accent-white"
                     />
                   </div>
 
-                  <div className="text-[11px] text-slate-400 pt-1">
-                    Or run <span className="font-mono text-amber-300">/peely</span> or{' '}
-                    <span className="font-mono text-amber-300">/stats</span> in Discord to adjust live.
+                  <div className="text-[11px] text-zinc-400 pt-1">
+                    Or run <span className="font-mono text-zinc-200">/peely</span> or{' '}
+                    <span className="font-mono text-zinc-200">/stats</span> in Discord to adjust live.
                   </div>
                 </div>
               </div>
@@ -1732,12 +1747,12 @@ export default function App() {
               <LockerCheckerPanel />
 
               {/* Active Equipped Loadout + Locker Inventory */}
-              <div className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-800 space-y-4">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+                <div className="px-5 py-4 border-b border-zinc-800 space-y-4">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div>
                       <h3 className="text-base font-semibold text-white">Active Loadout &amp; Locker Inventory</h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
+                      <p className="text-xs text-zinc-400 mt-0.5">
                         {vault?.progressionMode === 'unlock_all' && (vaultCacheStats?.releasedCount ?? 0) > 100
                           ? `Unlock All is active (${vaultCacheStats!.releasedCount!.toLocaleString()} released OT1–v44.10 items owned; ${vaultCacheStats!.unreleasedExcluded?.toLocaleString() ?? 0} unreleased excluded). Featured items below are pinned quick-equip shortcuts.`
                           : 'Grant new cosmetics by Template ID, equip them into your active preset, or revoke items anytime.'}
@@ -1761,7 +1776,7 @@ export default function App() {
                         value={grantTemplateInput}
                         onChange={(e) => setGrantTemplateInput(e.target.value)}
                         placeholder="AthenaCharacter:CID_028_..."
-                        className="flex-1 md:w-72 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-400"
+                        className="flex-1 md:w-72 px-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
                       />
                       <button
                         type="submit"
@@ -1779,9 +1794,9 @@ export default function App() {
                     {equippedSlotSummary.map((slot) => (
                       <div
                         key={slot.slot}
-                        className="p-2.5 rounded border border-slate-800 bg-slate-950/70 space-y-0.5"
+                        className="p-2.5 rounded border border-zinc-800 bg-black/70 space-y-0.5"
                       >
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
                           {slot.label}
                         </div>
                         <div className="text-xs font-medium text-white truncate" title={slot.templateId}>
@@ -1794,7 +1809,7 @@ export default function App() {
                   {/* Quick-Grant Presets + Exclusive Skins Presets + Filters */}
                   <div className="space-y-3 pt-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-slate-400 mr-1">Exclusive Presets:</span>
+                      <span className="text-zinc-400 mr-1">Exclusive Presets:</span>
                       {[
                         { label: 'Renegade Raider', tid: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider' },
                         { label: 'Aerial Assault', tid: 'AthenaCharacter:CID_017_Athena_Commando_M' },
@@ -1822,7 +1837,7 @@ export default function App() {
                               `Granted ${item.label} to Locker.`,
                             )
                           }
-                          className="px-2 py-1 rounded border border-amber-500/40 bg-amber-950/20 hover:bg-amber-900/30 text-[11px] text-amber-200"
+                          className="px-2 py-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-[11px] text-white"
                         >
                           ★ {item.label}
                         </button>
@@ -1831,7 +1846,7 @@ export default function App() {
 
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="text-slate-400 mr-1">Quick Grant:</span>
+                        <span className="text-zinc-400 mr-1">Quick Grant:</span>
                         {QUICK_GRANT_PRESETS.map((preset) => (
                           <button
                             key={preset.templateId}
@@ -1844,7 +1859,7 @@ export default function App() {
                                 `Granted ${preset.label} to Locker.`,
                               )
                             }
-                            className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] text-slate-200"
+                            className="px-2 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-[11px] text-zinc-200"
                           >
                             + {preset.label}
                           </button>
@@ -1852,20 +1867,20 @@ export default function App() {
                       </div>
 
                       <div className="relative w-full lg:w-64">
-                        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={lockerSearch}
                           onChange={(e) => setLockerSearch(e.target.value)}
                           placeholder="Search Locker items..."
-                          className="w-full pl-8 pr-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                          className="w-full pl-8 pr-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
                         />
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="px-5 py-2.5 border-b border-slate-800 flex flex-wrap items-center gap-4 bg-slate-900/40">
+                <div className="px-5 py-2.5 border-b border-zinc-800 flex flex-wrap items-center gap-4 bg-zinc-950/40">
                   {(
                     [
                       'All',
@@ -1886,8 +1901,8 @@ export default function App() {
                       onClick={() => setLockerCategory(cat)}
                       className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
                         lockerCategory === cat
-                          ? 'border-amber-400 text-white'
-                          : 'border-transparent text-slate-400 hover:text-slate-200'
+                          ? 'border-white text-white'
+                          : 'border-transparent text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
                       {cat}
@@ -1898,7 +1913,7 @@ export default function App() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 bg-slate-900/30">
+                      <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/30">
                         <th className="py-2.5 px-5 font-medium">Cosmetic</th>
                         <th className="py-2.5 px-4 font-medium">Category</th>
                         <th className="py-2.5 px-4 font-medium">Rarity</th>
@@ -1906,27 +1921,27 @@ export default function App() {
                         <th className="py-2.5 px-5 font-medium text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/70 text-xs">
+                    <tbody className="divide-y divide-zinc-800/70 text-xs">
                       {filteredLockerItems.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="py-8 text-center text-slate-400">
+                          <td colSpan={5} className="py-8 text-center text-zinc-400">
                             No Locker items match your current filter.
                           </td>
                         </tr>
                       ) : (
-                        filteredLockerItems.map((item) => {
+                        filteredLockerItems.map((item, idx) => {
                           const targetSlot = CATEGORY_TO_SLOT[item.category];
                           const isEquipped =
                             Boolean(targetSlot) &&
                             vault?.equipped[targetSlot!]?.toLowerCase() === item.templateId.toLowerCase();
                           return (
-                            <tr key={item.templateId} className="hover:bg-slate-800/30">
+                            <tr key={`${item.templateId}-${idx}`} className="hover:bg-zinc-900/30">
                               <td className="py-2.5 px-5 font-medium text-white whitespace-nowrap">
                                 {item.name}
                               </td>
-                              <td className="py-2.5 px-4 text-slate-300 whitespace-nowrap">{item.category}</td>
-                              <td className="py-2.5 px-4 text-amber-300 whitespace-nowrap">{item.rarity}</td>
-                              <td className="py-2.5 px-4 font-mono text-[11px] text-slate-400 max-w-xs truncate">
+                              <td className="py-2.5 px-4 text-zinc-300 whitespace-nowrap">{item.category}</td>
+                              <td className="py-2.5 px-4 text-zinc-200 whitespace-nowrap">{item.rarity}</td>
+                              <td className="py-2.5 px-4 font-mono text-[11px] text-zinc-400 max-w-xs truncate">
                                 {item.templateId}
                               </td>
                               <td className="py-2.5 px-5 text-right whitespace-nowrap space-x-2">
@@ -1943,8 +1958,8 @@ export default function App() {
                                     }
                                     className={`px-2.5 py-1 rounded text-xs font-medium ${
                                       isEquipped
-                                        ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
-                                        : 'border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                                        ? 'bg-white/10 border border-white/30 text-white'
+                                        : 'border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-200'
                                     }`}
                                   >
                                     {isEquipped ? 'Equipped' : 'Equip'}
@@ -1961,7 +1976,7 @@ export default function App() {
                                     )
                                   }
                                   title="Remove from Locker"
-                                  className="inline-flex items-center p-1.5 rounded border border-slate-800 hover:border-red-900/70 hover:text-red-300 text-slate-400"
+                                  className="inline-flex items-center p-1.5 rounded border border-zinc-800 hover:border-red-900/70 hover:text-red-300 text-zinc-400"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -1977,14 +1992,14 @@ export default function App() {
 
               {/* 24h ProjectR-ShopAI + STW Missions */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                        <ShoppingBag className="w-4 h-4 text-amber-400" />
+                        <ShoppingBag className="w-4 h-4 text-white" />
                         24h ProjectR-ShopAI Catalog
                       </h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
+                      <p className="text-xs text-zinc-400 mt-0.5">
                         Purchase items directly with your offline V-Bucks balance.
                       </p>
                     </div>
@@ -1994,7 +2009,7 @@ export default function App() {
                       onClick={() =>
                         void mutateVault('/api/vault/shop/rotate', {}, 'Rotated 24h AI Item Shop offers.')
                       }
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Rotate Shop
@@ -2009,17 +2024,17 @@ export default function App() {
                       return (
                         <div
                           key={offer.offerId}
-                          className="p-3 rounded-md border border-slate-800 bg-slate-950/70 flex flex-col justify-between gap-2.5"
+                          className="p-3 rounded-md border border-zinc-800 bg-black/70 flex flex-col justify-between gap-2.5"
                         >
                           <div>
-                            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
                               {offer.section} • {offer.rarity}
                             </div>
                             <div className="text-sm font-semibold text-white mt-0.5">{offer.title}</div>
-                            <div className="text-xs text-slate-400 mt-0.5">{offer.description}</div>
+                            <div className="text-xs text-zinc-400 mt-0.5">{offer.description}</div>
                           </div>
                           <div className="flex items-center justify-between gap-2 pt-1">
-                            <span className="text-xs font-mono tabular-nums text-amber-300 font-semibold">
+                            <span className="text-xs font-mono tabular-nums text-zinc-200 font-semibold">
                               {offer.priceVbucks.toLocaleString()} V-Bucks
                             </span>
                             <button
@@ -2028,8 +2043,8 @@ export default function App() {
                               onClick={() => void mutateVault('/api/vault/shop/buy', { offerId: offer.offerId })}
                               className={`px-2.5 py-1 rounded text-xs font-semibold ${
                                 alreadyOwned
-                                  ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                                  ? 'border border-white/30 bg-white/10 text-white'
+                                  : 'bg-white hover:bg-zinc-200 text-black font-semibold'
                               }`}
                             >
                               {alreadyOwned ? 'Owned' : 'Buy'}
@@ -2041,12 +2056,12 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
                       Save the World Missions (PL {vault?.stwPowerLevel ?? 145} • Twine Peaks Unlocked)
                     </h3>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-zinc-400 mt-0.5">
                       Stonewood through Twine Peaks PL 145 &amp; 144 Schematics ready for solo or LAN play.
                     </p>
                   </div>
@@ -2054,20 +2069,20 @@ export default function App() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                        <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
                           <th className="py-2 pr-3 font-medium">Zone</th>
                           <th className="py-2 pr-3 font-medium">Mission</th>
                           <th className="py-2 pr-3 font-medium">Power</th>
                           <th className="py-2 font-medium text-right">Reward</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/70 text-xs">
+                      <tbody className="divide-y divide-zinc-800/70 text-xs">
                         {stwMissions.map((m) => (
                           <tr key={m.missionName}>
-                            <td className="py-2.5 pr-3 text-slate-300 whitespace-nowrap">{m.zone}</td>
+                            <td className="py-2.5 pr-3 text-zinc-300 whitespace-nowrap">{m.zone}</td>
                             <td className="py-2.5 pr-3 text-white font-medium">{m.missionName}</td>
-                            <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-400">PL {m.powerLevel}</td>
-                            <td className="py-2.5 text-right font-mono tabular-nums text-amber-300 whitespace-nowrap">
+                            <td className="py-2.5 pr-3 font-mono tabular-nums text-zinc-400">PL {m.powerLevel}</td>
+                            <td className="py-2.5 text-right font-mono tabular-nums text-zinc-200 whitespace-nowrap">
                               +{m.vbucksReward} V-Bucks
                             </td>
                           </tr>
@@ -2083,27 +2098,27 @@ export default function App() {
               {/* Step 1 + Step 2 Flat Grid */}
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Account & OAuth Card */}
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold text-white">1. Link Discord Account</h2>
-                      <p className="text-xs text-slate-400 mt-1">
+                      <p className="text-xs text-zinc-400 mt-1">
                         Sign in with Discord OAuth to fetch servers where you have Administrator or Manage Server permission.
                       </p>
                     </div>
                   </div>
 
                   {status?.connected && status.user ? (
-                    <div className="flex items-center justify-between gap-3 border border-slate-800 bg-slate-900/70 rounded-md p-3">
+                    <div className="flex items-center justify-between gap-3 border border-zinc-800 bg-zinc-950/70 rounded-md p-3">
                       <div className="flex items-center gap-3 min-w-0">
                         {status.user.avatarUrl ? (
                           <img
                             src={status.user.avatarUrl}
                             alt={status.user.displayName}
-                            className="w-10 h-10 rounded-md object-cover border border-slate-700 shrink-0"
+                            className="w-10 h-10 rounded-md object-cover border border-zinc-800 shrink-0"
                           />
                         ) : (
-                          <div className="w-10 h-10 rounded-md bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-sm font-semibold text-indigo-300 shrink-0">
+                          <div className="w-10 h-10 rounded-md bg-zinc-900 border border-zinc-700 flex items-center justify-center text-sm font-semibold text-white shrink-0">
                             {status.user.displayName.slice(0, 2).toUpperCase()}
                           </div>
                         )}
@@ -2111,16 +2126,16 @@ export default function App() {
                           <div className="text-sm font-semibold text-white truncate">
                             {status.user.displayName}
                           </div>
-                          <div className="text-xs font-mono text-slate-400 truncate">
+                          <div className="text-xs font-mono text-zinc-400 truncate">
                             @{status.user.username} • ID {status.user.id}
                           </div>
                         </div>
                       </div>
-                      <span className="text-xs font-medium text-emerald-400 shrink-0">Verified</span>
+                      <span className="text-xs font-medium text-white shrink-0">Verified</span>
                     </div>
                   ) : (
-                    <div className="border border-slate-800 bg-slate-900/50 rounded-md p-4 space-y-3">
-                      <p className="text-xs text-slate-300 leading-relaxed">
+                    <div className="border border-zinc-800 bg-zinc-950/50 rounded-md p-4 space-y-3">
+                      <p className="text-xs text-zinc-300 leading-relaxed">
                         {status && !status.oauthConfigured
                           ? 'Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in the local environment and register the callback URL below in the Discord Developer Portal.'
                           : 'Click Connect Discord Account to authorize read access to your Discord username and server list.'}
@@ -2129,7 +2144,7 @@ export default function App() {
                         type="button"
                         onClick={() => void handleConnectDiscord(false)}
                         disabled={connecting}
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-xs font-semibold text-white"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black"
                       >
                         <Link2 className="w-3.5 h-3.5" />
                         {connecting ? 'Waiting for Discord...' : 'Connect Discord Account'}
@@ -2138,13 +2153,13 @@ export default function App() {
                   )}
 
                   {status?.linkedBinding && (
-                    <div className="border border-amber-500/30 bg-amber-950/20 rounded-md p-3 text-xs space-y-1">
-                      <div className="font-semibold text-amber-300">Active Server Binding</div>
-                      <div className="text-slate-300">
+                    <div className="border border-zinc-700 bg-zinc-900/30 rounded-md p-3 text-xs space-y-1">
+                      <div className="font-semibold text-zinc-200">Active Server Binding</div>
+                      <div className="text-zinc-300">
                         Server: <span className="font-medium text-white">{status.linkedBinding.guildName}</span>{' '}
                         (<span className="font-mono">{status.linkedBinding.guildId}</span>)
                       </div>
-                      <div className="text-slate-400 font-mono tabular-nums">
+                      <div className="text-zinc-400 font-mono tabular-nums">
                         App ID {status.linkedBinding.botClientId} • Permissions {status.linkedBinding.permissionsMask}
                       </div>
                     </div>
@@ -2152,16 +2167,16 @@ export default function App() {
                 </div>
 
                 {/* Bot Invite & Permissions Builder */}
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                   <div>
                     <h2 className="text-base font-semibold text-white">2. Bot Application &amp; Invite URL</h2>
-                    <p className="text-xs text-slate-400 mt-1">
+                    <p className="text-xs text-zinc-400 mt-1">
                       Enter your Discord Application Client ID (Snowflake) and choose bot permissions to invite ProjectR-Bot to your server.
                     </p>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label htmlFor="bot-client-id" className="block text-xs font-medium text-slate-300">
+                    <label htmlFor="bot-client-id" className="block text-xs font-medium text-zinc-300">
                       Discord Application Client ID
                     </label>
                     <input
@@ -2171,17 +2186,17 @@ export default function App() {
                       value={botClientId}
                       onChange={(e) => setBotClientId(e.target.value)}
                       placeholder="1290000000000000000"
-                      className="w-full px-3 py-2 rounded-md border border-slate-700 bg-slate-950 text-sm font-mono tabular-nums text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-400"
+                      className="w-full px-3 py-2 rounded-md border border-zinc-800 bg-black text-sm font-mono tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
                     />
                   </div>
 
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-300 flex items-center gap-1.5">
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="font-medium text-zinc-300 flex items-center gap-1.5">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
                         Server Permissions
                       </span>
-                      <span className="font-mono tabular-nums text-slate-400">Mask: {permissionsMask}</span>
+                      <span className="font-mono tabular-nums text-zinc-400">Mask: {permissionsMask}</span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {BOT_PERMISSIONS.map((perm) => {
@@ -2189,13 +2204,13 @@ export default function App() {
                         return (
                           <label
                             key={perm.id}
-                            className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-slate-800 bg-slate-900/60 text-xs text-slate-200 cursor-pointer hover:border-slate-700"
+                            className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-zinc-800 bg-zinc-950/60 text-xs text-zinc-200 cursor-pointer hover:border-zinc-800"
                           >
                             <input
                               type="checkbox"
                               checked={checked}
                               onChange={() => togglePermission(perm.id)}
-                              className="accent-amber-400"
+                              className="accent-white"
                             />
                             <span className="truncate">{perm.label}</span>
                           </label>
@@ -2211,7 +2226,7 @@ export default function App() {
                           type="button"
                           onClick={() => void handleConnectDiscord(true)}
                           disabled={connecting}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-xs font-semibold text-white"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black"
                         >
                           <Link2 className="w-3.5 h-3.5" />
                           {selectedGuild ? `Authorize & Add Bot to ${selectedGuild.name}` : 'Add Bot via Code Grant'}
@@ -2223,7 +2238,7 @@ export default function App() {
                             href={inviteUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             {selectedGuild ? `Direct Invite (${selectedGuild.name})` : 'Direct Bot Invite'}
@@ -2231,95 +2246,95 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => void copyText('invite', inviteUrl)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
                           >
-                            {copiedKey === 'invite' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            {copiedKey === 'invite' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                             {copiedKey === 'invite' ? 'Copied Invite URL' : 'Copy Invite Link'}
                           </button>
                         </>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      If Discord says <span className="text-slate-200 font-medium">&quot;Integration requires code grant&quot;</span>: either use <span className="text-slate-200 font-medium">Add Bot via Code Grant</span> above, or open the Discord Developer Portal &rarr; <span className="text-slate-200">Bot &rarr; Authorization Flow</span> and turn <span className="text-slate-200 font-medium">Requires OAuth2 Code Grant</span> OFF for Direct Invite links.
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      If Discord says <span className="text-zinc-200 font-medium">&quot;Integration requires code grant&quot;</span>: either use <span className="text-zinc-200 font-medium">Add Bot via Code Grant</span> above, or open the Discord Developer Portal &rarr; <span className="text-zinc-200">Bot &rarr; Authorization Flow</span> and turn <span className="text-zinc-200 font-medium">Requires OAuth2 Code Grant</span> OFF for Direct Invite links.
                     </p>
                   </div>
                 </div>
               </section>
 
               {/* Server Table */}
-              <section className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <section className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+                <div className="px-5 py-4 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-semibold text-white">3. Choose a Discord Server</h2>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-zinc-400 mt-0.5">
                       Pick which server you want pre-selected for bot installation and saved to your session binding.
                     </p>
                   </div>
                   <div className="relative w-full sm:w-64">
-                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={guildSearch}
                       onChange={(e) => setGuildSearch(e.target.value)}
                       placeholder="Filter servers..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                      className="w-full pl-8 pr-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
                     />
                   </div>
                 </div>
 
                 {!status?.connected ? (
                   <div className="p-8 text-center space-y-2">
-                    <Server className="w-6 h-6 text-slate-500 mx-auto" />
-                    <div className="text-sm font-medium text-slate-200">No Discord account linked</div>
-                    <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    <Server className="w-6 h-6 text-zinc-500 mx-auto" />
+                    <div className="text-sm font-medium text-zinc-200">No Discord account linked</div>
+                    <p className="text-xs text-zinc-400 max-w-md mx-auto">
                       Connect your Discord account above to load your servers here, or enter your Bot Client ID and click Add Bot to Discord Server to pick a server directly on Discord.
                     </p>
                   </div>
                 ) : filteredGuilds.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-400">
+                  <div className="p-8 text-center text-xs text-zinc-400">
                     No matching servers found for this Discord account.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 bg-slate-900/40">
+                        <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/40">
                           <th className="py-2.5 px-5 font-medium">Server</th>
                           <th className="py-2.5 px-4 font-medium">Server ID</th>
                           <th className="py-2.5 px-4 font-medium">Access</th>
                           <th className="py-2.5 px-5 font-medium text-right">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/70 text-xs">
+                      <tbody className="divide-y divide-zinc-800/70 text-xs">
                         {filteredGuilds.map((guild) => {
                           const isSelected = selectedGuildId === guild.id;
                           return (
-                            <tr key={guild.id} className="hover:bg-slate-800/30">
+                            <tr key={guild.id} className="hover:bg-zinc-900/30">
                               <td className="py-2.5 px-5">
                                 <div className="flex items-center gap-2.5">
                                   {guild.iconUrl ? (
                                     <img
                                       src={guild.iconUrl}
                                       alt={guild.name}
-                                      className="w-7 h-7 rounded border border-slate-700 object-cover shrink-0"
+                                      className="w-7 h-7 rounded border border-zinc-800 object-cover shrink-0"
                                     />
                                   ) : (
-                                    <div className="w-7 h-7 rounded border border-slate-700 bg-slate-800 flex items-center justify-center text-[11px] font-semibold text-slate-300 shrink-0">
+                                    <div className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 flex items-center justify-center text-[11px] font-semibold text-zinc-300 shrink-0">
                                       {guild.name.slice(0, 2).toUpperCase()}
                                     </div>
                                   )}
                                   <span className="font-medium text-white truncate max-w-xs">{guild.name}</span>
                                 </div>
                               </td>
-                              <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400">{guild.id}</td>
+                              <td className="py-2.5 px-4 font-mono tabular-nums text-zinc-400">{guild.id}</td>
                               <td className="py-2.5 px-4">
                                 <span
                                   className={
                                     guild.owner
-                                      ? 'text-amber-300 font-medium'
+                                      ? 'text-zinc-200 font-medium'
                                       : guild.canManage
-                                        ? 'text-emerald-400 font-medium'
-                                        : 'text-slate-500'
+                                        ? 'text-white font-medium'
+                                        : 'text-zinc-500'
                                   }
                                 >
                                   {guild.owner ? 'Owner' : guild.canManage ? 'Can Add Bot' : 'Member Only'}
@@ -2332,8 +2347,8 @@ export default function App() {
                                   onClick={() => void handleBindServer(guild)}
                                   className={`px-3 py-1 rounded text-xs font-medium whitespace-nowrap ${
                                     isSelected
-                                      ? 'bg-amber-500/20 border border-amber-400/50 text-amber-300'
-                                      : 'border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 disabled:opacity-40'
+                                      ? 'bg-white/10 border border-white/40 text-white'
+                                      : 'border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-200 disabled:opacity-40'
                                   }`}
                                 >
                                   {isSelected ? 'Selected & Linked' : 'Select & Link'}
@@ -2350,53 +2365,53 @@ export default function App() {
 
               {/* ProjectR.toml Sync, Gateway Launch & OAuth Redirect Reference */}
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-3">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">Local ProjectR.toml [discord] Block</h3>
                     <button
                       type="button"
                       onClick={() => void copyText('toml', tomlSnippet)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
-                      {copiedKey === 'toml' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'toml' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'toml' ? 'Copied' : 'Copy'}
                     </button>
                   </div>
-                  <p className="text-xs text-slate-400">
-                    Paste this into <span className="font-mono text-slate-200">ProjectR.toml</span> next to <span className="font-mono text-slate-200">ProjectR-Bot.exe</span> so Gateway Slash Commands target your linked server immediately.
+                  <p className="text-xs text-zinc-400">
+                    Paste this into <span className="font-mono text-zinc-200">ProjectR.toml</span> next to <span className="font-mono text-zinc-200">ProjectR-Bot.exe</span> so Gateway Slash Commands target your linked server immediately.
                   </p>
-                  <pre className="p-3 rounded-md border border-slate-800 bg-slate-950 text-xs font-mono text-slate-200 overflow-x-auto">
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
                     {tomlSnippet}
                   </pre>
                 </div>
 
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-3">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">Bring Bot Online on Windows</h3>
                     <button
                       type="button"
                       onClick={() => void copyText('ps', powershellRunSnippet)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
-                      {copiedKey === 'ps' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'ps' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'ps' ? 'Copied' : 'Copy PowerShell'}
                     </button>
                   </div>
-                  <p className="text-xs text-slate-400">
-                    Discord bots go online automatically on launch or from this portal. With <span className="font-mono text-slate-200">DISCORD_BOT_TOKEN</span> active, all 12 commands run live and update Locker &amp; Stats even without Fortnite launched.
+                  <p className="text-xs text-zinc-400">
+                    Discord bots go online automatically on launch or from this portal. With <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> active, all 12 commands run live and update Locker &amp; Stats even without Fortnite launched.
                   </p>
-                  <pre className="p-3 rounded-md border border-slate-800 bg-slate-950 text-xs font-mono text-emerald-300 overflow-x-auto">
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
                     {powershellRunSnippet}
                   </pre>
-                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                    <span className="truncate font-mono text-amber-300/90">
+                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <span className="truncate font-mono text-zinc-200/90">
                       Callback: {status?.redirectUri || `${window.location.origin}/auth/callback`}
                     </span>
                     {status?.redirectUri && (
                       <button
                         type="button"
                         onClick={() => void copyText('redirect', status.redirectUri)}
-                        className="shrink-0 text-slate-300 hover:text-white underline"
+                        className="shrink-0 text-zinc-300 hover:text-white underline"
                       >
                         {copiedKey === 'redirect' ? 'Copied' : 'Copy Redirect'}
                       </button>
@@ -2407,12 +2422,12 @@ export default function App() {
             </>
           ) : activeView === 'slash-commands' ? (
             <section className="space-y-5">
-              <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="text-base font-semibold text-white">
                     Launcher &amp; Game Slash Commands ({slashCommands.length || 12})
                   </h2>
-                  <p className="text-xs text-slate-400 max-w-2xl">
+                  <p className="text-xs text-zinc-400 max-w-2xl">
                     All commands execute 24/7 against the Project R Locker &amp; Stats vault even when Fortnite is not launched, and automatically clear duplicate per-server command entries.
                   </p>
                 </div>
@@ -2421,7 +2436,7 @@ export default function App() {
                     type="button"
                     disabled={!status?.connected || !status?.hasBotToken || syncingCommands}
                     onClick={() => void handleRegisterCommands(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-xs font-semibold text-slate-950 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-45 text-xs font-semibold text-black whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingCommands ? 'animate-spin' : ''}`} />
                     {syncingCommands ? 'Syncing Commands...' : 'Sync Commands & Remove Duplicates'}
@@ -2430,13 +2445,13 @@ export default function App() {
               </div>
 
               {!status?.hasBotToken && (
-                <div className="border border-slate-800 bg-slate-900/60 rounded-lg px-4 py-3 text-xs text-slate-300 leading-relaxed">
-                  <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-amber-300">ProjectR-Bot</span> with <span className="font-mono text-slate-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all 12 commands globally without duplicates.
+                <div className="border border-zinc-800 bg-zinc-950/60 rounded-lg px-4 py-3 text-xs text-zinc-300 leading-relaxed">
+                  <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-zinc-200">ProjectR-Bot</span> with <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all 12 commands globally without duplicates.
                 </div>
               )}
 
-              <div className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">
-                <div className="px-5 py-3 border-b border-slate-800 flex flex-wrap items-center gap-4 bg-slate-900/40">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+                <div className="px-5 py-3 border-b border-zinc-800 flex flex-wrap items-center gap-4 bg-zinc-950/40">
                   {(['All', 'Launcher', 'Game & Locker', 'Shop & STW', 'Diagnostics'] as CommandCategoryFilter[]).map(
                     (cat) => (
                       <button
@@ -2445,8 +2460,8 @@ export default function App() {
                         onClick={() => setCommandCategory(cat)}
                         className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
                           commandCategory === cat
-                            ? 'border-amber-400 text-white'
-                            : 'border-transparent text-slate-400 hover:text-slate-200'
+                            ? 'border-white text-white'
+                            : 'border-transparent text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         {cat}
@@ -2458,37 +2473,37 @@ export default function App() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 bg-slate-900/30">
+                      <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/30">
                         <th className="py-2.5 px-5 font-medium">Command</th>
                         <th className="py-2.5 px-4 font-medium">Area</th>
                         <th className="py-2.5 px-4 font-medium">Action in Launcher / Fortnite</th>
                         <th className="py-2.5 px-5 font-medium">Example Usage</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/70 text-xs">
+                    <tbody className="divide-y divide-zinc-800/70 text-xs">
                       {filteredCommands.map((cmd) => (
-                        <tr key={cmd.name} className="hover:bg-slate-800/30 align-top">
+                        <tr key={cmd.name} className="hover:bg-zinc-900/30 align-top">
                           <td className="py-3 px-5 whitespace-nowrap">
-                            <span className="font-mono font-semibold text-amber-300">/{cmd.name}</span>
+                            <span className="font-mono font-semibold text-zinc-200">/{cmd.name}</span>
                             {cmd.options && cmd.options.length > 0 && (
-                              <div className="text-[11px] font-mono text-slate-400 mt-1">
+                              <div className="text-[11px] font-mono text-zinc-400 mt-1">
                                 {cmd.options.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(' ')}
                               </div>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-slate-300 whitespace-nowrap">{cmd.category}</td>
-                          <td className="py-3 px-4 text-slate-300">{cmd.description}</td>
-                          <td className="py-3 px-5 font-mono text-[11px] text-slate-400">
+                          <td className="py-3 px-4 text-zinc-300 whitespace-nowrap">{cmd.category}</td>
+                          <td className="py-3 px-4 text-zinc-300">{cmd.description}</td>
+                          <td className="py-3 px-5 font-mono text-[11px] text-zinc-400">
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate max-w-xs">{cmd.example}</span>
                               <button
                                 type="button"
                                 onClick={() => void copyText(`cmd-${cmd.name}`, cmd.example)}
-                                className="shrink-0 p-1 rounded border border-slate-800 hover:border-slate-700 text-slate-300"
+                                className="shrink-0 p-1 rounded border border-zinc-800 hover:border-zinc-800 text-zinc-300"
                                 title="Copy command example"
                               >
                                 {copiedKey === `cmd-${cmd.name}` ? (
-                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <Check className="w-3 h-3 text-white" />
                                 ) : (
                                   <Copy className="w-3 h-3" />
                                 )}
@@ -2504,16 +2519,16 @@ export default function App() {
             </section>
           ) : activeView === 'devices' ? (
             <section className="space-y-5">
-              <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold text-white">Supported Hardware &amp; Setup Tutorials</h2>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Select any device below for its complete step-by-step install tutorial, LAN Bridge settings, and generated <span className="font-mono text-slate-200">DefaultEngine.ini</span>.
+                    <p className="text-xs text-zinc-400 mt-1">
+                      Select any device below for its complete step-by-step install tutorial, LAN Bridge settings, and generated <span className="font-mono text-zinc-200">DefaultEngine.ini</span>.
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <label htmlFor="lan-host-ip" className="text-xs text-slate-400 whitespace-nowrap">
+                    <label htmlFor="lan-host-ip" className="text-xs text-zinc-400 whitespace-nowrap">
                       Host LAN IP
                     </label>
                     <input
@@ -2522,7 +2537,7 @@ export default function App() {
                       value={lanHostIp}
                       onChange={(e) => setLanHostIp(e.target.value)}
                       placeholder="192.168.1.50"
-                      className="w-36 px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-amber-400"
+                      className="w-36 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono tabular-nums text-white focus:outline-none focus:border-white"
                     />
                   </div>
                 </div>
@@ -2537,15 +2552,15 @@ export default function App() {
                         onClick={() => setSelectedDeviceId(dev.id)}
                         className={`text-left p-3.5 rounded-md border transition-colors ${
                           active
-                            ? 'border-amber-400/70 bg-amber-950/20'
-                            : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
+                            ? 'border-white/70 bg-zinc-900/30'
+                            : 'border-zinc-800 bg-zinc-950/50 hover:border-zinc-800'
                         }`}
                       >
-                        <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                        <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
                           {dev.family}
                         </div>
                         <div className="text-sm font-semibold text-white mt-0.5">{dev.label}</div>
-                        <div className="text-[11px] text-amber-300 font-mono mt-1">{dev.artifact}</div>
+                        <div className="text-[11px] text-zinc-200 font-mono mt-1">{dev.artifact}</div>
                       </button>
                     );
                   })}
@@ -2553,24 +2568,24 @@ export default function App() {
               </div>
 
               {/* Full Step-by-Step Tutorial Card for Selected Hardware */}
-              <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
                       Step-by-Step Tutorial: {activeDevice.label}
                     </h3>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Required release download: <span className="font-mono text-amber-300">{activeDevice.artifact}</span>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Required release download: <span className="font-mono text-zinc-200">{activeDevice.artifact}</span>
                     </p>
                   </div>
                   {activeDevice.terminalSnippet && (
                     <button
                       type="button"
                       onClick={() => void copyText('tutorial-cmd', activeDevice.terminalSnippet || '')}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200 self-start"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200 self-start"
                     >
                       {copiedKey === 'tutorial-cmd' ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-white" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
@@ -2579,21 +2594,21 @@ export default function App() {
                   )}
                 </div>
 
-                <ol className="space-y-2 text-xs text-slate-200 list-decimal pl-5 leading-relaxed">
+                <ol className="space-y-2 text-xs text-zinc-200 list-decimal pl-5 leading-relaxed">
                   {activeDevice.tutorialSteps.map((step) => (
                     <li key={step}>{step}</li>
                   ))}
                 </ol>
 
                 {activeDevice.terminalSnippet && (
-                  <pre className="p-3 rounded-md border border-slate-800 bg-slate-950 text-xs font-mono text-emerald-300 overflow-x-auto">
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
                     {activeDevice.terminalSnippet}
                   </pre>
                 )}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-3">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">
                       {activeDevice.label} — Setup Notes
@@ -2601,75 +2616,75 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void copyText('platform-toml', devicePlatformToml)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
-                      {copiedKey === 'platform-toml' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'platform-toml' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'platform-toml' ? 'Copied' : 'Copy [platform]'}
                     </button>
                   </div>
-                  <ul className="space-y-2 text-xs text-slate-300 list-disc pl-4">
+                  <ul className="space-y-2 text-xs text-zinc-300 list-disc pl-4">
                     {activeDevice.notes.map((line) => (
                       <li key={line}>{line}</li>
                     ))}
                   </ul>
-                  <pre className="p-3 rounded-md border border-slate-800 bg-slate-950 text-xs font-mono text-slate-200 overflow-x-auto">
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
                     {devicePlatformToml}
                   </pre>
                 </div>
 
-                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-3">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white">Generated DefaultEngine.ini Override</h3>
                     <button
                       type="button"
                       onClick={() => void copyText('engine-ini', deviceEngineIni)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                     >
-                      {copiedKey === 'engine-ini' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'engine-ini' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedKey === 'engine-ini' ? 'Copied INI' : 'Copy INI'}
                     </button>
                   </div>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     {activeDevice.requiresLanBridge
                       ? `Points ${activeDevice.label} directly at your host LAN bridge (${effectiveLanIp}:3551 HTTP & :3552 XMPP).`
                       : `Runs locally on 127.0.0.1 loopback for ${activeDevice.label}. Or run /platform inside Discord to update live.`}
                   </p>
-                  <pre className="p-3 rounded-md border border-slate-800 bg-slate-950 text-xs font-mono text-emerald-300 overflow-x-auto">
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
                     {deviceEngineIni}
                   </pre>
                 </div>
               </div>
 
               {activeDevice.id === 'ps5_jailbroken' && (
-                <div className="border border-amber-500/30 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                <div className="border border-zinc-700 bg-zinc-950 rounded-lg p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold text-amber-300">
+                      <h3 className="text-sm font-semibold text-zinc-200">
                         PS5 .pkg Error Fix — Run Unpacked via Itemzflow + etaHEN / kstuff
                       </h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Repacking native PS5 Fortnite builds into a retail <span className="font-mono text-slate-200">.pkg</span> fails with <span className="font-mono text-red-300">CE-100028-1</span> / keystone / encryption errors. Skip <span className="font-mono text-slate-200">.pkg</span> and launch the unpacked decrypted folder directly:
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Repacking native PS5 Fortnite builds into a retail <span className="font-mono text-zinc-200">.pkg</span> fails with <span className="font-mono text-red-300">CE-100028-1</span> / keystone / encryption errors. Skip <span className="font-mono text-zinc-200">.pkg</span> and launch the unpacked decrypted folder directly:
                       </p>
                     </div>
                   </div>
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <ol className="text-xs text-slate-300 space-y-2 list-decimal pl-4">
+                    <ol className="text-xs text-zinc-300 space-y-2 list-decimal pl-4">
                       <li>
-                        Enable <span className="font-mono text-white">etaHEN</span> + <span className="font-mono text-white">kstuff</span> in PS5 <span className="font-mono text-slate-200">etaHEN Toolbox</span> so decrypted <span className="font-mono text-slate-200">eboot.bin</span> runs without a retail `.pkg`.
+                        Enable <span className="font-mono text-white">etaHEN</span> + <span className="font-mono text-white">kstuff</span> in PS5 <span className="font-mono text-zinc-200">etaHEN Toolbox</span> so decrypted <span className="font-mono text-zinc-200">eboot.bin</span> runs without a retail `.pkg`.
                       </li>
                       <li>
-                        Copy the unpacked folder (<span className="font-mono text-slate-200">eboot.bin, sce_sys/, FortniteGame/, Engine/</span>) over FTP (port <span className="font-mono text-slate-200">1337/2121</span>) to <span className="font-mono text-amber-300">/data/games/ProjectR/</span> or exFAT USB <span className="font-mono text-amber-300">/mnt/usb0/ProjectR/</span>.
+                        Copy the unpacked folder (<span className="font-mono text-zinc-200">eboot.bin, sce_sys/, FortniteGame/, Engine/</span>) over FTP (port <span className="font-mono text-zinc-200">1337/2121</span>) to <span className="font-mono text-zinc-200">/data/games/ProjectR/</span> or exFAT USB <span className="font-mono text-zinc-200">/mnt/usb0/ProjectR/</span>.
                       </li>
                       <li>
-                        Place the generated <span className="font-mono text-slate-200">DefaultEngine.ini</span> into <span className="font-mono text-slate-200">FortniteGame/Saved/Config/PS5/</span> and <span className="font-mono text-slate-200">FortniteGame/Config/</span>.
+                        Place the generated <span className="font-mono text-zinc-200">DefaultEngine.ini</span> into <span className="font-mono text-zinc-200">FortniteGame/Saved/Config/PS5/</span> and <span className="font-mono text-zinc-200">FortniteGame/Config/</span>.
                       </li>
                       <li>
-                        Open <span className="font-mono text-white">Itemzflow</span> &rarr; <span className="font-mono text-slate-200">Scan / Add Path</span> &rarr; <span className="font-mono text-slate-200">Change App Type: PS5 App</span> (or <span className="font-mono text-slate-200">PS4 App</span> for older PS4-compat dumps) &rarr; <span className="font-mono text-emerald-300">Launch</span>.
+                        Open <span className="font-mono text-white">Itemzflow</span> &rarr; <span className="font-mono text-zinc-200">Scan / Add Path</span> &rarr; <span className="font-mono text-zinc-200">Change App Type: PS5 App</span> (or <span className="font-mono text-zinc-200">PS4 App</span> for older PS4-compat dumps) &rarr; <span className="font-mono text-zinc-200">Launch</span>.
                       </li>
                     </ol>
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-slate-300">
+                        <span className="text-xs font-medium text-zinc-300">
                           Optional <span className="font-mono">sce_sys/param.json</span> (for Itemzflow)
                         </span>
                         <button
@@ -2680,17 +2695,17 @@ export default function App() {
                               `{\n  "applicationCategoryType": 0,\n  "contentId": "UP1477-PPSA01922_00-PROJECTROFFLINE0",\n  "localizedParameters": {\n    "defaultLanguage": "en-US",\n    "en-US": { "titleName": "Project R Offline" }\n  },\n  "titleId": "PPSA01922",\n  "contentVersion": "01.000.000"\n}`,
                             )
                           }
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
                         >
                           {copiedKey === 'ps5-param' ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <Check className="w-3.5 h-3.5 text-white" />
                           ) : (
                             <Copy className="w-3.5 h-3.5" />
                           )}
                           {copiedKey === 'ps5-param' ? 'Copied JSON' : 'Copy param.json'}
                         </button>
                       </div>
-                      <pre className="p-3 rounded-md border border-slate-800 bg-slate-950 text-[11px] font-mono text-slate-200 overflow-x-auto">
+                      <pre className="p-3 rounded-md border border-zinc-800 bg-black text-[11px] font-mono text-zinc-200 overflow-x-auto">
 {`{
   "applicationCategoryType": 0,
   "contentId": "UP1477-PPSA01922_00-PROJECTROFFLINE0",
@@ -2708,30 +2723,30 @@ export default function App() {
               )}
             </section>
           ) : (
-            <section className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-800">
+            <section className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+              <div className="px-5 py-4 border-b border-zinc-800">
                 <h2 className="text-base font-semibold text-white">Project R Suite Architecture (OT1 – v44.10)</h2>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   Strict loopback bindings across Rust, C++20 MSVC, and .NET 10 components supporting Online Test Alpha builds (OT1) through Current Season (v44.10).
                 </p>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 bg-slate-900/40">
+                    <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/40">
                       <th className="py-2.5 px-5 font-medium">Module</th>
                       <th className="py-2.5 px-4 font-medium">Artifact</th>
                       <th className="py-2.5 px-4 font-medium">Loopback / Host</th>
                       <th className="py-2.5 px-5 font-medium">Capabilities</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70 text-xs">
+                  <tbody className="divide-y divide-zinc-800/70 text-xs">
                     {SUITE_MODULES.map((mod) => (
-                      <tr key={mod.name} className="hover:bg-slate-800/30">
+                      <tr key={mod.name} className="hover:bg-zinc-900/30">
                         <td className="py-3 px-5 font-mono font-medium text-white whitespace-nowrap">{mod.name}</td>
-                        <td className="py-3 px-4 font-mono text-amber-300 whitespace-nowrap">{mod.output}</td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-300 whitespace-nowrap">{mod.endpoint}</td>
-                        <td className="py-3 px-5 text-slate-400">{mod.scope}</td>
+                        <td className="py-3 px-4 font-mono text-zinc-200 whitespace-nowrap">{mod.output}</td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-zinc-300 whitespace-nowrap">{mod.endpoint}</td>
+                        <td className="py-3 px-5 text-zinc-400">{mod.scope}</td>
                       </tr>
                     ))}
                   </tbody>

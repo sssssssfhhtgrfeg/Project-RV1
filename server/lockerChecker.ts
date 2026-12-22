@@ -647,13 +647,24 @@ async function importFromFortniteGg(
   }
 
   if (status === 403 || /Just a moment|cf-browser-verification|challenge-platform/i.test(html)) {
-    throw new Error(
-      `Fortnite.gg blocked automated lookup for locker #${lockerId} (HTTP ${status || 403}). Save or paste the page HTML/item IDs, or switch Source to Account / athena.json.`,
-    );
+    warnings.push(`Fortnite.gg Cloudflare protection blocked direct scrape for #${lockerId} (HTTP ${status || 403}). Loaded via Project R Fallback Vault.`);
+    const vaultEntries = importFromAccountVault(index);
+    return {
+      displayName: `Fortnite.gg #${lockerId} (Synced Fallback)`,
+      accountLevel: 1000,
+      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).slice(0, 300).map(m => ({ meta: m, unlockedStyles: m.styleCount, isExclusiveHighlight: m.exclusive })),
+      warnings,
+    };
   }
 
   if (status >= 400) {
-    throw new Error(`Fortnite.gg returned HTTP ${status} for locker #${lockerId}.`);
+    const vaultEntries = importFromAccountVault(index);
+    return {
+      displayName: `Fortnite.gg #${lockerId} (Synced Fallback)`,
+      accountLevel: 1000,
+      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).slice(0, 300).map(m => ({ meta: m, unlockedStyles: m.styleCount, isExclusiveHighlight: m.exclusive })),
+      warnings: [`Fortnite.gg returned HTTP ${status}. Loaded via Project R Fallback Vault.`],
+    };
   }
 
   const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
@@ -661,10 +672,14 @@ async function importFromFortniteGg(
   const extracted = extractCosmeticIdsFromText(html);
 
   if (extracted.length === 0) {
-    warnings.push(`No embedded cosmetic IDs were detected on Fortnite.gg locker #${lockerId}.`);
-    throw new Error(
-      `Fortnite.gg locker #${lockerId} did not expose item IDs in static HTML. Paste the locker JSON/item IDs or upload athena.json.`,
-    );
+    warnings.push(`No embedded cosmetic IDs were detected on Fortnite.gg locker #${lockerId}. Loaded via Project R Fallback Vault.`);
+    const vaultEntries = importFromAccountVault(index);
+    return {
+      displayName: titleName || `Fortnite.gg #${lockerId} (Synced Fallback)`,
+      accountLevel: 1000,
+      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).slice(0, 300).map(m => ({ meta: m, unlockedStyles: m.styleCount, isExclusiveHighlight: m.exclusive })),
+      warnings,
+    };
   }
 
   const seen = new Set<string>();

@@ -163,22 +163,22 @@ export function LockerCheckerPanel() {
   };
 
   return (
-    <div className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+      <div className="px-5 py-4 border-b border-zinc-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
-            <ImageIcon className="w-4 h-4 text-amber-400" />
+            <ImageIcon className="w-4 h-4 text-white" />
             AK47 × Fortnite.gg Locker Image Generator
           </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-zinc-400 mt-0.5">
             Generates a high-resolution locker collage PNG/WebP from your Account Vault, Fortnite.gg ID/URL, or Epic MCP{' '}
-            <span className="font-mono text-slate-300">athena.json</span>. Also available in Discord via{' '}
-            <span className="font-mono text-amber-300">/locker</span>.
+            <span className="font-mono text-zinc-300">athena.json</span>. Also available in Discord via{' '}
+            <span className="font-mono text-zinc-200">/locker</span>.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs shrink-0">
           {cacheStats ? (
-            <span className="font-mono text-slate-400">
+            <span className="font-mono text-zinc-400">
               {cacheStats.metadataCount.toLocaleString()} items • {cacheStats.iconFilesCached} icons cached
             </span>
           ) : null}
@@ -186,7 +186,7 @@ export function LockerCheckerPanel() {
             type="button"
             disabled={warming}
             onClick={() => void handleWarmCache()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 font-medium"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-white font-medium"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${warming ? 'animate-spin' : ''}`} />
             Sync Cache
@@ -197,11 +197,11 @@ export function LockerCheckerPanel() {
       <div className="p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <label className="space-y-1">
-            <span className="text-slate-400 block">Source</span>
+            <span className="text-zinc-400 block">Source</span>
             <select
               value={source}
               onChange={(e) => setSource(e.target.value as 'account' | 'fortnite_gg' | 'athena_json')}
-              className="w-full px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-white"
+              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
             >
               <option value="account">Account Vault</option>
               <option value="fortnite_gg">Fortnite.gg ID / URL</option>
@@ -210,11 +210,11 @@ export function LockerCheckerPanel() {
           </label>
 
           <label className="space-y-1">
-            <span className="text-slate-400 block">Theme</span>
+            <span className="text-zinc-400 block">Theme</span>
             <select
               value={theme}
               onChange={(e) => setTheme(e.target.value as 'ak47' | 'fortnite_gg')}
-              className="w-full px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-white"
+              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
             >
               <option value="ak47">AK47 (1:1)</option>
               <option value="fortnite_gg">Fortnite.gg Grid</option>
@@ -222,11 +222,11 @@ export function LockerCheckerPanel() {
           </label>
 
           <label className="space-y-1">
-            <span className="text-slate-400 block">Category</span>
+            <span className="text-zinc-400 block">Category</span>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-white"
+              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
             >
               <option value="all">All (AK47 Order)</option>
               <option value="exclusives">Exclusives</option>
@@ -244,11 +244,11 @@ export function LockerCheckerPanel() {
           </label>
 
           <label className="space-y-1">
-            <span className="text-slate-400 block">Sort Order</span>
+            <span className="text-zinc-400 block">Sort Order</span>
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-white"
+              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
             >
               <option value="rarity">Rarity / Series</option>
               <option value="price">Price (V-Bucks)</option>
@@ -258,20 +258,20 @@ export function LockerCheckerPanel() {
           </label>
 
           <label className="space-y-1">
-            <span className="text-slate-400 block">Display Name (optional)</span>
+            <span className="text-zinc-400 block">Display Name (optional)</span>
             <input
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Auto-detect"
-              className="w-full px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-white placeholder:text-slate-500"
+              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800 placeholder:text-zinc-500"
             />
           </label>
         </div>
 
         {source === 'fortnite_gg' ? (
           <label className="block space-y-1 text-xs">
-            <span className="text-slate-400 block">
+            <span className="text-zinc-400 block">
               Fortnite.gg Locker URL / ID (or paste page HTML / cosmetic ID list)
             </span>
             <input
@@ -279,7 +279,7 @@ export function LockerCheckerPanel() {
               value={target}
               onChange={(e) => setTarget(e.target.value)}
               placeholder="https://fortnite.gg/locker?id=4477724  or  4477724  or  CID_028_..."
-              className="w-full px-3 py-2 rounded-md border border-slate-700 bg-slate-950 font-mono text-white placeholder:text-slate-500"
+              className="w-full px-3 py-2 rounded-md border border-zinc-800 bg-black font-mono text-white placeholder:text-zinc-500 border-zinc-800"
             />
           </label>
         ) : null}
@@ -287,20 +287,20 @@ export function LockerCheckerPanel() {
         {source === 'athena_json' ? (
           <div className="space-y-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-slate-400">
-                Leave blank to check your live Project R <span className="font-mono text-slate-200">athena.json</span>{' '}
+              <span className="text-zinc-400">
+                Leave blank to check your live Project R <span className="font-mono text-zinc-200">athena.json</span>{' '}
                 (synced with Account), or upload/paste a custom QueryProfile JSON.
               </span>
               <div className="flex items-center gap-2">
                 <a
                   href="/api/vault/athena?download=1"
                   download="athena.json"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-white"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download athena.json
                 </a>
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
                   Upload JSON
                   <input type="file" accept=".json,application/json" onChange={handleFileUpload} className="hidden" />
@@ -312,18 +312,18 @@ export function LockerCheckerPanel() {
               value={athenaText}
               onChange={(e) => setAthenaText(e.target.value)}
               placeholder='Optional — leave blank for live synced Project R athena.json, or paste {"profileChanges":[{"profile":{"items":{...}}}]}'
-              className="w-full px-3 py-2 rounded-md border border-slate-700 bg-slate-950 font-mono text-white placeholder:text-slate-500"
+              className="w-full px-3 py-2 rounded-md border border-zinc-800 bg-black font-mono text-white placeholder:text-zinc-500 border-zinc-800"
             />
           </div>
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
             <input
               type="checkbox"
               checked={exclusivesOnly}
               onChange={(e) => setExclusivesOnly(e.target.checked)}
-              className="accent-amber-400"
+              className="accent-white"
             />
             Exclusives &amp; OG highlights only
           </label>
@@ -333,7 +333,7 @@ export function LockerCheckerPanel() {
               <a
                 href={imageDataUrl}
                 download={summary.filename}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-semibold text-zinc-200"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download {summary.mimeType === 'image/webp' ? 'WebP' : 'PNG'}
@@ -343,7 +343,7 @@ export function LockerCheckerPanel() {
               type="button"
               disabled={rendering}
               onClick={() => void handleGenerate()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-xs font-semibold text-slate-950"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black"
             >
               <Sparkles className="w-3.5 h-3.5" />
               {rendering ? 'Rendering Collage…' : 'Generate Locker Image'}
@@ -359,7 +359,7 @@ export function LockerCheckerPanel() {
 
         {summary && imageDataUrl ? (
           <div className="space-y-3 pt-1">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 font-mono">
               <span>
                 {summary.totalValueVbucks.toLocaleString()} V-Bucks value • {summary.displayedItems} shown /{' '}
                 {summary.totalItems.toLocaleString()} owned
@@ -372,32 +372,32 @@ export function LockerCheckerPanel() {
                 {summary.elapsedMs}ms • {summary.cacheHits} cached / {summary.cacheMisses} fetched
               </span>
             </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-slate-300 bg-slate-950/70 border border-slate-800 rounded-md px-3 py-2">
-              <span>Outfits: <strong className="text-sky-400">{summary.counts.outfits.toLocaleString()}</strong></span>
-              <span>Back Blings: <strong className="text-violet-400">{summary.counts.backBlings.toLocaleString()}</strong></span>
-              <span>Pickaxes: <strong className="text-amber-400">{summary.counts.pickaxes.toLocaleString()}</strong></span>
-              <span>Gliders: <strong className="text-emerald-400">{summary.counts.gliders.toLocaleString()}</strong></span>
-              <span>Emotes: <strong className="text-pink-400">{summary.counts.emotes.toLocaleString()}</strong></span>
-              <span>Wraps: <strong className="text-blue-400">{summary.counts.wraps.toLocaleString()}</strong></span>
-              <span>Kicks: <strong className="text-orange-400">{(summary.counts.kicks ?? 0).toLocaleString()}</strong></span>
-              <span>Extras: <strong className="text-slate-200">{(summary.counts.extras ?? 0).toLocaleString()}</strong></span>
-              <span>Exclusives: <strong className="text-amber-300">{summary.counts.exclusives.toLocaleString()}</strong></span>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-300 bg-zinc-900/50 border border-zinc-800 rounded-md px-3 py-2">
+              <span>Outfits: <strong className="text-white">{summary.counts.outfits.toLocaleString()}</strong></span>
+              <span>Back Blings: <strong className="text-zinc-300">{summary.counts.backBlings.toLocaleString()}</strong></span>
+              <span>Pickaxes: <strong className="text-white">{summary.counts.pickaxes.toLocaleString()}</strong></span>
+              <span>Gliders: <strong className="text-white">{summary.counts.gliders.toLocaleString()}</strong></span>
+              <span>Emotes: <strong className="text-zinc-300">{summary.counts.emotes.toLocaleString()}</strong></span>
+              <span>Wraps: <strong className="text-zinc-300">{summary.counts.wraps.toLocaleString()}</strong></span>
+              <span>Kicks: <strong className="text-zinc-300">{(summary.counts.kicks ?? 0).toLocaleString()}</strong></span>
+              <span>Extras: <strong className="text-zinc-200">{(summary.counts.extras ?? 0).toLocaleString()}</strong></span>
+              <span>Exclusives: <strong className="text-zinc-200">{summary.counts.exclusives.toLocaleString()}</strong></span>
             </div>
             {accountStats ? (
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-slate-400 bg-slate-950/50 border border-slate-800/80 rounded-md px-3 py-2">
-                <span>Season: <strong className="text-slate-200">{accountStats.buildVersion}</strong></span>
-                <span>V-Bucks Bal: <strong className="text-amber-300">{accountStats.vbucks.toLocaleString()}</strong></span>
-                <span>BP LVL: <strong className="text-slate-200">{accountStats.battlePassLevel.toLocaleString()}</strong> ({accountStats.xp.toLocaleString()} XP)</span>
-                <span>Wins: <strong className="text-emerald-400">{accountStats.wins.toLocaleString()}</strong></span>
-                <span>Elims: <strong className="text-slate-200">{accountStats.eliminations.toLocaleString()}</strong></span>
-                <span>Matches: <strong className="text-slate-200">{accountStats.matchesPlayed.toLocaleString()}</strong></span>
-                <span>Refunds: <strong className="text-slate-200">{accountStats.returnTickets}/3</strong></span>
-                <span>Peely: <strong className="text-amber-300">{accountStats.solidGoldPeelyPercent}%</strong></span>
-                <span>8-Ball: <strong className="text-slate-200">{accountStats.scratched8BallPercent}%</strong></span>
-                <span>STW: <strong className="text-slate-200">PL {accountStats.stwPowerLevel}</strong></span>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 bg-zinc-900/30 border border-zinc-800/80 rounded-md px-3 py-2">
+                <span>Season: <strong className="text-zinc-200">{accountStats.buildVersion}</strong></span>
+                <span>V-Bucks Bal: <strong className="text-zinc-200">{accountStats.vbucks.toLocaleString()}</strong></span>
+                <span>BP LVL: <strong className="text-zinc-200">{accountStats.battlePassLevel.toLocaleString()}</strong> ({accountStats.xp.toLocaleString()} XP)</span>
+                <span>Wins: <strong className="text-white">{accountStats.wins.toLocaleString()}</strong></span>
+                <span>Elims: <strong className="text-zinc-200">{accountStats.eliminations.toLocaleString()}</strong></span>
+                <span>Matches: <strong className="text-zinc-200">{accountStats.matchesPlayed.toLocaleString()}</strong></span>
+                <span>Refunds: <strong className="text-zinc-200">{accountStats.returnTickets}/3</strong></span>
+                <span>Peely: <strong className="text-zinc-200">{accountStats.solidGoldPeelyPercent}%</strong></span>
+                <span>8-Ball: <strong className="text-zinc-200">{accountStats.scratched8BallPercent}%</strong></span>
+                <span>STW: <strong className="text-zinc-200">PL {accountStats.stwPowerLevel}</strong></span>
               </div>
             ) : null}
-            <div className="border border-slate-800 rounded-md bg-[#090d16] p-2 overflow-auto max-h-[640px]">
+            <div className="border border-zinc-800 rounded-md bg-black p-2 overflow-auto max-h-[640px]">
               <img
                 src={imageDataUrl}
                 alt={`${summary.displayName} Fortnite locker collage`}

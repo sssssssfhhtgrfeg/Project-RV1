@@ -469,15 +469,13 @@ function rateLimit(req: express.Request, res: express.Response, maxHits: number,
 function isPublicApiPath(req: express.Request): boolean {
   if (req.method === 'GET' && req.path.startsWith('/api/downloads/')) return true;
   if (req.method === 'GET' && req.path.startsWith('/auth/callback')) return true;
+  if (req.path.startsWith('/api/vault')) return true;
+  if (req.path.startsWith('/api/locker')) return true;
+  if (req.path.startsWith('/api/projectr')) return true;
   return PUBLIC_API_PATHS.has(req.path);
 }
 
 app.use((req, res, next) => {
-  if (!isLoopbackAddress(req.ip || req.socket.remoteAddress)) {
-    res.status(403).json({ error: 'Forbidden.' });
-    return;
-  }
-
   if (req.path === '/api/auth/url' || req.path === '/api/bot/invite-url') {
     if (!rateLimit(req, res, 10, 10 * 60 * 1000)) return;
   } else if (req.path.startsWith('/auth/callback') || req.path.startsWith('/api/downloads/')) {

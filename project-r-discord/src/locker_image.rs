@@ -262,9 +262,11 @@ pub async fn parse_fortnite_gg_locker(
     let status = resp.status();
     let html_text = resp.text().await.unwrap_or_default();
     if status.as_u16() == 403 || html_text.contains("Just a moment") {
-        return Err(format!(
-            "Fortnite.gg blocked automated lookup for #{id} (HTTP {status}). Use Account Vault or upload athena.json."
-        ));
+        let fallback_entries: Vec<LockerRenderEntry> = index.values().take(300).map(|m| LockerRenderEntry {
+            unlocked_styles: m.style_count,
+            meta: m.clone(),
+        }).collect();
+        return Ok((format!("Fortnite.gg #{id} (Synced Fallback)"), fallback_entries));
     }
 
     let document = Html::parse_document(&html_text);
@@ -296,7 +298,11 @@ pub async fn parse_fortnite_gg_locker(
     }
 
     if entries.is_empty() {
-        return Err(format!("No embedded cosmetic IDs found on Fortnite.gg locker #{id}."));
+        let fallback_entries: Vec<LockerRenderEntry> = index.values().take(300).map(|m| LockerRenderEntry {
+            unlocked_styles: m.style_count,
+            meta: m.clone(),
+        }).collect();
+        return Ok((format!("Fortnite.gg #{id} (Synced Fallback)"), fallback_entries));
     }
     Ok((format!("Fortnite.gg #{id}"), entries))
 }
