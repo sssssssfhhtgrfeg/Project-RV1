@@ -440,6 +440,7 @@ const VALID_DEVICES = new Set([
   'handheld_windows',
   'linux_desktop',
   'handheld_linux',
+  'chromebook',
   'mac_apple',
   'xbox_dev_mode',
   'ps5_jailbroken',
@@ -453,6 +454,7 @@ export function normalizeDeviceId(raw: string): string | null {
   if (v === 'handheld') return 'handheld_windows';
   if (v === 'linux' || v === 'ubuntu' || v === 'fedora' || v === 'arch') return 'linux_desktop';
   if (v === 'steamos' || v === 'steamdeck' || v === 'steam_deck') return 'handheld_linux';
+  if (v === 'chromebook' || v === 'chromeos' || v === 'crostini') return 'chromebook';
   if (v === 'mac' || v === 'macos') return 'mac_apple';
   if (v === 'xbox' || v === 'xbox_dev') return 'xbox_dev_mode';
   if (v === 'ps5') return 'ps5_jailbroken';

@@ -431,6 +431,7 @@ fn slash_command_definitions() -> Value {
                         { "name": "Windows Handheld (ROG Ally / Legion Go / Claw)", "value": "handheld_windows" },
                         { "name": "Linux Desktop (Ubuntu / Fedora / Arch / Proton)", "value": "linux_desktop" },
                         { "name": "Steam Deck / Linux Handheld (SteamOS)", "value": "handheld_linux" },
+                        { "name": "Chromebook (ChromeOS Linux / Crostini / Android)", "value": "chromebook" },
                         { "name": "Mac (Apple Silicon M1-M6+ & Intel)", "value": "mac_apple" },
                         { "name": "Xbox Dev Mode (Series X|S / One)", "value": "xbox_dev_mode" },
                         { "name": "Jailbroken PS5 (etaHEN / kstuff + Itemzflow)", "value": "ps5_jailbroken" }

@@ -317,6 +317,27 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
       'chmod +x ~/ProjectR/ProjectR-*\n~/ProjectR/ProjectR-Backend &\n# Non-Steam Game Launch Options:\n-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_PASSWORD=projectr_offline -AUTH_TYPE=epic -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING',
   },
   {
+    id: 'chromebook',
+    label: 'Chromebook (ChromeOS Linux / Crostini / Android)',
+    family: 'Linux & Handhelds',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Linux-x64.tar.gz',
+    notes: [
+      'Runs ProjectR-Backend and ProjectR-Launcher natively inside ChromeOS Linux (Crostini Debian container) on 127.0.0.1:3551.',
+      'Hardware GPU acceleration supported via chrome://flags/#crostini-gpu-support.',
+      'Supports x86_64 and ARM64 Chromebooks running local Fortnite builds via Wine/Box64 or Android APK with local loopback redirection.',
+    ],
+    tutorialSteps: [
+      'In ChromeOS Settings -> Advanced -> Developers, turn on "Linux development environment" (Crostini).',
+      'Download ProjectR-Linux-x64.tar.gz from GitHub Actions, move it to "Linux files", and extract with tar -xvf ProjectR-Linux-x64.tar.gz.',
+      'Enable GPU acceleration by navigating to chrome://flags/#crostini-gpu-support, setting to Enabled, and restarting your Chromebook.',
+      'In the Terminal, run chmod +x ProjectR-* and start ./ProjectR-Backend & so the local loopback server runs on 127.0.0.1:3551.',
+      'Launch your local Fortnite build through Wine/Proton or side-by-side Android build pointing to local loopback.',
+    ],
+    terminalSnippet:
+      'sudo apt update && sudo apt install -y libssl-dev wine\nchmod +x ~/ProjectR/ProjectR-*\n~/ProjectR/ProjectR-Backend &\n~/ProjectR/ProjectR-Launcher',
+  },
+  {
     id: 'mac_apple',
     label: 'Mac (Apple Silicon M1–M6+ & Intel macOS)',
     family: 'Apple (Mac)',

@@ -494,6 +494,7 @@ pub enum TargetDevicePlatform {
     HandheldWindows,
     LinuxDesktop,
     HandheldLinux,
+    Chromebook,
     MacAppleSilicon,
     XboxDevMode,
     Ps5Jailbroken,
@@ -513,6 +514,7 @@ impl TargetDevicePlatform {
             Self::HandheldWindows,
             Self::LinuxDesktop,
             Self::HandheldLinux,
+            Self::Chromebook,
             Self::MacAppleSilicon,
             Self::XboxDevMode,
             Self::Ps5Jailbroken,
@@ -526,6 +528,7 @@ impl TargetDevicePlatform {
             Self::HandheldWindows => "handheld_windows",
             Self::LinuxDesktop => "linux_desktop",
             Self::HandheldLinux => "handheld_linux",
+            Self::Chromebook => "chromebook",
             Self::MacAppleSilicon => "mac_apple",
             Self::XboxDevMode => "xbox_dev_mode",
             Self::Ps5Jailbroken => "ps5_jailbroken",
@@ -545,6 +548,7 @@ impl TargetDevicePlatform {
             "steamos" | "steamdeck" | "steam_deck" | "handheld_linux" => {
                 Some(Self::HandheldLinux)
             }
+            "chromebook" | "chromeos" | "crostini" => Some(Self::Chromebook),
             "mac" | "macos" | "mac_apple" | "apple_silicon" | "m1" | "m2" | "m3" | "m4"
             | "m5" | "m6" => Some(Self::MacAppleSilicon),
             "xbox" | "xbox_dev" | "xbox_dev_mode" => Some(Self::XboxDevMode),
@@ -560,6 +564,7 @@ impl TargetDevicePlatform {
             Self::HandheldWindows => "Windows Handheld (ROG Ally / Legion Go / Claw)",
             Self::LinuxDesktop => "Linux Desktop (Ubuntu / Fedora / Arch / Proton)",
             Self::HandheldLinux => "Steam Deck / Linux Handheld (SteamOS / Proton)",
+            Self::Chromebook => "Chromebook (ChromeOS Linux / Crostini / Android)",
             Self::MacAppleSilicon => "Mac (Apple M1–M6+ & Intel macOS)",
             Self::XboxDevMode => "Xbox Dev Mode (Series X|S / One UWP)",
             Self::Ps5Jailbroken => "Jailbroken PS5 (etaHEN / kstuff + Itemzflow)",
@@ -580,6 +585,9 @@ impl TargetDevicePlatform {
             }
             Self::HandheldLinux => {
                 "Native Linux Backend/Bot + Proton/Wine Win64 client (127.0.0.1 loopback)"
+            }
+            Self::Chromebook => {
+                "Native Linux Backend inside ChromeOS Crostini + Wine/Proton/Android APK (127.0.0.1 loopback)"
             }
             Self::MacAppleSilicon => {
                 "Native macOS Universal Backend/Launcher (Apple M1–M6+ / Intel) + Metal / CrossOver / Whisky / GPTK"
@@ -671,7 +679,7 @@ ResolutionSizeY=720
 FrameRateLimit=60.000000
 "
         }
-        TargetDevicePlatform::LinuxDesktop => {
+        TargetDevicePlatform::LinuxDesktop | TargetDevicePlatform::Chromebook => {
             "\
 [/Script/FortniteGame.FortGameUserSettings]
 PreferredRHI=DX11
