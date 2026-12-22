@@ -15,6 +15,8 @@ pub struct ProjectRConfig {
     pub shield: ShieldSection,
     #[serde(default)]
     pub discord: DiscordSection,
+    #[serde(default)]
+    pub platform: PlatformSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,8 +307,16 @@ pub struct ShieldSection {
 pub struct DiscordSection {
     pub enabled: bool,
     pub client_id: String,
+    #[serde(default)]
+    pub guild_id: String,
+    #[serde(default = "default_bot_token_env")]
+    pub bot_token_env: String,
     pub ipc_port: u16,
     pub presence_update_secs: u64,
+}
+
+fn default_bot_token_env() -> String {
+    "DISCORD_BOT_TOKEN".to_string()
 }
 
 impl Default for DiscordSection {
@@ -314,9 +324,279 @@ impl Default for DiscordSection {
         Self {
             enabled: true,
             client_id: "1290000000000000000".to_string(),
+            guild_id: String::new(),
+            bot_token_env: default_bot_token_env(),
             ipc_port: 3554,
             presence_update_secs: 15,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetDevicePlatform {
+    WindowsDesktop,
+    GamingLaptop,
+    HandheldWindows,
+    LinuxDesktop,
+    HandheldLinux,
+    MacAppleSilicon,
+    XboxDevMode,
+    Ps5Jailbroken,
+}
+
+impl Default for TargetDevicePlatform {
+    fn default() -> Self {
+        Self::WindowsDesktop
+    }
+}
+
+impl TargetDevicePlatform {
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::WindowsDesktop,
+            Self::GamingLaptop,
+            Self::HandheldWindows,
+            Self::LinuxDesktop,
+            Self::HandheldLinux,
+            Self::MacAppleSilicon,
+            Self::XboxDevMode,
+            Self::Ps5Jailbroken,
+        ]
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::WindowsDesktop => "windows_desktop",
+            Self::GamingLaptop => "gaming_laptop",
+            Self::HandheldWindows => "handheld_windows",
+            Self::LinuxDesktop => "linux_desktop",
+            Self::HandheldLinux => "handheld_linux",
+            Self::MacAppleSilicon => "mac_apple",
+            Self::XboxDevMode => "xbox_dev_mode",
+            Self::Ps5Jailbroken => "ps5_jailbroken",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "windows" | "windows_desktop" | "pc" => Some(Self::WindowsDesktop),
+            "laptop" | "gaming_laptop" | "gaming-laptop" => Some(Self::GamingLaptop),
+            "handheld" | "handheld_windows" | "rog_ally" | "legion_go" | "msi_claw" => {
+                Some(Self::HandheldWindows)
+            }
+            "linux" | "linux_desktop" | "ubuntu" | "fedora" | "arch" | "proton" => {
+                Some(Self::LinuxDesktop)
+            }
+            "steamos" | "steamdeck" | "steam_deck" | "handheld_linux" => {
+                Some(Self::HandheldLinux)
+            }
+            "mac" | "macos" | "mac_apple" | "apple_silicon" | "m1" | "m2" | "m3" | "m4"
+            | "m5" | "m6" => Some(Self::MacAppleSilicon),
+            "xbox" | "xbox_dev" | "xbox_dev_mode" => Some(Self::XboxDevMode),
+            "ps5" | "ps5_jailbroken" | "ps5_etahen" => Some(Self::Ps5Jailbroken),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WindowsDesktop => "Windows Desktop (x64)",
+            Self::GamingLaptop => "Gaming Laptop (144Hz–240Hz DX12)",
+            Self::HandheldWindows => "Windows Handheld (ROG Ally / Legion Go / Claw)",
+            Self::LinuxDesktop => "Linux Desktop (Ubuntu / Fedora / Arch / Proton)",
+            Self::HandheldLinux => "Steam Deck / Linux Handheld (SteamOS / Proton)",
+            Self::MacAppleSilicon => "Mac (Apple M1–M6+ & Intel macOS)",
+            Self::XboxDevMode => "Xbox Dev Mode (Series X|S / One UWP)",
+            Self::Ps5Jailbroken => "Jailbroken PS5 (etaHEN / kstuff + Itemzflow)",
+        }
+    }
+
+    pub fn requires_lan_bridge(self) -> bool {
+        matches!(self, Self::XboxDevMode | Self::Ps5Jailbroken)
+    }
+
+    pub fn delivery_method(self) -> &'static str {
+        match self {
+            Self::WindowsDesktop | Self::GamingLaptop | Self::HandheldWindows => {
+                "Local Win64 client + ProjectR_Hook.dll + ProjectR_GS.dll"
+            }
+            Self::LinuxDesktop => {
+                "Native Linux x64 Backend/Launcher/Bot + Proton/Wine/Lutris Win64 client (127.0.0.1 loopback)"
+            }
+            Self::HandheldLinux => {
+                "Native Linux Backend/Bot + Proton/Wine Win64 client (127.0.0.1 loopback)"
+            }
+            Self::MacAppleSilicon => {
+                "Native macOS Universal Backend/Launcher (Apple M1–M6+ / Intel) + Metal / CrossOver / Whisky / GPTK"
+            }
+            Self::XboxDevMode => {
+                "Xbox Device Portal (https://<xbox-ip>:11443) UWP/GDK sideload -> Host LAN Bridge"
+            }
+            Self::Ps5Jailbroken => {
+                "Unpacked loose folder via Itemzflow + etaHEN/kstuff (no .pkg needed — avoids CE-100028-1) -> Host LAN Bridge"
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlatformSection {
+    #[serde(default)]
+    pub target_device: TargetDevicePlatform,
+    #[serde(default)]
+    pub lan_bridge_enabled: bool,
+    #[serde(default = "default_lan_host_ip")]
+    pub lan_host_ip: String,
+    #[serde(default = "default_display_preset")]
+    pub display_preset: String,
+}
+
+fn default_lan_host_ip() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_display_preset() -> String {
+    "auto".to_string()
+}
+
+impl Default for PlatformSection {
+    fn default() -> Self {
+        Self {
+            target_device: TargetDevicePlatform::WindowsDesktop,
+            lan_bridge_enabled: false,
+            lan_host_ip: default_lan_host_ip(),
+            display_preset: default_display_preset(),
+        }
+    }
+}
+
+pub fn is_private_lan_ipv4(ip: &str) -> bool {
+    let trimmed = ip.trim();
+    if let Ok(addr) = trimmed.parse::<std::net::Ipv4Addr>() {
+        addr.is_loopback() || addr.is_private()
+    } else {
+        false
+    }
+}
+
+pub fn generate_device_engine_ini(host_ip: &str, http_port: u16, xmpp_port: u16) -> String {
+    let host = if is_private_lan_ipv4(host_ip) {
+        host_ip.trim()
+    } else {
+        "127.0.0.1"
+    };
+    format!(
+        "[OnlineSubsystemMcp]\nMcpUrl=\"http://{host}:{http_port}\"\nXmppServerUrl=\"ws://{host}:{xmpp_port}\"\n\n[OnlineSubsystemMcp.OnlineIdentityMcp]\nDomain=\"projectr.local\"\n\n[/Script/Engine.NetworkSettings]\nn.VerifyPeer=False\n"
+    )
+}
+
+pub fn generate_ps5_itemzflow_param_json(build_version: &str) -> String {
+    format!(
+        "{{\n  \"applicationCategoryType\": 0,\n  \"contentId\": \"UP1477-PPSA01922_00-PROJECTROFFLINE0\",\n  \"localizedParameters\": {{\n    \"defaultLanguage\": \"en-US\",\n    \"en-US\": {{\n      \"titleName\": \"Project R Offline (v{build_version})\"\n    }}\n  }},\n  \"titleId\": \"PPSA01922\",\n  \"contentVersion\": \"01.000.000\"\n}}\n"
+    )
+}
+
+pub fn generate_device_game_user_settings_ini(
+    device: TargetDevicePlatform,
+    ue_gen: UeGeneration,
+) -> &'static str {
+    match device {
+        TargetDevicePlatform::HandheldWindows | TargetDevicePlatform::HandheldLinux => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX11
+bPreferD3D12InGame=False
+bPreferFeatureLevelES31=True
+bUseNanite=False
+bUseDynamicResolution=False
+bUseVSync=False
+FullscreenMode=1
+ResolutionSizeX=1280
+ResolutionSizeY=720
+FrameRateLimit=60.000000
+"
+        }
+        TargetDevicePlatform::LinuxDesktop => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX11
+bPreferD3D12InGame=False
+bUseDynamicResolution=False
+bUseVSync=False
+FullscreenMode=1
+ResolutionSizeX=1920
+ResolutionSizeY=1080
+FrameRateLimit=144.000000
+"
+        }
+        TargetDevicePlatform::GamingLaptop => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX12
+bPreferD3D12InGame=True
+bUseDynamicResolution=False
+bUseVSync=False
+FullscreenMode=1
+ResolutionSizeX=1920
+ResolutionSizeY=1080
+FrameRateLimit=144.000000
+"
+        }
+        TargetDevicePlatform::MacAppleSilicon => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX11
+bPreferD3D12InGame=False
+bUseDynamicResolution=False
+bUseVSync=False
+FullscreenMode=1
+ResolutionSizeX=2560
+ResolutionSizeY=1600
+FrameRateLimit=120.000000
+"
+        }
+        TargetDevicePlatform::XboxDevMode | TargetDevicePlatform::Ps5Jailbroken => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+bUseDynamicResolution=False
+bUseVSync=True
+ResolutionSizeX=1920
+ResolutionSizeY=1080
+FrameRateLimit=120.000000
+"
+        }
+        TargetDevicePlatform::WindowsDesktop => match ue_gen {
+            UeGeneration::Ue5Early | UeGeneration::Ue5Four => {
+                "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX12
+bUseNanite=True
+DynamicGlobalIlluminationMethod=1
+ReflectionMethod=1
+bUseDynamicResolution=False
+FrameRateLimit=144.000000
+
+[D3DRHIPreference]
+bPreferD3D12InGame=True
+"
+            }
+            UeGeneration::Ue4Late => {
+                "\
+[/Script/FortniteGame.FortGameUserSettings]
+bPreferD3D12InGame=True
+bUseDynamicResolution=False
+FrameRateLimit=144.000000
+"
+            }
+            UeGeneration::Ue4Legacy => {
+                "\
+[/Script/FortniteGame.FortGameUserSettings]
+bUseDynamicResolution=False
+FrameRateLimit=144.000000
+"
+            }
+        },
     }
 }
 
@@ -374,6 +654,7 @@ impl Default for ProjectRConfig {
                 telemetry_interval_secs: 15,
             },
             discord: DiscordSection::default(),
+            platform: PlatformSection::default(),
         }
     }
 }
@@ -384,10 +665,47 @@ impl ProjectRConfig {
             return Self::default();
         };
         let mut cfg: Self = toml::from_str(&raw).unwrap_or_default();
-        // Enforce strict loopback isolation regardless of external edits.
-        cfg.network.bind_address = "127.0.0.1".to_string();
+        let allow_lan = cfg.platform.lan_bridge_enabled || cfg.platform.target_device.requires_lan_bridge();
+        cfg.network.bind_address = if allow_lan {
+            "0.0.0.0".to_string()
+        } else {
+            "127.0.0.1".to_string()
+        };
+        if !is_private_lan_ipv4(&cfg.platform.lan_host_ip) {
+            cfg.platform.lan_host_ip = "127.0.0.1".to_string();
+        }
         cfg.network.net_tick_rate = 60;
         cfg
+    }
+
+    pub fn bind_host(&self) -> &str {
+        if self.platform.lan_bridge_enabled || self.platform.target_device.requires_lan_bridge() {
+            "0.0.0.0"
+        } else {
+            "127.0.0.1"
+        }
+    }
+
+    pub fn advertised_host(&self) -> &str {
+        if (self.platform.lan_bridge_enabled || self.platform.target_device.requires_lan_bridge())
+            && is_private_lan_ipv4(&self.platform.lan_host_ip)
+        {
+            self.platform.lan_host_ip.trim()
+        } else {
+            "127.0.0.1"
+        }
+    }
+
+    pub fn http_bind_addr(&self) -> String {
+        format!("{}:{}", self.bind_host(), self.network.http_eos_port)
+    }
+
+    pub fn xmpp_bind_addr(&self) -> String {
+        format!("{}:{}", self.bind_host(), self.network.xmpp_ws_port)
+    }
+
+    pub fn admin_bind_addr(&self) -> String {
+        format!("{}:{}", self.bind_host(), self.network.admin_api_port)
     }
 
     pub fn http_addr(&self) -> String {
@@ -403,7 +721,7 @@ impl ProjectRConfig {
     }
 
     pub fn gameserver_addr(&self) -> String {
-        format!("127.0.0.1:{}", self.network.gameserver_udp_port)
+        format!("{}:{}", self.advertised_host(), self.network.gameserver_udp_port)
     }
 }
 
@@ -850,4 +1168,29 @@ pub struct ShieldIntegrityReport {
     pub bound_endpoints: Vec<String>,
     pub total_events: usize,
     pub last_event: Option<ShieldTelemetryEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LauncherRemoteState {
+    pub pending_action: Option<String>,
+    pub build_version: String,
+    pub playlist_id: String,
+    pub bot_count: u32,
+    pub inject_gameserver: bool,
+    pub session_active: bool,
+    pub last_requested_by: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LauncherRemoteRequest {
+    pub action: Option<String>,
+    pub build_version: Option<String>,
+    pub playlist_id: Option<String>,
+    pub bot_count: Option<u32>,
+    pub inject_gameserver: Option<bool>,
+    pub session_active: Option<bool>,
+    pub target_device: Option<TargetDevicePlatform>,
+    pub lan_host_ip: Option<String>,
+    pub requested_by: Option<String>,
 }

@@ -1,6 +1,7 @@
 use project_r_shared::{
-    detect_ue_generation, is_supported_build_version, saved_dir_suffix_for_version,
-    supported_season_presets, ProjectRConfig, UeGeneration,
+    detect_ue_generation, generate_device_engine_ini, generate_device_game_user_settings_ini,
+    generate_ps5_itemzflow_param_json, is_private_lan_ipv4, is_supported_build_version,
+    saved_dir_suffix_for_version, supported_season_presets, ProjectRConfig, TargetDevicePlatform,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -74,9 +75,28 @@ pub fn saved_projectr_dir(build_version: &str) -> PathBuf {
 }
 
 pub fn prepare_v31_build_folder(build_folder: &Path, build_version: &str) -> Result<String, String> {
+    prepare_build_folder_for_device(
+        build_folder,
+        build_version,
+        TargetDevicePlatform::WindowsDesktop,
+    )
+}
+
+pub fn prepare_build_folder_for_device(
+    build_folder: &Path,
+    build_version: &str,
+    device: TargetDevicePlatform,
+) -> Result<String, String> {
     if !is_supported_build_version(build_version) {
         return Err(format!(
             "Unsupported build version '{build_version}': Project R supports seasons <= 31.40."
+        ));
+    }
+
+    if device.requires_lan_bridge() {
+        return Err(format!(
+            "{} runs in Host LAN Bridge mode — use 'Export Device Config' instead of cloning a local Win64 exe.",
+            device.label()
         ));
     }
 
@@ -103,11 +123,18 @@ pub fn prepare_v31_build_folder(build_folder: &Path, build_version: &str) -> Res
         } else {
             report.push(format!("Existing clone ready: {}", cloned_dst.display()));
         }
-    } else {
-        return Err(format!(
-            "Could not find {}",
+    } else if matches!(
+        device,
+        TargetDevicePlatform::MacAppleSilicon
+            | TargetDevicePlatform::LinuxDesktop
+            | TargetDevicePlatform::HandheldLinux
+    ) {
+        report.push(format!(
+            "No local Win64 Shipping exe at {} (ok if launching via Apple M1–M6+ Metal/CrossOver/Whisky or Linux Proton/Wine).",
             shipping_src.display()
         ));
+    } else {
+        return Err(format!("Could not find {}", shipping_src.display()));
     }
 
     let cfg_dir = saved_projectr_dir(build_version)
@@ -118,45 +145,129 @@ pub fn prepare_v31_build_folder(build_folder: &Path, build_version: &str) -> Res
 
     let ue_gen = detect_ue_generation(build_version);
     let game_user_settings = cfg_dir.join("GameUserSettings.ini");
-    let ini_content = match ue_gen {
-        UeGeneration::Ue5Early | UeGeneration::Ue5Four => "\
-[/Script/FortniteGame.FortGameUserSettings]
-PreferredRHI=DX12
-bUseNanite=True
-DynamicGlobalIlluminationMethod=1
-ReflectionMethod=1
-bUseDynamicResolution=False
-FrameRateLimit=144.000000
-
-[D3DRHIPreference]
-bPreferD3D12InGame=True
-",
-        UeGeneration::Ue4Late => "\
-[/Script/FortniteGame.FortGameUserSettings]
-bPreferD3D12InGame=True
-bUseDynamicResolution=False
-FrameRateLimit=144.000000
-",
-        UeGeneration::Ue4Legacy => "\
-[/Script/FortniteGame.FortGameUserSettings]
-bUseDynamicResolution=False
-FrameRateLimit=144.000000
-",
-    };
+    let ini_content = generate_device_game_user_settings_ini(device, ue_gen);
 
     fs::write(&game_user_settings, ini_content)
         .map_err(|e| format!("Failed writing {}: {e}", game_user_settings.display()))?;
     report.push(format!(
-        "Wrote {} settings for v{} to {}",
-        match ue_gen {
-            UeGeneration::Ue4Legacy | UeGeneration::Ue4Late => "UE4",
-            UeGeneration::Ue5Early | UeGeneration::Ue5Four => "UE5 DX12+Nanite+Lumen",
-        },
+        "Wrote {} optimized profile for v{} to {}",
+        device.label(),
         build_version,
         game_user_settings.display()
     ));
 
     Ok(report.join("\n"))
+}
+
+pub fn export_device_bridge_bundle(
+    device: TargetDevicePlatform,
+    lan_host_ip: &str,
+    build_version: &str,
+    cfg: &ProjectRConfig,
+) -> Result<String, String> {
+    let host_ip = if device.requires_lan_bridge() && is_private_lan_ipv4(lan_host_ip) {
+        lan_host_ip.trim()
+    } else {
+        "127.0.0.1"
+    };
+    let out_dir = PathBuf::from(&cfg.storage.database_dir)
+        .join("Devices")
+        .join(device.id());
+    fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("Failed creating {}: {e}", out_dir.display()))?;
+
+    let engine_ini = generate_device_engine_ini(
+        host_ip,
+        cfg.network.http_eos_port,
+        cfg.network.xmpp_ws_port,
+    );
+    let ue_gen = detect_ue_generation(build_version);
+    let gus_ini = generate_device_game_user_settings_ini(device, ue_gen);
+
+    fs::write(out_dir.join("DefaultEngine.ini"), &engine_ini)
+        .map_err(|e| format!("Failed writing DefaultEngine.ini: {e}"))?;
+    fs::write(out_dir.join("GameUserSettings.ini"), gus_ini)
+        .map_err(|e| format!("Failed writing GameUserSettings.ini: {e}"))?;
+
+    if device == TargetDevicePlatform::Ps5Jailbroken {
+        let param_json = generate_ps5_itemzflow_param_json(build_version);
+        fs::write(out_dir.join("sce_sys_param_example.json"), &param_json)
+            .map_err(|e| format!("Failed writing sce_sys_param_example.json: {e}"))?;
+        let pkg_guide = format!(
+            "PS5 .pkg Error Bypass (Itemzflow + etaHEN / kstuff Loose Folder Guide)\n\
+             ===================================================================\n\
+             WHY .pkg FAILS ON PS5:\n\
+             Native PS5 dumps cannot be packed/installed as working retail .pkg files on PS5 jailbreaks.\n\
+             Installing a repacked PS5 .pkg causes CE-100028-1, keystone, or license errors.\n\n\
+             WORKING METHOD (NO .pkg NEEDED):\n\
+             1. Enable etaHEN + kstuff on your PS5 (in etaHEN Toolbox) so decrypted eboot.bin runs cleanly.\n\
+             2. Copy the UNPACKED build folder (eboot.bin, sce_sys/, sce_module/, FortniteGame/, Engine/)\n\
+                via FTP (port 1337 or 2121) to: /data/games/ProjectR/\n\
+                OR via exFAT USB SSD to: /mnt/usb0/ProjectR/\n\
+             3. Copy DefaultEngine.ini into FortniteGame/Saved/Config/PS5/DefaultEngine.ini\n\
+                and FortniteGame/Config/DefaultEngine.ini.\n\
+             4. If sce_sys/param.json is missing, rename sce_sys_param_example.json -> sce_sys/param.json.\n\
+             5. Open Itemzflow -> Scan / Add Game Path -> /data/games/ProjectR -> Change App Type (PS5 App) -> Launch!\n\
+             6. Start Play Offline Session on your host PC/Mac ({host_ip}:{} / :{}).\n\n\
+             PS4-ERA BACKWARDS-COMPAT BUILDS ONLY:\n\
+             If using a PS4 build on PS5, build a PS4 Fake PKG (fPKG) via orbis-pub-gen after placing\n\
+             DefaultEngine.ini inside Image0/FortniteGame/Config/.\n",
+            cfg.network.http_eos_port, cfg.network.xmpp_ws_port
+        );
+        fs::write(out_dir.join("PS5_PKG_BYPASS_GUIDE.txt"), &pkg_guide)
+            .map_err(|e| format!("Failed writing PS5_PKG_BYPASS_GUIDE.txt: {e}"))?;
+    }
+
+    let guide = match device {
+        TargetDevicePlatform::XboxDevMode => format!(
+            "Xbox Dev Mode Setup (Series X|S / One)\n\
+             1. Set [platform] lan_bridge_enabled = true and lan_host_ip = \"{host_ip}\" in ProjectR.toml.\n\
+             2. Start ProjectR-Backend + ProjectR-Bot on your PC/Mac host.\n\
+             3. Open Xbox Device Portal at https://<XBOX_IP>:11443 and upload your UWP/GDK Fortnite build + DefaultEngine.ini.\n\
+             4. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
+            cfg.network.http_eos_port, cfg.network.xmpp_ws_port, cfg.network.gameserver_udp_port
+        ),
+        TargetDevicePlatform::Ps5Jailbroken => format!(
+            "Jailbroken PS5 Setup (etaHEN / kstuff + Itemzflow — No .pkg Required)\n\
+             1. Set [platform] lan_bridge_enabled = true and lan_host_ip = \"{host_ip}\" in ProjectR.toml.\n\
+             2. Start ProjectR-Backend + ProjectR-Bot on your PC/Mac host.\n\
+             3. Copy your unpacked build + DefaultEngine.ini to /data/games/ProjectR/ (FTP) or /mnt/usb0/ProjectR/ (exFAT USB) and launch via Itemzflow (see PS5_PKG_BYPASS_GUIDE.txt).\n\
+             4. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
+            cfg.network.http_eos_port, cfg.network.xmpp_ws_port, cfg.network.gameserver_udp_port
+        ),
+        TargetDevicePlatform::MacAppleSilicon => format!(
+            "Mac (Apple M1–M6+ Silicon & Intel macOS) Setup\n\
+             1. Use the macOS Universal binaries (ProjectR-Launcher, ProjectR-Backend, ProjectR-Bot).\n\
+             2. Launch Fortnite macOS builds natively or Win64 builds via Metal / CrossOver / Whisky / Game Porting Toolkit pointing to http://127.0.0.1:{}.",
+            cfg.network.http_eos_port
+        ),
+        TargetDevicePlatform::LinuxDesktop => format!(
+            "Linux Desktop (Ubuntu / Fedora / Arch / Mint / Bazzite) Setup\n\
+             1. Run ./ProjectR-Backend and ./ProjectR-Launcher natively on Linux (127.0.0.1:{}).\n\
+             2. Add FortniteClient-Win64-Shipping.exe as a Non-Steam Game (or in Lutris/Heroic) with Proton Experimental / GE-Proton and WINEDLLOVERRIDES=\"winhttp=n,b\" + DefaultEngine.ini pointing to http://127.0.0.1:{}.",
+            cfg.network.http_eos_port, cfg.network.http_eos_port
+        ),
+        TargetDevicePlatform::HandheldWindows | TargetDevicePlatform::HandheldLinux => format!(
+            "Handheld (ROG Ally / Legion Go / Steam Deck) Setup\n\
+             1. Pre-tuned GameUserSettings.ini uses 720p/DX11 Performance mode + VRR uncapped sync for smooth battery frame pacing.\n\
+             2. SteamOS/Linux users: run native Linux ProjectR-Backend + ProjectR-Bot alongside Fortnite under Proton."
+        ),
+        TargetDevicePlatform::GamingLaptop | TargetDevicePlatform::WindowsDesktop => format!(
+            "Windows Desktop / Gaming Laptop Setup\n\
+             1. High-refresh DX12 profile exported to {}.\n\
+             2. Launch directly via ProjectR-Launcher.exe.",
+            out_dir.display()
+        ),
+    };
+
+    fs::write(out_dir.join("README_SETUP.txt"), &guide)
+        .map_err(|e| format!("Failed writing README_SETUP.txt: {e}"))?;
+
+    Ok(format!(
+        "Exported {} bridge files to {}",
+        device.label(),
+        out_dir.display()
+    ))
 }
 
 pub struct SessionChildren {
@@ -209,6 +320,25 @@ pub fn launch_offline_session(
         None
     };
 
+    let target_device = cfg.platform.target_device;
+    if target_device.requires_lan_bridge() {
+        return Ok((
+            SessionChildren {
+                backend: backend_child,
+                bot: bot_child,
+                client: None,
+            },
+            format!(
+                "Host LAN Bridge active for {} at {}:{} (XMPP :{}, GS UDP :{}). Launch your console client now.",
+                target_device.label(),
+                cfg.advertised_host(),
+                cfg.network.http_eos_port,
+                cfg.network.xmpp_ws_port,
+                cfg.network.gameserver_udp_port
+            ),
+        ));
+    }
+
     let client_exe = build_folder
         .join("FortniteGame")
         .join("Binaries")
@@ -223,7 +353,8 @@ pub fn launch_offline_session(
                 client: None,
             },
             format!(
-                "Backend (127.0.0.1:3551) & Discord Bot active. Prepare build folder first to launch {}.",
+                "Backend ({}) & Discord Bot active. Prepare build folder first to launch {}.",
+                cfg.http_bind_addr(),
                 client_exe.display()
             ),
         ));

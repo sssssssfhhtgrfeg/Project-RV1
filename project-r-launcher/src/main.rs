@@ -3,16 +3,19 @@ mod setup;
 mod verify;
 
 use eframe::egui;
-use http_client::http_request;
+use http_client::{http_request, http_request_with_timeout};
 use project_r_shared::{
     is_supported_build_version, supported_season_presets, ProgressionMode, ProjectRConfig,
+    TargetDevicePlatform,
 };
 use setup::{
-    detect_version_from_folder, launch_offline_session, prepare_v31_build_folder, PlaylistOption,
+    detect_version_from_folder, export_device_bridge_bundle, launch_offline_session,
+    prepare_build_folder_for_device, PlaylistOption,
 };
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::mpsc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LauncherTab {
@@ -44,13 +47,41 @@ struct ProjectRLauncherApp {
     backend_child: Option<Child>,
     bot_child: Option<Child>,
     client_child: Option<Child>,
+    remote_rx: mpsc::Receiver<serde_json::Value>,
+    target_device: TargetDevicePlatform,
+    lan_host_ip: String,
 }
 
 impl ProjectRLauncherApp {
-    fn new() -> Self {
+    fn new(ctx: egui::Context) -> Self {
         let config = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
+        let (remote_tx, remote_rx) = mpsc::channel();
+        let poll_addr = config.admin_addr();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if let Ok(reply) = http_request_with_timeout(
+                &poll_addr,
+                "GET",
+                "/api/projectr/launcher/remote",
+                None,
+                std::time::Duration::from_millis(150),
+            ) {
+                if reply.status == 200 {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&reply.body) {
+                        if val["pending_action"].as_str().is_some() {
+                            if remote_tx.send(val).is_err() {
+                                break;
+                            }
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+            }
+        });
         Self {
             progression_mode: config.project.progression_mode,
+            target_device: config.platform.target_device,
+            lan_host_ip: config.platform.lan_host_ip.clone(),
             config,
             active_tab: LauncherTab::PlaySetup,
             build_folder: r"C:\Games\Fortnite_31.40".to_string(),
@@ -66,7 +97,7 @@ impl ProjectRLauncherApp {
                 .to_string(),
             admin_secret_input: String::new(),
             inject_gameserver: true,
-            status_log: "Ready. Strictly bound to 127.0.0.1 (HTTP 3551, XMPP 3552, Admin 3553, Bot 3554, GS UDP 7777)."
+            status_log: "Ready. Select Desktop, Gaming Laptop, Handheld, Linux Desktop, Mac (M1–M6+), Xbox Dev Mode, or PS5."
                 .to_string(),
             shop_catalog_preview: "Click 'Refresh ShopAI Rotation' to inspect today's 24h catalog."
                 .to_string(),
@@ -75,6 +106,7 @@ impl ProjectRLauncherApp {
             backend_child: None,
             bot_child: None,
             client_child: None,
+            remote_rx,
         }
     }
 
@@ -86,7 +118,110 @@ impl ProjectRLauncherApp {
             }
             *child_opt = None;
         }
+        let addr = self.config.admin_addr();
+        let _ = http_request(
+            &addr,
+            "POST",
+            "/api/projectr/launcher/remote",
+            Some("{\"action\":\"clear\",\"session_active\":false}"),
+        );
         self.status_log = "Stopped Backend, Discord Bot, and Client session.".to_string();
+    }
+
+    fn start_session_with_current(&mut self) {
+        self.config.platform.target_device = self.target_device;
+        self.config.platform.lan_host_ip = self.lan_host_ip.clone();
+        self.config.platform.lan_bridge_enabled = self.target_device.requires_lan_bridge();
+        let body = format!("{{\"build_version\":\"{}\"}}", self.target_version);
+        self.post_admin("/api/projectr/admin/season", &body);
+        match launch_offline_session(
+            Path::new(&self.build_folder),
+            &self.target_version,
+            self.selected_playlist,
+            self.bot_count,
+            self.inject_gameserver,
+            &self.config,
+        ) {
+            Ok((children, msg)) => {
+                if children.backend.is_some() {
+                    self.backend_child = children.backend;
+                }
+                if children.bot.is_some() {
+                    self.bot_child = children.bot;
+                }
+                if children.client.is_some() {
+                    self.client_child = children.client;
+                }
+                let remote_sync = serde_json::json!({
+                    "action": "clear",
+                    "build_version": self.target_version,
+                    "playlist_id": self.selected_playlist.playlist_id(),
+                    "bot_count": self.bot_count,
+                    "inject_gameserver": self.inject_gameserver,
+                    "target_device": self.target_device,
+                    "lan_host_ip": self.lan_host_ip,
+                    "session_active": true
+                })
+                .to_string();
+                let addr = self.config.admin_addr();
+                let _ = http_request(&addr, "POST", "/api/projectr/launcher/remote", Some(&remote_sync));
+                self.status_log = msg;
+            }
+            Err(err) => self.status_log = err,
+        }
+    }
+
+    fn poll_remote_discord_command(&mut self) {
+        let addr = self.config.admin_addr();
+        while let Ok(val) = self.remote_rx.try_recv() {
+            let Some(action) = val["pending_action"].as_str() else {
+                continue;
+            };
+            if let Some(ver) = val["build_version"].as_str() {
+                if is_supported_build_version(ver) {
+                    self.target_version = ver.to_string();
+                }
+            }
+            if let Some(bots) = val["bot_count"].as_u64() {
+                self.bot_count = (bots as u32).min(99);
+            }
+            if let Some(pl) = val["playlist_id"].as_str() {
+                if let Some(found) = PlaylistOption::all().iter().copied().find(|p| p.playlist_id() == pl) {
+                    self.selected_playlist = found;
+                }
+            }
+            if let Some(dev_str) = val["target_device"].as_str() {
+                if let Some(dev) = TargetDevicePlatform::parse(dev_str) {
+                    self.target_device = dev;
+                }
+            }
+            if let Some(ip) = val["lan_host_ip"].as_str() {
+                if !ip.trim().is_empty() {
+                    self.lan_host_ip = ip.trim().to_string();
+                }
+            }
+            match action {
+                "prepare" => {
+                    let res = prepare_build_folder_for_device(
+                        Path::new(&self.build_folder),
+                        &self.target_version,
+                        self.target_device,
+                    );
+                    self.status_log = match res {
+                        Ok(m) => format!("[Discord /launcher prepare] {m}"),
+                        Err(e) => format!("[Discord /launcher prepare error] {e}"),
+                    };
+                    let _ = http_request(&addr, "POST", "/api/projectr/launcher/remote", Some("{\"action\":\"clear\"}"));
+                }
+                "launch" => {
+                    self.start_session_with_current();
+                }
+                "stop" => {
+                    self.stop_session();
+                }
+                _ => {}
+            }
+        }
     }
 
     fn post_admin(&mut self, path: &str, body: &str) {
@@ -104,6 +239,7 @@ impl ProjectRLauncherApp {
 
 impl eframe::App for ProjectRLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_remote_discord_command();
         egui::TopBottomPanel::top("projectr_header").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Project R — Chapter 5 Season 4 (v31.40)");
@@ -179,9 +315,45 @@ impl eframe::App for ProjectRLauncherApp {
                         }
                     }
                     if ui.button("Prepare & Clone Client").clicked() {
-                        match prepare_v31_build_folder(
+                        match prepare_build_folder_for_device(
                             Path::new(&self.build_folder),
                             &self.target_version,
+                            self.target_device,
+                        ) {
+                            Ok(msg) => self.status_log = msg,
+                            Err(err) => self.status_log = err,
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Target Device:");
+                    egui::ComboBox::from_id_salt("target_device_combo")
+                        .selected_text(self.target_device.label())
+                        .show_ui(ui, |ui| {
+                            for dev in TargetDevicePlatform::all() {
+                                if ui
+                                    .selectable_value(&mut self.target_device, *dev, dev.label())
+                                    .clicked()
+                                {
+                                    let body = serde_json::json!({
+                                        "target_device": self.target_device,
+                                        "lan_host_ip": self.lan_host_ip
+                                    })
+                                    .to_string();
+                                    self.post_admin("/api/projectr/launcher/remote", &body);
+                                }
+                            }
+                        });
+                    ui.label("LAN Host IP:");
+                    ui.add(egui::TextEdit::singleline(&mut self.lan_host_ip).desired_width(110.0));
+                    if ui.button("Export Device Config").clicked() {
+                        match export_device_bridge_bundle(
+                            self.target_device,
+                            &self.lan_host_ip,
+                            &self.target_version,
+                            &self.config,
                         ) {
                             Ok(msg) => self.status_log = msg,
                             Err(err) => self.status_log = err,
@@ -208,30 +380,7 @@ impl eframe::App for ProjectRLauncherApp {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if ui.button("Play Offline Session (Backend + Discord Bot + Client)").clicked() {
-                        let body = format!("{{\"build_version\":\"{}\"}}", self.target_version);
-                        self.post_admin("/api/projectr/admin/season", &body);
-                        match launch_offline_session(
-                            Path::new(&self.build_folder),
-                            &self.target_version,
-                            self.selected_playlist,
-                            self.bot_count,
-                            self.inject_gameserver,
-                            &self.config,
-                        ) {
-                            Ok((children, msg)) => {
-                                if children.backend.is_some() {
-                                    self.backend_child = children.backend;
-                                }
-                                if children.bot.is_some() {
-                                    self.bot_child = children.bot;
-                                }
-                                if children.client.is_some() {
-                                    self.client_child = children.client;
-                                }
-                                self.status_log = msg;
-                            }
-                            Err(err) => self.status_log = err,
-                        }
+                        self.start_session_with_current();
                     }
                     if ui.button("Check Discord Bot").clicked() {
                         let bot_addr = format!("127.0.0.1:{}", self.config.discord.ipc_port);
@@ -451,7 +600,7 @@ fn main() {
     if let Err(err) = eframe::run_native(
         "Project R Launcher",
         native_options,
-        Box::new(|_cc| Ok(Box::new(ProjectRLauncherApp::new()))),
+        Box::new(|cc| Ok(Box::new(ProjectRLauncherApp::new(cc.egui_ctx.clone())))),
     ) {
         eprintln!("Failed starting Project R Launcher UI: {err}");
         std::process::exit(1);

@@ -11,11 +11,12 @@ use axum::{Json, Router};
 use chrono::Utc;
 use db::VaultStore;
 use project_r_shared::{
-    is_supported_build_version, season_num_from_version, supported_season_presets, AccountVault,
-    AdminLockerCommand, AdminModeToggleRequest, AdminSeasonRequest, LockerV4Loadout,
-    MatchRewardRequest, McpItem, McpProfileChange, McpProfileId, McpResponse, ProjectRConfig,
-    PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
-    ShieldTelemetryEvent, VariantSelection,
+    generate_device_engine_ini, is_private_lan_ipv4, is_supported_build_version,
+    season_num_from_version, supported_season_presets, AccountVault, AdminLockerCommand,
+    AdminModeToggleRequest, AdminSeasonRequest, LauncherRemoteRequest, LauncherRemoteState,
+    LockerV4Loadout, MatchRewardRequest, McpItem, McpProfileChange, McpProfileId, McpResponse,
+    ProjectRConfig, PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
+    ShieldTelemetryEvent, TargetDevicePlatform, VariantSelection,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -32,6 +33,9 @@ struct AppState {
     store: Arc<VaultStore>,
     xmpp_tx: broadcast::Sender<String>,
     active_build_version: Arc<RwLock<String>>,
+    remote_launcher: Arc<RwLock<LauncherRemoteState>>,
+    target_device: Arc<RwLock<TargetDevicePlatform>>,
+    lan_host_ip: Arc<RwLock<String>>,
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -69,13 +73,22 @@ async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         .read()
         .map(|g| g.clone())
         .unwrap_or_else(|_| state.config.project.build_version.clone());
+    let target_device = state
+        .target_device
+        .read()
+        .map(|g| *g)
+        .unwrap_or(state.config.platform.target_device);
+    let advertised = effective_advertised_host(&state);
     Json(json!({
         "status": "ok",
         "project": state.config.project.name,
         "version": active_ver,
         "supported_range": state.config.project.supported_version_range,
         "engine": state.config.project.engine_version,
-        "bind": "127.0.0.1",
+        "bind": state.config.bind_host(),
+        "advertised_host": advertised,
+        "target_device": target_device,
+        "lan_bridge_enabled": state.config.platform.lan_bridge_enabled || target_device.requires_lan_bridge(),
         "ports": {
             "http_eos": state.config.network.http_eos_port,
             "xmpp_ws": state.config.network.xmpp_ws_port,
@@ -84,6 +97,24 @@ async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             "net_tick_rate": state.config.network.net_tick_rate
         }
     }))
+}
+
+fn effective_advertised_host(state: &AppState) -> String {
+    let target = state
+        .target_device
+        .read()
+        .map(|g| *g)
+        .unwrap_or(state.config.platform.target_device);
+    let lan_enabled = state.config.platform.lan_bridge_enabled || target.requires_lan_bridge();
+    if lan_enabled {
+        if let Ok(ip) = state.lan_host_ip.read() {
+            if is_private_lan_ipv4(&ip) {
+                return ip.trim().to_string();
+            }
+        }
+        return state.config.advertised_host().to_string();
+    }
+    "127.0.0.1".to_string()
 }
 
 async fn version_check(
@@ -920,6 +951,38 @@ async fn list_supported_seasons(State(state): State<Arc<AppState>>) -> impl Into
     }))
 }
 
+async fn list_supported_platforms(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let current = state
+        .target_device
+        .read()
+        .map(|g| *g)
+        .unwrap_or(state.config.platform.target_device);
+    let host_ip = effective_advertised_host(&state);
+    let platforms: Vec<_> = TargetDevicePlatform::all()
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id(),
+                "label": p.label(),
+                "requires_lan_bridge": p.requires_lan_bridge(),
+                "delivery": p.delivery_method(),
+            })
+        })
+        .collect();
+    Json(json!({
+        "activePlatform": current,
+        "activePlatformId": current.id(),
+        "lanHostIp": host_ip,
+        "lanBridgeEnabled": state.config.platform.lan_bridge_enabled || current.requires_lan_bridge(),
+        "engineIniPreview": generate_device_engine_ini(
+            &host_ip,
+            state.config.network.http_eos_port,
+            state.config.network.xmpp_ws_port
+        ),
+        "platforms": platforms
+    }))
+}
+
 async fn admin_set_season(
     State(state): State<Arc<AppState>>,
     Json(req): Json<AdminSeasonRequest>,
@@ -959,6 +1022,94 @@ async fn admin_set_season(
             "seasonNum": season_num
         })),
     )
+}
+
+async fn get_launcher_remote(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    match state.remote_launcher.read() {
+        Ok(guard) => (StatusCode::OK, Json(serde_json::to_value(&*guard).unwrap_or_default())),
+        Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "Launcher state lock poisoned"),
+    }
+}
+
+async fn post_launcher_remote(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<LauncherRemoteRequest>,
+) -> impl IntoResponse {
+    if let Some(ref ver) = req.build_version {
+        if !is_supported_build_version(ver) {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Build version '{ver}' exceeds maximum supported 31.40."),
+            );
+        }
+        if let Ok(mut ver_guard) = state.active_build_version.write() {
+            *ver_guard = ver.clone();
+        }
+    }
+
+    let snapshot = {
+        let Ok(mut guard) = state.remote_launcher.write() else {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Launcher state lock poisoned");
+        };
+        if let Some(action) = req.action {
+            let trimmed = action.trim().to_ascii_lowercase();
+            guard.pending_action = match trimmed.as_str() {
+                "clear" | "ack" | "" => None,
+                "launch" | "stop" | "prepare" => Some(trimmed),
+                other => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        format!("Unsupported launcher action: {other}"),
+                    );
+                }
+            };
+        }
+        if let Some(ver) = req.build_version {
+            guard.build_version = ver;
+        }
+        if let Some(pl) = req.playlist_id {
+            guard.playlist_id = pl;
+        }
+        if let Some(bots) = req.bot_count {
+            guard.bot_count = bots.min(99);
+        }
+        if let Some(gs) = req.inject_gameserver {
+            guard.inject_gameserver = gs;
+        }
+        if let Some(active) = req.session_active {
+            guard.session_active = active;
+        }
+        if let Some(who) = req.requested_by {
+            guard.last_requested_by = Some(who);
+        }
+        guard.updated_at = Utc::now();
+        guard.clone()
+    };
+
+    if let Some(device) = req.target_device {
+        if let Ok(mut dev_guard) = state.target_device.write() {
+            *dev_guard = device;
+        }
+    }
+    if let Some(ref ip) = req.lan_host_ip {
+        if is_private_lan_ipv4(ip) {
+            if let Ok(mut ip_guard) = state.lan_host_ip.write() {
+                *ip_guard = ip.trim().to_string();
+            }
+        }
+    }
+
+    let current_device = state
+        .target_device
+        .read()
+        .map(|g| *g)
+        .unwrap_or(state.config.platform.target_device);
+    let mut out = serde_json::to_value(snapshot).unwrap_or_default();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("target_device".to_string(), json!(current_device));
+        obj.insert("lan_host_ip".to_string(), json!(effective_advertised_host(&state)));
+    }
+    (StatusCode::OK, Json(out))
 }
 
 async fn oauth_verify() -> impl IntoResponse {
@@ -1122,8 +1273,9 @@ async fn matchmaking_ticket(
     Path(account_id): Path<String>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
+    let host = effective_advertised_host(&state);
     Json(json!({
-        "serviceUrl": format!("ws://{}", state.config.xmpp_addr()),
+        "serviceUrl": format!("ws://{}:{}", host, state.config.network.xmpp_ws_port),
         "ticketType": "mms-player",
         "payload": account_id,
         "signature": "projectr_offline_ticket"
@@ -1134,12 +1286,13 @@ async fn matchmaking_session_info(
     Path(session_id): Path<String>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
+    let host = effective_advertised_host(&state);
     Json(json!({
         "id": session_id,
         "ownerId": "ProjectR_OfflineUser",
         "ownerName": "[ProjectR]LocalServer",
         "serverName": "[ProjectR]LocalServer",
-        "serverAddress": "127.0.0.1",
+        "serverAddress": host,
         "serverPort": state.config.network.gameserver_udp_port,
         "maxPublicPlayers": 100,
         "openPublicPlayers": 99,
@@ -1223,7 +1376,12 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/match/reward", post(match_reward))
         .route("/api/projectr/stw/missions", get(stw_missions))
         .route("/api/projectr/seasons", get(list_supported_seasons))
+        .route("/api/projectr/platforms", get(list_supported_platforms))
         .route("/api/projectr/admin/season", post(admin_set_season))
+        .route(
+            "/api/projectr/launcher/remote",
+            get(get_launcher_remote).post(post_launcher_remote),
+        )
         .route("/api/projectr/admin/locker", post(admin_locker_command))
         .route("/api/projectr/admin/locker/:action", post(admin_locker_named_action))
         .route("/api/projectr/admin/mode", post(admin_toggle_progression))
@@ -1238,7 +1396,12 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/projectr/seasons", get(list_supported_seasons))
+        .route("/api/projectr/platforms", get(list_supported_platforms))
         .route("/api/projectr/admin/season", post(admin_set_season))
+        .route(
+            "/api/projectr/launcher/remote",
+            get(get_launcher_remote).post(post_launcher_remote),
+        )
         .route("/api/projectr/admin/locker", post(admin_locker_command))
         .route("/api/projectr/admin/locker/:action", post(admin_locker_named_action))
         .route("/api/projectr/admin/mode", post(admin_toggle_progression))
@@ -1270,15 +1433,29 @@ async fn main() {
     };
 
     let (xmpp_tx, _) = broadcast::channel::<String>(64);
+    let initial_launcher_state = LauncherRemoteState {
+        pending_action: None,
+        build_version: config.project.build_version.clone(),
+        playlist_id: "Playlist_DefaultSolo".to_string(),
+        bot_count: 99,
+        inject_gameserver: true,
+        session_active: false,
+        last_requested_by: None,
+        updated_at: Utc::now(),
+    };
     let state = Arc::new(AppState {
         active_build_version: Arc::new(RwLock::new(config.project.build_version.clone())),
+        remote_launcher: Arc::new(RwLock::new(initial_launcher_state)),
+        target_device: Arc::new(RwLock::new(config.platform.target_device)),
+        lan_host_ip: Arc::new(RwLock::new(config.platform.lan_host_ip.clone())),
         config: config.clone(),
         store,
         xmpp_tx: xmpp_tx.clone(),
     });
 
-    let http_addr = config.http_addr();
-    let xmpp_addr = config.xmpp_addr();
+    let http_addr = config.http_bind_addr();
+    let xmpp_addr = config.xmpp_bind_addr();
+    // Admin API remains strictly loopback-bound even when console/mobile LAN bridge is enabled.
     let admin_addr = config.admin_addr();
 
     let http_app = build_http_router(state.clone());
@@ -1286,14 +1463,15 @@ async fn main() {
 
     let http_listener = tokio::net::TcpListener::bind(&http_addr)
         .await
-        .expect("bind HTTP/EOS 127.0.0.1:3551");
+        .expect("bind HTTP/EOS socket");
     let admin_listener = tokio::net::TcpListener::bind(&admin_addr)
         .await
         .expect("bind Admin API 127.0.0.1:3553");
 
     info!(
-        "[ProjectR-Backend] HTTP/EOS listening on http://{}",
-        http_addr
+        "[ProjectR-Backend] HTTP/EOS listening on http://{} (target={})",
+        http_addr,
+        config.platform.target_device.id()
     );
     info!(
         "[ProjectR-Backend] Admin API listening on http://{}",

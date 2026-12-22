@@ -51,5 +51,18 @@ telemetry_interval_secs = 15
 [discord]
 enabled = true
 client_id = "1290000000000000000"
+guild_id = ""
+bot_token_env = "DISCORD_BOT_TOKEN"
 ipc_port = 3554
 presence_update_secs = 15
+
+[platform]
+# Supported: windows_desktop, gaming_laptop, handheld_windows, linux_desktop,
+# handheld_linux, mac_apple, xbox_dev_mode, ps5_jailbroken
+target_device = "windows_desktop"
+# Set lan_bridge_enabled = true and your host Mac/PC private LAN IP (e.g. 192.168.1.50)
+# when connecting Xbox Dev Mode or Jailbroken PS5 over Wi-Fi/LAN.
+lan_bridge_enabled = false
+lan_host_ip = "127.0.0.1"
+display_preset = "auto"
+

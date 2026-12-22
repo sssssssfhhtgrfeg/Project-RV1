@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 pub struct HttpReply {
@@ -8,8 +8,22 @@ pub struct HttpReply {
 }
 
 pub fn http_request(addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<HttpReply, String> {
-    let mut stream = TcpStream::connect(addr)
-        .map_err(|e| format!("Failed to connect to {addr}: {e}"))?;
+    http_request_with_timeout(addr, method, path, json_body, Duration::from_secs(2))
+}
+
+pub fn http_request_with_timeout(
+    addr: &str,
+    method: &str,
+    path: &str,
+    json_body: Option<&str>,
+    connect_timeout: Duration,
+) -> Result<HttpReply, String> {
+    let mut stream = if let Ok(sock_addr) = addr.parse::<SocketAddr>() {
+        TcpStream::connect_timeout(&sock_addr, connect_timeout)
+    } else {
+        TcpStream::connect(addr)
+    }
+    .map_err(|e| format!("Failed to connect to {addr}: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
