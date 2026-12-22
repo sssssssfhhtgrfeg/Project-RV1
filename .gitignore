@@ -1,21 +1,81 @@
+# Dependencies & JS/TS builds
 node_modules/
 build/
 dist/
 coverage/
-.DS_Store
-*.log
-.env*
-!.env.example
+.vite/
+*.tsbuildinfo
 
-# Rust
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Environment variables, secrets & private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+id_rsa*
+id_ed25519*
+*secret*.json
+*credentials*.json
+
+# Compiled binaries, libraries & console packages
+*.exe
+*.dll
+*.so
+*.dylib
+*.app/
+*.msi
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+*.sprx
+*.self
+*.pkg
+*.fpkg
+*.gp4
+*.bin
+*.iso
+
+# Proprietary game archives & engine assets
+*.pak
+*.utoc
+*.ucas
+*.sig
+*.uasset
+*.uexp
+*.ubulk
+*.umap
+*.bk2
+*.bnk
+*.wem
+*~mods/
+
+# Rust build artifacts
 target/
 Cargo.lock
 
-# .NET
+# .NET build artifacts
 bin/
 obj/
+*.nupkg
 
-# C++ / MSVC
+# C++ / MSVC build artifacts
 .vs/
 x64/
 Debug/
@@ -26,8 +86,26 @@ Release/
 *.ilk
 *.exp
 *.lib
+*.obj
+*.tlog
 
-# Project R packaging & reference clones
+# Local runtime state, vaults, OAuth state & downloaded cosmetic caches
+cache/
+ProjectR_Data/
+*.redb
+*.sqlite
+*.sqlite3
+*.db
+athena.json
+portal_vault.json
+oauth_states.json
+discord_sync_state.json
+
+# Packaging outputs & temporary reference clones
 refs/
 release_pkg/
+*.zip
+*.tar.gz
+*.7z
+*.rar
 ProjectR-Windows-x64.zip

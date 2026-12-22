@@ -1,3 +1,11 @@
+> ### Legal Disclaimer & Non-Commercial Educational Notice
+>
+> **Project R** is an independent, fan-made, non-commercial, open-source project created strictly for **educational research and offline local preservation**. It is **not** affiliated with, endorsed by, sponsored by, or approved by any original game publisher, developer, console vendor, or IP holder.
+>
+> - **Zero proprietary assets, game binaries, leaked code, or copyrighted materials** are hosted or distributed in this repository—users must supply their own legally obtained files.
+> - **Commercial monetization, paywalls, piracy, and interacting with or disrupting live commercial servers or anti-cheat systems are strictly prohibited.**
+> - See [`DISCLAIMER.md`](DISCLAIMER.md) • [`LICENSE`](LICENSE) • [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) • [Contributing & DCO](.github/CONTRIBUTING.md) • [Private Security / IP Takedown Contact](.github/SECURITY.md)
+
 # Project R (`OT1 – v44.10`)
 
 Offline, single-player Fortnite preservation suite supporting **Online Test Alpha (`OT1`) through Current Season (`v44.10`, Fortnite Infinite S1)** across all supported hardware:
