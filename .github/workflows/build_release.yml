@@ -1,0 +1,68 @@
+name: Build Project R (Chapter 5 Season 4 v31.40 Release)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Project R
+        uses: actions/checkout@v4
+
+      - name: Setup Rust & Fast Linker
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup MSVC C++ Build Tools
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Clone Reference Architectures
+        run: |
+          New-Item -ItemType Directory -Path "refs" -Force
+          git clone https://github.com refs/Erbium
+          git clone https://github.com refs/LawinServerV1
+          git clone https://github.com refs/LawinServerV2
+          git clone https://github.com refs/Reboot-Launcher
+          git clone --recursive https://github.com refs/Athena
+
+      - name: Build Rust Workspace
+        run: cargo build --release --workspace
+
+      - name: Build Backport Studio (.NET)
+        run: dotnet publish project-r-backporter/project-r-backporter.csproj -c Release -r win-x64 --self-contained false -o dist/backporter
+
+      - name: Build Game Server DLL (ProjectR_GS.dll)
+        run: msbuild project-r-gameserver/project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64
+
+      - name: Run Standalone Verification
+        run: .\target\release\ProjectR-Launcher.exe --e2e-test --mock-verify
+
+      - name: Package ProjectR-Windows-x64.zip
+        run: |
+          New-Item -ItemType Directory -Path "release_pkg\ProjectR_Data" -Force
+          Copy-Item "target\release\ProjectR-Launcher.exe" "release_pkg\"
+          Copy-Item "target\release\ProjectR-Backend.exe" "release_pkg\"
+          Copy-Item "target\release\ProjectR_Hook.dll" "release_pkg\"
+          Copy-Item "target\release\ProjectR-Bot.exe" "release_pkg\"
+          Copy-Item "project-r-gameserver\x64\Release\ProjectR_GS.dll" "release_pkg\"
+          Copy-Item -Recurse "dist\backporter\*" "release_pkg\"
+          Copy-Item "ProjectR.toml" "release_pkg\"
+          Compress-Archive -Path "release_pkg\*" -DestinationPath "ProjectR-Windows-x64.zip" -Force
+
+      - name: Upload Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-Windows-x64
+          path: ProjectR-Windows-x64.zip
