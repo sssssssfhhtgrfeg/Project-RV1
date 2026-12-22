@@ -382,6 +382,7 @@ pub fn launch_offline_session(
     let client_child = spawn_client_with_hook(
         &client_exe,
         &launch_args,
+        playlist.playlist_id(),
         &hook_dll,
         if inject_gameserver { Some(&gs_dll) } else { None },
         build_version,
@@ -409,6 +410,7 @@ pub fn launch_offline_session(
 fn spawn_client_with_hook(
     client_exe: &Path,
     args: &[String],
+    playlist_id: &str,
     hook_dll: &Path,
     gs_dll: Option<&Path>,
     build_version: &str,
@@ -418,6 +420,7 @@ fn spawn_client_with_hook(
     cmd.args(args);
     cmd.env("PROJECTR_BUILD_VERSION", build_version);
     cmd.env("PROJECTR_SAVED_DIR", saved_suffix);
+    cmd.env("PROJECTR_PLAYLIST", playlist_id);
     if hook_dll.exists() {
         cmd.env("PROJECTR_HOOK_DLL", hook_dll);
     }
@@ -440,6 +443,7 @@ fn spawn_client_with_hook(
 fn spawn_client_with_hook(
     client_exe: &Path,
     args: &[String],
+    playlist_id: &str,
     _hook_dll: &Path,
     _gs_dll: Option<&Path>,
     build_version: &str,
@@ -449,6 +453,7 @@ fn spawn_client_with_hook(
         .args(args)
         .env("PROJECTR_BUILD_VERSION", build_version)
         .env("PROJECTR_SAVED_DIR", saved_suffix)
+        .env("PROJECTR_PLAYLIST", playlist_id)
         .spawn()
         .map_err(|e| format!("Failed spawning client: {e}"))
 }

@@ -1,5 +1,18 @@
 #include "ue5_reflection.hpp"
 
+namespace {
+void ConfigurePlaylistFromEnvironment() {
+    char playlist_id[128]{};
+    const DWORD length = GetEnvironmentVariableA(
+        "PROJECTR_PLAYLIST",
+        playlist_id,
+        static_cast<DWORD>(sizeof(playlist_id)));
+    if (length > 0 && length < static_cast<DWORD>(sizeof(playlist_id))) {
+        ProjectR::Server::GameModeManager::Instance().SetPlaylist(playlist_id);
+    }
+}
+} // namespace
+
 extern "C" {
 
 __declspec(dllexport) bool ProjectR_GS_Init(uint16_t udp_port, uint32_t tick_rate_hz) {
@@ -42,6 +55,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
     switch (ul_reason_for_call) {
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls(hModule);
+        ConfigurePlaylistFromEnvironment();
         ProjectR_GS_Init(7777, 60);
         break;
     case DLL_PROCESS_DETACH:
