@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Coins,
   Copy,
+  Download,
   ExternalLink,
   Gamepad2,
   Link2,
   LogOut,
+  Plus,
   RefreshCw,
   Search,
   Server,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Terminal,
+  Trash2,
+  Trophy,
 } from 'lucide-react';
 import { isTrustedOAuthOrigin } from './lib/oauthOrigin';
 
@@ -63,6 +69,88 @@ interface SlashCommandSpec {
   options?: SlashCommandOption[];
 }
 
+interface LockerItem {
+  templateId: string;
+  name: string;
+  category: 'Outfit' | 'Back Bling' | 'Pickaxe' | 'Glider' | 'Emote' | 'Wrap' | 'Kicks' | 'Vehicle' | 'Instrument' | 'Other';
+  rarity: 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary' | 'Icon' | 'Marvel' | 'Gaming';
+  seasonAdded: string;
+  grantedAt: string;
+}
+
+interface EquippedLoadout {
+  character: string;
+  backpack: string;
+  pickaxe: string;
+  glider: string;
+  emote: string;
+  wrap: string;
+  shoes: string;
+  vehicle: string;
+}
+
+interface ShopCatalogOffer {
+  offerId: string;
+  title: string;
+  description: string;
+  section: 'Featured' | 'Daily' | 'Curated Bundles';
+  templateId: string;
+  category: LockerItem['category'];
+  rarity: LockerItem['rarity'];
+  priceVbucks: number;
+}
+
+interface StwMission {
+  zone: string;
+  missionName: string;
+  powerLevel: number;
+  vbucksReward: number;
+}
+
+interface PortalVaultState {
+  accountId: string;
+  displayName: string;
+  buildVersion: string;
+  progressionMode: 'unlock_all' | 'progression';
+  vbucks: number;
+  returnTickets: number;
+  battlePassLevel: number;
+  xp: number;
+  solidGoldPeelyPercent: number;
+  scratched8BallPercent: number;
+  stwPowerLevel: number;
+  stwTwinePeaksUnlocked: boolean;
+  targetDevice: string;
+  lanHostIp: string;
+  playlistId: string;
+  botCount: number;
+  launcherPendingAction: string | null;
+  sessionActive: boolean;
+  lastModifiedBy: string;
+  updatedAt: string;
+  stats: {
+    wins: number;
+    eliminations: number;
+    matchesPlayed: number;
+    stwMissionsCompleted: number;
+    creativeMinutes: number;
+  };
+  equipped: EquippedLoadout;
+  grantedItems: LockerItem[];
+  shopRotationId: string;
+  shopRotatedAt: string;
+  shopOffers: ShopCatalogOffer[];
+}
+
+interface BotGatewayStatus {
+  enabled: boolean;
+  connected: boolean;
+  botTag: string | null;
+  lastError: string | null;
+  connectedAt: string | null;
+  handledInteractions: number;
+}
+
 interface PermissionOption {
   id: string;
   label: string;
@@ -84,7 +172,7 @@ const SUITE_MODULES = [
     name: 'project-r-shared',
     output: 'Rust Crate',
     endpoint: 'Shared schemas',
-    scope: 'v1.0.0 – v31.40 presets, AccountVault, MCP profiles, Locker V4, ShopAI, Shield',
+    scope: 'OT1 – v44.10 presets, AccountVault, MCP profiles, Locker V4, ShopAI, Shield',
   },
   {
     name: 'project-r-backend',
@@ -108,7 +196,7 @@ const SUITE_MODULES = [
     name: 'project-r-discord',
     output: 'ProjectR-Bot (.exe / macOS / Linux)',
     endpoint: '127.0.0.1:3554 + Discord Gateway',
-    scope: 'Discord Gateway v10 bot, 11 Slash Commands (/launcher, /platform, /season, /locker, etc.) & Rich Presence',
+    scope: 'Discord Gateway v10 bot, 12 Slash Commands (/stats, /launcher, /platform, /season, /locker, etc.) & Rich Presence',
   },
   {
     name: 'project-r-gameserver',
@@ -148,7 +236,7 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     ],
     tutorialSteps: [
       'Download ProjectR-Windows-x64.zip from GitHub Actions and extract everything into C:\\ProjectR\\.',
-      'Keep any archived Fortnite build (v1.0.0–v31.40) containing FortniteClient-Win64-Shipping.exe.',
+      'Keep any archived Fortnite build (OT1 – v44.10) containing FortniteClient-Win64-Shipping.exe.',
       'Right-click ProjectR-Launcher.exe -> Run as Administrator, browse to your Fortnite folder, and click Auto-Detect Version.',
       'Click Prepare & Clone Client once, pick your Playlist + AI Bots (0–99), and click Play Offline Session.',
     ],
@@ -282,11 +370,66 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
   },
 ];
 
-type ActiveView = 'bot-linking' | 'slash-commands' | 'devices' | 'suite-map';
+const SEASON_OPTIONS = [
+  { version: '44.10', label: 'v44.10 — Current Season (Fortnite Infinite S1 / Winterfest)' },
+  { version: '44.00', label: 'v44.00 — Fortnite Infinite Season 1 Launch (Chapter 8)' },
+  { version: '40.00', label: 'v40.00 — Chapter 7 Era' },
+  { version: '35.00', label: 'v35.00 — Chapter 6 Season 2' },
+  { version: '33.00', label: 'v33.00 — Chapter 6 Season 1' },
+  { version: '32.00', label: 'v32.00 — Chapter 2 Remix' },
+  { version: '31.40', label: 'v31.40 — Chapter 5 Season 4 (Absolute Doom)' },
+  { version: '29.40', label: 'v29.40 — Chapter 5 Season 2 (Myths & Mortals)' },
+  { version: '27.00', label: 'v27.00 — Fortnite OG (Chapter 4 Season OG)' },
+  { version: '24.40', label: 'v24.40 — Chapter 4 Season 2 (MEGA)' },
+  { version: '20.40', label: 'v20.40 — Chapter 3 Season 2' },
+  { version: '17.50', label: 'v17.50 — Chapter 2 Season 7 (Invasion)' },
+  { version: '14.60', label: 'v14.60 — Chapter 2 Season 4 (Marvel)' },
+  { version: '12.61', label: 'v12.61 — Chapter 2 Season 2 (Golden Peely)' },
+  { version: '10.40', label: 'v10.40 — Season X' },
+  { version: '8.51', label: 'v8.51 — Chapter 1 Season 8' },
+  { version: '7.40', label: 'v7.40 — Chapter 1 Season 7' },
+  { version: '5.41', label: 'v5.41 — Chapter 1 Season 5' },
+  { version: '3.50', label: 'v3.50 — Chapter 1 Season 3' },
+  { version: '1.8.0', label: 'v1.8.0 — Chapter 1 Season 1' },
+  { version: 'OT11', label: 'OT11 — Online Test 11 (Pre-Release Alpha)' },
+  { version: 'OT10', label: 'OT10 — Online Test 10 (Alpha)' },
+  { version: 'OT6.5', label: 'OT6.5 — Online Test 6.5 (Alpha)' },
+  { version: 'OT1', label: 'OT1 — Online Test 1 (Earliest Alpha)' },
+];
+
+const QUICK_GRANT_PRESETS = [
+  { label: 'Renegade Raider', templateId: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider' },
+  { label: 'Black Knight', templateId: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval' },
+  { label: 'Travis Scott', templateId: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone' },
+  { label: 'Star Wand', templateId: 'AthenaPickaxe:Pickaxe_ID_178_StarWand' },
+  { label: 'Griddy', templateId: 'AthenaDance:EID_Griddy' },
+  { label: 'Air Jordan 1 Kicks', templateId: 'CosmeticShoes:Shoes_AirJordan1_Chicago' },
+];
+
+const CATEGORY_TO_SLOT: Partial<Record<LockerItem['category'], keyof EquippedLoadout>> = {
+  Outfit: 'character',
+  'Back Bling': 'backpack',
+  Pickaxe: 'pickaxe',
+  Glider: 'glider',
+  Emote: 'emote',
+  Wrap: 'wrap',
+  Kicks: 'shoes',
+  Vehicle: 'vehicle',
+};
+
+type ActiveView = 'download' | 'locker-stats' | 'bot-linking' | 'slash-commands' | 'devices' | 'suite-map';
 type CommandCategoryFilter = 'All' | SlashCommandSpec['category'];
+type LockerCategoryFilter = 'All' | LockerItem['category'];
 
 export default function App() {
-  const [activeView, setActiveView] = useState<ActiveView>('bot-linking');
+  const [activeView, setActiveView] = useState<ActiveView>('download');
+  const [githubRepo, setGithubRepo] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('projectr_github_repo') || '';
+    } catch {
+      return '';
+    }
+  });
   const [status, setStatus] = useState<AuthStatusResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -307,6 +450,20 @@ export default function App() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('mac_apple');
   const [lanHostIp, setLanHostIp] = useState<string>('192.168.1.50');
 
+  const [vault, setVault] = useState<PortalVaultState | null>(null);
+  const [stwMissions, setStwMissions] = useState<StwMission[]>([]);
+  const [gatewayStatus, setGatewayStatus] = useState<BotGatewayStatus | null>(null);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vbucksInput, setVbucksInput] = useState('13500');
+  const [winsInput, setWinsInput] = useState('42');
+  const [elimsInput, setElimsInput] = useState('618');
+  const [matchesInput, setMatchesInput] = useState('114');
+  const [bpLevelInput, setBpLevelInput] = useState('200');
+  const [stwPlInput, setStwPlInput] = useState('145');
+  const [grantTemplateInput, setGrantTemplateInput] = useState('');
+  const [lockerCategory, setLockerCategory] = useState<LockerCategoryFilter>('All');
+  const [lockerSearch, setLockerSearch] = useState('');
+
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 
@@ -317,6 +474,39 @@ export default function App() {
     }
   }, []);
 
+  const syncVaultForm = useCallback((next: PortalVaultState) => {
+    setVbucksInput(String(next.vbucks));
+    setWinsInput(String(next.stats.wins));
+    setElimsInput(String(next.stats.eliminations));
+    setMatchesInput(String(next.stats.matchesPlayed));
+    setBpLevelInput(String(next.battlePassLevel));
+    setStwPlInput(String(next.stwPowerLevel));
+  }, []);
+
+  const loadVault = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/vault');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        vault?: PortalVaultState;
+        stwMissions?: StwMission[];
+        gatewayStatus?: BotGatewayStatus;
+      };
+      if (data.vault) {
+        setVault(data.vault);
+        syncVaultForm(data.vault);
+      }
+      if (Array.isArray(data.stwMissions)) {
+        setStwMissions(data.stwMissions);
+      }
+      if (data.gatewayStatus) {
+        setGatewayStatus(data.gatewayStatus);
+      }
+    } catch {
+      // Non-blocking initial vault fetch
+    }
+  }, [syncVaultForm]);
+
   const loadStatus = useCallback(async () => {
     setLoadingStatus(true);
     try {
@@ -326,27 +516,28 @@ export default function App() {
       }
       const data = (await resp.json()) as AuthStatusResponse;
       setStatus(data);
-      if (data.configuredClientId && !botClientId) {
-        setBotClientId(data.configuredClientId);
+      if (data.configuredClientId) {
+        setBotClientId((prev) => prev || data.configuredClientId);
       }
       if (data.linkedBinding) {
         setSelectedGuildId(data.linkedBinding.guildId);
         if (data.linkedBinding.botClientId) {
           setBotClientId(data.linkedBinding.botClientId);
         }
-      } else if (data.guilds.length > 0 && !selectedGuildId) {
+      } else if (data.guilds.length > 0) {
         const firstManageable = data.guilds.find((g) => g.canManage) || data.guilds[0];
-        setSelectedGuildId(firstManageable.id);
+        setSelectedGuildId((prev) => prev || firstManageable.id);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Status check failed');
     } finally {
       setLoadingStatus(false);
     }
-  }, [botClientId, selectedGuildId]);
+  }, []);
 
   useEffect(() => {
     void loadStatus();
+    void loadVault();
     void (async () => {
       try {
         const resp = await fetch('/api/bot/commands');
@@ -360,7 +551,15 @@ export default function App() {
         // Non-blocking metadata load
       }
     })();
-  }, [loadStatus]);
+  }, [loadStatus, loadVault]);
+
+  useEffect(() => {
+    if (activeView !== 'locker-stats') return;
+    const id = window.setInterval(() => {
+      void loadVault();
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [activeView, loadVault]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -571,8 +770,8 @@ export default function App() {
       const guildCount = data.syncedGuilds?.filter((g) => g.ok).length ?? 0;
       setNoticeMsg(
         data.scope === 'all'
-          ? `Synced ${data.count ?? 11} slash commands to your Bot globally and ${guildCount} joined server(s).`
-          : `Synced ${data.count ?? 11} slash commands to Discord (${
+          ? `Synced ${data.count ?? 12} unique global slash commands and cleared duplicate server overrides across ${guildCount} server(s).`
+          : `Synced ${data.count ?? 12} slash commands to Discord (${
               data.scope === 'guild' && selectedGuild ? selectedGuild.name : 'Global Application Scope'
             }).`,
       );
@@ -582,6 +781,82 @@ export default function App() {
       setSyncingCommands(false);
     }
   };
+
+  const mutateVault = async (
+    endpoint: string,
+    payload: Record<string, unknown>,
+    successText?: string,
+  ) => {
+    setErrorMsg(null);
+    setVaultBusy(true);
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        vault?: PortalVaultState;
+        boughtTitle?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Vault update failed');
+      }
+      if (data.vault) {
+        setVault(data.vault);
+        syncVaultForm(data.vault);
+      }
+      if (successText) {
+        setNoticeMsg(successText);
+      } else if (data.boughtTitle) {
+        setNoticeMsg(`Purchased ${data.boughtTitle} and added it to your Locker.`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update Locker & Stats');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const filteredLockerItems = useMemo(() => {
+    if (!vault) return [];
+    const q = lockerSearch.trim().toLowerCase();
+    return vault.grantedItems.filter((item) => {
+      if (lockerCategory !== 'All' && item.category !== lockerCategory) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.templateId.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q)
+      );
+    });
+  }, [lockerCategory, lockerSearch, vault]);
+
+  const equippedSlotSummary = useMemo(() => {
+    if (!vault) return [];
+    const labelMap: Array<{ slot: keyof EquippedLoadout; label: string }> = [
+      { slot: 'character', label: 'Outfit' },
+      { slot: 'backpack', label: 'Back Bling' },
+      { slot: 'pickaxe', label: 'Pickaxe' },
+      { slot: 'glider', label: 'Glider' },
+      { slot: 'emote', label: 'Emote' },
+      { slot: 'wrap', label: 'Wrap' },
+      { slot: 'shoes', label: 'Kicks' },
+      { slot: 'vehicle', label: 'Vehicle' },
+    ];
+    return labelMap.map(({ slot, label }) => {
+      const tid = vault.equipped[slot];
+      const match = vault.grantedItems.find((i) => i.templateId.toLowerCase() === tid.toLowerCase());
+      return {
+        slot,
+        label,
+        templateId: tid,
+        displayName: match ? match.name : tid.split(':')[1] || tid,
+      };
+    });
+  }, [vault]);
 
   const filteredCommands = useMemo(() => {
     if (commandCategory === 'All') return slashCommands;
@@ -630,10 +905,34 @@ export default function App() {
         <div>
           <div className="px-5 py-4 border-b border-slate-800/90">
             <div className="text-sm font-semibold tracking-tight text-white">Project R</div>
-            <div className="text-xs font-mono text-slate-400 mt-0.5">v1.0.0 – v31.40 Suite</div>
+            <div className="text-xs font-mono text-slate-400 mt-0.5">OT1 – v44.10 Suite</div>
           </div>
 
           <nav className="p-3 space-y-1">
+            <button
+              type="button"
+              onClick={() => setActiveView('download')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'download'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+              }`}
+            >
+              <Download className="w-4 h-4 shrink-0 text-amber-400" />
+              <span className="truncate">Download &amp; Install</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('locker-stats')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'locker-stats'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+              }`}
+            >
+              <Trophy className="w-4 h-4 shrink-0 text-amber-400" />
+              <span className="truncate">Locker &amp; Stats</span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveView('bot-linking')}
@@ -687,6 +986,12 @@ export default function App() {
 
         <div className="p-4 border-t border-slate-800/90 text-xs space-y-2">
           <div className="flex items-center justify-between text-slate-400">
+            <span>Discord Bot</span>
+            <span className={gatewayStatus?.connected ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
+              {gatewayStatus?.connected ? `Online (${gatewayStatus.botTag || 'Bot'})` : 'Standby'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-slate-400">
             <span>Account Link</span>
             <span className={status?.connected ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
               {loadingStatus ? 'Checking' : status?.connected ? 'Connected' : 'Not Linked'}
@@ -694,11 +999,15 @@ export default function App() {
           </div>
           <div className="flex items-center justify-between text-slate-400">
             <span>Slash Commands</span>
-            <span className="font-mono tabular-nums text-slate-300">{slashCommands.length || 11} Ready</span>
+            <span className="font-mono tabular-nums text-slate-300">{slashCommands.length || 12} Ready</span>
           </div>
           <div className="flex items-center justify-between text-slate-400">
-            <span>Bot Bridge</span>
-            <span className="font-mono tabular-nums text-slate-300">127.0.0.1:3554</span>
+            <span>Active Season</span>
+            <span className="font-mono tabular-nums text-amber-300">
+              {(vault?.buildVersion || '44.10').toUpperCase().startsWith('OT')
+                ? vault?.buildVersion
+                : `v${vault?.buildVersion || '44.10'}`}
+            </span>
           </div>
         </div>
       </aside>
@@ -710,13 +1019,17 @@ export default function App() {
           <div className="text-sm text-slate-300 truncate">
             <span className="text-slate-500">Project R /</span>{' '}
             <span className="font-medium text-white">
-              {activeView === 'bot-linking'
-                ? 'Discord Bot Linking & Server Invite'
-                : activeView === 'slash-commands'
-                  ? 'Launcher & Fortnite Slash Commands'
-                  : activeView === 'devices'
-                    ? 'Hardware Tutorials: Windows, Linux, Mac (M1–M6+), Handhelds, Xbox & PS5'
-                    : 'Suite Binaries & Loopback Ports'}
+              {activeView === 'download'
+                ? 'One-Click Download & Install'
+                : activeView === 'locker-stats'
+                  ? 'Locker, Career Stats & Item Shop (Syncs Without Game Open)'
+                  : activeView === 'bot-linking'
+                    ? 'Discord Bot Linking & Server Invite'
+                    : activeView === 'slash-commands'
+                      ? 'Launcher & Fortnite Slash Commands (12)'
+                      : activeView === 'devices'
+                        ? 'Hardware Tutorials: Windows, Linux, Mac (M1–M6+), Handhelds, Xbox & PS5'
+                        : 'Suite Binaries & Loopback Ports'}
             </span>
           </div>
 
@@ -771,7 +1084,884 @@ export default function App() {
             </div>
           )}
 
-          {activeView === 'bot-linking' ? (
+          {activeView === 'download' ? (
+            <section className="space-y-6">
+              {/* Simple 3-Step Hero */}
+              <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-6 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <h1 className="text-xl font-semibold text-white">
+                      Install Project R in 3 Simple Steps
+                    </h1>
+                    <p className="text-sm text-slate-400 max-w-2xl">
+                      No terminal commands, no editing config files, and no complicated setup. Just download the installer for your device, run it, and click Play.
+                    </p>
+                  </div>
+                  <div className="w-full lg:w-72 space-y-1 shrink-0">
+                    <label htmlFor="gh-repo-slug" className="block text-[11px] font-medium text-slate-400">
+                      GitHub Repo for EXE Releases (Optional)
+                    </label>
+                    <input
+                      id="gh-repo-slug"
+                      type="text"
+                      value={githubRepo}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        setGithubRepo(val);
+                        try {
+                          window.localStorage.setItem('projectr_github_repo', val);
+                        } catch {
+                          // Ignore storage restrictions
+                        }
+                      }}
+                      placeholder="username/project-r"
+                      className="w-full px-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                  <div className="border border-slate-800 bg-slate-950/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-amber-400">STEP 1</div>
+                    <div className="text-sm font-semibold text-white">Download your file</div>
+                    <div className="text-xs text-slate-400">Pick Windows, Mac, or Linux below.</div>
+                  </div>
+                  <div className="border border-slate-800 bg-slate-950/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-amber-400">STEP 2</div>
+                    <div className="text-sm font-semibold text-white">Double-click to install</div>
+                    <div className="text-xs text-slate-400">Sets up shortcuts, settings, and bot ID automatically.</div>
+                  </div>
+                  <div className="border border-slate-800 bg-slate-950/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-amber-400">STEP 3</div>
+                    <div className="text-sm font-semibold text-white">Pick Fortnite folder &amp; Play</div>
+                    <div className="text-xs text-slate-400">Select any build (OT1 – v44.10) and press Play.</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Platform Download Cards */}
+              {(() => {
+                const cleanSlug = githubRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+                const validSlug = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanSlug);
+                const releaseUrl = (file: string) =>
+                  validSlug ? `https://github.com/${cleanSlug}/releases/latest/download/${file}` : '';
+
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                    {/* Windows EXE Card */}
+                    <div className="border border-amber-500/40 bg-[#0f172a] rounded-lg p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs font-mono uppercase tracking-wider text-amber-300">
+                          Recommended • Windows
+                        </div>
+                        <h2 className="text-lg font-semibold text-white">Windows Installer (.exe)</h2>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                          For Windows Desktop, Gaming Laptops, ROG Ally, Legion Go, and MSI Claw. Installs like any normal app with a Desktop shortcut.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        {validSlug ? (
+                          <a
+                            href={releaseUrl('ProjectR-Setup-Windows-x64.exe')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950"
+                          >
+                            <Download className="w-4 h-4" />
+                            Download ProjectR-Setup.exe
+                          </a>
+                        ) : (
+                          <div className="px-3 py-2 rounded-md border border-slate-800 bg-slate-950 text-[11px] text-slate-300">
+                            Sync to GitHub once to auto-build <span className="font-mono text-amber-300">ProjectR-Setup-Windows-x64.exe</span> on your Releases tab, then enter <span className="font-mono text-white">username/repo</span> above.
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <a
+                            href="/api/downloads/Install-ProjectR.bat"
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            1-Click Installer (.bat)
+                          </a>
+                          <a
+                            href="/api/downloads/ProjectR.toml"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                          >
+                            Config
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Mac Card */}
+                    <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                          Apple M1–M6+ &amp; Intel
+                        </div>
+                        <h2 className="text-lg font-semibold text-white">macOS Universal</h2>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                          Extract the download and double-click <span className="font-mono text-slate-200">Install-ProjectR.command</span>. It unlocks the app automatically and puts Project R in Applications.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        {validSlug ? (
+                          <a
+                            href={releaseUrl('ProjectR-macOS-Universal.tar.gz')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                          >
+                            <Download className="w-4 h-4" />
+                            Download for Mac
+                          </a>
+                        ) : (
+                          <div className="px-3 py-2 rounded-md border border-slate-800 bg-slate-950 text-[11px] text-slate-300">
+                            Auto-built as <span className="font-mono text-amber-300">ProjectR-macOS-Universal.tar.gz</span> on GitHub Releases.
+                          </div>
+                        )}
+                        <a
+                          href="/api/downloads/Install-ProjectR.command"
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          1-Click Mac Installer (.command)
+                        </a>
+                      </div>
+                    </div>
+
+                    {/* Linux & Steam Deck Card */}
+                    <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                          Linux &amp; SteamOS
+                        </div>
+                        <h2 className="text-lg font-semibold text-white">Linux &amp; Steam Deck</h2>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                          For Ubuntu, Fedora, Arch, Bazzite, and Steam Deck. Run <span className="font-mono text-slate-200">install-projectr.sh</span> once to add Project R to your app menu and launch it.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        {validSlug ? (
+                          <a
+                            href={releaseUrl('ProjectR-Linux-x64.tar.gz')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                          >
+                            <Download className="w-4 h-4" />
+                            Download for Linux / Steam Deck
+                          </a>
+                        ) : (
+                          <div className="px-3 py-2 rounded-md border border-slate-800 bg-slate-950 text-[11px] text-slate-300">
+                            Auto-built as <span className="font-mono text-amber-300">ProjectR-Linux-x64.tar.gz</span> on GitHub Releases.
+                          </div>
+                        )}
+                        <a
+                          href="/api/downloads/install-projectr.sh"
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          1-Click Linux Installer (.sh)
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Quick Info Strip for Consoles & No-Launch Locker */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-white">Xbox Dev Mode &amp; Jailbroken PS5</h3>
+                    <p className="text-xs text-slate-400">
+                      Install Project R on your PC/Mac/Linux first, then open Hardware &amp; Tutorials for the copy-paste config and PS5 Itemzflow loose-folder fix (no <span className="font-mono text-slate-200">.pkg</span> needed).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('devices')}
+                    className="shrink-0 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 whitespace-nowrap"
+                  >
+                    Open Guide
+                  </button>
+                </div>
+
+                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-white">Edit Locker &amp; Stats Without Installing</h3>
+                    <p className="text-xs text-slate-400">
+                      Customize skins, V-Bucks, career stats, seasons, and the Item Shop right inside this site or using Discord commands while the game is closed.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('locker-stats')}
+                    className="shrink-0 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 whitespace-nowrap"
+                  >
+                    Open Locker
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : activeView === 'locker-stats' ? (
+            <section className="space-y-5">
+              {/* Account Header & Mode Bar */}
+              <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-base font-semibold text-white">
+                      {vault?.displayName || 'ProjectRPlayer'} — Offline Locker &amp; Career Stats
+                    </h2>
+                    <span className="text-xs font-mono text-emerald-400">
+                      {gatewayStatus?.connected
+                        ? `Bot Online (@${gatewayStatus.botTag || 'ProjectR-Bot'})`
+                        : 'Portal Vault Ready'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Modify Cosmetics, V-Bucks, Career Stats, Seasons, and Item Shop directly here or with Discord slash commands without launching Fortnite.
+                    {vault?.lastModifiedBy ? (
+                      <span className="text-slate-300"> Last synced by {vault.lastModifiedBy}.</span>
+                    ) : null}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <select
+                    aria-label="Active Season Version"
+                    value={vault?.buildVersion || '44.10'}
+                    disabled={vaultBusy}
+                    onChange={(e) =>
+                      void mutateVault(
+                        '/api/vault/season',
+                        { buildVersion: e.target.value },
+                        `Switched active season to ${e.target.value.toUpperCase().startsWith('OT') ? e.target.value : `v${e.target.value}`}.`,
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono text-white focus:outline-none focus:border-amber-400"
+                  >
+                    {SEASON_OPTIONS.map((s) => (
+                      <option key={s.version} value={s.version}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="inline-flex rounded-md border border-slate-700 overflow-hidden text-xs">
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault(
+                          '/api/vault/mode',
+                          { progressionMode: 'unlock_all' },
+                          'Locker mode set to Unlock All (OT1 – v44.10).',
+                        )
+                      }
+                      className={`px-3 py-1.5 font-medium ${
+                        vault?.progressionMode !== 'progression'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-slate-950 text-slate-300 hover:bg-slate-900'
+                      }`}
+                    >
+                      Unlock All
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault(
+                          '/api/vault/mode',
+                          { progressionMode: 'progression' },
+                          'Locker mode set to Progression.',
+                        )
+                      }
+                      className={`px-3 py-1.5 font-medium ${
+                        vault?.progressionMode === 'progression'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-slate-950 text-slate-300 hover:bg-slate-900'
+                      }`}
+                    >
+                      Progression
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void loadVault()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Sync with Bot
+                  </button>
+                </div>
+              </div>
+
+              {/* V-Bucks, Career Stats & Progressive Skins */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                {/* V-Bucks & Economy */}
+                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Coins className="w-4 h-4 text-amber-400" />
+                      V-Bucks &amp; Economy
+                    </h3>
+                    <span className="text-xs font-mono text-slate-400">
+                      Refunds: {vault?.returnTickets ?? 3}/3
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="text-2xl font-semibold font-mono tabular-nums text-amber-300">
+                      {(vault?.vbucks ?? 13500).toLocaleString()} V-Bucks
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1">
+                      Target Device: <span className="font-mono text-slate-200">{vault?.targetDevice || 'windows_desktop'}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      value={vbucksInput}
+                      onChange={(e) => setVbucksInput(e.target.value)}
+                      aria-label="V-Bucks Amount"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-amber-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault(
+                          '/api/vault/vbucks',
+                          { amount: Number(vbucksInput) },
+                          `Set V-Bucks balance to ${Number(vbucksInput || 0).toLocaleString()}.`,
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950"
+                    >
+                      Set
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        const next = Math.min(1_000_000, (vault?.vbucks ?? 0) + 5000);
+                        void mutateVault('/api/vault/vbucks', { amount: next }, `Added 5,000 V-Bucks.`);
+                      }}
+                      className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                    >
+                      +5,000
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault('/api/vault/vbucks', { amount: 100000 }, 'Set V-Bucks balance to 100,000.')
+                      }
+                      className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                    >
+                      100,000
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault('/api/vault/vbucks', { amount: 13500 }, 'Reset V-Bucks balance to 13,500.')
+                      }
+                      className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                    >
+                      13,500
+                    </button>
+                  </div>
+                </div>
+
+                {/* Career Stats & Battle Pass */}
+                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Trophy className="w-4 h-4 text-amber-400" />
+                      Career Stats &amp; Battle Pass
+                    </h3>
+                    <span className="text-xs font-mono text-slate-400">
+                      {(vault?.xp ?? 16000000).toLocaleString()} XP
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Victory Royales</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100000}
+                        value={winsInput}
+                        onChange={(e) => setWinsInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Eliminations</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        value={elimsInput}
+                        onChange={(e) => setElimsInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Matches Played</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        value={matchesInput}
+                        onChange={(e) => setMatchesInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Battle Pass Level</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={bpLevelInput}
+                        onChange={(e) => setBpLevelInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex items-end gap-2 pt-1">
+                    <label className="flex-1 space-y-1 text-xs">
+                      <span className="text-slate-400 block">STW Power Level (1–145)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={145}
+                        value={stwPlInput}
+                        onChange={(e) => setStwPlInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault(
+                          '/api/vault/stats',
+                          {
+                            wins: Number(winsInput),
+                            eliminations: Number(elimsInput),
+                            matchesPlayed: Number(matchesInput),
+                            battlePassLevel: Number(bpLevelInput),
+                            stwPowerLevel: Number(stwPlInput),
+                          },
+                          'Saved Career Stats & Battle Pass Level to Locker Vault.',
+                        )
+                      }
+                      className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white whitespace-nowrap"
+                    >
+                      Save Stats
+                    </button>
+                  </div>
+                </div>
+
+                {/* Progressive Styles */}
+                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white">Progressive Skin Levels</h3>
+                    <span className="text-xs font-mono text-slate-400">
+                      {vault?.grantedItems.length ?? 0} Locker Items
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-200 font-medium">Solid Gold Peely</span>
+                      <span className="font-mono tabular-nums text-amber-300">
+                        {vault?.solidGoldPeelyPercent ?? 100}% (Lvl{' '}
+                        {Math.trunc(((vault?.solidGoldPeelyPercent ?? 100) * 350) / 100)}/350)
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={vault?.solidGoldPeelyPercent ?? 100}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value);
+                        setVault((prev) => (prev ? { ...prev, solidGoldPeelyPercent: pct } : prev));
+                      }}
+                      onMouseUp={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      onTouchEnd={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-200 font-medium">Scratched 8-Ball Corruption</span>
+                      <span className="font-mono tabular-nums text-amber-300">
+                        {vault?.scratched8BallPercent ?? 100}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={vault?.scratched8BallPercent ?? 100}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value);
+                        setVault((prev) => (prev ? { ...prev, scratched8BallPercent: pct } : prev));
+                      }}
+                      onMouseUp={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          scratched8BallPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      onTouchEnd={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          scratched8BallPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+
+                  <div className="text-[11px] text-slate-400 pt-1">
+                    Or run <span className="font-mono text-amber-300">/peely</span> or{' '}
+                    <span className="font-mono text-amber-300">/stats</span> in Discord to adjust live.
+                  </div>
+                </div>
+              </div>
+
+              {/* Active Equipped Loadout + Locker Inventory */}
+              <div className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-800 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Active Loadout &amp; Locker Inventory</h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Grant new cosmetics by Template ID, equip them into your active preset, or revoke items anytime.
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!grantTemplateInput.trim()) return;
+                        void mutateVault(
+                          '/api/vault/grant',
+                          { templateId: grantTemplateInput.trim() },
+                          `Granted ${grantTemplateInput.trim()} to Locker.`,
+                        );
+                        setGrantTemplateInput('');
+                      }}
+                      className="flex items-center gap-2 w-full md:w-auto"
+                    >
+                      <input
+                        type="text"
+                        value={grantTemplateInput}
+                        onChange={(e) => setGrantTemplateInput(e.target.value)}
+                        placeholder="AthenaCharacter:CID_028_..."
+                        className="flex-1 md:w-72 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="submit"
+                        disabled={vaultBusy || !grantTemplateInput.trim()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-xs font-semibold text-slate-950 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Grant Item
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Equipped Loadout Slots */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+                    {equippedSlotSummary.map((slot) => (
+                      <div
+                        key={slot.slot}
+                        className="p-2.5 rounded border border-slate-800 bg-slate-950/70 space-y-0.5"
+                      >
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                          {slot.label}
+                        </div>
+                        <div className="text-xs font-medium text-white truncate" title={slot.templateId}>
+                          {slot.displayName}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Quick-Grant Presets + Filters */}
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="text-slate-400 mr-1">Quick Grant:</span>
+                      {QUICK_GRANT_PRESETS.map((preset) => (
+                        <button
+                          key={preset.templateId}
+                          type="button"
+                          disabled={vaultBusy}
+                          onClick={() =>
+                            void mutateVault(
+                              '/api/vault/grant',
+                              { templateId: preset.templateId, name: preset.label },
+                              `Granted ${preset.label} to Locker.`,
+                            )
+                          }
+                          className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] text-slate-200"
+                        >
+                          + {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative w-full lg:w-64">
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={lockerSearch}
+                        onChange={(e) => setLockerSearch(e.target.value)}
+                        placeholder="Search Locker items..."
+                        className="w-full pl-8 pr-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-5 py-2.5 border-b border-slate-800 flex flex-wrap items-center gap-4 bg-slate-900/40">
+                  {(
+                    [
+                      'All',
+                      'Outfit',
+                      'Back Bling',
+                      'Pickaxe',
+                      'Glider',
+                      'Emote',
+                      'Wrap',
+                      'Kicks',
+                      'Vehicle',
+                      'Instrument',
+                    ] as LockerCategoryFilter[]
+                  ).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setLockerCategory(cat)}
+                      className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
+                        lockerCategory === cat
+                          ? 'border-amber-400 text-white'
+                          : 'border-transparent text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 bg-slate-900/30">
+                        <th className="py-2.5 px-5 font-medium">Cosmetic</th>
+                        <th className="py-2.5 px-4 font-medium">Category</th>
+                        <th className="py-2.5 px-4 font-medium">Rarity</th>
+                        <th className="py-2.5 px-4 font-medium">Template ID</th>
+                        <th className="py-2.5 px-5 font-medium text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70 text-xs">
+                      {filteredLockerItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-8 text-center text-slate-400">
+                            No Locker items match your current filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredLockerItems.map((item) => {
+                          const targetSlot = CATEGORY_TO_SLOT[item.category];
+                          const isEquipped =
+                            Boolean(targetSlot) &&
+                            vault?.equipped[targetSlot!]?.toLowerCase() === item.templateId.toLowerCase();
+                          return (
+                            <tr key={item.templateId} className="hover:bg-slate-800/30">
+                              <td className="py-2.5 px-5 font-medium text-white whitespace-nowrap">
+                                {item.name}
+                              </td>
+                              <td className="py-2.5 px-4 text-slate-300 whitespace-nowrap">{item.category}</td>
+                              <td className="py-2.5 px-4 text-amber-300 whitespace-nowrap">{item.rarity}</td>
+                              <td className="py-2.5 px-4 font-mono text-[11px] text-slate-400 max-w-xs truncate">
+                                {item.templateId}
+                              </td>
+                              <td className="py-2.5 px-5 text-right whitespace-nowrap space-x-2">
+                                {targetSlot && (
+                                  <button
+                                    type="button"
+                                    disabled={vaultBusy || isEquipped}
+                                    onClick={() =>
+                                      void mutateVault(
+                                        '/api/vault/equip',
+                                        { slot: targetSlot, templateId: item.templateId },
+                                        `Equipped ${item.name}.`,
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded text-xs font-medium ${
+                                      isEquipped
+                                        ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
+                                        : 'border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                                    }`}
+                                  >
+                                    {isEquipped ? 'Equipped' : 'Equip'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={vaultBusy}
+                                  onClick={() =>
+                                    void mutateVault(
+                                      '/api/vault/revoke',
+                                      { templateId: item.templateId },
+                                      `Removed ${item.name} from Locker.`,
+                                    )
+                                  }
+                                  title="Remove from Locker"
+                                  className="inline-flex items-center p-1.5 rounded border border-slate-800 hover:border-red-900/70 hover:text-red-300 text-slate-400"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 24h ProjectR-ShopAI + STW Missions */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                        <ShoppingBag className="w-4 h-4 text-amber-400" />
+                        24h ProjectR-ShopAI Catalog
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Purchase items directly with your offline V-Bucks balance.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault('/api/vault/shop/rotate', {}, 'Rotated 24h AI Item Shop offers.')
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-200"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Rotate Shop
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(vault?.shopOffers || []).map((offer) => {
+                      const alreadyOwned = vault?.grantedItems.some(
+                        (i) => i.templateId.toLowerCase() === offer.templateId.toLowerCase(),
+                      );
+                      return (
+                        <div
+                          key={offer.offerId}
+                          className="p-3 rounded-md border border-slate-800 bg-slate-950/70 flex flex-col justify-between gap-2.5"
+                        >
+                          <div>
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                              {offer.section} • {offer.rarity}
+                            </div>
+                            <div className="text-sm font-semibold text-white mt-0.5">{offer.title}</div>
+                            <div className="text-xs text-slate-400 mt-0.5">{offer.description}</div>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-xs font-mono tabular-nums text-amber-300 font-semibold">
+                              {offer.priceVbucks.toLocaleString()} V-Bucks
+                            </span>
+                            <button
+                              type="button"
+                              disabled={vaultBusy || Boolean(alreadyOwned)}
+                              onClick={() => void mutateVault('/api/vault/shop/buy', { offerId: offer.offerId })}
+                              className={`px-2.5 py-1 rounded text-xs font-semibold ${
+                                alreadyOwned
+                                  ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                              }`}
+                            >
+                              {alreadyOwned ? 'Owned' : 'Buy'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      Save the World Missions (PL {vault?.stwPowerLevel ?? 145} • Twine Peaks Unlocked)
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Stonewood through Twine Peaks PL 145 &amp; 144 Schematics ready for solo or LAN play.
+                    </p>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                          <th className="py-2 pr-3 font-medium">Zone</th>
+                          <th className="py-2 pr-3 font-medium">Mission</th>
+                          <th className="py-2 pr-3 font-medium">Power</th>
+                          <th className="py-2 font-medium text-right">Reward</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70 text-xs">
+                        {stwMissions.map((m) => (
+                          <tr key={m.missionName}>
+                            <td className="py-2.5 pr-3 text-slate-300 whitespace-nowrap">{m.zone}</td>
+                            <td className="py-2.5 pr-3 text-white font-medium">{m.missionName}</td>
+                            <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-400">PL {m.powerLevel}</td>
+                            <td className="py-2.5 text-right font-mono tabular-nums text-amber-300 whitespace-nowrap">
+                              +{m.vbucksReward} V-Bucks
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : activeView === 'bot-linking' ? (
             <>
               {/* Step 1 + Step 2 Flat Grid */}
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -1076,7 +2266,7 @@ export default function App() {
                     </button>
                   </div>
                   <p className="text-xs text-slate-400">
-                    Discord bots appear offline until a Gateway client connects with your <span className="text-slate-200">Bot Token</span>. Set the env var in PowerShell before launching <span className="font-mono text-slate-200">ProjectR-Launcher.exe</span> or <span className="font-mono text-slate-200">ProjectR-Bot.exe</span> to go online and auto-sync all 11 commands.
+                    Discord bots go online automatically on launch or from this portal. With <span className="font-mono text-slate-200">DISCORD_BOT_TOKEN</span> active, all 12 commands run live and update Locker &amp; Stats even without Fortnite launched.
                   </p>
                   <pre className="p-3 rounded-md border border-slate-800 bg-slate-950 text-xs font-mono text-emerald-300 overflow-x-auto">
                     {powershellRunSnippet}
@@ -1103,10 +2293,10 @@ export default function App() {
               <div className="border border-slate-800 bg-[#0f172a] rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="text-base font-semibold text-white">
-                    Launcher &amp; Game Slash Commands ({slashCommands.length || 11})
+                    Launcher &amp; Game Slash Commands ({slashCommands.length || 12})
                   </h2>
                   <p className="text-xs text-slate-400 max-w-2xl">
-                    Run these slash commands in your Discord server while <span className="font-mono text-slate-200">ProjectR-Bot</span>, <span className="font-mono text-slate-200">ProjectR-Backend</span>, and <span className="font-mono text-slate-200">ProjectR-Launcher</span> are active on Windows, macOS, or Linux.
+                    All commands execute 24/7 against the Project R Locker &amp; Stats vault even when Fortnite is not launched, and automatically clear duplicate per-server command entries.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1117,14 +2307,14 @@ export default function App() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-xs font-semibold text-slate-950 whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingCommands ? 'animate-spin' : ''}`} />
-                    {syncingCommands ? 'Syncing Commands...' : 'Push Commands to Bot & All Servers'}
+                    {syncingCommands ? 'Syncing Commands...' : 'Sync Commands & Remove Duplicates'}
                   </button>
                 </div>
               </div>
 
               {!status?.hasBotToken && (
                 <div className="border border-slate-800 bg-slate-900/60 rounded-lg px-4 py-3 text-xs text-slate-300 leading-relaxed">
-                  <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-amber-300">ProjectR-Bot</span> with <span className="font-mono text-slate-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all 11 commands automatically.
+                  <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-amber-300">ProjectR-Bot</span> with <span className="font-mono text-slate-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all 12 commands globally without duplicates.
                 </div>
               )}
 
@@ -1403,9 +2593,9 @@ export default function App() {
           ) : (
             <section className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-800">
-                <h2 className="text-base font-semibold text-white">Project R Suite Architecture (v1.0.0 – v31.40)</h2>
+                <h2 className="text-base font-semibold text-white">Project R Suite Architecture (OT1 – v44.10)</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Strict loopback bindings across Rust, C++20 MSVC, and .NET 10 components supporting Chapter 1 through Chapter 5 Season 4.
+                  Strict loopback bindings across Rust, C++20 MSVC, and .NET 10 components supporting Online Test Alpha builds (OT1) through Current Season (v44.10).
                 </p>
               </div>
               <div className="overflow-x-auto">

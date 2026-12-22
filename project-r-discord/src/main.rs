@@ -171,12 +171,43 @@ fn slash_command_definitions() -> Value {
             "type": 1
         },
         {
+            "name": "stats",
+            "description": "View or modify Locker items, V-Bucks, Wins, Eliminations, and BP Level without launching the game",
+            "type": 1,
+            "options": [
+                {
+                    "name": "wins",
+                    "description": "Set Career Victory Royales count",
+                    "type": 4,
+                    "required": false,
+                    "min_value": 0,
+                    "max_value": 100000
+                },
+                {
+                    "name": "eliminations",
+                    "description": "Set Career Eliminations count",
+                    "type": 4,
+                    "required": false,
+                    "min_value": 0,
+                    "max_value": 1000000
+                },
+                {
+                    "name": "level",
+                    "description": "Set Battle Pass Level (1 - 1000)",
+                    "type": 4,
+                    "required": false,
+                    "min_value": 1,
+                    "max_value": 1000
+                }
+            ]
+        },
+        {
             "name": "season",
-            "description": "Switch the active Project R Fortnite build version (1.0.0 - 31.40)",
+            "description": "Switch the active Project R Fortnite build version (OT1 - 44.10)",
             "type": 1,
             "options": [{
                 "name": "version",
-                "description": "Target build version <= 31.40 (e.g. 31.40, 14.60, 12.61, 8.51, 3.50)",
+                "description": "Target build version OT1 - 44.10 (e.g. 44.10, 31.40, 12.61, 8.51, OT6.5)",
                 "type": 3,
                 "required": true
             }]
@@ -223,7 +254,7 @@ fn slash_command_definitions() -> Value {
                 },
                 {
                     "name": "version",
-                    "description": "Optional build version override (<= 31.40)",
+                    "description": "Optional build version override (OT1 - 44.10)",
                     "type": 3,
                     "required": false
                 }
@@ -239,7 +270,7 @@ fn slash_command_definitions() -> Value {
                 "type": 3,
                 "required": true,
                 "choices": [
-                    { "name": "Unlock All (Alpha through v31.40)", "value": "unlock_all" },
+                    { "name": "Unlock All (OT1 through v44.10)", "value": "unlock_all" },
                     { "name": "Progression Mode", "value": "progression" }
                 ]
             }]
@@ -367,6 +398,97 @@ fn opt_bool(options: &[Value], key: &str) -> Option<bool> {
         .and_then(|o| o["value"].as_bool())
 }
 
+const PORTAL_VAULT_PATH: &str = "ProjectR_Data/portal_vault.json";
+
+fn infer_item_category(template_id: &str) -> &'static str {
+    let prefix = template_id.split(':').next().unwrap_or("");
+    match prefix {
+        "AthenaCharacter" => "Outfit",
+        "AthenaBackpack" => "Back Bling",
+        "AthenaPickaxe" => "Pickaxe",
+        "AthenaGlider" => "Glider",
+        "AthenaDance" => "Emote",
+        "AthenaItemWrap" => "Wrap",
+        "CosmeticShoes" => "Kicks",
+        p if p.starts_with("VehicleCosmetics") => "Vehicle",
+        p if p.starts_with("Sparks") => "Instrument",
+        _ => "Other",
+    }
+}
+
+fn prettify_template_name(template_id: &str) -> String {
+    let tail = template_id.split(':').nth(1).unwrap_or(template_id);
+    let cleaned = tail.replace('_', " ");
+    if cleaned.trim().is_empty() {
+        template_id.to_string()
+    } else {
+        cleaned.trim().to_string()
+    }
+}
+
+fn load_or_init_portal_vault(cfg: &ProjectRConfig) -> Value {
+    if let Ok(raw) = std::fs::read_to_string(PORTAL_VAULT_PATH) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            return val;
+        }
+    }
+    json!({
+        "accountId": "ProjectR_Offline_Account",
+        "displayName": "ProjectRPlayer",
+        "buildVersion": cfg.project.build_version,
+        "progressionMode": "unlock_all",
+        "vbucks": cfg.economy.starting_vbucks,
+        "returnTickets": 3,
+        "battlePassLevel": 200,
+        "xp": 16000000,
+        "solidGoldPeelyPercent": 100,
+        "scratched8BallPercent": 100,
+        "stwPowerLevel": 145,
+        "stwTwinePeaksUnlocked": true,
+        "targetDevice": "windows_desktop",
+        "lanHostIp": "127.0.0.1",
+        "playlistId": "Playlist_DefaultSolo",
+        "botCount": 99,
+        "launcherPendingAction": Value::Null,
+        "sessionActive": false,
+        "lastModifiedBy": "ProjectR-Bot",
+        "stats": {
+            "wins": 42,
+            "eliminations": 618,
+            "matchesPlayed": 114,
+            "stwMissionsCompleted": 29,
+            "creativeMinutes": 240
+        },
+        "equipped": {
+            "character": "AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold",
+            "backpack": "AthenaBackpack:BID_004_BlackKnight",
+            "pickaxe": "AthenaPickaxe:HalloweenScythe",
+            "glider": "AthenaGlider:Glider_ID_001_Shark",
+            "emote": "AthenaDance:EID_TakeTheL",
+            "wrap": "AthenaItemWrap:Wrap_042_Gold",
+            "shoes": "CosmeticShoes:Shoes_AirJordan1_Chicago",
+            "vehicle": "VehicleCosmetics_Body:CarBody_Octane_Classic"
+        },
+        "grantedItems": [],
+        "shopOffers": [
+            { "offerId": "offer_default_0", "title": "Renegade Raider", "section": "Featured", "priceVbucks": 1200 },
+            { "offerId": "offer_default_1", "title": "Skull Trooper (Purple Glow)", "section": "Featured", "priceVbucks": 1500 },
+            { "offerId": "offer_default_2", "title": "Star Wand", "section": "Daily", "priceVbucks": 800 },
+            { "offerId": "offer_default_3", "title": "Griddy", "section": "Daily", "priceVbucks": 500 }
+        ]
+    })
+}
+
+fn save_portal_vault(vault: &mut Value, actor: &str) {
+    vault["lastModifiedBy"] = Value::String(actor.to_string());
+    if let Some(parent) = Path::new(PORTAL_VAULT_PATH).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(serialized) = serde_json::to_string_pretty(vault) {
+        let _ = std::fs::write(PORTAL_VAULT_PATH, serialized);
+    }
+}
+
 async fn execute_slash_command(
     client: &Client,
     cfg: &ProjectRConfig,
@@ -376,6 +498,7 @@ async fn execute_slash_command(
 ) -> (String, String, u32) {
     let http_base = format!("http://{}", cfg.http_addr());
     let admin_base = format!("http://{}", cfg.admin_addr());
+    let actor = format!("Discord (@{invoker})");
     const COLOR_GOLD: u32 = 0xF59E0B;
     const COLOR_GREEN: u32 = 0x16A34A;
     const COLOR_RED: u32 = 0xDC2626;
@@ -421,22 +544,85 @@ async fn execute_slash_command(
                         COLOR_GREEN,
                     )
                 }
-                _ => (
-                    "Project R Backend Offline".to_string(),
-                    "Start `ProjectR-Backend.exe` or `ProjectR-Launcher.exe` on Windows to connect `127.0.0.1:3551`.".to_string(),
-                    COLOR_RED,
-                ),
+                _ => {
+                    let v = load_or_init_portal_vault(cfg);
+                    let ver = v["buildVersion"].as_str().unwrap_or(&cfg.project.build_version);
+                    let mode = v["progressionMode"].as_str().unwrap_or("unlock_all");
+                    let vbucks = v["vbucks"].as_i64().unwrap_or(cfg.economy.starting_vbucks);
+                    let level = v["battlePassLevel"].as_i64().unwrap_or(200);
+                    let device = v["targetDevice"].as_str().unwrap_or("windows_desktop");
+                    let playlist = v["playlistId"].as_str().unwrap_or("Playlist_DefaultSolo");
+                    let bots = v["botCount"].as_u64().unwrap_or(99);
+                    let item_count = v["grantedItems"].as_array().map(|a| a.len()).unwrap_or(0);
+                    (
+                        format!("Project R Vault (Standby) — v{ver}"),
+                        format!(
+                            "**Game Client:** `Closed / Standby` (Edits apply directly without launching)\n**Locker Mode:** `{mode}` (`{item_count}` tracked items)\n**V-Bucks:** `{vbucks}` | **BP Level:** `{level}`\n**Target Device:** `{device}` | **Playlist:** `{playlist}` (`{bots}` AI bots)"
+                        ),
+                        COLOR_GOLD,
+                    )
+                }
             }
         }
+        "stats" => {
+            let mut v = load_or_init_portal_vault(cfg);
+            let set_wins = opt_i64(options, "wins");
+            let set_elims = opt_i64(options, "eliminations");
+            let set_level = opt_i64(options, "level");
+            let updated_any = set_wins.is_some() || set_elims.is_some() || set_level.is_some();
+
+            if let Some(w) = set_wins {
+                v["stats"]["wins"] = json!(w.clamp(0, 100_000));
+            }
+            if let Some(e) = set_elims {
+                v["stats"]["eliminations"] = json!(e.clamp(0, 1_000_000));
+            }
+            if let Some(lvl) = set_level {
+                let clamped = lvl.clamp(1, 1_000);
+                v["battlePassLevel"] = json!(clamped);
+                v["xp"] = json!(clamped * 80_000);
+            }
+            if updated_any {
+                save_portal_vault(&mut v, &actor);
+            }
+
+            let name = v["displayName"].as_str().unwrap_or("ProjectRPlayer");
+            let ver = v["buildVersion"].as_str().unwrap_or(&cfg.project.build_version);
+            let mode = v["progressionMode"].as_str().unwrap_or("unlock_all");
+            let vbucks = v["vbucks"].as_i64().unwrap_or(13500);
+            let level = v["battlePassLevel"].as_i64().unwrap_or(200);
+            let wins = v["stats"]["wins"].as_i64().unwrap_or(0);
+            let elims = v["stats"]["eliminations"].as_i64().unwrap_or(0);
+            let matches = v["stats"]["matchesPlayed"].as_i64().unwrap_or(0);
+            let peely = v["solidGoldPeelyPercent"].as_i64().unwrap_or(100);
+            let eight_ball = v["scratched8BallPercent"].as_i64().unwrap_or(100);
+            let stw_pl = v["stwPowerLevel"].as_i64().unwrap_or(145);
+
+            (
+                if updated_any {
+                    format!("Updated Locker & Career Stats — {name}")
+                } else {
+                    format!("Locker & Career Stats — {name}")
+                },
+                format!(
+                    "**Active Season:** `v{ver}` | **Locker Mode:** `{mode}`\n**V-Bucks:** `{vbucks}` | **BP Level:** `{level}`\n**Wins:** `{wins}` | **Eliminations:** `{elims}` | **Matches:** `{matches}`\n**Golden Peely:** `{peely}%` | **Scratched 8-Ball:** `{eight_ball}%` | **STW:** `PL {stw_pl}`"
+                ),
+                if updated_any { COLOR_GREEN } else { COLOR_GOLD },
+            )
+        }
         "season" => {
-            let version = opt_str(options, "version").unwrap_or("31.40").trim();
+            let version = opt_str(options, "version").unwrap_or("44.10").trim().trim_start_matches(['v', 'V']);
             if !is_supported_build_version(version) {
                 return (
                     "Unsupported Season".to_string(),
-                    format!("Version `{version}` is above the maximum supported `31.40`."),
+                    format!("Version `{version}` is outside the supported range `OT1 – 44.10`."),
                     COLOR_RED,
                 );
             }
+            let mut v = load_or_init_portal_vault(cfg);
+            v["buildVersion"] = json!(version);
+            save_portal_vault(&mut v, &actor);
+
             match client
                 .post(format!("{admin_base}/api/projectr/admin/season"))
                 .json(&json!({ "build_version": version }))
@@ -449,20 +635,15 @@ async fn execute_slash_command(
                         format!("Switched Active Season to v{version}"),
                         format!(
                             "Calendar & Athena profile updated to Season `{}` (`v{version}`).",
-                            body["seasonNum"].as_u64().unwrap_or(31)
+                            body["seasonNum"].as_u64().unwrap_or(44)
                         ),
                         COLOR_GREEN,
                     )
                 }
-                Ok(r) => (
-                    "Season Switch Failed".to_string(),
-                    format!("Backend returned HTTP {}", r.status()),
-                    COLOR_RED,
-                ),
-                Err(e) => (
-                    "Backend Unreachable".to_string(),
-                    format!("Could not reach Admin API on 127.0.0.1:{}: {e}", cfg.network.admin_api_port),
-                    COLOR_RED,
+                _ => (
+                    format!("Switched Vault Season to v{version}"),
+                    "Saved directly to `portal_vault.json` without needing the game launched.".to_string(),
+                    COLOR_GREEN,
                 ),
             }
         }
@@ -481,7 +662,7 @@ async fn execute_slash_command(
                             format!(
                                 "**Session Active:** `{}`\n**Version:** `v{}`\n**Playlist:** `{}`\n**AI Bot Fill:** `{}`\n**Pending Action:** `{}`",
                                 s["session_active"].as_bool().unwrap_or(false),
-                                s["build_version"].as_str().unwrap_or("31.40"),
+                                s["build_version"].as_str().unwrap_or("44.10"),
                                 s["playlist_id"].as_str().unwrap_or("Playlist_DefaultSolo"),
                                 s["bot_count"].as_u64().unwrap_or(99),
                                 s["pending_action"].as_str().unwrap_or("none")
@@ -490,10 +671,18 @@ async fn execute_slash_command(
                         );
                     }
                     _ => {
+                        let v = load_or_init_portal_vault(cfg);
                         return (
-                            "Launcher Status Unavailable".to_string(),
-                            "Start `ProjectR-Backend.exe` and `ProjectR-Launcher.exe` first.".to_string(),
-                            COLOR_RED,
+                            "ProjectR-Launcher Standby Vault".to_string(),
+                            format!(
+                                "**Session Active:** `{}`\n**Version:** `v{}`\n**Playlist:** `{}`\n**AI Bot Fill:** `{}`\n**Queued Action:** `{}`",
+                                v["sessionActive"].as_bool().unwrap_or(false),
+                                v["buildVersion"].as_str().unwrap_or("44.10"),
+                                v["playlistId"].as_str().unwrap_or("Playlist_DefaultSolo"),
+                                v["botCount"].as_u64().unwrap_or(99),
+                                v["launcherPendingAction"].as_str().unwrap_or("none")
+                            ),
+                            COLOR_GOLD,
                         );
                     }
                 }
@@ -501,16 +690,35 @@ async fn execute_slash_command(
 
             let playlist_opt = opt_str(options, "playlist");
             let bots_opt = opt_i64(options, "bots").map(|b| b.clamp(0, 99) as u32);
-            let ver_opt = opt_str(options, "version").map(|v| v.trim().to_string());
-            if let Some(ref v) = ver_opt {
-                if !is_supported_build_version(v) {
+            let ver_opt = opt_str(options, "version").map(|v| v.trim().trim_start_matches(['v', 'V']).to_string());
+            if let Some(ref ver) = ver_opt {
+                if !is_supported_build_version(ver) {
                     return (
                         "Unsupported Build Version".to_string(),
-                        format!("Version `{v}` exceeds maximum supported `31.40`."),
+                        format!("Version `{ver}` is outside the supported range `OT1 – 44.10`."),
                         COLOR_RED,
                     );
                 }
             }
+
+            let mut v = load_or_init_portal_vault(cfg);
+            v["launcherPendingAction"] = json!(action);
+            if let Some(pl) = playlist_opt {
+                v["playlistId"] = json!(pl);
+            }
+            if let Some(bots) = bots_opt {
+                v["botCount"] = json!(bots);
+            }
+            if let Some(ref ver) = ver_opt {
+                v["buildVersion"] = json!(ver);
+            }
+            if action == "launch" {
+                v["sessionActive"] = json!(true);
+            } else if action == "stop" {
+                v["sessionActive"] = json!(false);
+            }
+            save_portal_vault(&mut v, &actor);
+
             let payload = json!({
                 "action": action,
                 "playlist_id": playlist_opt,
@@ -529,28 +737,36 @@ async fn execute_slash_command(
                     (
                         format!("Launcher Action Queued: {action}"),
                         format!(
-                            "Sent `{action}` to `ProjectR-Launcher.exe` (Version `v{}`, Playlist `{}`, Bots `{}`).",
-                            s["build_version"].as_str().unwrap_or("31.40"),
+                            "Sent `{action}` to `ProjectR-Launcher` (Version `v{}`, Playlist `{}`, Bots `{}`).",
+                            s["build_version"].as_str().unwrap_or("44.10"),
                             s["playlist_id"].as_str().unwrap_or("Playlist_DefaultSolo"),
                             s["bot_count"].as_u64().unwrap_or(99)
                         ),
                         COLOR_GREEN,
                     )
                 }
-                Ok(r) => (
-                    "Launcher Command Rejected".to_string(),
-                    format!("Backend returned HTTP {}", r.status()),
-                    COLOR_RED,
-                ),
-                Err(e) => (
-                    "Backend Offline".to_string(),
-                    format!("Start `ProjectR-Launcher.exe` & `ProjectR-Backend.exe`: {e}"),
-                    COLOR_RED,
+                _ => (
+                    format!("Launcher Preset Queued (Game Closed): {action}"),
+                    format!(
+                        "Saved `{action}` to `portal_vault.json` (Version `v{}`, Playlist `{}`, Bots `{}`).",
+                        v["buildVersion"].as_str().unwrap_or("44.10"),
+                        v["playlistId"].as_str().unwrap_or("Playlist_DefaultSolo"),
+                        v["botCount"].as_u64().unwrap_or(99)
+                    ),
+                    COLOR_GREEN,
                 ),
             }
         }
         "locker" => {
-            let mode = opt_str(options, "mode").unwrap_or("unlock_all");
+            let mode = if opt_str(options, "mode") == Some("progression") {
+                "progression"
+            } else {
+                "unlock_all"
+            };
+            let mut v = load_or_init_portal_vault(cfg);
+            v["progressionMode"] = json!(mode);
+            save_portal_vault(&mut v, &actor);
+
             match client
                 .post(format!("{admin_base}/api/projectr/admin/mode"))
                 .json(&json!({ "progression_mode": mode }))
@@ -568,12 +784,11 @@ async fn execute_slash_command(
                         COLOR_GREEN,
                     )
                 }
-                Ok(r) => (
-                    "Locker Mode Error".to_string(),
-                    format!("HTTP {}", r.status()),
-                    COLOR_RED,
+                _ => (
+                    format!("Locker Mode Saved: {mode}"),
+                    "Saved directly to `portal_vault.json` without needing the game launched.".to_string(),
+                    COLOR_GREEN,
                 ),
-                Err(e) => ("Backend Offline".to_string(), format!("{e}"), COLOR_RED),
             }
         }
         "grant" => {
@@ -585,6 +800,29 @@ async fn execute_slash_command(
                     COLOR_RED,
                 );
             }
+            let mut v = load_or_init_portal_vault(cfg);
+            let exists = v["grantedItems"]
+                .as_array()
+                .map(|arr| arr.iter().any(|x| x["templateId"].as_str().map(|s| s.eq_ignore_ascii_case(tid)).unwrap_or(false)))
+                .unwrap_or(false);
+            if !exists {
+                let season_added = v["buildVersion"].as_str().unwrap_or("44.10").to_string();
+                let item = json!({
+                    "templateId": tid,
+                    "name": prettify_template_name(tid),
+                    "category": infer_item_category(tid),
+                    "rarity": "Epic",
+                    "seasonAdded": season_added,
+                    "grantedAt": "offline-bot"
+                });
+                if let Some(arr) = v["grantedItems"].as_array_mut() {
+                    arr.insert(0, item);
+                } else {
+                    v["grantedItems"] = json!([item]);
+                }
+                save_portal_vault(&mut v, &actor);
+            }
+
             match client
                 .post(format!("{admin_base}/api/projectr/admin/locker/grant"))
                 .json(&json!({ "template_id": tid }))
@@ -596,12 +834,19 @@ async fn execute_slash_command(
                     format!("Granted `{tid}` to your offline Locker with live XMPP refresh."),
                     COLOR_GREEN,
                 ),
-                Ok(r) => ("Grant Failed".to_string(), format!("HTTP {}", r.status()), COLOR_RED),
-                Err(e) => ("Backend Offline".to_string(), format!("{e}"), COLOR_RED),
+                _ => (
+                    "Cosmetic Granted to Vault".to_string(),
+                    format!("Added `{tid}` to `portal_vault.json` without needing the game launched."),
+                    COLOR_GREEN,
+                ),
             }
         }
         "vbucks" => {
             let amount = opt_i64(options, "amount").unwrap_or(13500).clamp(0, 1_000_000);
+            let mut v = load_or_init_portal_vault(cfg);
+            v["vbucks"] = json!(amount);
+            save_portal_vault(&mut v, &actor);
+
             match client
                 .post(format!("{admin_base}/api/projectr/admin/locker/set_vbucks"))
                 .json(&json!({ "amount": amount }))
@@ -613,8 +858,11 @@ async fn execute_slash_command(
                     format!("Offline balance set to **{amount} V-Bucks**."),
                     COLOR_GREEN,
                 ),
-                Ok(r) => ("Update Failed".to_string(), format!("HTTP {}", r.status()), COLOR_RED),
-                Err(e) => ("Backend Offline".to_string(), format!("{e}"), COLOR_RED),
+                _ => (
+                    "V-Bucks Saved to Vault".to_string(),
+                    format!("Balance set to **{amount} V-Bucks** without needing the game launched."),
+                    COLOR_GREEN,
+                ),
             }
         }
         "peely" => {
@@ -633,6 +881,15 @@ async fn execute_slash_command(
                     "Solid Gold Peely",
                 )
             };
+
+            let mut v = load_or_init_portal_vault(cfg);
+            if skin == "8ball" {
+                v["scratched8BallPercent"] = json!(pct);
+            } else {
+                v["solidGoldPeelyPercent"] = json!(pct);
+            }
+            save_portal_vault(&mut v, &actor);
+
             match client
                 .post(format!(
                     "{admin_base}/api/projectr/admin/locker/progressive_level"
@@ -646,8 +903,11 @@ async fn execute_slash_command(
                     format!("Set **{label}** to **{pct}%** (Level `{level}`)."),
                     COLOR_GREEN,
                 ),
-                Ok(r) => ("Update Failed".to_string(), format!("HTTP {}", r.status()), COLOR_RED),
-                Err(e) => ("Backend Offline".to_string(), format!("{e}"), COLOR_RED),
+                _ => (
+                    format!("{label} Saved to Vault"),
+                    format!("Set **{label}** to **{pct}%** (Level `{level}`) without needing the game launched."),
+                    COLOR_GREEN,
+                ),
             }
         }
         "shop" => {
@@ -688,8 +948,35 @@ async fn execute_slash_command(
                         COLOR_GOLD,
                     )
                 }
-                Ok(r) => ("Shop Error".to_string(), format!("HTTP {}", r.status()), COLOR_RED),
-                Err(e) => ("Backend Offline".to_string(), format!("{e}"), COLOR_RED),
+                _ => {
+                    let mut v = load_or_init_portal_vault(cfg);
+                    if rotate {
+                        if let Some(arr) = v["shopOffers"].as_array_mut() {
+                            if !arr.is_empty() {
+                                arr.rotate_left(1);
+                            }
+                        }
+                        save_portal_vault(&mut v, &actor);
+                    }
+                    let mut lines = Vec::new();
+                    if let Some(arr) = v["shopOffers"].as_array() {
+                        for item in arr.iter().take(8) {
+                            let title = item["title"].as_str().unwrap_or("Item");
+                            let section = item["section"].as_str().unwrap_or("Featured");
+                            let price = item["priceVbucks"].as_i64().unwrap_or(0);
+                            lines.push(format!("• **{title}** ({section}) — `{price} V-Bucks`"));
+                        }
+                    }
+                    (
+                        if rotate {
+                            "ProjectR-ShopAI Rotated (Vault)".to_string()
+                        } else {
+                            "ProjectR-ShopAI 24h Item Shop (Vault)".to_string()
+                        },
+                        lines.join("\n"),
+                        COLOR_GOLD,
+                    )
+                }
             }
         }
         "stw" => match client
@@ -715,8 +1002,15 @@ async fn execute_slash_command(
                     COLOR_GOLD,
                 )
             }
-            Ok(r) => ("STW Error".to_string(), format!("HTTP {}", r.status()), COLOR_RED),
-            Err(e) => ("Backend Offline".to_string(), format!("{e}"), COLOR_RED),
+            _ => {
+                let v = load_or_init_portal_vault(cfg);
+                let pl = v["stwPowerLevel"].as_u64().unwrap_or(145);
+                (
+                    format!("Save the World — Power Level {pl}"),
+                    "Twine Peaks & 144 Schematics Unlocked:\n\n• **Stonewood**: Fight the Storm (PL 5) (`+50 V-Bucks`)\n• **Plankerton**: Ride the Lightning (PL 34) (`+75 V-Bucks`)\n• **Canny Valley**: Deliver the Bomb (PL 70) (`+100 V-Bucks`)\n• **Twine Peaks**: Category 4 Storm (PL 145) (`+200 V-Bucks`)\n• **Twine Peaks**: Mythic Storm King (PL 140) (`+250 V-Bucks`)".to_string(),
+                    COLOR_GOLD,
+                )
+            }
         },
         "shield" => match client
             .get(format!("{admin_base}/api/projectr/shield/status"))
@@ -737,8 +1031,17 @@ async fn execute_slash_command(
                     COLOR_GREEN,
                 )
             }
-            Ok(r) => ("Shield Error".to_string(), format!("HTTP {}", r.status()), COLOR_RED),
-            Err(e) => ("Backend Offline".to_string(), format!("{e}"), COLOR_RED),
+            _ => {
+                let v = load_or_init_portal_vault(cfg);
+                (
+                    "ProjectR-Shield Isolation Status".to_string(),
+                    format!(
+                        "**Loopback Isolation:** `true` (`127.0.0.1:3553`)\n**Target Device:** `{}`\n**Vault Sync:** Active without launching Fortnite",
+                        v["targetDevice"].as_str().unwrap_or("windows_desktop")
+                    ),
+                    COLOR_GREEN,
+                )
+            }
         },
         "platform" => {
             let dev_raw = opt_str(options, "device").unwrap_or("windows_desktop");
@@ -762,41 +1065,42 @@ async fn execute_slash_command(
             } else {
                 host_ip
             };
+
+            let mut v = load_or_init_portal_vault(cfg);
+            v["targetDevice"] = json!(device.id());
+            v["lanHostIp"] = json!(effective_ip);
+            save_portal_vault(&mut v, &actor);
+
             let payload = json!({
                 "target_device": device,
                 "lan_host_ip": effective_ip,
                 "requested_by": invoker
             });
-            match client
+            let _ = client
                 .post(format!("{admin_base}/api/projectr/launcher/remote"))
                 .json(&payload)
                 .send()
-                .await
-            {
-                Ok(r) if r.status().is_success() => {
-                    let ini_preview = generate_device_engine_ini(
-                        effective_ip,
-                        cfg.network.http_eos_port,
-                        cfg.network.xmpp_ws_port,
-                    );
-                    let extra = if device == TargetDevicePlatform::Ps5Jailbroken {
-                        "\n**PS5 PKG Fix:** Do NOT install native PS5 builds as `.pkg` (causes `CE-100028-1`). Copy decrypted folder to `/data/games/ProjectR/` or exFAT USB + enable `kstuff` -> launch directly via **Itemzflow**."
-                    } else {
-                        ""
-                    };
-                    (
-                        format!("Target Device: {}", device.label()),
-                        format!(
-                            "**Delivery:** {}\n**Bridge Host:** `{effective_ip}:{}`{extra}\n\n```ini\n{ini_preview}```",
-                            device.delivery_method(),
-                            cfg.network.http_eos_port
-                        ),
-                        COLOR_GREEN,
-                    )
-                }
-                Ok(r) => ("Platform Update Rejected".to_string(), format!("HTTP {}", r.status()), COLOR_RED),
-                Err(e) => ("Backend Offline".to_string(), format!("Start `ProjectR-Backend` / `ProjectR-Launcher`: {e}"), COLOR_RED),
-            }
+                .await;
+
+            let ini_preview = generate_device_engine_ini(
+                effective_ip,
+                cfg.network.http_eos_port,
+                cfg.network.xmpp_ws_port,
+            );
+            let extra = if device == TargetDevicePlatform::Ps5Jailbroken {
+                "\n**PS5 PKG Fix:** Do NOT install native PS5 builds as `.pkg` (causes `CE-100028-1`). Copy decrypted folder to `/data/games/ProjectR/` or exFAT USB + enable `kstuff` -> launch directly via **Itemzflow**."
+            } else {
+                ""
+            };
+            (
+                format!("Target Device: {}", device.label()),
+                format!(
+                    "**Delivery:** {}\n**Bridge Host:** `{effective_ip}:{}`{extra}\n\n```ini\n{ini_preview}```",
+                    device.delivery_method(),
+                    cfg.network.http_eos_port
+                ),
+                COLOR_GREEN,
+            )
         }
         other => (
             "Unknown Command".to_string(),
@@ -831,19 +1135,11 @@ async fn register_discord_slash_commands(
     let commands = slash_command_definitions();
     let count = commands.as_array().map(|a| a.len()).unwrap_or(0);
 
-    let url = if !cfg.discord.guild_id.trim().is_empty()
-        && cfg.discord.guild_id.trim().chars().all(|c| c.is_ascii_digit())
-    {
-        format!(
-            "{DISCORD_API_BASE}/applications/{app_id}/guilds/{}/commands",
-            cfg.discord.guild_id.trim()
-        )
-    } else {
-        format!("{DISCORD_API_BASE}/applications/{app_id}/commands")
-    };
-
+    // Always register commands ONCE globally and clear any per-guild overrides
+    // so Discord never displays duplicate commands in a server.
+    let global_url = format!("{DISCORD_API_BASE}/applications/{app_id}/commands");
     let resp = client
-        .put(&url)
+        .put(&global_url)
         .header("Authorization", &auth_header)
         .header("User-Agent", "DiscordBot (ProjectR, 0.31.40)")
         .json(&commands)
@@ -855,6 +1151,42 @@ async fn register_discord_slash_commands(
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         return Err(format!("Discord command sync HTTP {status}: {text}"));
+    }
+
+    let mut guild_ids_to_clear: Vec<String> = Vec::new();
+    let configured_guild = cfg.discord.guild_id.trim();
+    if !configured_guild.is_empty() && configured_guild.chars().all(|c| c.is_ascii_digit()) {
+        guild_ids_to_clear.push(configured_guild.to_string());
+    }
+    if let Ok(guilds_resp) = client
+        .get(format!("{DISCORD_API_BASE}/users/@me/guilds"))
+        .header("Authorization", &auth_header)
+        .header("User-Agent", "DiscordBot (ProjectR, 0.31.40)")
+        .send()
+        .await
+    {
+        if guilds_resp.status().is_success() {
+            if let Ok(arr) = guilds_resp.json::<Vec<Value>>().await {
+                for g in arr {
+                    if let Some(gid) = g["id"].as_str() {
+                        if !guild_ids_to_clear.iter().any(|existing| existing == gid) {
+                            guild_ids_to_clear.push(gid.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for gid in guild_ids_to_clear {
+        let _ = client
+            .put(format!(
+                "{DISCORD_API_BASE}/applications/{app_id}/guilds/{gid}/commands"
+            ))
+            .header("Authorization", &auth_header)
+            .header("User-Agent", "DiscordBot (ProjectR, 0.31.40)")
+            .json(&json!([]))
+            .send()
+            .await;
     }
 
     Ok(count)

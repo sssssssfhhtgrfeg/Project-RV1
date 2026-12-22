@@ -89,7 +89,7 @@ pub fn prepare_build_folder_for_device(
 ) -> Result<String, String> {
     if !is_supported_build_version(build_version) {
         return Err(format!(
-            "Unsupported build version '{build_version}': Project R supports seasons <= 31.40."
+            "Unsupported build version '{build_version}': Project R supports OT1 (Alpha) through v44.10 (Current Season)."
         ));
     }
 
@@ -286,7 +286,7 @@ pub fn launch_offline_session(
 ) -> Result<(SessionChildren, String), String> {
     if !is_supported_build_version(build_version) {
         return Err(format!(
-            "Build version '{build_version}' is above maximum supported 31.40."
+            "Build version '{build_version}' is outside supported range (OT1 - v44.10)."
         ));
     }
     let exe_dir = std::env::current_exe()

@@ -1,10 +1,10 @@
 [project]
 name = "Project R"
-edition = "Chapter 1 - Chapter 5 Season 4"
-build_version = "31.40"
-supported_version_range = "1.0.0 - 31.40"
+edition = "OT1 (Alpha) - Current Season (v44.10)"
+build_version = "44.10"
+supported_version_range = "OT1 - 44.10"
 auto_detect_client_version = true
-engine_version = "UE 4.16 - UE 5.4"
+engine_version = "UE 4.10 - UE 5.6"
 mode = "offline_single_player"
 progression_mode = "unlock_all"
 
@@ -50,7 +50,7 @@ telemetry_interval_secs = 15
 
 [discord]
 enabled = true
-client_id = "1290000000000000000"
+client_id = "1584899856286097502"
 guild_id = ""
 bot_token_env = "DISCORD_BOT_TOKEN"
 ipc_port = 3554

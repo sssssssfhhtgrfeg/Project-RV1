@@ -19,6 +19,21 @@ import {
   saveSessionToken,
   setSessionBinding,
 } from './server/oauthHelpers.ts';
+import {
+  STW_MISSIONS,
+  buyVaultShopOffer,
+  equipVaultItem,
+  getVault,
+  grantVaultItem,
+  isPrivateLanIpv4,
+  isSupportedBuildVersion,
+  normalizeDeviceId,
+  revokeVaultItem,
+  rotateVaultShop,
+  updateVault,
+  type EquippedLoadout,
+} from './server/vaultStore.ts';
+import { getBotGatewayStatus, startDiscordBotGateway } from './server/discordGateway.ts';
 
 const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const DISCORD_TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -75,15 +90,48 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
     example: '/status',
   },
   {
+    name: 'stats',
+    description: 'View or modify Locker items, V-Bucks, Wins, Eliminations, and BP Level without launching the game',
+    type: 1,
+    category: 'Game & Locker',
+    example: '/stats wins:50 eliminations:750 level:250',
+    options: [
+      {
+        name: 'wins',
+        description: 'Set Career Victory Royales count',
+        type: 4,
+        required: false,
+        min_value: 0,
+        max_value: 100000,
+      },
+      {
+        name: 'eliminations',
+        description: 'Set Career Eliminations count',
+        type: 4,
+        required: false,
+        min_value: 0,
+        max_value: 1000000,
+      },
+      {
+        name: 'level',
+        description: 'Set Battle Pass Level (1 - 1000)',
+        type: 4,
+        required: false,
+        min_value: 1,
+        max_value: 1000,
+      },
+    ],
+  },
+  {
     name: 'season',
-    description: 'Switch the active Project R Fortnite build version (1.0.0 - 31.40)',
+    description: 'Switch the active Project R Fortnite build version (OT1 - 44.10)',
     type: 1,
     category: 'Launcher',
-    example: '/season version:14.60',
+    example: '/season version:44.10',
     options: [
       {
         name: 'version',
-        description: 'Target build version <= 31.40 (e.g. 31.40, 14.60, 12.61, 8.51, 3.50)',
+        description: 'Target build version OT1 - 44.10 (e.g. 44.10, 31.40, 12.61, 8.51, OT6.5)',
         type: 3,
         required: true,
       },
@@ -133,7 +181,7 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
       },
       {
         name: 'version',
-        description: 'Optional build version override (<= 31.40)',
+        description: 'Optional build version override (OT1 - 44.10)',
         type: 3,
         required: false,
       },
@@ -144,7 +192,7 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
     description: 'Toggle between 100% Unlock All and Progression mode',
     type: 1,
     category: 'Game & Locker',
-    example: '/locker mode:Unlock All (Alpha through v31.40)',
+    example: '/locker mode:Unlock All (OT1 through v44.10)',
     options: [
       {
         name: 'mode',
@@ -152,7 +200,7 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
         type: 3,
         required: true,
         choices: [
-          { name: 'Unlock All (Alpha through v31.40)', value: 'unlock_all' },
+          { name: 'Unlock All (OT1 through v44.10)', value: 'unlock_all' },
           { name: 'Progression Mode', value: 'progression' },
         ],
       },
@@ -331,6 +379,7 @@ app.get('/api/bot/config', (_req, res) => {
     redirectUri: getRedirectUri('/auth/callback'),
     commandCount: DISCORD_SLASH_COMMANDS.length,
     lastCommandSync,
+    gatewayStatus: getBotGatewayStatus(),
   });
 });
 
@@ -340,6 +389,264 @@ app.get('/api/bot/commands', (_req, res) => {
     hasBotToken: Boolean((process.env['DISCORD_BOT_TOKEN'] || '').trim()),
     commands: DISCORD_SLASH_COMMANDS,
   });
+});
+
+// Direct allowlisted downloads for one-click installer scripts & pre-configured ProjectR.toml
+const DOWNLOAD_ALLOWLIST: Record<string, { diskPath: string; contentType: string; downloadName: string }> = {
+  'Install-ProjectR.bat': {
+    diskPath: 'installers/Install-ProjectR.bat',
+    contentType: 'application/octet-stream',
+    downloadName: 'Install-ProjectR.bat',
+  },
+  'Install-ProjectR.command': {
+    diskPath: 'installers/Install-ProjectR.command',
+    contentType: 'application/octet-stream',
+    downloadName: 'Install-ProjectR.command',
+  },
+  'install-projectr.sh': {
+    diskPath: 'installers/install-projectr.sh',
+    contentType: 'text/x-shellscript; charset=utf-8',
+    downloadName: 'install-projectr.sh',
+  },
+  'ProjectR-Setup.iss': {
+    diskPath: 'installers/ProjectR-Setup.iss',
+    contentType: 'text/plain; charset=utf-8',
+    downloadName: 'ProjectR-Setup.iss',
+  },
+  'ProjectR.toml': {
+    diskPath: 'ProjectR.toml',
+    contentType: 'text/plain; charset=utf-8',
+    downloadName: 'ProjectR.toml',
+  },
+};
+
+app.get('/api/downloads/:file', (req, res) => {
+  const fileKey = String(req.params['file'] || '');
+  const entry = DOWNLOAD_ALLOWLIST[fileKey];
+  if (!entry) {
+    res.status(404).json({ error: 'Requested installer file not found.' });
+    return;
+  }
+  const resolved = path.resolve(entry.diskPath);
+  if (!fs.existsSync(resolved)) {
+    res.status(404).json({ error: 'File unavailable on server.' });
+    return;
+  }
+  let body = fs.readFileSync(resolved, 'utf8');
+  if (fileKey === 'ProjectR.toml') {
+    const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();
+    if (isSnowflake(clientId)) {
+      body = body.replace(/client_id\s*=\s*"[^"]+"/, `client_id = "${clientId}"`);
+    }
+  }
+  res.setHeader('Content-Type', entry.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${entry.downloadName}"`);
+  res.send(body);
+});
+
+// Persistent Cloud/Portal Locker & Stats API (works without launching the game)
+app.get('/api/vault', (_req, res) => {
+  res.json({
+    vault: getVault(),
+    stwMissions: STW_MISSIONS,
+    gatewayStatus: getBotGatewayStatus(),
+  });
+});
+
+app.post('/api/vault/mode', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const mode = req.body?.progressionMode === 'progression' ? 'progression' : 'unlock_all';
+  const vault = updateVault((v) => {
+    v.progressionMode = mode;
+  }, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/vbucks', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const raw = Number(req.body?.amount);
+  if (Number.isNaN(raw)) {
+    res.status(400).json({ error: 'Provide a numeric V-Bucks amount.' });
+    return;
+  }
+  const amount = Math.max(0, Math.min(1_000_000, Math.trunc(raw)));
+  const vault = updateVault((v) => {
+    v.vbucks = amount;
+  }, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/season', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const ver = String(req.body?.buildVersion || '').trim().replace(/^v/i, '');
+  if (!isSupportedBuildVersion(ver)) {
+    res.status(400).json({ error: 'Supported versions are OT1 (Alpha) through 44.10 (Current Season).' });
+    return;
+  }
+  const vault = updateVault((v) => {
+    v.buildVersion = ver;
+  }, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/platform', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const device = normalizeDeviceId(String(req.body?.targetDevice || ''));
+  if (!device) {
+    res.status(400).json({ error: 'Unsupported target device.' });
+    return;
+  }
+  const hostIp = String(req.body?.lanHostIp || '').trim();
+  if (hostIp && !isPrivateLanIpv4(hostIp)) {
+    res.status(400).json({ error: 'Use a private IPv4 LAN address or 127.0.0.1.' });
+    return;
+  }
+  const vault = updateVault((v) => {
+    v.targetDevice = device;
+    if (hostIp) v.lanHostIp = hostIp;
+  }, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/grant', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const templateId = String(req.body?.templateId || '').trim();
+  if (!templateId || templateId.length > 160) {
+    res.status(400).json({ error: 'Provide a valid Template ID (1 - 160 chars).' });
+    return;
+  }
+  const { vault, item } = grantVaultItem(templateId, 'Web Portal', {
+    name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+  });
+  res.json({ ok: true, item, vault });
+});
+
+app.post('/api/vault/revoke', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const templateId = String(req.body?.templateId || '').trim();
+  if (!templateId) {
+    res.status(400).json({ error: 'Missing templateId.' });
+    return;
+  }
+  const vault = revokeVaultItem(templateId, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/equip', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const slot = String(req.body?.slot || '') as keyof EquippedLoadout;
+  const templateId = String(req.body?.templateId || '').trim();
+  const validSlots: Array<keyof EquippedLoadout> = [
+    'character',
+    'backpack',
+    'pickaxe',
+    'glider',
+    'emote',
+    'wrap',
+    'shoes',
+    'vehicle',
+  ];
+  if (!validSlots.includes(slot) || !templateId) {
+    res.status(400).json({ error: 'Invalid loadout slot or templateId.' });
+    return;
+  }
+  const vault = equipVaultItem(slot, templateId, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/progressive', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const peely = req.body?.solidGoldPeelyPercent;
+  const eightBall = req.body?.scratched8BallPercent;
+  const vault = updateVault((v) => {
+    if (typeof peely === 'number' && !Number.isNaN(peely)) {
+      v.solidGoldPeelyPercent = Math.max(0, Math.min(100, Math.trunc(peely)));
+    }
+    if (typeof eightBall === 'number' && !Number.isNaN(eightBall)) {
+      v.scratched8BallPercent = Math.max(0, Math.min(100, Math.trunc(eightBall)));
+    }
+  }, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/stats', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    wins?: number;
+    eliminations?: number;
+    matchesPlayed?: number;
+    battlePassLevel?: number;
+    stwPowerLevel?: number;
+  };
+  const vault = updateVault((v) => {
+    if (typeof body.wins === 'number' && !Number.isNaN(body.wins)) {
+      v.stats.wins = Math.max(0, Math.min(100000, Math.trunc(body.wins)));
+    }
+    if (typeof body.eliminations === 'number' && !Number.isNaN(body.eliminations)) {
+      v.stats.eliminations = Math.max(0, Math.min(1000000, Math.trunc(body.eliminations)));
+    }
+    if (typeof body.matchesPlayed === 'number' && !Number.isNaN(body.matchesPlayed)) {
+      v.stats.matchesPlayed = Math.max(0, Math.min(1000000, Math.trunc(body.matchesPlayed)));
+    }
+    if (typeof body.battlePassLevel === 'number' && !Number.isNaN(body.battlePassLevel)) {
+      v.battlePassLevel = Math.max(1, Math.min(1000, Math.trunc(body.battlePassLevel)));
+      v.xp = v.battlePassLevel * 80000;
+    }
+    if (typeof body.stwPowerLevel === 'number' && !Number.isNaN(body.stwPowerLevel)) {
+      v.stwPowerLevel = Math.max(1, Math.min(145, Math.trunc(body.stwPowerLevel)));
+    }
+  }, 'Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/shop/rotate', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const vault = rotateVaultShop('Web Portal');
+  res.json({ ok: true, vault });
+});
+
+app.post('/api/vault/shop/buy', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const offerId = String(req.body?.offerId || '').trim();
+  const result = buyVaultShopOffer(offerId, 'Web Portal');
+  if (!result.ok) {
+    res.status(400).json({ error: result.error || 'Purchase failed.' });
+    return;
+  }
+  res.json({ ok: true, boughtTitle: result.boughtTitle, vault: result.vault });
 });
 
 // Start Discord OAuth 2.0 user + guild linking flow
@@ -680,6 +987,8 @@ async function syncDiscordCommands(
   const syncAll = options.syncAll === true || rawGuildId === 'all';
 
   if (syncAll) {
+    // Register canonical commands ONCE globally and clear any duplicate per-guild overrides
+    // so Discord never displays the same slash commands twice inside a server.
     const globalResp = await fetch(`${DISCORD_API_BASE}/applications/${clientId}/commands`, {
       method: 'PUT',
       headers,
@@ -700,9 +1009,10 @@ async function syncDiscordCommands(
       const botGuilds = (await guildsResp.json()) as Array<{ id: string; name: string }>;
       for (const g of botGuilds) {
         if (!isSnowflake(g.id)) continue;
+        // Send empty [] to clear duplicate guild-scoped commands; Global commands handle all servers cleanly.
         const gResp = await fetch(
           `${DISCORD_API_BASE}/applications/${clientId}/guilds/${g.id}/commands`,
-          { method: 'PUT', headers, body: JSON.stringify(payload) },
+          { method: 'PUT', headers, body: '[]' },
         );
         guildResults.push({ id: g.id, name: g.name, ok: gResp.ok });
       }
@@ -714,6 +1024,15 @@ async function syncDiscordCommands(
       scope: 'all' as const,
       syncedGuilds: guildResults,
     };
+  }
+
+  // Single-target sync: clear global commands when registering guild-only to avoid duplicates
+  if (rawGuildId) {
+    await fetch(`${DISCORD_API_BASE}/applications/${clientId}/commands`, {
+      method: 'PUT',
+      headers,
+      body: '[]',
+    }).catch(() => {});
   }
 
   const targetUrl = rawGuildId
@@ -810,6 +1129,62 @@ async function startServer() {
       server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
+
+    // HMR is disabled in AI Studio; serve a WebSocket-free Vite client runtime so CSS
+    // style injection and module helpers work cleanly without failing WS connections.
+    app.get('/@vite/client', (_req, res) => {
+      res.type('application/javascript; charset=utf-8').send(`
+const sheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    const id = el.getAttribute('data-vite-dev-id');
+    if (id) sheetsMap.set(id, el);
+  });
+}
+export function updateStyle(id, content) {
+  if (typeof document === 'undefined') return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style && style.parentNode) {
+    style.parentNode.removeChild(style);
+  }
+  sheetsMap.delete(id);
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve('dist');
@@ -824,48 +1199,89 @@ async function startServer() {
 
     const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();
     const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
+    if (botToken) {
+      startDiscordBotGateway(botToken);
+    }
     if (isSnowflake(clientId) && botToken) {
-      void syncDiscordCommands(clientId, botToken, { syncAll: true })
-        .then((result) => {
-          if (result.ok) {
-            const syncedGuilds = (result.syncedGuilds || []).map((g) => ({
-              name: g.name,
-              ok: g.ok,
-            }));
-            lastCommandSync = {
-              ok: true,
-              count: result.count,
-              syncedGuilds,
-              syncedAt: new Date().toISOString(),
-            };
-            const guildNames = syncedGuilds
-              .filter((g) => g.ok)
-              .map((g) => g.name)
-              .join(', ');
-            console.log(
-              `Synced ${result.count} Discord slash commands globally${guildNames ? ` and to servers: ${guildNames}` : ''}.`,
-            );
-          } else {
+      const syncStateFile = path.resolve('ProjectR_Data', 'discord_sync_state.json');
+      const commandHash = crypto
+        .createHash('sha256')
+        .update(`${clientId}:${JSON.stringify(DISCORD_SLASH_COMMANDS)}`)
+        .digest('hex');
+
+      let alreadySynced: CommandSyncSummary | null = null;
+      try {
+        if (fs.existsSync(syncStateFile)) {
+          const parsed = JSON.parse(fs.readFileSync(syncStateFile, 'utf8')) as {
+            hash?: string;
+            summary?: CommandSyncSummary;
+          };
+          if (parsed.hash === commandHash && parsed.summary?.ok) {
+            alreadySynced = parsed.summary;
+          }
+        }
+      } catch {
+        // Re-sync cleanly if cache file is unreadable
+      }
+
+      if (alreadySynced) {
+        lastCommandSync = alreadySynced;
+        console.log(
+          `Discord slash commands (${alreadySynced.count}) already up to date; skipping redundant sync.`,
+        );
+      } else {
+        void syncDiscordCommands(clientId, botToken, { syncAll: true })
+          .then((result) => {
+            if (result.ok) {
+              const syncedGuilds = (result.syncedGuilds || []).map((g) => ({
+                name: g.name,
+                ok: g.ok,
+              }));
+              lastCommandSync = {
+                ok: true,
+                count: result.count,
+                syncedGuilds,
+                syncedAt: new Date().toISOString(),
+              };
+              try {
+                fs.mkdirSync(path.dirname(syncStateFile), { recursive: true });
+                fs.writeFileSync(
+                  syncStateFile,
+                  JSON.stringify({ hash: commandHash, summary: lastCommandSync }, null, 2),
+                  'utf8',
+                );
+              } catch {
+                // Non-fatal cache write error
+              }
+              const guildNames = syncedGuilds
+                .filter((g) => g.ok)
+                .map((g) => g.name)
+                .join(', ');
+              console.log(
+                `Synced ${result.count} Discord slash commands globally${guildNames ? ` and to servers: ${guildNames}` : ''}.`,
+              );
+            } else {
+              lastCommandSync = {
+                ok: false,
+                count: 0,
+                syncedGuilds: [],
+                syncedAt: new Date().toISOString(),
+                error: result.error,
+              };
+              console.warn(`Startup Discord command sync failed: ${result.error}`);
+            }
+          })
+          .catch((err) => {
             lastCommandSync = {
               ok: false,
               count: 0,
               syncedGuilds: [],
               syncedAt: new Date().toISOString(),
-              error: result.error,
+              error: err instanceof Error ? err.message : String(err),
             };
-            console.warn(`Startup Discord command sync failed: ${result.error}`);
-          }
-        })
-        .catch((err) => {
-          lastCommandSync = {
-            ok: false,
-            count: 0,
-            syncedGuilds: [],
-            syncedAt: new Date().toISOString(),
-            error: err instanceof Error ? err.message : String(err),
-          };
-          console.warn('Startup Discord command sync error:', err instanceof Error ? err.message : err);
-        });
+            console.warn('Startup Discord command sync error:', err instanceof Error ? err.message : err);
+          });
+      }
     }
   });
 }

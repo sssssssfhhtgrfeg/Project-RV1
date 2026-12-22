@@ -128,9 +128,10 @@ async fn version_check(
         .unwrap_or_else(|| extract_client_version(&headers, &state));
     let supported = is_supported_build_version(&req_ver);
     Json(json!({
-        "type": if supported { "NO_UPDATE" } else { "UNSUPPORTED_ABOVE_31_40" },
+        "type": if supported { "NO_UPDATE" } else { "UNSUPPORTED_BUILD_VERSION" },
         "version": req_ver,
-        "maxSupportedVersion": "31.40",
+        "minSupportedVersion": "OT1",
+        "maxSupportedVersion": "44.10",
         "supported": supported,
         "edition": state.config.project.edition
     }))
@@ -140,7 +141,7 @@ async fn lightswitch_status() -> impl IntoResponse {
     Json(json!([{
         "serviceInstanceId": "fortnite",
         "status": "UP",
-        "message": "Project R Offline Preservation (v1.0.0 - v31.40)",
+        "message": "Project R Offline Preservation (OT1 - v44.10 Current Season)",
         "maintenanceUri": null,
         "overrideCatalogIds": ["a7f138b2e51945ffbfdacc1af7ef4121"],
         "allowedActions": ["PLAY", "DOWNLOAD"],
@@ -946,7 +947,8 @@ async fn list_supported_seasons(State(state): State<Arc<AppState>>) -> impl Into
     Json(json!({
         "activeVersion": active,
         "activeSeasonNum": season_num_from_version(&active),
-        "maxSupportedVersion": "31.40",
+        "minSupportedVersion": "OT1",
+        "maxSupportedVersion": "44.10",
         "presets": supported_season_presets()
     }))
 }
@@ -990,7 +992,7 @@ async fn admin_set_season(
     if !is_supported_build_version(&req.build_version) {
         return api_error(
             StatusCode::BAD_REQUEST,
-            format!("Build version '{}' exceeds maximum supported 31.40.", req.build_version),
+            format!("Build version '{}' is outside supported range (OT1 - v44.10).", req.build_version),
         );
     }
     if let Ok(mut guard) = state.active_build_version.write() {
@@ -1039,7 +1041,7 @@ async fn post_launcher_remote(
         if !is_supported_build_version(ver) {
             return api_error(
                 StatusCode::BAD_REQUEST,
-                format!("Build version '{ver}' exceeds maximum supported 31.40."),
+                format!("Build version '{ver}' is outside supported range (OT1 - v44.10)."),
             );
         }
         if let Ok(mut ver_guard) = state.active_build_version.write() {

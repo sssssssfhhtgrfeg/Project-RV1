@@ -1,0 +1,253 @@
+{
+  "accountId": "ProjectR_Offline_Account",
+  "displayName": "ProjectRPlayer",
+  "buildVersion": "31.40",
+  "progressionMode": "unlock_all",
+  "vbucks": 13500,
+  "returnTickets": 3,
+  "battlePassLevel": 200,
+  "xp": 16000000,
+  "solidGoldPeelyPercent": 100,
+  "scratched8BallPercent": 100,
+  "stwPowerLevel": 145,
+  "stwTwinePeaksUnlocked": true,
+  "targetDevice": "windows_desktop",
+  "lanHostIp": "127.0.0.1",
+  "playlistId": "Playlist_DefaultSolo",
+  "botCount": 99,
+  "launcherPendingAction": null,
+  "sessionActive": false,
+  "lastModifiedBy": "Web Portal",
+  "updatedAt": "2026-12-22T12:46:34.473Z",
+  "stats": {
+    "wins": 42,
+    "eliminations": 618,
+    "matchesPlayed": 114,
+    "stwMissionsCompleted": 29,
+    "creativeMinutes": 240
+  },
+  "equipped": {
+    "character": "AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold",
+    "backpack": "AthenaBackpack:BID_004_BlackKnight",
+    "pickaxe": "AthenaPickaxe:HalloweenScythe",
+    "glider": "AthenaGlider:Glider_ID_001_Shark",
+    "emote": "AthenaDance:EID_TakeTheL",
+    "wrap": "AthenaItemWrap:Wrap_042_Gold",
+    "shoes": "CosmeticShoes:Shoes_AirJordan1_Chicago",
+    "vehicle": "VehicleCosmetics_Body:CarBody_Octane_Classic"
+  },
+  "grantedItems": [
+    {
+      "templateId": "AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold",
+      "name": "Midas (Solid Gold)",
+      "category": "Outfit",
+      "rarity": "Legendary",
+      "seasonAdded": "12.00",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider",
+      "name": "Renegade Raider",
+      "category": "Outfit",
+      "rarity": "Epic",
+      "seasonAdded": "1.8.0",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaCharacter:CID_035_Athena_Commando_M_Medieval",
+      "name": "Black Knight",
+      "category": "Outfit",
+      "rarity": "Legendary",
+      "seasonAdded": "2.00",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaCharacter:CID_694_Athena_Commando_M_BananaAgent_Gold",
+      "name": "Agent Peely (Golden)",
+      "category": "Outfit",
+      "rarity": "Epic",
+      "seasonAdded": "12.61",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaCharacter:CID_563_Athena_Commando_M_8Ball",
+      "name": "8-Ball vs Scratch",
+      "category": "Outfit",
+      "rarity": "Epic",
+      "seasonAdded": "11.40",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaCharacter:CID_703_Athena_Commando_M_Cyclone",
+      "name": "Travis Scott",
+      "category": "Outfit",
+      "rarity": "Icon",
+      "seasonAdded": "12.41",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaCharacter:CID_412_Athena_Commando_F_Raptor",
+      "name": "Aura",
+      "category": "Outfit",
+      "rarity": "Uncommon",
+      "seasonAdded": "8.51",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaBackpack:BID_004_BlackKnight",
+      "name": "Black Shield",
+      "category": "Back Bling",
+      "rarity": "Legendary",
+      "seasonAdded": "2.00",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaPickaxe:Pickaxe_Lockjaw",
+      "name": "Raider's Revenge",
+      "category": "Pickaxe",
+      "rarity": "Epic",
+      "seasonAdded": "1.8.0",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaPickaxe:HalloweenScythe",
+      "name": "Reaper Scythe",
+      "category": "Pickaxe",
+      "rarity": "Rare",
+      "seasonAdded": "1.8.0",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaGlider:Glider_ID_001_Shark",
+      "name": "Mako",
+      "category": "Glider",
+      "rarity": "Rare",
+      "seasonAdded": "1.8.0",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaDance:EID_TakeTheL",
+      "name": "Take The L",
+      "category": "Emote",
+      "rarity": "Rare",
+      "seasonAdded": "3.50",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "AthenaItemWrap:Wrap_042_Gold",
+      "name": "Midas Touch Wrap",
+      "category": "Wrap",
+      "rarity": "Rare",
+      "seasonAdded": "12.00",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "CosmeticShoes:Shoes_AirJordan1_Chicago",
+      "name": "Air Jordan 1 High OG (Kicks)",
+      "category": "Kicks",
+      "rarity": "Epic",
+      "seasonAdded": "31.40",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "VehicleCosmetics_Body:CarBody_Octane_Classic",
+      "name": "Octane Sport Body",
+      "category": "Vehicle",
+      "rarity": "Rare",
+      "seasonAdded": "28.00",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "templateId": "SparksGuitar:Sparks_Guitar_Classic",
+      "name": "Festival Classic Guitar",
+      "category": "Instrument",
+      "rarity": "Uncommon",
+      "seasonAdded": "28.00",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "shopRotationId": "rot_20809_mxyoxvbs",
+  "shopRotatedAt": "2026-12-22T12:39:28.216Z",
+  "shopOffers": [
+    {
+      "title": "Aerial Assault Trooper",
+      "description": "Original Chapter 1 Season 1 aviator.",
+      "section": "Featured",
+      "templateId": "AthenaCharacter:CID_017_Athena_Commando_M",
+      "category": "Outfit",
+      "rarity": "Rare",
+      "priceVbucks": 1200,
+      "offerId": "offer_20809_0"
+    },
+    {
+      "title": "Travis Scott",
+      "description": "Astronomical live event Icon Series outfit.",
+      "section": "Curated Bundles",
+      "templateId": "AthenaCharacter:CID_703_Athena_Commando_M_Cyclone",
+      "category": "Outfit",
+      "rarity": "Icon",
+      "priceVbucks": 1500,
+      "offerId": "offer_20809_1"
+    },
+    {
+      "title": "Master Chief (Matte Black)",
+      "description": "Gaming Legends UNSC Spartan.",
+      "section": "Curated Bundles",
+      "templateId": "AthenaCharacter:CID_971_Athena_Commando_M_Jupiter",
+      "category": "Outfit",
+      "rarity": "Gaming",
+      "priceVbucks": 1500,
+      "offerId": "offer_20809_2"
+    },
+    {
+      "title": "Griddy",
+      "description": "Icon Series traversal emote.",
+      "section": "Daily",
+      "templateId": "AthenaDance:EID_Griddy",
+      "category": "Emote",
+      "rarity": "Icon",
+      "priceVbucks": 500,
+      "offerId": "offer_20809_3"
+    },
+    {
+      "title": "Aerial Assault Trooper",
+      "description": "Original Chapter 1 Season 1 aviator.",
+      "section": "Featured",
+      "templateId": "AthenaCharacter:CID_017_Athena_Commando_M",
+      "category": "Outfit",
+      "rarity": "Rare",
+      "priceVbucks": 1200,
+      "offerId": "offer_20809_4"
+    },
+    {
+      "title": "Travis Scott",
+      "description": "Astronomical live event Icon Series outfit.",
+      "section": "Curated Bundles",
+      "templateId": "AthenaCharacter:CID_703_Athena_Commando_M_Cyclone",
+      "category": "Outfit",
+      "rarity": "Icon",
+      "priceVbucks": 1500,
+      "offerId": "offer_20809_5"
+    },
+    {
+      "title": "Master Chief (Matte Black)",
+      "description": "Gaming Legends UNSC Spartan.",
+      "section": "Curated Bundles",
+      "templateId": "AthenaCharacter:CID_971_Athena_Commando_M_Jupiter",
+      "category": "Outfit",
+      "rarity": "Gaming",
+      "priceVbucks": 1500,
+      "offerId": "offer_20809_6"
+    },
+    {
+      "title": "Griddy",
+      "description": "Icon Series traversal emote.",
+      "section": "Daily",
+      "templateId": "AthenaDance:EID_Griddy",
+      "category": "Emote",
+      "rarity": "Icon",
+      "priceVbucks": 500,
+      "offerId": "offer_20809_7"
+    }
+  ]
+}

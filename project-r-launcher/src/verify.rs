@@ -145,7 +145,7 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         {
             return Err("Athena 100% Unlock All profile verification failed".to_string());
         }
-        println!("[OK] 100% Unlock All Athena profile verified (Solid Gold Peely v31.40)");
+        println!("[OK] 100% Unlock All Athena profile verified (Solid Gold Peely, OT1 – v44.10)");
 
         // Verify STW Twine Peaks PL 145 profile
         let stw = http_request(
@@ -245,12 +245,16 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         }
         println!("[OK] Match Reward (+50/elim, +500/win) endpoint verified");
 
-        // Verify seasons under 31.40 (v12.61, v8.51) and legacy Chapter 1-4 MCP locker commands
+        // Verify full era range from OT1 (Alpha) through Current Season (v44.10)
         let seasons_res = http_request(&http_addr, "GET", "/api/projectr/seasons", None)?;
-        if seasons_res.status != 200 || !seasons_res.body.contains("12.61") || !seasons_res.body.contains("8.51") {
-            return Err("Supported seasons (<= 31.40) endpoint verification failed".to_string());
+        if seasons_res.status != 200
+            || !seasons_res.body.contains("44.10")
+            || !seasons_res.body.contains("12.61")
+            || !seasons_res.body.contains("OT6.5")
+        {
+            return Err("Supported seasons (OT1 - 44.10) endpoint verification failed".to_string());
         }
-        for ver in ["31.40", "27.00", "14.60", "12.61", "8.51", "3.50"] {
+        for ver in ["44.10", "31.40", "27.00", "14.60", "12.61", "8.51", "3.50", "OT11", "OT6.5", "OT1"] {
             let vc = http_request(
                 &http_addr,
                 "GET",
@@ -292,7 +296,7 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         if ticket.status != 200 || !ticket.body.contains("127.0.0.1:3552") {
             return Err("Matchmaking ticket endpoint failed".to_string());
         }
-        println!("[OK] Multi-season support (v1.8.0 - v31.40) & Chapter 1/2 boot endpoints verified");
+        println!("[OK] Multi-season support (OT1 - v44.10) & legacy/current boot endpoints verified");
 
         let bot_bin = exe_dir.join(if cfg!(windows) { "ProjectR-Bot.exe" } else { "ProjectR-Bot" });
         if bot_bin.exists() {

@@ -34,7 +34,7 @@ pub struct ProjectSection {
 }
 
 fn default_supported_range() -> String {
-    "1.0.0 - 31.40".to_string()
+    "OT1 - 44.10".to_string()
 }
 
 fn default_true() -> bool {
@@ -44,10 +44,11 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UeGeneration {
-    Ue4Legacy,     // v1.0 - v11.x (UE 4.16 - 4.24)
+    Ue4Legacy,     // OT1 - OT11, Alpha 0.x, v1.0 - v11.x (UE 4.10 - 4.24)
     Ue4Late,       // v12.0 - v18.40 (UE 4.25 - 4.27)
     Ue5Early,      // v19.0 - v27.11 (UE 5.0 - 5.3)
-    Ue5Four,       // v28.0 - v31.40 (UE 5.4)
+    Ue5Four,       // v28.0 - v32.x (UE 5.4)
+    Ue5Current,    // v33.0 - v44.x+ (UE 5.5 - 5.6, Ch6 - Current Season)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,17 +63,65 @@ pub struct SeasonPreset {
     pub default_playlist: String,
 }
 
+pub fn is_ot_build_version(version: &str) -> bool {
+    let cleaned = version.trim().to_ascii_uppercase();
+    if let Some(rest) = cleaned.strip_prefix("OT") {
+        let trimmed = rest.trim_start_matches(['-', '_', ' ']);
+        let mut parts = trimmed.split('.');
+        let major_ok = parts
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .map(|n| (1..=15).contains(&n))
+            .unwrap_or(false);
+        let minor_ok = match parts.next() {
+            None => true,
+            Some(m) => m.parse::<u32>().ok().map(|n| n <= 99).unwrap_or(false),
+        };
+        return major_ok && minor_ok && parts.next().is_none();
+    }
+    false
+}
+
 pub fn parse_major_minor(version: &str) -> (u32, u32) {
-    let cleaned = version.trim().trim_start_matches('v').trim_start_matches('V');
+    let raw = version.trim();
+    if is_ot_build_version(raw) {
+        let upper = raw.to_ascii_uppercase();
+        let rest = upper.trim_start_matches("OT").trim_start_matches(['-', '_', ' ']);
+        let mut parts = rest.split('.');
+        let ot_num = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(1);
+        return (0, ot_num);
+    }
+    let cleaned = raw.trim_start_matches('v').trim_start_matches('V');
     let mut parts = cleaned.split('.');
-    let major = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(31);
-    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(40);
+    let major = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(44);
+    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(10);
     (major, minor)
 }
 
 pub fn is_supported_build_version(version: &str) -> bool {
-    let (major, minor) = parse_major_minor(version);
-    major < 31 || (major == 31 && minor <= 40)
+    let raw = version.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    if is_ot_build_version(raw) {
+        return true;
+    }
+    let cleaned = raw.trim_start_matches('v').trim_start_matches('V');
+    let mut parts = cleaned.split('.');
+    let Some(major_str) = parts.next() else {
+        return false;
+    };
+    let Ok(major) = major_str.parse::<u32>() else {
+        return false;
+    };
+    let minor = match parts.next() {
+        Some(m) => match m.parse::<u32>() {
+            Ok(val) => val,
+            Err(_) => return false,
+        },
+        None => 0,
+    };
+    major <= 44 && minor <= 99
 }
 
 pub fn detect_ue_generation(version: &str) -> UeGeneration {
@@ -81,16 +130,21 @@ pub fn detect_ue_generation(version: &str) -> UeGeneration {
         0..=11 => UeGeneration::Ue4Legacy,
         12..=18 => UeGeneration::Ue4Late,
         19..=27 => UeGeneration::Ue5Early,
-        _ => UeGeneration::Ue5Four,
+        28..=32 => UeGeneration::Ue5Four,
+        _ => UeGeneration::Ue5Current,
     }
 }
 
 pub fn season_num_from_version(version: &str) -> u32 {
     let (major, _) = parse_major_minor(version);
-    major.clamp(1, 31)
+    major.clamp(0, 44)
 }
 
 pub fn saved_dir_suffix_for_version(version: &str) -> String {
+    if is_ot_build_version(version) {
+        let safe = version.trim().to_ascii_uppercase().replace('.', "_").replace(' ', "");
+        return format!("Saved_ProjectR_{safe}");
+    }
     let (major, minor) = parse_major_minor(version);
     if major == 31 {
         "Saved_ProjectR_v31".to_string()
@@ -101,6 +155,66 @@ pub fn saved_dir_suffix_for_version(version: &str) -> String {
 
 pub fn supported_season_presets() -> Vec<SeasonPreset> {
     vec![
+        SeasonPreset {
+            version: "44.10".to_string(),
+            season_num: 44,
+            label: "Current Season — Fortnite Infinite S1 (v44.10)".to_string(),
+            engine_label: "UE 5.6".to_string(),
+            ue_generation: UeGeneration::Ue5Current,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "44.00".to_string(),
+            season_num: 44,
+            label: "Chapter 8 / Fortnite Infinite Launch (v44.00)".to_string(),
+            engine_label: "UE 5.6".to_string(),
+            ue_generation: UeGeneration::Ue5Current,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "40.00".to_string(),
+            season_num: 40,
+            label: "Chapter 7 Season 1 (v40.00)".to_string(),
+            engine_label: "UE 5.6".to_string(),
+            ue_generation: UeGeneration::Ue5Current,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "35.00".to_string(),
+            season_num: 35,
+            label: "Chapter 6 Season 2 (v35.00)".to_string(),
+            engine_label: "UE 5.5".to_string(),
+            ue_generation: UeGeneration::Ue5Current,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "33.00".to_string(),
+            season_num: 33,
+            label: "Chapter 6 Season 1 (v33.00)".to_string(),
+            engine_label: "UE 5.5".to_string(),
+            ue_generation: UeGeneration::Ue5Current,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "32.00".to_string(),
+            season_num: 32,
+            label: "Chapter 2 Remix (v32.00)".to_string(),
+            engine_label: "UE 5.4".to_string(),
+            ue_generation: UeGeneration::Ue5Four,
+            uses_locker_v4: true,
+            uses_iostore: true,
+            default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
         SeasonPreset {
             version: "31.40".to_string(),
             season_num: 31,
@@ -240,6 +354,46 @@ pub fn supported_season_presets() -> Vec<SeasonPreset> {
             uses_locker_v4: false,
             uses_iostore: false,
             default_playlist: "Playlist_DefaultSolo".to_string(),
+        },
+        SeasonPreset {
+            version: "OT11".to_string(),
+            season_num: 0,
+            label: "Online Test 11 (OT11 — Pre-Release Alpha)".to_string(),
+            engine_label: "UE 4.14".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT10".to_string(),
+            season_num: 0,
+            label: "Online Test 10 (OT10 — Alpha)".to_string(),
+            engine_label: "UE 4.12".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT6.5".to_string(),
+            season_num: 0,
+            label: "Online Test 6.5 (OT6.5 — Classic Alpha)".to_string(),
+            engine_label: "UE 4.11".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT1".to_string(),
+            season_num: 0,
+            label: "Online Test 1 (OT1 — Earliest Alpha)".to_string(),
+            engine_label: "UE 4.10".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
         },
     ]
 }
@@ -567,7 +721,7 @@ FrameRateLimit=120.000000
 "
         }
         TargetDevicePlatform::WindowsDesktop => match ue_gen {
-            UeGeneration::Ue5Early | UeGeneration::Ue5Four => {
+            UeGeneration::Ue5Early | UeGeneration::Ue5Four | UeGeneration::Ue5Current => {
                 "\
 [/Script/FortniteGame.FortGameUserSettings]
 PreferredRHI=DX12
@@ -605,11 +759,11 @@ impl Default for ProjectRConfig {
         Self {
             project: ProjectSection {
                 name: "Project R".to_string(),
-                edition: "Chapter 1 - Chapter 5 Season 4".to_string(),
-                build_version: "31.40".to_string(),
-                supported_version_range: "1.0.0 - 31.40".to_string(),
+                edition: "OT1 (Alpha) - Current Season (v44.10)".to_string(),
+                build_version: "44.10".to_string(),
+                supported_version_range: "OT1 - 44.10".to_string(),
                 auto_detect_client_version: true,
-                engine_version: "UE 4.16 - UE 5.4".to_string(),
+                engine_version: "UE 4.10 - UE 5.6".to_string(),
                 mode: "offline_single_player".to_string(),
                 progression_mode: ProgressionMode::UnlockAll,
             },

@@ -1,4 +1,4 @@
-name: Build Project R (Chapter 5 Season 4 v31.40 Release)
+name: Build Project R (OT1 – v44.10 Release)
 
 on:
   push:
@@ -40,7 +40,7 @@ jobs:
       - name: Run Standalone Verification
         run: .\target\release\ProjectR-Launcher.exe --e2e-test --mock-verify
 
-      - name: Package ProjectR-Windows-x64.zip
+      - name: Package ProjectR-Windows-x64.zip & Setup EXE
         run: |
           New-Item -ItemType Directory -Path "release_pkg\ProjectR_Data" -Force
           Copy-Item "target\release\ProjectR-Launcher.exe" "release_pkg\"
@@ -50,9 +50,18 @@ jobs:
           Copy-Item "project-r-gameserver\x64\Release\ProjectR_GS.dll" "release_pkg\"
           Copy-Item -Recurse "dist\backporter\*" "release_pkg\"
           Copy-Item "ProjectR.toml" "release_pkg\"
+          Copy-Item "installers\Install-ProjectR.bat" "release_pkg\"
           Compress-Archive -Path "release_pkg\*" -DestinationPath "ProjectR-Windows-x64.zip" -Force
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installers\ProjectR-Setup.iss"
 
-      - name: Upload Release Artifact
+      - name: Upload Windows Setup EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-Setup-Windows-x64
+          path: ProjectR-Setup-Windows-x64.exe
+
+      - name: Upload Windows Portable ZIP
         uses: actions/upload-artifact@v4
         with:
           name: ProjectR-Windows-x64
@@ -81,6 +90,8 @@ jobs:
               -output "release_mac/$bin"
           done
           cp ProjectR.toml release_mac/
+          cp installers/Install-ProjectR.command release_mac/
+          chmod +x release_mac/Install-ProjectR.command
           tar -czf ProjectR-macOS-Universal.tar.gz -C release_mac .
 
       - name: Upload macOS Release Artifact
@@ -110,6 +121,8 @@ jobs:
           cargo build --release --workspace
           mkdir -p release_linux/ProjectR_Data
           cp target/release/ProjectR-Launcher target/release/ProjectR-Backend target/release/ProjectR-Bot target/release/libProjectR_Hook.so ProjectR.toml release_linux/
+          cp installers/install-projectr.sh release_linux/
+          chmod +x release_linux/install-projectr.sh
           tar -czf ProjectR-Linux-x64.tar.gz -C release_linux .
 
       - name: Upload Linux Release Artifact
@@ -118,3 +131,30 @@ jobs:
           name: ProjectR-Linux-x64
           path: ProjectR-Linux-x64.tar.gz
 
+  publish-release:
+    needs: [ build-windows, build-macos, build-linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish One-Click GitHub Release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v31.40-latest
+          name: Project R (One-Click Installers)
+          make_latest: true
+          body: |
+            ## Easy Install (Download & Run)
+            - **Windows (PC, Laptop, ROG Ally / Legion Go / Claw):** Download `ProjectR-Setup-Windows-x64.exe` and double-click to install.
+            - **Mac (Apple Silicon M1–M6+ & Intel):** Download `ProjectR-macOS-Universal.tar.gz`, extract it, and double-click `Install-ProjectR.command`.
+            - **Linux & Steam Deck:** Download `ProjectR-Linux-x64.tar.gz`, extract it, and run `./install-projectr.sh`.
+            - **Windows Portable ZIP:** `ProjectR-Windows-x64.zip` (includes `Install-ProjectR.bat`).
+          files: |
+            artifacts/ProjectR-Setup-Windows-x64.exe
+            artifacts/ProjectR-Windows-x64.zip
+            artifacts/ProjectR-macOS-Universal.tar.gz
+            artifacts/ProjectR-Linux-x64.tar.gz

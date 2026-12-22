@@ -1,6 +1,6 @@
-# Project R (`v1.0.0 – v31.40`)
+# Project R (`OT1 – v44.10`)
 
-Offline, single-player Fortnite preservation suite supporting **Chapter 1 through Chapter 5 Season 4 (`v31.40` or under)** across all supported hardware:
+Offline, single-player Fortnite preservation suite supporting **Online Test Alpha (`OT1`) through Current Season (`v44.10`, Fortnite Infinite S1)** across all supported hardware:
 - **Windows Desktop (`x64`)**
 - **Gaming Laptops (`144Hz–240Hz DX12`)**
 - **Windows Handhelds** (ASUS ROG Ally / Ally X, Lenovo Legion Go, MSI Claw)
@@ -14,16 +14,18 @@ Offline, single-player Fortnite preservation suite supporting **Chapter 1 throug
 
 ---
 
-## 1. Download & Install (Recommended)
+## 1. Easy Install (Just Download & Run — No Setup Needed)
 
-> **Important:** Clicking **Code → Download ZIP** on GitHub only downloads source code—there are no compiled `.exe`, `.app`, or `.dll` binaries inside it.
+Go to the **Releases** page on GitHub (not *Code → Download ZIP*, which only has source files) and download the file for your device:
 
-1. Open the **Actions** tab on GitHub and click the latest **Build Project R** workflow run.
-2. Download the archive for your OS:
-   - **Windows Desktop / Gaming Laptop / Windows Handheld:** `ProjectR-Windows-x64.zip`
-   - **Linux Desktop / Steam Deck / SteamOS Handheld:** `ProjectR-Linux-x64.tar.gz`
-   - **Mac (Apple Silicon M1–M6+ & Intel):** `ProjectR-macOS-Universal.tar.gz`
-3. Extract everything into one folder (e.g., `C:\ProjectR\` on Windows or `~/Applications/ProjectR/` on Linux/Mac) so `ProjectR-Launcher`, `ProjectR-Backend`, `ProjectR-Bot`, `ProjectR.toml`, and `ProjectR_Data/` stay together.
+- **Windows (PC, Gaming Laptop, ROG Ally / Legion Go / MSI Claw):**
+  Download **`ProjectR-Setup-Windows-x64.exe`** → double-click → click **Install** → click **Launch Project R**. *(Portable ZIP `ProjectR-Windows-x64.zip` is also available and includes double-click `Install-ProjectR.bat`.)*
+- **Mac (Apple Silicon M1–M6+ & Intel):**
+  Download **`ProjectR-macOS-Universal.tar.gz`** → extract it → double-click **`Install-ProjectR.command`**. It clears macOS warnings, puts Project R in Applications, and opens it.
+- **Linux Desktop & Steam Deck:**
+  Download **`ProjectR-Linux-x64.tar.gz`** → extract it → run **`./install-projectr.sh`**. It adds Project R to your app menu and launches it.
+
+Once Project R opens: **pick your Fortnite build folder → click Play**. Everything (`ProjectR.toml`, shortcuts, Discord Client ID, and `ProjectR_Data/`) is already set up automatically.
 
 ---
 
@@ -65,7 +67,7 @@ cargo build --release --workspace --target aarch64-apple-darwin
 ## 3. Step-by-Step Hardware Tutorials
 
 ### Tutorial 1: Windows Desktop (`x64`)
-1. Have an archived Fortnite PC build (`v1.0.0 – v31.40`) on disk with `FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe`.
+1. Have an archived Fortnite PC build (`OT1 – v44.10`) on disk with `FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe`.
 2. Right-click `ProjectR-Launcher.exe` → **Run as Administrator**.
 3. In **Play & Setup**:
    - Click **Browse** (or paste your Fortnite folder path) and click **Auto-Detect Version**.
@@ -80,7 +82,7 @@ cargo build --release --workspace --target aarch64-apple-darwin
 1. Plug in your charger and switch your laptop power profile to **Performance / Turbo** (enable **Discrete GPU / MUX** mode if available so Fortnite doesn't launch on integrated graphics).
 2. Right-click `ProjectR-Launcher.exe` → **Run as Administrator**.
 3. Select **Target Device → Gaming Laptop (144Hz–240Hz DX12)** and click **Prepare & Clone Client** (writes a `1080p` Borderless `144Hz+` DX12 `GameUserSettings.ini` with VSync off).
-4. Pick your season (`1.0.0–31.40`), Playlist, and AI Bots, then click **Play Offline Session**.
+4. Pick your season (`OT1–44.10`), Playlist, and AI Bots, then click **Play Offline Session**.
 5. *Tip for dual-GPU laptops:* If FPS feels capped, add `ProjectRClient-Win64-Shipping.exe` under **Windows Settings → System → Display → Graphics → High Performance**.
 
 ---
@@ -130,7 +132,7 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 3. Click **Export Device Config** and copy `ProjectR_Data/Devices/mac_apple/DefaultEngine.ini` into your build's `FortniteGame/Config/DefaultEngine.ini`.
 4. Launch the game using either:
    - **Native macOS build** (older Season 1–13 Mac builds), OR
-   - **CrossOver / Whisky / Apple Game Porting Toolkit (GPTK)** for Windows builds (`v1.0.0–v31.40`): enable **D3DMetal** + **MSync**, point the bottle executable to `FortniteClient-Win64-Shipping.exe` with `-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_TYPE=epic -epicportal -skippatchcheck -nossl -NOSSLPINNING`.
+   - **CrossOver / Whisky / Apple Game Porting Toolkit (GPTK)** for Windows builds (`OT1–v44.10`): enable **D3DMetal** + **MSync**, point the bottle executable to `FortniteClient-Win64-Shipping.exe` with `-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_TYPE=epic -epicportal -skippatchcheck -nossl -NOSSLPINNING`.
 
 ---
 
@@ -170,7 +172,7 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 
 | Tab | What It Does |
 | :--- | :--- |
-| **Play & Setup** | Pick season (`1.0.0–31.40`), Target Device, LAN Host IP, Clone/Prepare, Playlist, AI Bot Fill (`0–99`), Start/Stop Session |
+| **Play & Setup** | Pick season (`OT1–44.10`), Target Device, LAN Host IP, Clone/Prepare, Playlist, AI Bot Fill (`0–99`), Start/Stop Session |
 | **Admin Locker** | Switch between **Unlock All** & **Progression Mode**, set Golden Peely / Scratched 8-Ball %, edit V-Bucks, reset Refund Tickets, grant Template IDs |
 | **ProjectR-ShopAI** | View or force-rotate the 24-hour AI Item Shop catalog |
 | **Backport Studio** | Downgrade retail cosmetics & Kicks from `Paks` into `ProjectR_Data\~mods` |
@@ -178,11 +180,11 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 
 ---
 
-## 5. Discord Bot & 11 Slash Commands
+## 5. Discord Bot & 12 Slash Commands (Works Without Launching the Game)
 
-To use Discord Rich Presence and control your launcher & Fortnite profile directly from Discord:
+To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or the Web Portal even when Fortnite is closed, and control your launcher:
 
-1. Use the included **Project R Discord Portal** web app to sign in with Discord, link your server, and invite the bot.
+1. Open the **Project R Web Portal** (`Locker & Stats` and `Discord Bot & Servers` tabs) to sign in with Discord, link your server, and inspect/edit your Cosmetics, V-Bucks, Career Stats, Battle Pass Level, and Item Shop anytime—with zero game launch required.
 2. Put your **Application Client ID** and **Server (Guild) ID** in `ProjectR.toml`:
    ```toml
    [discord]
@@ -193,17 +195,20 @@ To use Discord Rich Presence and control your launcher & Fortnite profile direct
    ipc_port = 3554
    presence_update_secs = 15
    ```
-3. Set your **Discord Bot Token** in the terminal before running `ProjectR-Bot` or `ProjectR-Launcher` so the bot goes online in Discord:
+3. Set your **Discord Bot Token** in AI Studio Secrets (keeps the bot online 24/7 via the Web Portal) or in your local terminal before running `ProjectR-Bot`:
    - **Windows PowerShell:** `$env:DISCORD_BOT_TOKEN = "YOUR_BOT_TOKEN"; .\ProjectR-Bot.exe`
    - **Linux / Mac:** `export DISCORD_BOT_TOKEN="YOUR_BOT_TOKEN" && ./ProjectR-Bot`
 
-### Available Slash Commands
-- `/status` — Live backend, launcher session, active season, playlist, bots, and V-Bucks
-- `/season <version>` — Switch active Fortnite season (`1.0.0 – 31.40`)
+> **Duplicate Command Protection:** Slash commands are synced once globally and per-server overrides are cleared automatically so commands never appear twice in Discord.
+
+### Available Slash Commands (12)
+- `/status` — Live backend/vault status, active season, playlist, bots, and V-Bucks (works even when game is closed)
+- `/stats [wins] [eliminations] [level]` — View or update Career Victory Royales, Eliminations, and Battle Pass Level without launching Fortnite
+- `/season <version>` — Switch active Fortnite season (`OT1 – 44.10`)
 - `/launcher <action> [playlist] [bots] [version]` — Check status, prepare build folder, start, or stop `ProjectR-Launcher`
 - `/platform <device> [host_ip]` — Switch target hardware (Windows Desktop, Laptop, Handhelds, Linux Desktop, Mac M1–M6+, Xbox Dev Mode, PS5) and output `DefaultEngine.ini`
 - `/locker <mode>` — Toggle `unlock_all` or `progression`
-- `/grant <template_id>` — Grant any cosmetic or item ID with live XMPP refresh
+- `/grant <template_id>` — Grant any cosmetic or item ID with live XMPP & Vault sync
 - `/vbucks <amount>` — Set offline V-Bucks balance
 - `/peely <skin> <percent>` — Set Solid Gold Peely or Scratched 8-Ball completion %
 - `/shop [rotate]` — Inspect or rotate the 24h Item Shop

@@ -84,8 +84,8 @@ impl ProjectRLauncherApp {
             lan_host_ip: config.platform.lan_host_ip.clone(),
             config,
             active_tab: LauncherTab::PlaySetup,
-            build_folder: r"C:\Games\Fortnite_31.40".to_string(),
-            target_version: "31.40".to_string(),
+            build_folder: r"C:\Games\Fortnite_44.10".to_string(),
+            target_version: "44.10".to_string(),
             selected_playlist: PlaylistOption::BattleRoyale,
             bot_count: 99,
             peely_percent: 100,
@@ -242,7 +242,7 @@ impl eframe::App for ProjectRLauncherApp {
         self.poll_remote_discord_command();
         egui::TopBottomPanel::top("projectr_header").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Project R — Chapter 5 Season 4 (v31.40)");
+                ui.heading("Project R — OT1 (Alpha) to Current Season (v44.10)");
                 ui.separator();
                 ui.selectable_value(&mut self.active_tab, LauncherTab::PlaySetup, "Play & Setup");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::AdminLocker, "Admin Locker");
@@ -258,9 +258,9 @@ impl eframe::App for ProjectRLauncherApp {
 
         egui::CentralPanel::default().show(ctx, |ui| match self.active_tab {
             LauncherTab::PlaySetup => {
-                ui.heading("1-Click Setup & Play (v1.0.0 - v31.40)");
+                ui.heading("1-Click Setup & Play (OT1 – v44.10)");
                 ui.horizontal(|ui| {
-                    ui.label("Target Season (<= 31.40):");
+                    ui.label("Target Season (OT1 – 44.10):");
                     let presets = supported_season_presets();
                     let active_label = presets
                         .iter()
@@ -295,7 +295,7 @@ impl eframe::App for ProjectRLauncherApp {
                             self.post_admin("/api/projectr/admin/season", &body);
                         } else {
                             self.status_log = format!(
-                                "Version '{}' exceeds max supported 31.40.",
+                                "Version '{}' is outside supported range OT1 – 44.10.",
                                 self.target_version
                             );
                         }
@@ -593,7 +593,7 @@ fn main() {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([960.0, 640.0])
-            .with_title("Project R Launcher — Chapter 5 Season 4 (v31.40)"),
+            .with_title("Project R Launcher — OT1 to Current Season (v44.10)"),
         ..Default::default()
     };
 
