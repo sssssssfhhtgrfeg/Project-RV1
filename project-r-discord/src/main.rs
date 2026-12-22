@@ -417,7 +417,7 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "platform",
-            "description": "Configure target device (Linux, Mac M1-M6+, Xbox Dev Mode, PS5, Laptop, Handheld)",
+            "description": "Configure target device (PC, Workstations, Handhelds, Linux, Mac, Xbox, PS4, PS5, Switch, iOS, Android)",
             "type": 1,
             "options": [
                 {
@@ -428,23 +428,29 @@ fn slash_command_definitions() -> Value {
                     "choices": [
                         { "name": "Windows Desktop (x64)", "value": "windows_desktop" },
                         { "name": "Gaming Laptop (144Hz+ DX12)", "value": "gaming_laptop" },
+                        { "name": "Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)", "value": "workstation_desktop" },
+                        { "name": "Workstation Laptop (Mobile Workstation)", "value": "workstation_laptop" },
                         { "name": "Windows Handheld (ROG Ally / Legion Go / Claw)", "value": "handheld_windows" },
                         { "name": "Linux Desktop (Ubuntu / Fedora / Arch / Proton)", "value": "linux_desktop" },
                         { "name": "Steam Deck / Linux Handheld (SteamOS)", "value": "handheld_linux" },
                         { "name": "Chromebook (ChromeOS Linux / Crostini / Android)", "value": "chromebook" },
-                        { "name": "Mac (Apple Silicon M1-M6+ & Intel)", "value": "mac_apple" },
-                        { "name": "Xbox Dev Mode (Series X|S / One)", "value": "xbox_dev_mode" },
-                        { "name": "Jailbroken PS5 (etaHEN / kstuff + Itemzflow)", "value": "ps5_jailbroken" }
+                        { "name": "Mac (MacBook / iMac / mini / Studio / Pro — M1-M6+ & Intel)", "value": "mac_apple" },
+                        { "name": "Xbox Dev Mode (Series X|S, One X|S, One)", "value": "xbox_dev_mode" },
+                        { "name": "Jailbroken PS4 (PS4 / Slim / Pro — GoldHEN)", "value": "ps4_jailbroken" },
+                        { "name": "Jailbroken PS5 (PS5 / Slim / Pro — etaHEN + Itemzflow)", "value": "ps5_jailbroken" },
+                        { "name": "Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)", "value": "switch_jailbroken" },
+                        { "name": "iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)", "value": "ios_ch1_s3" },
+                        { "name": "Android (APK — LAN Bridge)", "value": "android" }
                     ]
                 },
                 {
                     "name": "host_ip",
-                    "description": "Private LAN IP of host Mac/PC (e.g. 192.168.1.50) for Xbox Dev Mode or PS5",
+                    "description": "Private LAN IP of host PC/Mac/phone (e.g. 192.168.1.50 or a Tailscale 100.x address) for Xbox Dev Mode, PS4/PS5, Switch, iOS, or Android",
                     "type": 3,
                     "required": false
                 }
             ]
-        }        },
+        },
         {
             "name": "presets",
             "description": "Shows your BR locker presets.",
@@ -500,6 +506,7 @@ fn slash_command_definitions() -> Value {
                     { "name": "Quest Details", "value": "detail" }
                 ]
             }]
+        }
     ])
 }
 
@@ -766,7 +773,14 @@ async fn execute_slash_command(
                         COLOR_GREEN,
                     )
                 }
-                "presets" => {
+                _ => (
+                    format!("Switched Vault Season to v{version}"),
+                    "Saved directly to `portal_vault.json` without needing the game launched.".to_string(),
+                    COLOR_GREEN,
+                ),
+            }
+        }
+        "presets" => {
             let v = load_or_init_portal_vault(cfg);
             let name = v["displayName"].as_str().unwrap_or("ProjectRPlayer");
             (
@@ -804,13 +818,6 @@ async fn execute_slash_command(
                 "**Active Main Quest:** `Twine Peaks Defense 10` (Completed)\n**Side Quests:** `All Event Quests & Event Stores Unlocked`\n**Mission Progress:** `100% Complete`".to_string(),
                 COLOR_GREEN,
             )
-        },
-        _ => (
-                    format!("Switched Vault Season to v{version}"),
-                    "Saved directly to `portal_vault.json` without needing the game launched.".to_string(),
-                    COLOR_GREEN,
-                ),
-            }
         }
         "launcher" => {
             let action = opt_str(options, "action").unwrap_or("status");
@@ -1221,7 +1228,7 @@ async fn execute_slash_command(
             if !host_ip.is_empty() && !is_private_lan_ipv4(host_ip) {
                 return (
                     "Invalid LAN Host IP".to_string(),
-                    "Use a private LAN IPv4 address (192.168.x.x, 10.x.x.x, 172.16.x.x, or 127.0.0.1).".to_string(),
+                    "Use a private LAN IPv4 address (192.168.x.x, 10.x.x.x, 172.16-31.x.x, 100.64-127.x.x for Tailscale, or 127.0.0.1).".to_string(),
                     COLOR_RED,
                 );
             }
@@ -1254,6 +1261,14 @@ async fn execute_slash_command(
             );
             let extra = if device == TargetDevicePlatform::Ps5Jailbroken {
                 "\n**PS5 PKG Fix:** Do NOT install native PS5 builds as `.pkg` (causes `CE-100028-1`). Copy decrypted folder to `/data/games/ProjectR/` or exFAT USB + enable `kstuff` -> launch directly via **Itemzflow**."
+            } else if device == TargetDevicePlatform::IosChapter1S3 {
+                "\n**iOS (Chapter 1 Season 3, v3.5):** Use a decrypted `.ipa`, append `-skippatchcheck -epicapp=Fortnite -epicenv=Prod -epicportal -nossl -NOSSLPINNING` to `Payload/FortniteClient.app/ue4commandline.txt`, set the iPhone Wi-Fi HTTP Proxy to this host, trust `projectr-root-ca.crt`, then install via the portal OTA manifest or sideload with Sideloadly / AltStore."
+            } else if device == TargetDevicePlatform::Ps4Jailbroken {
+                "\n**PS4 (PS4 / Slim / Pro):** Build a PS4 Fake PKG with `orbis-pub-gen` (put `DefaultEngine.ini` in `Image0/FortniteGame/Config/` first), install it with GoldHEN, and connect over the LAN Bridge."
+            } else if device == TargetDevicePlatform::SwitchJailbroken {
+                "\n**Nintendo Switch:** Switch 1 / Lite / OLED with Atmosphere homebrew only. Switch 2 has no public homebrew yet."
+            } else if device == TargetDevicePlatform::Android {
+                "\n**Android (APK):** Patch a Fortnite Android APK with `patch_android_apk.py` (adds `assets/UE4CommandLine.txt`), re-sign it with `zipalign` + `apksigner`, install it, and keep the phone on the same Wi-Fi or a private Tailscale network."
             } else {
                 ""
             };

@@ -101,6 +101,11 @@ portal_vault.json
 oauth_states.json
 discord_sync_state.json
 
+# iOS OTA hosting folder (user-supplied .ipa, Root CA and mobileconfig)
+ios-dist/
+*.ipa
+*.mobileprovision
+
 # Packaging outputs & temporary reference clones
 refs/
 release_pkg/

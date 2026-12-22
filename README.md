@@ -33,12 +33,19 @@ explicitly configured and validated for a console or handheld.
 Offline, single-player Fortnite preservation suite supporting **Online Test Alpha (`OT1`) through Current Season (`v44.10`, Fortnite Infinite S1)** across all supported hardware:
 - **Windows Desktop (`x64`)**
 - **Gaming Laptops (`144Hz–240Hz DX12`)**
+- **Workstation Desktop** (Xeon / Threadripper / Core i9 / Ryzen 9 + RTX / Radeon Pro — 4K DX12 profile)
+- **Workstation Laptop** (mobile workstations — 2560×1600 DX12 profile)
 - **Windows Handhelds** (ASUS ROG Ally / Ally X, Lenovo Legion Go, MSI Claw)
 - **Linux Desktop** (Ubuntu, Fedora, Arch, Pop!_OS, Linux Mint, Bazzite — native Linux backend + Proton/Wine)
 - **Steam Deck & Linux Handhelds** (`SteamOS` / Bazzite / ChimeraOS)
-- **Mac** (Apple Silicon **M1–M6+** & Intel macOS)
-- **Xbox Dev Mode** (Series X|S & Xbox One UWP/GDK)
-- **Jailbroken PS5** (`etaHEN` + `kstuff` + **Itemzflow** unpacked loose folder)
+- **Mac** (MacBook, iMac, Mac mini, Mac Studio, Mac Pro — Apple Silicon **M1–M6+** & Intel; native Mac builds up to `v13.40`, or Win64 builds via CrossOver/Whisky/GPTK)
+- **Chromebook** (ChromeOS Linux / Crostini / Android)
+- **Xbox Dev Mode** (Xbox Series X|S, Xbox One X|S, Xbox One — UWP/GDK)
+- **Jailbroken PS4** (PS4, PS4 Slim, PS4 Pro — GoldHEN fPKG)
+- **Jailbroken PS5** (PS5, PS5 Slim, PS5 Pro — `etaHEN` + `kstuff` + **Itemzflow** unpacked loose folder)
+- **Nintendo Switch** (Switch 1 / Switch Lite / Switch OLED homebrew with Atmosphere; Switch 2 profile ready for future homebrew)
+- **iOS (iPhone / iPad)** — Chapter 1 Season 3 (`v3.5`) patched `.ipa`, OTA manifest or USB sideload, Wi-Fi proxy + Root CA
+- **Android (APK — LAN Bridge)** — patched Fortnite Android `.apk` (`assets/UE4CommandLine.txt`), own-key re-sign, Wi-Fi or private Tailscale LAN Bridge
 
 > **Security & Isolation:** Local gameplay traffic stays on loopback (`127.0.0.1`) or your private home LAN (`192.168.x.x` / `10.x.x.x`) when Console LAN Bridge mode is enabled. Your Admin Locker API (`127.0.0.1:3553`) always remains strictly local.
 
@@ -103,7 +110,7 @@ cargo build --release --workspace --target aarch64-apple-darwin
    - Click **Browse** (or paste your Fortnite folder path) and click **Auto-Detect Version**.
    - Set **Target Device** to **Windows Desktop (x64)**.
    - Click **Prepare & Clone Client** once (clones `ProjectRClient-Win64-Shipping.exe` and writes isolated DX12/Nanite settings to `%LOCALAPPDATA%\FortniteGame\Saved_ProjectR_*`).
-4. Pick your Playlist (Battle Royale, Zero Build, Reload, Party Royale, Creative, or Save the World) and **AI Bot Fill (`0–99`)**, then click **Play Offline Session**.
+4. Pick your Playlist (Battle Royale, Zero Build, Reload, Party Royale, Creative, or Save the World) and **Bot Fill (`0–99`, placeholder bot count)**, then click **Play Offline Session**.
 5. Press `INSERT` or `F8` in-game for the Dev Trainer, and click **Stop Session** when finished.
 
 ---
@@ -112,7 +119,7 @@ cargo build --release --workspace --target aarch64-apple-darwin
 1. Plug in your charger and switch your laptop power profile to **Performance / Turbo** (enable **Discrete GPU / MUX** mode if available so Fortnite doesn't launch on integrated graphics).
 2. Right-click `ProjectR-Launcher.exe` → **Run as Administrator**.
 3. Select **Target Device → Gaming Laptop (144Hz–240Hz DX12)** and click **Prepare & Clone Client** (writes a `1080p` Borderless `144Hz+` DX12 `GameUserSettings.ini` with VSync off).
-4. Pick your season (`OT1–44.10`), Playlist, and AI Bots, then click **Play Offline Session**.
+4. Pick your season (`OT1–44.10`), Playlist, and bot fill count, then click **Play Offline Session**.
 5. *Tip for dual-GPU laptops:* If FPS feels capped, add `ProjectRClient-Win64-Shipping.exe` under **Windows Settings → System → Display → Graphics → High Performance**.
 
 ---
@@ -158,16 +165,14 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
    xattr -cr ~/Applications/ProjectR
    chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot
    ```
-2. Run `./ProjectR-Launcher`, choose **Target Device → Mac (Apple M1–M6+ & Intel macOS)**, and start **Play Offline Session** (`127.0.0.1:3551` & `:3552`).
-3. Click **Export Device Config** and copy `ProjectR_Data/Devices/mac_apple/DefaultEngine.ini` into your build's `FortniteGame/Config/DefaultEngine.ini`.
-4. Launch the game using either:
-   - **Native macOS build** (older Season 1–13 Mac builds), OR
-   - **CrossOver / Whisky / Apple Game Porting Toolkit (GPTK)** for Windows builds (`OT1–v44.10`): enable **D3DMetal** + **MSync**, point the bottle executable to `FortniteClient-Win64-Shipping.exe` with `-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_TYPE=epic -epicportal -skippatchcheck -nossl -NOSSLPINNING`.
+2. Run `./ProjectR-Launcher`, choose **Target Device → Mac (Apple M1–M6+ & Intel macOS)**, select your Fortnite build folder, and click **Prepare & Clone Client**.
+   - **Native Mac build** (up to `v13.40`): the launcher detects `FortniteGame/Binaries/Mac/FortniteClient-Mac-Shipping.app/Contents/MacOS/FortniteClient-Mac-Shipping`. Copy `DefaultEngine.ini` and `GameUserSettings.ini` into the build's `FortniteGame/Saved/Config/MacClient/`, then click **Play Offline Session** to launch it.
+   - **Win64 build**: copy `ProjectR_Data/Devices/mac_apple/DefaultEngine.ini` into `FortniteGame/Config/DefaultEngine.ini` and launch `FortniteClient-Win64-Shipping.exe` in **CrossOver / Whisky / Apple Game Porting Toolkit (GPTK)** (enable **D3DMetal** + **MSync**) with `-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_TYPE=epic -epicportal -skippatchcheck -nossl -NOSSLPINNING`.
 
 ---
 
-### Tutorial 7: Xbox Dev Mode (Series X|S & Xbox One)
-1. Switch your Xbox to **Developer Mode** via the **Xbox Dev Mode Activation** app and note the **Remote Access** URL (`https://<XBOX_IP>:11443`).
+### Tutorial 7: Xbox Dev Mode (Xbox Series X|S, Xbox One X|S, Xbox One)
+1. Activate **Developer Mode** on your Xbox via the **Xbox Dev Mode Activation** app. Every Xbox One and Xbox Series model (Series X, Series S, Xbox One X, Xbox One S, original Xbox One) can do this. Note the **Remote Access** URL (`https://<XBOX_IP>:11443`).
 2. On your host PC, Mac, or Linux machine, open `ProjectR.toml` and set:
    ```toml
    [platform]
@@ -181,7 +186,10 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 
 ---
 
-### Tutorial 8: Jailbroken PS5 (`etaHEN` / `kstuff`) & Fixing the `.pkg` Issue
+### Tutorial 8: Jailbroken PS4 & PS5 (All Models)
+> **PS4 (PS4, PS4 Slim, PS4 Pro — GoldHEN):** On your host machine set `target_device = "ps4_jailbroken"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP, click **Export Device Config**, and start **Play Offline Session**. Jailbreak the PS4 with GoldHEN, place `DefaultEngine.ini` inside `Image0/FortniteGame/Config/`, and build a PS4 Fake PKG (fPKG) with `orbis-pub-gen` + Fake PKG Tools (or use an unpacked GoldHEN build). Install and launch the fPKG while the LAN Bridge listens on `:3551` / `:3552`.
+
+#### PS5 (PS5, PS5 Slim, PS5 Pro — `etaHEN` / `kstuff`) & Fixing the `.pkg` Issue
 > **Why `.pkg` fails on PS5:** Unlike PS4 fPKGs or Xbox Dev Mode packages, **native PS5 builds cannot be packed or installed as working retail `.pkg` files** on PS5 jailbreaks (`etaHEN` / `kstuff`)—repacking or installing a `.pkg` triggers **`CE-100028-1`**, missing keystone, or encrypted license errors.
 
 **Step-by-Step Fix — Launch as an Unpacked Loose Folder via Itemzflow (No `.pkg` Needed):**
@@ -198,11 +206,73 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 
 ---
 
+### Tutorial 9: iOS (iPhone / iPad — Chapter 1 Season 3, `v3.5`)
+1. Use a **decrypted** Chapter 1 Season 3 (`v3.5`) `.ipa`. Encrypted App Store `.ipa` files crash immediately when sideloaded.
+2. Patch `Payload/FortniteClient.app/ue4commandline.txt` inside the archive: append `-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING`, then save the file and re-sign the `.ipa` with your own certificate. You can also run the bundled script:
+   ```bash
+   python3 installers/patch_ios_ipa.py Fortnite-3.5-decrypted.ipa ProjectR-3.5.ipa
+   ```
+3. On your host PC/Mac/Linux machine, set `target_device = "ios_ch1_s3"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP (e.g. `192.168.1.50`). Select **iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)** in `ProjectR-Launcher`, click **Export Device Config**, and click **Play Offline Session**. This writes `DefaultEngine.ini`, `GameUserSettings.ini`, `ue4commandline.txt`, `manifest.plist`, and `patch_ios_ipa.py` into `ProjectR_Data/Devices/ios_ch1_s3/` and starts the LAN Bridge on `:3551` (HTTP) and `:3552` (XMPP).
+4. **Redirect iOS traffic:** on the iPhone/iPad, set the Wi-Fi HTTP Proxy to your host and redirect Epic domains to your host's Proxy/DNS rules (Surge, Shadowrocket, or a LAN proxy). Because `v3.5` predates the stricter SSL pinning of `v14.00`, a proxy + Root CA works without a `.dylib` patch.
+5. Generate a Root CA once and install it on the device:
+   ```bash
+   openssl req -x509 -newkey rsa:2048 -nodes -keyout projectr-ca.key -out projectr-root-ca.crt -days 3650 -subj "/CN=Project R Root CA"
+   ```
+   On iOS: **Settings → General → VPN & Device Management** to install the profile, then **Settings → General → About → Certificate Trust Settings** to enable full trust.
+6. **Host the `.ipa`:** put `ProjectR-3.5.ipa` and `projectr-root-ca.crt` in the portal `ios-dist/` folder (ignored by Git). Set `IOS_PUBLIC_BASE_URL` to your public HTTPS origin in `.env` and start the portal. The portal publishes `/api/ios/manifest.plist` and the download links shown in the **iPhone & iPad** card.
+7. **Install:** tap **Install on iOS (OTA)** in the portal (needs an Apple Developer/Enterprise-signed `.ipa`), or sideload the direct `.ipa` with Sideloadly, AltStore, SideStore, or from the launcher button / `ideviceinstaller -i ProjectR-3.5.ipa`. The launcher **Sideload .ipa over USB** button calls `ideviceinstaller` when it is installed.
+
+### Tutorial 10: Always-On Backend (Chromebook Off)
+The backend must run on a device that stays on. To keep your Chromebook off, run the backend on a small always-on Ubuntu server and connect the iPhone to it through a private Tailscale network. Project R binds only to the server's Tailscale address, so no game port is open to the internet.
+1. Create an Ubuntu server that stays on (for example **Oracle Cloud Always Free** or **Google Cloud e2-micro**; both need a debit or credit card for sign-up). Do **not** open ports `3551` or `3552` in the cloud firewall.
+2. Copy this repository to the server (`git clone`, or `scp -r` from another machine) and log in over SSH.
+3. Create a free Tailscale account at <https://login.tailscale.com>. In **Settings → Keys**, create an auth key with **Reusable** on and **Ephemeral** off.
+4. From the repository folder on the server, run:
+   ```bash
+   sudo ./installers/setup-remote-backend.sh --auth-key tskey-auth-XXXX
+   ```
+   The script installs Tailscale, joins the server to your network, builds `ProjectR-Backend`, and starts it as a systemd service (`projectr-backend`) that starts again at each boot. It prints the server's Tailscale IP (`100.x.x.x`).
+5. On the iPhone, install **Tailscale** from the App Store and sign in with the same account. Turn the VPN on when you play.
+6. Use the printed Tailscale IP instead of the Chromebook IP everywhere in the iPhone setup: the `McpUrl` / `XmppServerUrl` values and your proxy rules. The Chromebook is no longer needed.
+
+### Tutorial 11: Android (APK — LAN Bridge)
+1. Use a Fortnite Android `.apk` that matches a supported version (for example `v5.41`, `v7.40`, `v8.51`, `v10.40`, `v12.61`, `v14.60`, or `v17.50`).
+2. On your host PC/Mac/Linux machine, set `target_device = "android"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP (or a Tailscale `100.x` address). Click **Export Device Config**, then **Play Offline Session**. This runs the LAN Bridge on `:3551` (HTTP) and `:3552` (XMPP) and writes `UE4CommandLine.txt`, `DefaultEngine.ini`, `GameUserSettings.ini`, and `patch_android_apk.py` into `ProjectR_Data/Devices/android/`.
+3. Patch the APK. The script adds `assets/UE4CommandLine.txt` with the offline launch flags and removes the old signatures:
+   ```bash
+   python3 installers/patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk 5.41
+   ```
+4. Align and sign the patched APK with your own key (`zipalign` and `apksigner` are in the Android SDK build-tools):
+   ```bash
+   zipalign -f 4 ProjectR-Fortnite.apk ProjectR-Fortnite-aligned.apk
+   apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortnite-aligned.apk
+   ```
+5. Uninstall any old Fortnite app (the signing key changes), then install `ProjectR-Fortnite-signed.apk`. Keep the phone on the same Wi-Fi as the host, or put both on a private Tailscale network. Open Fortnite while the LAN Bridge is running.
+
+### Tutorial 12: Workstation Hardware (Desktop & Laptop)
+1. Use the native Windows x64 or Linux x64 binaries (`ProjectR-Setup-Windows-x64.exe` / `ProjectR-Windows-x64.zip` or `ProjectR-Linux-x64.tar.gz`).
+2. In `ProjectR-Launcher`, choose **Workstation Desktop** (`workstation_desktop`, 3840×2160 DX12, 240 FPS limit) or **Workstation Laptop** (`workstation_laptop`, 2560×1600 DX12, 165 FPS limit), browse to your Fortnite build folder, and click **Prepare & Clone Client**.
+3. Click **Play Offline Session**. The backend listens on `127.0.0.1:3551` / `:3552`. On Linux, start `./ProjectR-Backend` and launch the client through Proton with the offline flags.
+
+### Tutorial 13: Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)
+1. Homebrew is possible on Switch 1 (unpatched consoles) and on Switch Lite / Switch OLED with a modchip, using Atmosphere + LayeredFS. **Switch 2 has no public homebrew yet**; the `switch_jailbroken` profile is ready for when it exists.
+2. On your host PC/Mac/Linux machine set `target_device = "switch_jailbroken"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP. Click **Export Device Config**, then **Play Offline Session**.
+3. Copy your Switch Fortnite build and `DefaultEngine.ini` (`FortniteGame/Config/`) to the SD card (for example `/switch/ProjectR/`).
+4. Boot Atmosphere with LayeredFS and launch the game while the host LAN Bridge listens on `:3551` (HTTP) and `:3552` (XMPP).
+
+### Current Limitations (Read This)
+- **Real-game testing:** this repository cannot launch Fortnite or real console builds. Code checks and backend tests can pass, but zero Unreal Engine crashes on real hardware cannot be guaranteed. Test each build yourself.
+- **Creative mode:** the launcher can start the Creative playlist (`Playlist_PlaygroundV2`) and the backend counts Creative playtime rewards, but current Fortnite Creative (UEFN islands, Discovery, on-island devices, Phoning tool) is a live-service system and is not implemented here.
+- **AI, bosses, NPCs, and vendors:** `ProjectR_GS` has only a simple bot-fill placeholder (count and marker positions). It does not reproduce Fortnite boss AI, talking NPCs, or gold-bar vendors. That logic lives in the game's own server code and assets.
+- **Console modding:** jailbreak and homebrew availability depends on your firmware, hardware revision, and modchip. PS4/PS5 `fPKG`/loose-folder steps and Switch homebrew steps are guides, not tested installers.
+
+---
+
 ## 4. Launcher Tabs Reference
 
 | Tab | What It Does |
 | :--- | :--- |
-| **Play & Setup** | Pick season (`OT1–44.10`), Target Device, LAN Host IP, Clone/Prepare, Playlist, AI Bot Fill (`0–99`), Start/Stop Session |
+| **Play & Setup** | Pick season (`OT1–44.10`), Target Device (PC, Mac, Linux, workstations, consoles, iOS, Android), LAN Host IP, Clone/Prepare, Export Device Config, iOS USB sideload, Playlist, Bot Fill (`0–99`), Start/Stop Session |
 | **Admin Locker** | Switch between **Unlock All** & **Progression Mode**, set Golden Peely / Scratched 8-Ball %, edit V-Bucks, reset Refund Tickets, grant Template IDs |
 | **ProjectR-ShopAI** | View or force-rotate the 24-hour AI Item Shop catalog |
 | **Backport Studio** | Downgrade retail cosmetics & Kicks from `Paks` into `ProjectR_Data\~mods` |
@@ -236,7 +306,7 @@ To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or th
 - `/stats [wins] [eliminations] [level]` — View or update Career Victory Royales, Eliminations, and Battle Pass Level without launching Fortnite
 - `/season <version>` — Switch active Fortnite season (`OT1 – 44.10`)
 - `/launcher <action> [playlist] [bots] [version]` — Check status, prepare build folder, start, or stop `ProjectR-Launcher`
-- `/platform <device> [host_ip]` — Switch target hardware (Windows Desktop, Laptop, Handhelds, Linux Desktop, Mac M1–M6+, Xbox Dev Mode, PS5) and output `DefaultEngine.ini`
+- `/platform <device> [host_ip]` — Switch target hardware (Windows Desktop, Workstation Desktop/Laptop, Gaming Laptop, Handhelds, Linux Desktop, Mac, Chromebook, Xbox Dev Mode, PS4, PS5, Switch, iOS, Android) and output `DefaultEngine.ini`
 - `/locker <mode>` — Toggle `unlock_all` or `progression`
 - `/grant <template_id>` — Grant any cosmetic or item ID with live XMPP & Vault sync
 - `/vbucks <amount>` — Set offline V-Bucks balance

@@ -10,7 +10,7 @@ use project_r_shared::{
 };
 use setup::{
     detect_version_from_folder, export_device_bridge_bundle, launch_offline_session,
-    prepare_build_folder_for_device, PlaylistOption,
+    prepare_build_folder_for_device, sideload_ios_ipa, PlaylistOption,
 };
 use std::env;
 use std::path::{Path, PathBuf};
@@ -50,6 +50,7 @@ struct ProjectRLauncherApp {
     remote_rx: mpsc::Receiver<serde_json::Value>,
     target_device: TargetDevicePlatform,
     lan_host_ip: String,
+    ios_ipa_path: String,
 }
 
 impl ProjectRLauncherApp {
@@ -82,6 +83,7 @@ impl ProjectRLauncherApp {
             progression_mode: config.project.progression_mode,
             target_device: config.platform.target_device,
             lan_host_ip: config.platform.lan_host_ip.clone(),
+            ios_ipa_path: "ProjectR-3.5.ipa".to_string(),
             config,
             active_tab: LauncherTab::PlaySetup,
             build_folder: r"C:\Games\Fortnite_44.10".to_string(),
@@ -97,7 +99,7 @@ impl ProjectRLauncherApp {
                 .to_string(),
             admin_secret_input: String::new(),
             inject_gameserver: true,
-            status_log: "Ready. Select Desktop, Gaming Laptop, Handheld, Linux Desktop, Mac (M1–M6+), Xbox Dev Mode, or PS5."
+            status_log: "Ready. Select Desktop, Gaming Laptop, Handheld, Linux Desktop, Mac (M1–M6+), Xbox Dev Mode, PS5, or iOS."
                 .to_string(),
             shop_catalog_preview: "Click 'Refresh ShopAI Rotation' to inspect today's 24h catalog."
                 .to_string(),
@@ -360,6 +362,22 @@ impl eframe::App for ProjectRLauncherApp {
                         }
                     }
                 });
+
+                if self.target_device == TargetDevicePlatform::IosChapter1S3 {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Patched iOS .ipa:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.ios_ipa_path).desired_width(220.0),
+                        );
+                        if ui.button("Sideload .ipa over USB").clicked() {
+                            match sideload_ios_ipa(Path::new(&self.ios_ipa_path)) {
+                                Ok(msg) => self.status_log = msg,
+                                Err(err) => self.status_log = err,
+                            }
+                        }
+                    });
+                }
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {

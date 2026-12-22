@@ -57,11 +57,12 @@ ipc_port = 3554
 presence_update_secs = 15
 
 [platform]
-# Supported: windows_desktop, gaming_laptop, handheld_windows, linux_desktop,
-# handheld_linux, mac_apple, xbox_dev_mode, ps5_jailbroken
+# Supported: windows_desktop, gaming_laptop, workstation_desktop, workstation_laptop,
+# handheld_windows, linux_desktop, handheld_linux, chromebook, mac_apple, xbox_dev_mode,
+# ps4_jailbroken, ps5_jailbroken, switch_jailbroken, ios_ch1_s3, android
 target_device = "windows_desktop"
 # Set lan_bridge_enabled = true and your host Mac/PC private LAN IP (e.g. 192.168.1.50)
-# when connecting Xbox Dev Mode or Jailbroken PS5 over Wi-Fi/LAN.
+# when connecting Xbox Dev Mode, Jailbroken PS5, or iOS (Chapter 1 Season 3, v3.5) over Wi-Fi/LAN.
 lan_bridge_enabled = false
 lan_host_ip = "127.0.0.1"
 display_preset = "auto"

@@ -431,6 +431,8 @@ export function isPrivateLanIpv4(ip: string): boolean {
   if (octets[0] === 10) return true;
   if (octets[0] === 192 && octets[1] === 168) return true;
   if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return true;
+  // 100.64.0.0/10 is used by Tailscale private networks.
+  if (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) return true;
   return false;
 }
 
@@ -442,8 +444,14 @@ const VALID_DEVICES = new Set([
   'handheld_linux',
   'chromebook',
   'mac_apple',
+  'workstation_desktop',
+  'workstation_laptop',
   'xbox_dev_mode',
+  'ps4_jailbroken',
   'ps5_jailbroken',
+  'switch_jailbroken',
+  'ios_ch1_s3',
+  'android',
 ]);
 
 export function normalizeDeviceId(raw: string): string | null {
@@ -456,8 +464,14 @@ export function normalizeDeviceId(raw: string): string | null {
   if (v === 'steamos' || v === 'steamdeck' || v === 'steam_deck') return 'handheld_linux';
   if (v === 'chromebook' || v === 'chromeos' || v === 'crostini') return 'chromebook';
   if (v === 'mac' || v === 'macos') return 'mac_apple';
-  if (v === 'xbox' || v === 'xbox_dev') return 'xbox_dev_mode';
-  if (v === 'ps5') return 'ps5_jailbroken';
+  if (v === 'workstation' || v === 'workstation_pc' || v === 'xeon' || v === 'threadripper') return 'workstation_desktop';
+  if (v === 'mobile_workstation') return 'workstation_laptop';
+  if (v === 'xbox' || v === 'xbox_dev' || v === 'xbox_one' || v === 'xbox_one_x' || v === 'xbox_one_s' || v === 'xbox_series' || v === 'xbox_series_x' || v === 'xbox_series_s') return 'xbox_dev_mode';
+  if (v === 'ps4' || v === 'ps4_pro' || v === 'ps4_slim' || v === 'ps4_fat') return 'ps4_jailbroken';
+  if (v === 'ps5' || v === 'ps5_slim' || v === 'ps5_pro') return 'ps5_jailbroken';
+  if (v === 'switch' || v === 'nintendo_switch' || v === 'switch_1' || v === 'switch_lite' || v === 'switch_oled' || v === 'switch_2') return 'switch_jailbroken';
+  if (v === 'ios' || v === 'ipa' || v === 'iphone' || v === 'ipad' || v === 'ios_ipa') return 'ios_ch1_s3';
+  if (v === 'android' || v === 'apk' || v === 'android_apk') return 'android';
   return null;
 }
 

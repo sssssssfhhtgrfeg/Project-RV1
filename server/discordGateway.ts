@@ -336,15 +336,29 @@ function runCommandAgainstVault(
         if (hostIp) v.lanHostIp = hostIp;
       }, actor);
       const effectiveIp = updated.lanHostIp || '127.0.0.1';
-      const ps5Note =
+      const consoleNote =
         device === 'ps5_jailbroken'
-          ? '\n**PS5 .pkg Fix:** Launch the unpacked decrypted folder via **Itemzflow + etaHEN/kstuff** (no `.pkg`).'
+          ? '\n**PS5 (PS5 / Slim / Pro):** Launch the unpacked decrypted folder via **Itemzflow + etaHEN/kstuff** (no `.pkg`).'
+          : device === 'ps4_jailbroken'
+            ? '\n**PS4 (PS4 / Slim / Pro):** Build a PS4 Fake PKG with `orbis-pub-gen` (put `DefaultEngine.ini` in `Image0/FortniteGame/Config/` first), install it with **GoldHEN**, and connect over the LAN Bridge.'
+            : device === 'switch_jailbroken'
+              ? '\n**Nintendo Switch:** Switch 1 / Lite / OLED with Atmosphere homebrew only. Switch 2 has no public homebrew yet.'
+              : '';
+      const iosNote =
+        device === 'ios_ch1_s3'
+          ? '\n**iOS (Chapter 1 Season 3, v3.5):** Patch `ue4commandline.txt` (`-skippatchcheck ...`) in a decrypted `.ipa`, point the iPhone HTTP Proxy at this host, trust `projectr-root-ca.crt`, then install from `/api/ios/manifest.plist` or sideload with Sideloadly / AltStore.'
+          : '';
+      const androidNote =
+        device === 'android'
+          ? '\n**Android (APK):** Patch a Fortnite Android APK with `patch_android_apk.py` (adds `assets/UE4CommandLine.txt`), re-sign it with `zipalign` + `apksigner`, install it, and keep the phone on the same Wi-Fi or a private Tailscale network.'
           : '';
       return {
         title: `Target Hardware Updated: ${updated.targetDevice}`,
         description: [
           `**Bridge Host:** \`${effectiveIp}:3551\` / \`ws://${effectiveIp}:3552\``,
-          ps5Note,
+          consoleNote,
+          iosNote,
+          androidNote,
           '```ini',
           '[OnlineSubsystemMcp]',
           `McpUrl="http://${effectiveIp}:3551"`,

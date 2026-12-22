@@ -163,8 +163,8 @@ export function LockerCheckerPanel() {
   };
 
   return (
-    <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
-      <div className="px-5 py-4 border-b border-zinc-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div className="pr-card overflow-hidden">
+      <div className="px-5 py-4 border-b border-white/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
             <ImageIcon className="w-4 h-4 text-white" />
@@ -186,7 +186,7 @@ export function LockerCheckerPanel() {
             type="button"
             disabled={warming}
             onClick={() => void handleWarmCache()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-white font-medium"
+            className="pr-btn pr-btn-ghost"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${warming ? 'animate-spin' : ''}`} />
             Sync Cache
@@ -201,7 +201,7 @@ export function LockerCheckerPanel() {
             <select
               value={source}
               onChange={(e) => setSource(e.target.value as 'account' | 'fortnite_gg' | 'athena_json')}
-              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
+              className="pr-input w-full text-white"
             >
               <option value="account">Account Vault</option>
               <option value="fortnite_gg">Fortnite.gg ID / URL</option>
@@ -214,7 +214,7 @@ export function LockerCheckerPanel() {
             <select
               value={theme}
               onChange={(e) => setTheme(e.target.value as 'ak47' | 'fortnite_gg')}
-              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
+              className="pr-input w-full text-white"
             >
               <option value="ak47">AK47 (1:1)</option>
               <option value="fortnite_gg">Fortnite.gg Grid</option>
@@ -226,7 +226,7 @@ export function LockerCheckerPanel() {
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
+              className="pr-input w-full text-white"
             >
               <option value="all">All (AK47 Order)</option>
               <option value="exclusives">Exclusives</option>
@@ -248,7 +248,7 @@ export function LockerCheckerPanel() {
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800"
+              className="pr-input w-full text-white"
             >
               <option value="rarity">Rarity / Series</option>
               <option value="price">Price (V-Bucks)</option>
@@ -264,7 +264,7 @@ export function LockerCheckerPanel() {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Auto-detect"
-              className="w-full px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-white border-zinc-800 placeholder:text-zinc-500"
+              className="pr-input w-full text-white"
             />
           </label>
         </div>
@@ -279,7 +279,7 @@ export function LockerCheckerPanel() {
               value={target}
               onChange={(e) => setTarget(e.target.value)}
               placeholder="https://fortnite.gg/locker?id=4477724  or  4477724  or  CID_028_..."
-              className="w-full px-3 py-2 rounded-md border border-zinc-800 bg-black font-mono text-white placeholder:text-zinc-500 border-zinc-800"
+              className="pr-input w-full font-mono text-white"
             />
           </label>
         ) : null}
@@ -295,12 +295,12 @@ export function LockerCheckerPanel() {
                 <a
                   href="/api/vault/athena?download=1"
                   download="athena.json"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-white"
+                  className="pr-chip"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download athena.json
                 </a>
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer">
+                <label className="pr-chip cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
                   Upload JSON
                   <input type="file" accept=".json,application/json" onChange={handleFileUpload} className="hidden" />
@@ -312,7 +312,7 @@ export function LockerCheckerPanel() {
               value={athenaText}
               onChange={(e) => setAthenaText(e.target.value)}
               placeholder='Optional — leave blank for live synced Project R athena.json, or paste {"profileChanges":[{"profile":{"items":{...}}}]}'
-              className="w-full px-3 py-2 rounded-md border border-zinc-800 bg-black font-mono text-white placeholder:text-zinc-500 border-zinc-800"
+              className="pr-input w-full font-mono text-white"
             />
           </div>
         ) : null}

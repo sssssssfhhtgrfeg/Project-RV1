@@ -1,11 +1,23 @@
 use project_r_shared::{
-    detect_ue_generation, generate_device_engine_ini, generate_device_game_user_settings_ini,
-    generate_ps5_itemzflow_param_json, is_private_lan_ipv4, is_supported_build_version,
-    saved_dir_suffix_for_version, supported_season_presets, ProjectRConfig, TargetDevicePlatform,
+    detect_ue_generation, generate_android_ue4commandline, generate_device_engine_ini,
+    generate_device_game_user_settings_ini, generate_ios_ota_manifest_plist,
+    generate_ios_ue4commandline, generate_ps5_itemzflow_param_json, is_private_lan_ipv4,
+    is_supported_build_version, saved_dir_suffix_for_version, supported_season_presets,
+    ProjectRConfig, TargetDevicePlatform, IOS_IPA_FILE_NAME, IOS_ROOT_CA_FILE_NAME,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+
+/// Native macOS Fortnite client binary, relative to a Mac build folder.
+pub const MACOS_GAME_BINARY: &str =
+    "FortniteGame/Binaries/Mac/FortniteClient-Mac-Shipping.app/Contents/MacOS/FortniteClient-Mac-Shipping";
+
+/// Returns the native macOS Fortnite executable if the build folder contains one.
+pub fn native_macos_binary(build_folder: &Path) -> Option<PathBuf> {
+    let candidate = build_folder.join(MACOS_GAME_BINARY);
+    candidate.is_file().then_some(candidate)
+}
 
 pub fn detect_version_from_folder(build_folder: &Path) -> Option<String> {
     let text = build_folder.to_string_lossy();
@@ -123,6 +135,13 @@ pub fn prepare_build_folder_for_device(
         } else {
             report.push(format!("Existing clone ready: {}", cloned_dst.display()));
         }
+    } else if let Some(native_mac) = native_macos_binary(build_folder)
+        .filter(|_| device == TargetDevicePlatform::MacAppleSilicon)
+    {
+        report.push(format!(
+            "Detected native macOS build: {} (Play Offline Session launches it directly).",
+            native_mac.display()
+        ));
     } else if matches!(
         device,
         TargetDevicePlatform::MacAppleSilicon
@@ -218,28 +237,101 @@ pub fn export_device_bridge_bundle(
             .map_err(|e| format!("Failed writing PS5_PKG_BYPASS_GUIDE.txt: {e}"))?;
     }
 
+    if device == TargetDevicePlatform::IosChapter1S3 {
+        let out_dir = PathBuf::from(&cfg.storage.database_dir)
+            .join("Devices")
+            .join(device.id());
+        let ipa_url = format!("https://YOUR-DOMAIN/ios/{IOS_IPA_FILE_NAME}");
+        let cmdline = generate_ios_ue4commandline(build_version);
+        fs::write(out_dir.join("ue4commandline.txt"), &cmdline)
+            .map_err(|e| format!("Failed writing ue4commandline.txt: {e}"))?;
+        let plist = generate_ios_ota_manifest_plist(&ipa_url, build_version);
+        fs::write(out_dir.join("manifest.plist"), &plist)
+            .map_err(|e| format!("Failed writing manifest.plist: {e}"))?;
+        let patch_script = Path::new("installers").join("patch_ios_ipa.py");
+        if patch_script.exists() {
+            fs::copy(&patch_script, out_dir.join("patch_ios_ipa.py"))
+                .map_err(|e| format!("Failed copying patch_ios_ipa.py: {e}"))?;
+        }
+    }
+
+    if device == TargetDevicePlatform::Android {
+        let out_dir = PathBuf::from(&cfg.storage.database_dir)
+            .join("Devices")
+            .join(device.id());
+        let cmdline = generate_android_ue4commandline(build_version);
+        fs::write(out_dir.join("UE4CommandLine.txt"), &cmdline)
+            .map_err(|e| format!("Failed writing UE4CommandLine.txt: {e}"))?;
+        let patch_script = Path::new("installers").join("patch_android_apk.py");
+        if patch_script.exists() {
+            fs::copy(&patch_script, out_dir.join("patch_android_apk.py"))
+                .map_err(|e| format!("Failed copying patch_android_apk.py: {e}"))?;
+        }
+    }
+
     let guide = match device {
         TargetDevicePlatform::XboxDevMode => format!(
-            "Xbox Dev Mode Setup (Series X|S / One)\n\
-             1. Set [platform] lan_bridge_enabled = true and lan_host_ip = \"{host_ip}\" in ProjectR.toml.\n\
-             2. Start ProjectR-Backend + ProjectR-Bot on your PC/Mac host.\n\
+            "Xbox Dev Mode Setup (Xbox Series X|S, Xbox One X|S, Xbox One)\n\
+             1. Activate Developer Mode with the Xbox Dev Mode Activation app. All Xbox One and Xbox Series models support it. Note the Remote Access URL (https://<XBOX_IP>:11443).\n\
+             2. Set [platform] lan_bridge_enabled = true and lan_host_ip = \"{host_ip}\" in ProjectR.toml, then start ProjectR-Backend + ProjectR-Bot on your PC/Mac host.\n\
              3. Open Xbox Device Portal at https://<XBOX_IP>:11443 and upload your UWP/GDK Fortnite build + DefaultEngine.ini.\n\
              4. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
             cfg.network.http_eos_port, cfg.network.xmpp_ws_port, cfg.network.gameserver_udp_port
         ),
+        TargetDevicePlatform::Ps4Jailbroken => format!(
+            "Jailbroken PS4 Setup (PS4 / PS4 Slim / PS4 Pro — GoldHEN)\n\
+             1. Jailbreak your PS4 with GoldHEN and enable the FTP server (or use a USB drive).\n\
+             2. Set [platform] lan_bridge_enabled = true and lan_host_ip = \"{host_ip}\" in ProjectR.toml, then start ProjectR-Backend + ProjectR-Bot on your PC/Mac host.\n\
+             3. Build a PS4 Fake PKG (fPKG) with orbis-pub-gen: place DefaultEngine.ini inside Image0/FortniteGame/Config/ before packaging. Install the fPKG with GoldHEN, or use an unpacked build.\n\
+             4. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
+            cfg.network.http_eos_port, cfg.network.xmpp_ws_port, cfg.network.gameserver_udp_port
+        ),
         TargetDevicePlatform::Ps5Jailbroken => format!(
-            "Jailbroken PS5 Setup (etaHEN / kstuff + Itemzflow — No .pkg Required)\n\
+            "Jailbroken PS5 Setup (PS5 / PS5 Slim / PS5 Pro — etaHEN / kstuff + Itemzflow, no .pkg required)\n\
              1. Set [platform] lan_bridge_enabled = true and lan_host_ip = \"{host_ip}\" in ProjectR.toml.\n\
              2. Start ProjectR-Backend + ProjectR-Bot on your PC/Mac host.\n\
              3. Copy your unpacked build + DefaultEngine.ini to /data/games/ProjectR/ (FTP) or /mnt/usb0/ProjectR/ (exFAT USB) and launch via Itemzflow (see PS5_PKG_BYPASS_GUIDE.txt).\n\
              4. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
             cfg.network.http_eos_port, cfg.network.xmpp_ws_port, cfg.network.gameserver_udp_port
         ),
+        TargetDevicePlatform::SwitchJailbroken => format!(
+            "Nintendo Switch Homebrew Setup (Switch 1 / Switch Lite / Switch OLED / Switch 2)\n\
+             1. Switch 1 (unpatched console, or a modchipped Lite/OLED) running Atmosphere homebrew: copy your Switch Fortnite build to the SD card (for example /switch/ProjectR/). Switch 2 has no public homebrew yet; this target is ready for when one exists.\n\
+             2. Set [platform] lan_bridge_enabled = true and lan_host_ip = \"{host_ip}\" in ProjectR.toml, then start ProjectR-Backend + ProjectR-Bot on your PC/Mac host.\n\
+             3. Put DefaultEngine.ini in your build's FortniteGame/Config/ and open the game over the LAN Bridge. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
+            cfg.network.http_eos_port, cfg.network.xmpp_ws_port, cfg.network.gameserver_udp_port
+        ),
         TargetDevicePlatform::MacAppleSilicon => format!(
             "Mac (Apple M1–M6+ Silicon & Intel macOS) Setup\n\
              1. Use the macOS Universal binaries (ProjectR-Launcher, ProjectR-Backend, ProjectR-Bot).\n\
-             2. Launch Fortnite macOS builds natively or Win64 builds via Metal / CrossOver / Whisky / Game Porting Toolkit pointing to http://127.0.0.1:{}.",
+             2. Native Mac builds (up to v13.40): keep FortniteGame/Binaries/Mac/FortniteClient-Mac-Shipping.app in the build folder and click Play Offline Session. Copy DefaultEngine.ini and GameUserSettings.ini into FortniteGame/Saved/Config/MacClient/.\n\
+             3. Win64 builds: open FortniteClient-Win64-Shipping.exe via CrossOver / Whisky / Game Porting Toolkit (D3DMetal + MSync) with DefaultEngine.ini pointing to http://127.0.0.1:{}.",
             cfg.network.http_eos_port
+        ),
+        TargetDevicePlatform::IosChapter1S3 => format!(
+            "iOS (iPhone / iPad — Chapter 1 Season 3, v3.5) Setup\n\
+             1. Use a DECRYPTED Chapter 1 Season 3 (v3.5) .ipa. Encrypted App Store .ipa files crash at launch.\n\
+             2. Patch the .ipa before signing: append the flags in ue4commandline.txt to Payload/FortniteClient.app/ue4commandline.txt inside the archive (or run: python3 patch_ios_ipa.py Fortnite-3.5.ipa ProjectR-3.5.ipa).\n\
+             3. Redirect traffic: set the iPhone Wi-Fi HTTP Proxy to your host ({host_ip}) with a proxy that maps Epic domains to http://{host_ip}:{} and ws://{host_ip}:{}. Install and trust {IOS_ROOT_CA_FILE_NAME} (Settings > General > VPN & Device Management, then Settings > General > About > Certificate Trust Settings).\n\
+             4. Host ProjectR-3.5.ipa and {IOS_ROOT_CA_FILE_NAME} in the web portal ios-dist/ folder ({http_public}/ios/). The portal serves /api/ios/manifest.plist for OTA installs (itms-services://?action=download-manifest&url=...).\n\
+             5. No-certificate devices: sideload with Sideloadly, AltStore, SideStore, or: ideviceinstaller -i ProjectR-3.5.ipa\n\
+             6. Start Play Offline Session on this host. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
+            cfg.network.http_eos_port,
+            cfg.network.xmpp_ws_port,
+            cfg.network.http_eos_port,
+            cfg.network.xmpp_ws_port,
+            cfg.network.gameserver_udp_port,
+            host_ip = host_ip,
+            http_public = format!("http://{host_ip}:{}", cfg.network.http_eos_port)
+        ),
+        TargetDevicePlatform::Android => format!(
+            "Android (APK — LAN Bridge) Setup\n\
+             1. Use a Fortnite Android APK that matches a supported version (for example v5.41, v7.40, v8.51, v10.40, v12.61, v14.60, or v17.50).\n\
+             2. Patch the APK: python3 patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk {build_version}. The script writes assets/UE4CommandLine.txt with the Project R offline flags.\n\
+             3. Re-sign the patched APK with your own key (zipalign + apksigner), uninstall any old Fortnite app, then install it on the device.\n\
+             4. Start Play Offline Session on this host. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}\n\
+             5. Keep the phone on the same Wi-Fi as this host, or put both on a private Tailscale network.",
+            cfg.network.http_eos_port, cfg.network.xmpp_ws_port, cfg.network.gameserver_udp_port
         ),
         TargetDevicePlatform::LinuxDesktop => format!(
             "Linux Desktop (Ubuntu / Fedora / Arch / Mint / Bazzite) Setup\n\
@@ -247,11 +339,27 @@ pub fn export_device_bridge_bundle(
              2. Add FortniteClient-Win64-Shipping.exe as a Non-Steam Game (or in Lutris/Heroic) with Proton Experimental / GE-Proton and WINEDLLOVERRIDES=\"winhttp=n,b\" + DefaultEngine.ini pointing to http://127.0.0.1:{}.",
             cfg.network.http_eos_port, cfg.network.http_eos_port
         ),
+        TargetDevicePlatform::Chromebook => format!(
+            "Chromebook (ChromeOS Linux / Crostini / Android) Setup\n\
+             1. Start ProjectR-Backend natively inside ChromeOS Linux (Crostini) on 127.0.0.1:{}.\n\
+             2. Launch your local Fortnite build through Wine/Proton/Box64, or start a side-by-side Android build that points to 127.0.0.1:{} via local loopback redirection.\n\
+             3. Copy DefaultEngine.ini into FortniteGame/Config/DefaultEngine.ini before launching.",
+            cfg.network.http_eos_port, cfg.network.http_eos_port
+        ),
         TargetDevicePlatform::HandheldWindows | TargetDevicePlatform::HandheldLinux => format!(
             "Handheld (ROG Ally / Legion Go / Steam Deck) Setup\n\
              1. Pre-tuned GameUserSettings.ini uses 720p/DX11 Performance mode + VRR uncapped sync for smooth battery frame pacing.\n\
              2. SteamOS/Linux users: run native Linux ProjectR-Backend + ProjectR-Bot alongside Fortnite under Proton."
         ),
+        TargetDevicePlatform::WorkstationDesktop | TargetDevicePlatform::WorkstationLaptop => {
+            format!(
+                "Workstation (Desktop / Laptop) Setup\n\
+                 1. Use the native Windows x64 or Linux x64 Project R binaries (ProjectR-Launcher, ProjectR-Backend, ProjectR-Bot).\n\
+                 2. Browse to your Fortnite build folder, click Prepare & Clone Client to apply the high-end DX12 workstation profile, then click Play Offline Session on 127.0.0.1:{}.\n\
+                 3. On Linux/Proton copy DefaultEngine.ini and GameUserSettings.ini into FortniteGame/Config/ before launching.",
+                cfg.network.http_eos_port
+            )
+        }
         TargetDevicePlatform::GamingLaptop | TargetDevicePlatform::WindowsDesktop => format!(
             "Windows Desktop / Gaming Laptop Setup\n\
              1. High-refresh DX12 profile exported to {}.\n\
@@ -268,6 +376,42 @@ pub fn export_device_bridge_bundle(
         device.label(),
         out_dir.display()
     ))
+}
+
+/// Install a patched `.ipa` onto a USB-connected iPhone/iPad with `ideviceinstaller`.
+pub fn sideload_ios_ipa(ipa_path: &Path) -> Result<String, String> {
+    if !ipa_path.exists() {
+        return Err(format!("iOS .ipa not found: {}", ipa_path.display()));
+    }
+    let tool = if cfg!(windows) {
+        "ideviceinstaller.exe"
+    } else {
+        "ideviceinstaller"
+    };
+    let output = Command::new(tool)
+        .arg("-i")
+        .arg(ipa_path)
+        .output()
+        .map_err(|e| {
+            format!(
+                "Could not run {tool} ({e}). Install libimobiledevice + ideviceinstaller, or use Sideloadly / AltStore / SideStore."
+            )
+        })?;
+    if output.status.success() {
+        Ok(format!(
+            "Sideloaded {} over USB with {tool}. Launch Project R on the device.",
+            ipa_path.display()
+        ))
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(format!(
+            "{tool} failed ({}): {}{}",
+            output.status,
+            stdout,
+            if stderr.is_empty() { String::new() } else { format!(" / {stderr}") }
+        ))
+    }
 }
 
 pub struct SessionChildren {
@@ -329,7 +473,7 @@ pub fn launch_offline_session(
                 client: None,
             },
             format!(
-                "Host LAN Bridge active for {} at {}:{} (XMPP :{}, GS UDP :{}). Launch your console client now.",
+                "Host LAN Bridge active for {} at {}:{} (XMPP :{}, GS UDP :{}). Launch your device client now.",
                 target_device.label(),
                 cfg.advertised_host(),
                 cfg.network.http_eos_port,
@@ -339,13 +483,22 @@ pub fn launch_offline_session(
         ));
     }
 
-    let client_exe = build_folder
+    let cloned_win64 = build_folder
         .join("FortniteGame")
         .join("Binaries")
         .join("Win64")
         .join("ProjectRClient-Win64-Shipping.exe");
-
-    if !client_exe.exists() {
+    let native_mac = if target_device == TargetDevicePlatform::MacAppleSilicon {
+        native_macos_binary(build_folder)
+    } else {
+        None
+    };
+    let client_exe = if cloned_win64.exists() {
+        Some(cloned_win64.clone())
+    } else {
+        native_mac
+    };
+    let Some(client_exe) = client_exe else {
         return Ok((
             SessionChildren {
                 backend: backend_child,
@@ -355,10 +508,10 @@ pub fn launch_offline_session(
             format!(
                 "Backend ({}) & Discord Bot active. Prepare build folder first to launch {}.",
                 cfg.http_bind_addr(),
-                client_exe.display()
+                cloned_win64.display()
             ),
         ));
-    }
+    };
 
     let launch_args = [
         "-AUTH_LOGIN=ProjectRUser@projectr.local".to_string(),
