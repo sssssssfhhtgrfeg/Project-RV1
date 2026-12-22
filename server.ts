@@ -8,7 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
-  consumeOAuthState,
+  consumeOAuthStateDetailed,
   createOAuthState,
   deleteSessionToken,
   getRedirectUri,
@@ -21,6 +21,7 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   STW_MISSIONS,
+  applyUnlockAllMax,
   buyVaultShopOffer,
   equipVaultItem,
   getVault,
@@ -34,9 +35,11 @@ import {
   type EquippedLoadout,
 } from './server/vaultStore.ts';
 import {
+  buildVaultAthenaProfile,
   getCosmeticCacheStats,
   getCosmeticIndex,
   renderLockerCollage,
+  syncVaultAthenaFile,
   type LockerCategoryFilter,
   type LockerSortMode,
   type LockerSource,
@@ -216,7 +219,7 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
       },
       {
         name: 'target',
-        description: 'Fortnite.gg ID/URL, local athena.json path, or raw cosmetic IDs',
+        description: 'Optional: Fortnite.gg ID/URL, custom athena.json path, or leave blank for synced Vault',
         type: 3,
         required: false,
       },
@@ -423,7 +426,7 @@ const STATE_COOKIE_BASE = {
   httpOnly: true,
   secure: true,
   sameSite: 'none' as const,
-  path: '/auth/callback',
+  path: '/',
 };
 
 interface CommandSyncSummary {
@@ -530,9 +533,31 @@ app.post('/api/vault/mode', (req, res) => {
   }
   const mode = req.body?.progressionMode === 'progression' ? 'progression' : 'unlock_all';
   const vault = updateVault((v) => {
-    v.progressionMode = mode;
+    if (mode === 'unlock_all') {
+      applyUnlockAllMax(v);
+    } else {
+      v.progressionMode = 'progression';
+    }
   }, 'Web Portal');
+  void syncVaultAthenaFile().catch(() => {});
   res.json({ ok: true, vault });
+});
+
+app.get('/api/vault/athena', async (req, res) => {
+  try {
+    const index = await getCosmeticIndex(false);
+    const built = buildVaultAthenaProfile(index);
+    if (req.query['download'] === '1') {
+      res.setHeader('Content-Disposition', 'attachment; filename="athena.json"');
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.send(JSON.stringify(built.profile));
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to build athena.json profile.',
+    });
+  }
 });
 
 app.post('/api/vault/vbucks', (req, res) => {
@@ -664,9 +689,13 @@ app.post('/api/locker/cache-warm', async (_req, res) => {
 app.post('/api/locker/render', async (req, res) => {
   try {
     const body = (req.body || {}) as Record<string, unknown>;
-    const rawSource = String(body['source'] || 'account');
+    const rawSource = String(body['source'] || 'account').toLowerCase();
     const source: LockerSource =
-      rawSource === 'fortnite_gg' || rawSource === 'athena_json' ? rawSource : 'account';
+      rawSource === 'fortnite_gg'
+        ? 'fortnite_gg'
+        : rawSource === 'athena_json' || rawSource === 'athena'
+          ? 'athena_json'
+          : 'account';
     const rawTheme = String(body['theme'] || 'ak47');
     const theme: LockerTheme = rawTheme === 'fortnite_gg' ? 'fortnite_gg' : 'ak47';
     const allowedCats = new Set<LockerCategoryFilter>([
@@ -801,6 +830,7 @@ app.get('/api/auth/url', (_req, res) => {
     return;
   }
 
+  res.setHeader('Cache-Control', 'no-store');
   const { state, nonce } = createOAuthState();
   res.cookie(STATE_COOKIE_NAME, nonce, {
     ...STATE_COOKIE_BASE,
@@ -834,6 +864,7 @@ app.get('/api/bot/invite-url', (req, res) => {
   const permissions = /^\d+$/.test(rawPerms) ? rawPerms : '274877975552';
   const guildId = typeof req.query['guild_id'] === 'string' ? req.query['guild_id'].trim() : '';
 
+  res.setHeader('Cache-Control', 'no-store');
   const { state, nonce } = createOAuthState();
   res.cookie(STATE_COOKIE_NAME, nonce, {
     ...STATE_COOKIE_BASE,
@@ -861,15 +892,43 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
   const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
   const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
   const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
-  const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+  let stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+  if (!stateNonce && typeof req.headers.cookie === 'string') {
+    const match = req.headers.cookie
+      .split(';')
+      .map((p) => p.trim())
+      .find((p) => p.startsWith(`${STATE_COOKIE_NAME}=`));
+    if (match) {
+      stateNonce = decodeURIComponent(match.slice(STATE_COOKIE_NAME.length + 1));
+    }
+  }
 
+  res.setHeader('Cache-Control', 'no-store');
   res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
 
-  if (error || !code || !consumeOAuthState(state, stateNonce)) {
+  if (error || !code) {
     res
       .status(400)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'));
+      .send(renderOAuthCallbackHtml(false, error || 'Missing authorization code from Discord'));
+    return;
+  }
+
+  const stateCheck = consumeOAuthStateDetailed(state, stateNonce);
+  if (stateCheck !== 'ok') {
+    const messageByReason = {
+      missing_state: 'Invalid OAuth state (missing state parameter from Discord). Please try connecting again.',
+      missing_cookie:
+        'Your browser blocked the OAuth security cookie inside the preview frame. Click "Open in New Tab to Connect" below so Discord signs in with first-party cookies.',
+      unknown_or_expired:
+        'Your OAuth sign-in session expired or the server restarted before you finished authorizing. Click Connect again.',
+      nonce_mismatch:
+        'OAuth state mismatch (likely from opening two sign-in popups at once). Close extra popups and click Connect once.',
+    } as const;
+    res
+      .status(400)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, messageByReason[stateCheck]));
     return;
   }
 

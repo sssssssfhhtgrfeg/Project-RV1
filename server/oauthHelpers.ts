@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_PENDING_STATES = 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_SESSIONS = 5000;
+const STATE_STORE_DIR = path.resolve('ProjectR_Data');
+const STATE_STORE_FILE = path.join(STATE_STORE_DIR, 'oauth_states.json');
 
 export interface LinkedServerBinding {
   guildId: string;
@@ -56,6 +60,44 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
+function loadPersistedStates(): void {
+  try {
+    if (!fs.existsSync(STATE_STORE_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(STATE_STORE_FILE, 'utf8')) as Record<string, PendingStateEntry>;
+    const now = Date.now();
+    for (const [key, entry] of Object.entries(raw)) {
+      if (
+        entry &&
+        typeof entry.nonceHash === 'string' &&
+        typeof entry.expiresAt === 'number' &&
+        entry.expiresAt > now
+      ) {
+        pendingStates.set(key, entry);
+      }
+    }
+  } catch {
+    // Ignore unreadable cache file
+  }
+}
+
+function persistPendingStates(): void {
+  try {
+    fs.mkdirSync(STATE_STORE_DIR, { recursive: true });
+    const obj: Record<string, PendingStateEntry> = {};
+    const now = Date.now();
+    for (const [key, entry] of pendingStates.entries()) {
+      if (entry.expiresAt > now) {
+        obj[key] = entry;
+      }
+    }
+    fs.writeFileSync(STATE_STORE_FILE, JSON.stringify(obj), 'utf8');
+  } catch {
+    // Non-fatal; in-memory map remains active
+  }
+}
+
+loadPersistedStates();
+
 export function createOAuthState(): { state: string; nonce: string } {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
@@ -72,25 +114,48 @@ export function createOAuthState(): { state: string; nonce: string } {
     nonceHash: sha256Hex(nonce),
     expiresAt: now + STATE_TTL_MS,
   });
+  persistPendingStates();
   return { state, nonce };
+}
+
+export type ConsumeStateReason =
+  | 'ok'
+  | 'missing_state'
+  | 'missing_cookie'
+  | 'unknown_or_expired'
+  | 'nonce_mismatch';
+
+export function consumeOAuthStateDetailed(
+  incomingState: string | undefined,
+  cookieNonce: string | undefined,
+): ConsumeStateReason {
+  if (!incomingState) return 'missing_state';
+  if (!cookieNonce) {
+    // Keep checking state existence only for diagnostics without revealing secrets
+    return 'missing_cookie';
+  }
+  if (!pendingStates.has(incomingState)) {
+    loadPersistedStates();
+  }
+  const entry = pendingStates.get(incomingState);
+  if (!entry) return 'unknown_or_expired';
+  pendingStates.delete(incomingState);
+  persistPendingStates();
+  if (entry.expiresAt <= Date.now()) return 'unknown_or_expired';
+
+  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
+  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+    return 'nonce_mismatch';
+  }
+  return 'ok';
 }
 
 export function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
 ): boolean {
-  if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) return false;
-
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+  return consumeOAuthStateDetailed(incomingState, cookieNonce) === 'ok';
 }
 
 export function saveSessionToken(sessionId: string, accessToken: string): void {

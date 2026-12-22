@@ -29,7 +29,7 @@ discord_bridge = "ProjectR-Bot.exe"
 backend_executable = "ProjectR-Backend.exe"
 
 [economy]
-starting_vbucks = 13500
+starting_vbucks = 1000000
 starting_return_tickets = 3
 reward_per_elim = 50
 reward_per_win = 500

@@ -590,6 +590,7 @@ export default function App() {
   }, [loadStatus, stopPolling]);
 
   const handleConnectDiscord = async (withBotInvite = false) => {
+    if (connecting) return;
     setErrorMsg(null);
     setNoticeMsg(null);
     setConnecting(true);
@@ -1074,9 +1075,20 @@ export default function App() {
           {errorMsg && (
             <div
               role="alert"
-              className="border border-red-900/80 bg-red-950/40 text-red-200 px-4 py-3 rounded-md text-sm"
+              className="border border-red-900/80 bg-red-950/40 text-red-200 px-4 py-3 rounded-md text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
-              {errorMsg}
+              <span>{errorMsg}</span>
+              {/cookie|oauth|iframe|state/i.test(errorMsg) && (
+                <a
+                  href={window.location.origin}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open in New Tab to Connect
+                </a>
+              )}
             </div>
           )}
           {noticeMsg && (
@@ -1358,7 +1370,7 @@ export default function App() {
                         void mutateVault(
                           '/api/vault/mode',
                           { progressionMode: 'unlock_all' },
-                          'Locker mode set to Unlock All (OT1 – v44.10).',
+                          'Unlock All active: maxed V-Bucks (1M), BP Level 1000, STW PL 145, and all released OT1–v44.10 cosmetics (unreleased excluded).',
                         )
                       }
                       className={`px-3 py-1.5 font-medium ${

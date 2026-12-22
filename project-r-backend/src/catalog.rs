@@ -348,6 +348,16 @@ pub fn build_default_vault(
     starting_tickets: u32,
 ) -> AccountVault {
     let now = Utc::now();
+    let effective_vbucks = if mode == ProgressionMode::UnlockAll {
+        starting_vbucks.max(1_000_000)
+    } else {
+        starting_vbucks
+    };
+    let effective_tickets = if mode == ProgressionMode::UnlockAll {
+        starting_tickets.max(3)
+    } else {
+        starting_tickets
+    };
     let mut profiles = BTreeMap::new();
 
     for profile_id in McpProfileId::all() {
@@ -415,9 +425,9 @@ pub fn build_default_vault(
                     "attributes": {
                         "season_num": 31,
                         "season_match_boost": 120,
-                        "level": if mode == ProgressionMode::UnlockAll { 200 } else { 1 },
-                        "xp": 0,
-                        "book_level": if mode == ProgressionMode::UnlockAll { 200 } else { 1 },
+                        "level": if mode == ProgressionMode::UnlockAll { 1000 } else { 1 },
+                        "xp": if mode == ProgressionMode::UnlockAll { 80_000_000 } else { 0 },
+                        "book_level": if mode == ProgressionMode::UnlockAll { 1000 } else { 1 },
                         "book_purchased": true,
                         "battlestars": if mode == ProgressionMode::UnlockAll { 9999 } else { 0 },
                         "solid_gold_peely_level": if mode == ProgressionMode::UnlockAll { 350 } else { 0 },
@@ -441,7 +451,7 @@ pub fn build_default_vault(
                     McpItem {
                         template_id: "Currency:MtxPurchased".to_string(),
                         attributes: json!({ "platform": "Shared" }),
-                        quantity: starting_vbucks,
+                        quantity: effective_vbucks,
                     },
                 );
                 json!({
@@ -449,7 +459,7 @@ pub fn build_default_vault(
                         "mtx_affiliate": "PROJECT_R",
                         "current_mtx_platform": "EpicPC",
                         "allowed_to_receive_gifts": false,
-                        "refund_credits": starting_tickets,
+                        "refund_credits": effective_tickets,
                         "undo_timeout": "2026-12-31T23:59:59Z",
                     }
                 })
@@ -581,10 +591,10 @@ pub fn build_default_vault(
         account_id: account_id.to_string(),
         display_name: display_name.to_string(),
         progression_mode: mode,
-        vbucks: starting_vbucks,
-        return_tickets: starting_tickets,
+        vbucks: effective_vbucks,
+        return_tickets: effective_tickets,
         battle_pass_level: if mode == ProgressionMode::UnlockAll {
-            200
+            1000
         } else {
             1
         },
@@ -593,7 +603,11 @@ pub fn build_default_vault(
         } else {
             0
         },
-        xp: 0,
+        xp: if mode == ProgressionMode::UnlockAll {
+            80_000_000
+        } else {
+            0
+        },
         solid_gold_peely_level: if mode == ProgressionMode::UnlockAll {
             350
         } else {

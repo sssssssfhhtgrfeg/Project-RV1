@@ -35,6 +35,7 @@ export interface CosmeticMetadata {
   styleCount: number;
   exclusive: boolean;
   ogReason: string | null;
+  isReleased: boolean;
 }
 
 export type CanonicalCategory =
@@ -47,7 +48,8 @@ export type CanonicalCategory =
   | 'Wraps'
   | 'Kicks'
   | 'Vehicles'
-  | 'Jam Tracks';
+  | 'Jam Tracks'
+  | 'Extras';
 
 export interface ResolvedLockerEntry {
   meta: CosmeticMetadata;
@@ -76,6 +78,7 @@ export interface LockerSummary {
   battleStars: number;
   totalItems: number;
   displayedItems: number;
+  unreleasedExcluded: number;
   totalValueVbucks: number;
   counts: {
     outfits: number;
@@ -108,6 +111,7 @@ export interface LockerRenderResult {
 const CACHE_DIR = path.resolve('cache', 'cosmetics');
 const ICONS_DIR = path.join(CACHE_DIR, 'icons');
 const META_CACHE_FILE = path.join(CACHE_DIR, 'metadata_index.json');
+const ATHENA_EXPORT_FILE = path.resolve('ProjectR_Data', 'athena.json');
 const MAX_DISCORD_BYTES = 7.8 * 1024 * 1024;
 const INDEX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -209,7 +213,16 @@ function backendTypeToCategory(backendType: string, templateId = ''): CanonicalC
   const bt = backendType.toLowerCase();
   const tid = templateId.toLowerCase();
   if (bt === 'athenacharacter' || tid.startsWith('athenacharacter:')) return 'Outfits';
-  if (bt === 'athenabackpack' || tid.startsWith('athenabackpack:')) return 'Back Blings';
+  if (
+    bt === 'athenabackpack' ||
+    bt === 'athenapet' ||
+    bt === 'athenapetcarrier' ||
+    tid.startsWith('athenabackpack:') ||
+    tid.startsWith('athenapet:') ||
+    tid.startsWith('athenapetcarrier:')
+  ) {
+    return 'Back Blings';
+  }
   if (bt === 'athenapickaxe' || tid.startsWith('athenapickaxe:')) return 'Pickaxes';
   if (bt === 'athenaglider' || tid.startsWith('athenaglider:')) return 'Gliders';
   if (bt === 'athenadance' || tid.startsWith('athenadance:')) return 'Emotes';
@@ -217,7 +230,7 @@ function backendTypeToCategory(backendType: string, templateId = ''): CanonicalC
   if (bt.includes('shoe') || tid.startsWith('cosmeticshoes:')) return 'Kicks';
   if (bt.includes('vehicle') || tid.startsWith('vehiclecosmetics')) return 'Vehicles';
   if (bt.includes('sparks') || bt.includes('track') || tid.startsWith('sparks')) return 'Jam Tracks';
-  return 'Outfits';
+  return 'Extras';
 }
 
 function inferPriceVbucks(
@@ -276,6 +289,7 @@ function truncateText(text: string, maxChars: number): string {
 // ---------------------------------------------------------------------------
 
 interface CompactMetaIndex {
+  schemaVersion?: number;
   fetchedAt: string;
   itemsById: Record<string, CosmeticMetadata>;
   itemsByName: Record<string, string>;
@@ -291,12 +305,25 @@ function ensureCacheDirs() {
 interface FortniteApiItem {
   id?: string;
   name?: string;
+  description?: string;
   type?: { value?: string; backendValue?: string };
   rarity?: { value?: string; backendValue?: string };
   series?: { value?: string; backendValue?: string };
   images?: { smallIcon?: string; icon?: string; featured?: string };
   introduction?: { chapter?: string; season?: string; text?: string; backendValue?: number };
   variants?: Array<{ options?: unknown[] }>;
+}
+
+function isCosmeticReleased(raw: FortniteApiItem): boolean {
+  if (!raw.introduction || !raw.introduction.text) return false;
+  const name = (raw.name || '').trim().toLowerCase();
+  const desc = (raw.description || '').trim().toLowerCase();
+  const id = (raw.id || '').trim().toLowerCase();
+  if (!name || name === 'tbd' || name === 'null' || name === 'none') return false;
+  if (desc === 'tbd' || desc === 'placeholder' || desc === 'test') return false;
+  if (/\b(unreleased|placeholder|do not ship|debug)\b/i.test(`${name} ${desc}`)) return false;
+  if (/^(npc_|test_|dev_)/i.test(id)) return false;
+  return true;
 }
 
 export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMetaIndex> {
@@ -307,7 +334,13 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
     try {
       const stat = fs.statSync(META_CACHE_FILE);
       const parsed = JSON.parse(fs.readFileSync(META_CACHE_FILE, 'utf8')) as CompactMetaIndex;
-      if (parsed?.itemsById && Object.keys(parsed.itemsById).length > 100) {
+      const sample = parsed?.itemsById ? Object.values(parsed.itemsById)[0] : undefined;
+      if (
+        parsed?.schemaVersion === 2 &&
+        parsed?.itemsById &&
+        Object.keys(parsed.itemsById).length > 100 &&
+        typeof sample?.isReleased === 'boolean'
+      ) {
         metaIndexMem = parsed;
         if (Date.now() - stat.mtimeMs < INDEX_MAX_AGE_MS) {
           return parsed;
@@ -349,6 +382,7 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
           const iconUrl = raw.images?.smallIcon || raw.images?.icon || raw.images?.featured || null;
           const lowerId = raw.id.toLowerCase();
 
+          const released = isCosmeticReleased(raw);
           itemsById[lowerId] = {
             id: raw.id,
             templateId: `${backendType}:${raw.id}`,
@@ -365,6 +399,7 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
             styleCount,
             exclusive: excl.exclusive,
             ogReason: excl.reason,
+            isReleased: released,
           };
           const normName = raw.name.toLowerCase().trim();
           if (!(normName in itemsByName)) {
@@ -377,6 +412,7 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
     }
 
     const index: CompactMetaIndex = {
+      schemaVersion: 2,
       fetchedAt: new Date().toISOString(),
       itemsById,
       itemsByName,
@@ -482,6 +518,7 @@ function buildFallbackMeta(templateId: string, vaultItem?: LockerItem): Cosmetic
     styleCount: 0,
     exclusive: excl.exclusive,
     ogReason: excl.reason,
+    isReleased: true,
   };
 }
 
@@ -640,6 +677,7 @@ async function importFromFortniteGg(
 interface McpProfilePayload {
   displayName?: string;
   accountLevel?: number;
+  unreleasedExcluded?: number;
   profileChanges?: Array<{
     profile?: {
       accountId?: string;
@@ -651,10 +689,166 @@ interface McpProfilePayload {
   stats?: { attributes?: Record<string, unknown> };
 }
 
+export function buildVaultAthenaProfile(index: CompactMetaIndex): {
+  profile: Record<string, unknown>;
+  itemCount: number;
+  unreleasedExcluded: number;
+} {
+  const vault = getVault();
+  const isUnlockAll = vault.progressionMode === 'unlock_all';
+  const items: Record<string, { templateId: string; attributes: Record<string, unknown>; quantity: number }> = {};
+  const seen = new Set<string>();
+  let unreleasedExcluded = 0;
+
+  const insertCosmetic = (meta: CosmeticMetadata) => {
+    const key = meta.id.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const variants: Array<{ channel: string; active: string; owned: string[] }> = [];
+    if (key.includes('cid_030') && key.includes('halloween')) {
+      variants.push({
+        channel: 'ClothingColor',
+        active: 'ClothingColor.Mat1',
+        owned: ['ClothingColor.Mat0', 'ClothingColor.Mat1', 'ClothingColor.Mat2'],
+      });
+    } else if (key.includes('cid_029') && key.includes('halloween')) {
+      variants.push({
+        channel: 'Material',
+        active: 'Material.Mat3',
+        owned: ['Material.Mat1', 'Material.Mat2', 'Material.Mat3'],
+      });
+    } else if (meta.styleCount > 1) {
+      variants.push({
+        channel: 'Progressive',
+        active: `Stage${meta.styleCount}`,
+        owned: Array.from({ length: meta.styleCount }, (_, i) => `Stage${i + 1}`),
+      });
+    }
+
+    items[meta.templateId] = {
+      templateId: meta.templateId,
+      attributes: {
+        item_seen: true,
+        favorite: false,
+        max_level_bonus: 0,
+        xp: 0,
+        level: 1,
+        variants,
+      },
+      quantity: 1,
+    };
+  };
+
+  if (isUnlockAll) {
+    for (const meta of Object.values(index.itemsById)) {
+      if (!meta.isReleased) {
+        unreleasedExcluded += 1;
+        continue;
+      }
+      insertCosmetic(meta);
+    }
+  }
+
+  for (const item of vault.grantedItems) {
+    const meta = lookupCosmetic(index, item.templateId, item);
+    if (!meta.isReleased) {
+      unreleasedExcluded += 1;
+      continue;
+    }
+    insertCosmetic(meta);
+  }
+
+  const now = new Date().toISOString();
+  const effectiveLevel = isUnlockAll ? Math.max(1000, vault.battlePassLevel) : vault.battlePassLevel;
+  const effectiveXp = isUnlockAll ? Math.max(80_000_000, vault.xp) : vault.xp;
+  const seasonNum = Number.parseInt(vault.buildVersion.replace(/^v/i, ''), 10) || 44;
+
+  const profile = {
+    displayName: vault.displayName,
+    accountLevel: effectiveLevel,
+    unreleasedExcluded,
+    profileRevision: 1,
+    profileId: 'athena',
+    profileChangesBaseRevision: 1,
+    profileChanges: [
+      {
+        changeType: 'fullProfileUpdate',
+        profile: {
+          created: vault.updatedAt || now,
+          updated: now,
+          rvn: 1,
+          wipeNumber: 1,
+          accountId: vault.accountId,
+          profileId: 'athena',
+          version: vault.buildVersion,
+          items,
+          stats: {
+            attributes: {
+              displayName: vault.displayName,
+              season_num: seasonNum,
+              accountLevel: effectiveLevel,
+              level: effectiveLevel,
+              book_level: effectiveLevel,
+              book_purchased: true,
+              xp: effectiveXp,
+              battlestars: isUnlockAll ? Math.max(9999, effectiveLevel * 5) : effectiveLevel * 5,
+              mtx_vbucks: vault.vbucks,
+              refund_credits: vault.returnTickets,
+              solid_gold_peely_level: Math.trunc((vault.solidGoldPeelyPercent * 350) / 100),
+              scratched_8ball_percent: vault.scratched8BallPercent,
+              stw_power_level: vault.stwPowerLevel,
+              stw_twine_peaks_unlocked: vault.stwTwinePeaksUnlocked,
+              progression_mode: vault.progressionMode,
+              favorite_character: vault.equipped.character,
+              favorite_backpack: vault.equipped.backpack,
+              favorite_pickaxe: vault.equipped.pickaxe,
+              favorite_glider: vault.equipped.glider,
+              favorite_dance: [vault.equipped.emote, '', '', '', '', ''],
+              favorite_itemwraps: [vault.equipped.wrap, '', '', '', '', '', ''],
+            },
+          },
+          commandRevision: 1,
+        },
+      },
+    ],
+    responseVersion: 1,
+    serverTime: now,
+  };
+
+  return { profile, itemCount: Object.keys(items).length, unreleasedExcluded };
+}
+
+export async function syncVaultAthenaFile(): Promise<{
+  filePath: string;
+  itemCount: number;
+  unreleasedExcluded: number;
+}> {
+  const index = await getCosmeticIndex(false);
+  const built = buildVaultAthenaProfile(index);
+  try {
+    fs.mkdirSync(path.dirname(ATHENA_EXPORT_FILE), { recursive: true });
+    fs.writeFileSync(ATHENA_EXPORT_FILE, JSON.stringify(built.profile), 'utf8');
+  } catch (err) {
+    console.warn('Could not persist athena.json:', err instanceof Error ? err.message : err);
+  }
+  return {
+    filePath: ATHENA_EXPORT_FILE,
+    itemCount: built.itemCount,
+    unreleasedExcluded: built.unreleasedExcluded,
+  };
+}
+
 function importFromAthenaJson(
   payload: unknown,
   index: CompactMetaIndex,
-): { displayName: string; accountLevel: number; entries: ResolvedLockerEntry[]; warnings: string[] } {
+): {
+  displayName: string;
+  accountLevel: number;
+  entries: ResolvedLockerEntry[];
+  unreleasedExcluded: number;
+  warnings: string[];
+} {
   const warnings: string[] = [];
   let parsed: McpProfilePayload;
 
@@ -685,7 +879,7 @@ function importFromAthenaJson(
 
   const entries: ResolvedLockerEntry[] = [];
   const seen = new Set<string>();
-  const SUPPORTED_PREFIX = /^(AthenaCharacter|AthenaBackpack|AthenaPickaxe|AthenaGlider|AthenaDance|AthenaItemWrap|CosmeticShoes|VehicleCosmetics|Sparks)/i;
+  const SUPPORTED_PREFIX = /^(AthenaCharacter|AthenaBackpack|AthenaPickaxe|AthenaGlider|AthenaDance|AthenaItemWrap|AthenaSpray|AthenaLoadingScreen|AthenaEmoji|AthenaSkyDiveContrail|AthenaMusicPack|AthenaToy|AthenaPetCarrier|AthenaPet|CosmeticShoes|CosmeticCompanion|VehicleCosmetics|Sparks|BannerToken)/i;
 
   for (const obj of Object.values(itemsMap)) {
     const tid = obj?.templateId;
@@ -736,29 +930,101 @@ function importFromAthenaJson(
     warnings.push('No cosmetic template IDs were found inside the provided profile.');
   }
 
-  return { displayName, accountLevel, entries, warnings };
+  return {
+    displayName,
+    accountLevel,
+    entries,
+    unreleasedExcluded: Number(parsed.unreleasedExcluded || 0) || 0,
+    warnings,
+  };
 }
 
 function importFromAccountVault(index: CompactMetaIndex): {
   displayName: string;
   accountLevel: number;
   entries: ResolvedLockerEntry[];
+  unreleasedExcluded: number;
   warnings: string[];
 } {
   const vault = getVault();
-  const entries: ResolvedLockerEntry[] = vault.grantedItems.map((item) => {
+  const warnings: string[] = [];
+  let unreleasedExcluded = 0;
+
+  // In Unlock All mode, own EVERY released cosmetic from OT1 through Current Season (excluding unreleased)
+  if (vault.progressionMode === 'unlock_all') {
+    const allIndexed = Object.values(index.itemsById);
+    if (allIndexed.length > 100) {
+      const seen = new Set<string>();
+      const entries: ResolvedLockerEntry[] = [];
+      for (const meta of allIndexed) {
+        if (!meta.isReleased) {
+          unreleasedExcluded += 1;
+          continue;
+        }
+        const key = meta.id.toLowerCase();
+        seen.add(key);
+        const hasPurpleSkull = key.includes('cid_030') && key.includes('halloween');
+        const hasPinkGhoul = key.includes('cid_029') && key.includes('halloween');
+        entries.push({
+          meta: {
+            ...meta,
+            ogReason: hasPurpleSkull ? 'PURPLE' : hasPinkGhoul ? 'PINK' : meta.ogReason,
+          },
+          unlockedStyles: meta.styleCount,
+          isExclusiveHighlight: meta.exclusive || hasPurpleSkull || hasPinkGhoul,
+          hasPurpleSkull,
+          hasPinkGhoul,
+        });
+      }
+      // Include any extra custom granted items that aren't already in the released index
+      for (const item of vault.grantedItems) {
+        const meta = lookupCosmetic(index, item.templateId, item);
+        if (!meta.isReleased) {
+          unreleasedExcluded += 1;
+          continue;
+        }
+        const key = meta.id.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          entries.push({
+            meta,
+            unlockedStyles: meta.styleCount,
+            isExclusiveHighlight: meta.exclusive,
+          });
+        }
+      }
+      warnings.push(
+        `Unlock All active: owning all ${entries.length.toLocaleString()} released OT1–v44.10 cosmetics (${unreleasedExcluded.toLocaleString()} unreleased excluded).`,
+      );
+      return {
+        displayName: vault.displayName,
+        accountLevel: Math.max(1000, vault.battlePassLevel),
+        entries,
+        unreleasedExcluded,
+        warnings,
+      };
+    }
+  }
+
+  const entries: ResolvedLockerEntry[] = [];
+  for (const item of vault.grantedItems) {
     const meta = lookupCosmetic(index, item.templateId, item);
-    return {
+    if (!meta.isReleased) {
+      unreleasedExcluded += 1;
+      continue;
+    }
+    entries.push({
       meta,
       unlockedStyles: meta.styleCount,
       isExclusiveHighlight: meta.exclusive,
-    };
-  });
+    });
+  }
   return {
     displayName: vault.displayName,
     accountLevel: vault.battlePassLevel,
     entries,
-    warnings: [],
+    unreleasedExcluded,
+    warnings,
   };
 }
 
@@ -954,6 +1220,7 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     displayName: string;
     accountLevel: number;
     entries: ResolvedLockerEntry[];
+    unreleasedExcluded?: number;
     warnings: string[];
   };
   let sourceLabel = 'Project R Account Vault';
@@ -962,12 +1229,39 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     sourceLabel = 'Fortnite.gg Locker';
     imported = await importFromFortniteGg(req.target || '', index);
   } else if (req.source === 'athena_json') {
-    sourceLabel = 'Epic MCP / athena.json';
-    imported = importFromAthenaJson(req.athenaJson ?? req.target, index);
+    const rawAthena = req.athenaJson ?? req.target;
+    const isBlank =
+      rawAthena === undefined ||
+      rawAthena === null ||
+      (typeof rawAthena === 'string' && rawAthena.trim() === '');
+    if (isBlank) {
+      const built = buildVaultAthenaProfile(index);
+      try {
+        fs.mkdirSync(path.dirname(ATHENA_EXPORT_FILE), { recursive: true });
+        fs.writeFileSync(ATHENA_EXPORT_FILE, JSON.stringify(built.profile), 'utf8');
+      } catch {
+        // Non-fatal
+      }
+      const vault = getVault();
+      sourceLabel =
+        vault.progressionMode === 'unlock_all'
+          ? 'athena.json (Released OT1–v44.10)'
+          : 'Vault athena.json';
+      imported = importFromAthenaJson(built.profile, index);
+    } else {
+      sourceLabel = 'Epic MCP / athena.json';
+      imported = importFromAthenaJson(rawAthena, index);
+    }
   } else {
+    const vault = getVault();
+    sourceLabel =
+      vault.progressionMode === 'unlock_all'
+        ? 'Unlock All (Released OT1–v44.10)'
+        : 'Project R Account Vault';
     imported = importFromAccountVault(index);
   }
 
+  const unreleasedExcluded = imported.unreleasedExcluded || 0;
   const allEntries = imported.entries;
   const counts = {
     outfits: 0,
@@ -1046,8 +1340,11 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
 
   const filtered = allEntries.filter(matchesFilter);
 
-  // Strict AK47 category section order
-  const sections: Array<{ title: string; items: ResolvedLockerEntry[]; accent: string }> = [];
+  // Strict AK47 category section order (cap rendered tiles cleanly per section on massive 15k+ Unlock All lockers
+  // so images render fast & stay under Discord's 8MB limit while header counts show 100% of owned items!)
+  const MAX_RENDER_TILES_ALL = 144;
+  const MAX_RENDER_TILES_SINGLE = 120;
+  const sections: Array<{ title: string; items: ResolvedLockerEntry[]; totalCount: number; accent: string }> = [];
   if (categoryFilter === 'all' && !exclusivesOnly) {
     const exclusiveHighlights = sortEntries(
       filtered.filter((e) => e.isExclusiveHighlight),
@@ -1056,39 +1353,50 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     if (exclusiveHighlights.length > 0) {
       sections.push({
         title: 'Exclusive & Rare Highlights',
-        items: exclusiveHighlights,
+        items: exclusiveHighlights.slice(0, 24),
+        totalCount: exclusiveHighlights.length,
         accent: '#f5c542',
       });
     }
-    const orderedCats: Array<{ cat: CanonicalCategory; accent: string }> = [
-      { cat: 'Outfits', accent: '#38bdf8' },
-      { cat: 'Back Blings', accent: '#a78bfa' },
-      { cat: 'Pickaxes', accent: '#f59e0b' },
-      { cat: 'Gliders', accent: '#34d399' },
-      { cat: 'Emotes', accent: '#f472b6' },
-      { cat: 'Wraps', accent: '#60a5fa' },
-      { cat: 'Kicks', accent: '#fb923c' },
-      { cat: 'Vehicles', accent: '#22d3ee' },
-      { cat: 'Jam Tracks', accent: '#c084fc' },
+    const orderedCats: Array<{ cat: CanonicalCategory; limit: number; accent: string }> = [
+      { cat: 'Outfits', limit: 36, accent: '#38bdf8' },
+      { cat: 'Back Blings', limit: 18, accent: '#a78bfa' },
+      { cat: 'Pickaxes', limit: 24, accent: '#f59e0b' },
+      { cat: 'Gliders', limit: 12, accent: '#34d399' },
+      { cat: 'Emotes', limit: 18, accent: '#f472b6' },
+      { cat: 'Wraps', limit: 12, accent: '#60a5fa' },
+      { cat: 'Kicks', limit: 12, accent: '#fb923c' },
+      { cat: 'Vehicles', limit: 12, accent: '#22d3ee' },
+      { cat: 'Jam Tracks', limit: 12, accent: '#c084fc' },
     ];
-    for (const { cat, accent } of orderedCats) {
+    for (const { cat, limit, accent } of orderedCats) {
       const catItems = sortEntries(
         filtered.filter((e) => e.meta.category === cat),
         sortMode,
       );
       if (catItems.length > 0) {
-        sections.push({ title: cat, items: catItems, accent });
+        const cap = filtered.length > MAX_RENDER_TILES_ALL ? limit : catItems.length;
+        sections.push({
+          title: cat,
+          items: catItems.slice(0, cap),
+          totalCount: catItems.length,
+          accent,
+        });
       }
     }
   } else {
+    const sorted = sortEntries(filtered, sortMode);
+    const cap = sorted.length > MAX_RENDER_TILES_SINGLE ? MAX_RENDER_TILES_SINGLE : sorted.length;
     sections.push({
       title: exclusivesOnly
         ? 'Exclusive & Rare Highlights'
         : categoryFilter.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
-      items: sortEntries(filtered, sortMode),
+      items: sorted.slice(0, cap),
+      totalCount: sorted.length,
       accent: exclusivesOnly ? '#f5c542' : '#38bdf8',
     });
   }
+  const renderedEntries = sections.flatMap((s) => s.items);
 
   // Cap absurdly huge single-pass renders only if > 2400 total tiles so memory stays safe
   const TILE_SIZE = theme === 'fortnite_gg' ? 128 : 144;
@@ -1115,8 +1423,8 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
   });
   const canvasH = Math.max(460, cursorY + FOOTER_H);
 
-  // Fetch & cache icons for every displayed item
-  const iconRes = await fetchIconsWithConcurrency(filtered, 12);
+  // Fetch & cache icons only for rendered tiles (keeps 15,900+ Unlock All renders fast!)
+  const iconRes = await fetchIconsWithConcurrency(renderedEntries, 12);
 
   // Build SVG background, header, section labels, and tile chrome
   const bgTop = theme === 'fortnite_gg' ? '#101827' : '#0d1117';
@@ -1145,9 +1453,11 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     const py = 112;
     pills.forEach((p, idx) => {
       const px = PADDING + 22 + idx * (pw + gap);
+      const countStr = p.count.toLocaleString();
+      const fsCount = countStr.length >= 6 ? 13 : countStr.length >= 5 ? 15 : 18;
       pillSvgs.push(`
         <rect x="${px}" y="${py}" width="${pw}" height="50" rx="8" fill="rgba(2,6,23,0.75)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
-        <text x="${px + pw / 2}" y="${py + 23}" text-anchor="middle" fill="${p.color}" font-family="sans-serif" font-size="18" font-weight="900">${p.count}</text>
+        <text x="${px + pw / 2}" y="${py + 23}" text-anchor="middle" fill="${p.color}" font-family="sans-serif" font-size="${fsCount}" font-weight="900">${countStr}</text>
         <text x="${px + pw / 2}" y="${py + 40}" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="8.5" font-weight="700" letter-spacing="0.4">${p.label}</text>
       `);
     });
@@ -1155,11 +1465,13 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     let pillX = canvasW - PADDING - 16;
     for (let i = pills.length - 1; i >= 0; i--) {
       const p = pills[i];
-      const pw = Math.max(76, p.label.length * 6.5 + 22);
+      const countStr = p.count.toLocaleString();
+      const fsCount = countStr.length >= 6 ? 14 : countStr.length >= 5 ? 16 : 18;
+      const pw = Math.max(82, Math.max(p.label.length * 6.5, countStr.length * 9.5) + 22);
       pillX -= pw;
       pillSvgs.push(`
         <rect x="${pillX}" y="38" width="${pw}" height="52" rx="8" fill="rgba(2,6,23,0.75)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
-        <text x="${pillX + pw / 2}" y="61" text-anchor="middle" fill="${p.color}" font-family="sans-serif" font-size="18" font-weight="900">${p.count}</text>
+        <text x="${pillX + pw / 2}" y="61" text-anchor="middle" fill="${p.color}" font-family="sans-serif" font-size="${fsCount}" font-weight="900">${countStr}</text>
         <text x="${pillX + pw / 2}" y="79" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="8.5" font-weight="700" letter-spacing="0.5">${p.label}</text>
       `);
       pillX -= 8;
@@ -1190,14 +1502,18 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
         (sec) => `
       <rect x="${PADDING}" y="${sec.y + 8}" width="4" height="22" rx="2" fill="${sec.accent}"/>
       <text x="${PADDING + 14}" y="${sec.y + 25}" fill="#f8fafc" font-family="sans-serif" font-size="19" font-weight="900" letter-spacing="0.6">${escapeXml(sec.title.toUpperCase())}</text>
-      <text x="${PADDING + 14 + sec.title.length * 11.4 + 20}" y="${sec.y + 24}" fill="#94a3b8" font-family="sans-serif" font-size="13" font-weight="700">${sec.items.length} ITEMS</text>
+      <text x="${PADDING + 14 + sec.title.length * 11.4 + 20}" y="${sec.y + 24}" fill="#94a3b8" font-family="sans-serif" font-size="13" font-weight="700">${
+        sec.items.length < sec.totalCount
+          ? `${sec.items.length} SHOWN / ${sec.totalCount.toLocaleString()} OWNED`
+          : `${sec.totalCount.toLocaleString()} ITEMS`
+      }</text>
       <line x1="${PADDING}" y1="${sec.y + 34}" x2="${canvasW - PADDING}" y2="${sec.y + 34}" stroke="rgba(148,163,184,0.16)" stroke-width="1"/>
     `,
       )
       .join('')}
     <line x1="${PADDING}" y1="${canvasH - FOOTER_H + 4}" x2="${canvasW - PADDING}" y2="${canvasH - FOOTER_H + 4}" stroke="rgba(148,163,184,0.18)" stroke-width="1"/>
     <text x="${PADDING}" y="${canvasH - 20}" fill="#94a3b8" font-family="sans-serif" font-size="12" font-weight="700">${escapeXml(footerText)}</text>
-    <text x="${canvasW - PADDING}" y="${canvasH - 20}" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="11" font-weight="600">${filtered.length} SHOWN / ${allEntries.length} TOTAL • ${canvasW}×${canvasH}px</text>
+    <text x="${canvasW - PADDING}" y="${canvasH - 20}" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="11" font-weight="600">${renderedEntries.length} SHOWN / ${allEntries.length.toLocaleString()} OWNED${unreleasedExcluded > 0 ? ` (${unreleasedExcluded.toLocaleString()} UNRELEASED EXCLUDED)` : ''} • ${canvasW}×${canvasH}px</text>
   </svg>`;
 
   // Layer 1: Base canvas + sections + header
@@ -1297,7 +1613,8 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     accountLevel: imported.accountLevel,
     battleStars,
     totalItems: allEntries.length,
-    displayedItems: filtered.length,
+    displayedItems: renderedEntries.length,
+    unreleasedExcluded,
     totalValueVbucks,
     counts,
     width: canvasW,

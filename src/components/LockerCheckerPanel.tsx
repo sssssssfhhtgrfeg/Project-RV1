@@ -15,6 +15,7 @@ interface LockerRenderSummary {
   battleStars: number;
   totalItems: number;
   displayedItems: number;
+  unreleasedExcluded?: number;
   totalValueVbucks: number;
   counts: {
     outfits: number;
@@ -260,19 +261,32 @@ export function LockerCheckerPanel() {
 
         {source === 'athena_json' ? (
           <div className="space-y-2 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-400">Upload or paste Epic MCP QueryProfile / athena.json</span>
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                Upload JSON
-                <input type="file" accept=".json,application/json" onChange={handleFileUpload} className="hidden" />
-              </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-slate-400">
+                Leave blank to check your live Project R <span className="font-mono text-slate-200">athena.json</span>{' '}
+                (synced with Account), or upload/paste a custom QueryProfile JSON.
+              </span>
+              <div className="flex items-center gap-2">
+                <a
+                  href="/api/vault/athena?download=1"
+                  download="athena.json"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download athena.json
+                </a>
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload JSON
+                  <input type="file" accept=".json,application/json" onChange={handleFileUpload} className="hidden" />
+                </label>
+              </div>
             </div>
             <textarea
-              rows={4}
+              rows={3}
               value={athenaText}
               onChange={(e) => setAthenaText(e.target.value)}
-              placeholder='{"profileChanges":[{"profile":{"items":{...},"stats":{"attributes":{"accountLevel":200}}}}]}'
+              placeholder='Optional — leave blank for live synced Project R athena.json, or paste {"profileChanges":[{"profile":{"items":{...}}}]}'
               className="w-full px-3 py-2 rounded-md border border-slate-700 bg-slate-950 font-mono text-white placeholder:text-slate-500"
             />
           </div>
@@ -322,8 +336,12 @@ export function LockerCheckerPanel() {
           <div className="space-y-3 pt-1">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 font-mono">
               <span>
-                {summary.totalValueVbucks.toLocaleString()} V-Bucks • {summary.displayedItems}/{summary.totalItems}{' '}
-                items • {summary.width}×{summary.height}px ({Math.round(summary.bytes / 1024)} KB)
+                {summary.totalValueVbucks.toLocaleString()} V-Bucks • {summary.displayedItems} shown /{' '}
+                {summary.totalItems.toLocaleString()} owned
+                {summary.unreleasedExcluded
+                  ? ` (${summary.unreleasedExcluded.toLocaleString()} unreleased excluded)`
+                  : ''}{' '}
+                • {summary.width}×{summary.height}px ({Math.round(summary.bytes / 1024)} KB)
               </span>
               <span>
                 {summary.elapsedMs}ms • {summary.cacheHits} cached / {summary.cacheMisses} fetched

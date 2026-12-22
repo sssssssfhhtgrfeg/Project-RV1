@@ -146,8 +146,8 @@ impl VaultStore {
             existing.return_tickets,
         );
         rebuilt.purchase_history = existing.purchase_history;
-        rebuilt.xp = existing.xp;
         if mode == ProgressionMode::Progression {
+            rebuilt.xp = existing.xp;
             rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
         }
         self.save_account(&rebuilt)?;

@@ -435,6 +435,18 @@ export function normalizeDeviceId(raw: string): string | null {
   return null;
 }
 
+export function applyUnlockAllMax(draft: PortalVaultState): void {
+  draft.progressionMode = 'unlock_all';
+  draft.vbucks = 1_000_000;
+  draft.returnTickets = 3;
+  draft.battlePassLevel = 1000;
+  draft.xp = 80_000_000;
+  draft.solidGoldPeelyPercent = 100;
+  draft.scratched8BallPercent = 100;
+  draft.stwPowerLevel = 145;
+  draft.stwTwinePeaksUnlocked = true;
+}
+
 function createDefaultVault(): PortalVaultState {
   const shop = buildShopRotation(0);
   return {
@@ -442,10 +454,10 @@ function createDefaultVault(): PortalVaultState {
     displayName: 'ProjectRPlayer',
     buildVersion: '44.10',
     progressionMode: 'unlock_all',
-    vbucks: 13500,
+    vbucks: 1_000_000,
     returnTickets: 3,
-    battlePassLevel: 200,
-    xp: 16000000,
+    battlePassLevel: 1000,
+    xp: 80_000_000,
     solidGoldPeelyPercent: 100,
     scratched8BallPercent: 100,
     stwPowerLevel: 145,

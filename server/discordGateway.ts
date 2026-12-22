@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import {
   STW_MISSIONS,
+  applyUnlockAllMax,
   getVault,
   grantVaultItem,
   isPrivateLanIpv4,
@@ -194,11 +195,18 @@ function runCommandAgainstVault(
     case 'locker': {
       const modeRaw = optStr(options, 'mode') === 'progression' ? 'progression' : 'unlock_all';
       const updated = updateVault((v) => {
-        v.progressionMode = modeRaw;
+        if (modeRaw === 'unlock_all') {
+          applyUnlockAllMax(v);
+        } else {
+          v.progressionMode = 'progression';
+        }
       }, actor);
       return {
         title: `Locker Mode Updated: ${updated.progressionMode}`,
-        description: `Locker saved without launching Fortnite (**${updated.grantedItems.length}** tracked items + full OT1–v44.10 presets).`,
+        description:
+          modeRaw === 'unlock_all'
+            ? `**Maxed Everything (OT1–v44.10, Unreleased Excluded):**\n• **V-Bucks:** \`1,000,000\` | **BP Level:** \`1,000\` (\`80M XP\`)\n• **STW:** \`PL 145\` (Twine Peaks + 144s) | **Refunds:** \`3/3\`\n• **Golden Peely & 8-Ball:** \`100%\` | All **released** cosmetics owned.`
+            : `Progression mode saved without launching Fortnite (**${updated.grantedItems.length}** tracked items).`,
         color: COLOR_GREEN,
       };
     }
@@ -460,20 +468,35 @@ export function startDiscordBotGateway(token: string) {
                 body: JSON.stringify({ type: 5 }),
               });
 
-              const rawSource = optStr(options, 'source') || 'account';
+              const rawSource = (optStr(options, 'source') || 'account').toLowerCase();
               const source: LockerSource =
-                rawSource === 'fortnite_gg' || rawSource === 'athena_json' ? rawSource : 'account';
+                rawSource === 'fortnite_gg'
+                  ? 'fortnite_gg'
+                  : rawSource === 'athena_json' || rawSource === 'athena'
+                    ? 'athena_json'
+                    : 'account';
               const rawTarget = optStr(options, 'target');
               let athenaJson: unknown = undefined;
-              if (source === 'athena_json' && rawTarget) {
-                const trimmed = rawTarget.trim();
-                if (trimmed.startsWith('{')) {
-                  athenaJson = trimmed;
-                } else if (fs.existsSync(trimmed)) {
-                  athenaJson = fs.readFileSync(trimmed, 'utf8');
-                } else {
-                  throw new Error(`File not found: ${trimmed}`);
+              if (source === 'athena_json') {
+                const resolved = (cmdData as { resolved?: { attachments?: Record<string, { url?: string }> } }).resolved;
+                const firstAttachment = resolved?.attachments ? Object.values(resolved.attachments)[0] : undefined;
+                if (firstAttachment?.url) {
+                  const attResp = await fetch(firstAttachment.url, { signal: AbortSignal.timeout(10000) });
+                  if (attResp.ok) {
+                    athenaJson = await attResp.text();
+                  }
+                } else if (rawTarget && rawTarget.trim()) {
+                  const trimmed = rawTarget.trim();
+                  if (trimmed.startsWith('{')) {
+                    athenaJson = trimmed;
+                  } else if (fs.existsSync(trimmed)) {
+                    athenaJson = fs.readFileSync(trimmed, 'utf8');
+                  } else {
+                    throw new Error(`File not found: ${trimmed}. Leave target blank to check your synced Project R athena.json.`);
+                  }
                 }
+                // If rawTarget is blank and no attachment was passed, renderLockerCollage
+                // automatically loads the full synced Project R Vault athena.json!
               }
 
               const theme: LockerTheme = optStr(options, 'theme') === 'fortnite_gg' ? 'fortnite_gg' : 'ak47';
@@ -502,8 +525,13 @@ export function startDiscordBotGateway(token: string) {
                       description: [
                         `**Source:** \`${summary.sourceLabel}\` | **Account Level:** \`${summary.accountLevel}\``,
                         `**Locker Value:** \`${summary.totalValueVbucks.toLocaleString()} V-Bucks\` | **Battle Stars:** \`${summary.battleStars.toLocaleString()}\``,
-                        `**Counts:** Outfits \`${summary.counts.outfits}\` • Back Blings \`${summary.counts.backBlings}\` • Pickaxes \`${summary.counts.pickaxes}\` • Gliders \`${summary.counts.gliders}\` • Emotes \`${summary.counts.emotes}\` • Wraps \`${summary.counts.wraps}\` • Exclusives \`${summary.counts.exclusives}\``,
-                      ].join('\n'),
+                        `**Counts:** Outfits \`${summary.counts.outfits.toLocaleString()}\` • Back Blings \`${summary.counts.backBlings.toLocaleString()}\` • Pickaxes \`${summary.counts.pickaxes.toLocaleString()}\` • Gliders \`${summary.counts.gliders.toLocaleString()}\` • Emotes \`${summary.counts.emotes.toLocaleString()}\` • Wraps \`${summary.counts.wraps.toLocaleString()}\` • Exclusives \`${summary.counts.exclusives.toLocaleString()}\``,
+                        summary.unreleasedExcluded > 0
+                          ? `**Released Only:** Showing top \`${summary.displayedItems}\` of \`${summary.totalItems.toLocaleString()}\` owned (\`${summary.unreleasedExcluded.toLocaleString()}\` unreleased excluded).`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join('\n'),
                       image: { url: `attachment://${summary.filename}` },
                       footer: {
                         text: `Generated by Project R • AK47 × Fortnite.gg • ${summary.elapsedMs}ms (${summary.cacheHits} cached)`,
