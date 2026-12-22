@@ -452,6 +452,10 @@ export default function App() {
   const [lanHostIp, setLanHostIp] = useState<string>('192.168.1.50');
 
   const [vault, setVault] = useState<PortalVaultState | null>(null);
+  const [vaultCacheStats, setVaultCacheStats] = useState<{
+    releasedCount?: number;
+    unreleasedExcluded?: number;
+  } | null>(null);
   const [stwMissions, setStwMissions] = useState<StwMission[]>([]);
   const [gatewayStatus, setGatewayStatus] = useState<BotGatewayStatus | null>(null);
   const [vaultBusy, setVaultBusy] = useState(false);
@@ -492,10 +496,14 @@ export default function App() {
         vault?: PortalVaultState;
         stwMissions?: StwMission[];
         gatewayStatus?: BotGatewayStatus;
+        cacheStats?: { releasedCount?: number; unreleasedExcluded?: number };
       };
       if (data.vault) {
         setVault(data.vault);
         syncVaultForm(data.vault);
+      }
+      if (data.cacheStats) {
+        setVaultCacheStats(data.cacheStats);
       }
       if (Array.isArray(data.stwMissions)) {
         setStwMissions(data.stwMissions);
@@ -1428,7 +1436,7 @@ export default function App() {
 
                   <div>
                     <div className="text-2xl font-semibold font-mono tabular-nums text-amber-300">
-                      {(vault?.vbucks ?? 13500).toLocaleString()} V-Bucks
+                      {(vault?.vbucks ?? 1_000_000).toLocaleString()} V-Bucks
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
                       Target Device: <span className="font-mono text-slate-200">{vault?.targetDevice || 'windows_desktop'}</span>
@@ -1504,7 +1512,7 @@ export default function App() {
                       Career Stats &amp; Battle Pass
                     </h3>
                     <span className="text-xs font-mono text-slate-400">
-                      {(vault?.xp ?? 16000000).toLocaleString()} XP
+                      {(vault?.xp ?? 80_000_000).toLocaleString()} XP
                     </span>
                   </div>
 
@@ -1595,7 +1603,9 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-white">Progressive Skin Levels</h3>
                     <span className="text-xs font-mono text-slate-400">
-                      {vault?.grantedItems.length ?? 0} Locker Items
+                      {vault?.progressionMode === 'unlock_all' && (vaultCacheStats?.releasedCount ?? 0) > 100
+                        ? `${vaultCacheStats!.releasedCount!.toLocaleString()} Released Items`
+                        : `${vault?.grantedItems.length ?? 0} Featured Items`}
                     </span>
                   </div>
 
@@ -1622,6 +1632,11 @@ export default function App() {
                         })
                       }
                       onTouchEnd={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      onKeyUp={(e) =>
                         void mutateVault('/api/vault/progressive', {
                           solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
                         })
@@ -1656,6 +1671,11 @@ export default function App() {
                           scratched8BallPercent: Number((e.target as HTMLInputElement).value),
                         })
                       }
+                      onKeyUp={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          scratched8BallPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
                       className="w-full accent-amber-400"
                     />
                   </div>
@@ -1677,7 +1697,9 @@ export default function App() {
                     <div>
                       <h3 className="text-base font-semibold text-white">Active Loadout &amp; Locker Inventory</h3>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Grant new cosmetics by Template ID, equip them into your active preset, or revoke items anytime.
+                        {vault?.progressionMode === 'unlock_all' && (vaultCacheStats?.releasedCount ?? 0) > 100
+                          ? `Unlock All is active (${vaultCacheStats!.releasedCount!.toLocaleString()} released OT1–v44.10 items owned; ${vaultCacheStats!.unreleasedExcluded?.toLocaleString() ?? 0} unreleased excluded). Featured items below are pinned quick-equip shortcuts.`
+                          : 'Grant new cosmetics by Template ID, equip them into your active preset, or revoke items anytime.'}
                       </p>
                     </div>
                     <form

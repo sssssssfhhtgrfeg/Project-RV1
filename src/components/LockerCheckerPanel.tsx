@@ -4,8 +4,25 @@ import { Download, Image as ImageIcon, RefreshCw, Sparkles, Upload } from 'lucid
 interface CacheStats {
   metadataCached: boolean;
   metadataCount: number;
+  releasedCount?: number;
+  unreleasedExcluded?: number;
   iconFilesCached: number;
   fetchedAt: string | null;
+}
+
+interface AccountStatsSnapshot {
+  buildVersion: string;
+  progressionMode: string;
+  vbucks: number;
+  returnTickets: number;
+  battlePassLevel: number;
+  xp: number;
+  wins: number;
+  eliminations: number;
+  matchesPlayed: number;
+  stwPowerLevel: number;
+  solidGoldPeelyPercent: number;
+  scratched8BallPercent: number;
 }
 
 interface LockerRenderSummary {
@@ -24,6 +41,10 @@ interface LockerRenderSummary {
     gliders: number;
     emotes: number;
     wraps: number;
+    kicks?: number;
+    vehicles?: number;
+    jamTracks?: number;
+    extras?: number;
     exclusives: number;
   };
   width: number;
@@ -50,6 +71,7 @@ export function LockerCheckerPanel() {
   const [warming, setWarming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<LockerRenderSummary | null>(null);
+  const [accountStats, setAccountStats] = useState<AccountStatsSnapshot | null>(null);
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
 
@@ -118,17 +140,19 @@ export function LockerCheckerPanel() {
           displayName: displayName.trim() || undefined,
         }),
       });
-      const json = (await resp.json()) as {
+      const json = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         summary?: LockerRenderSummary;
+        accountStats?: AccountStatsSnapshot;
         imageDataUrl?: string;
       };
       if (!resp.ok || !json.ok || !json.imageDataUrl || !json.summary) {
-        setError(json.error || 'Failed to generate locker image.');
+        setError(json.error || `Failed to generate locker image (HTTP ${resp.status}).`);
         return;
       }
       setSummary(json.summary);
+      setAccountStats(json.accountStats || null);
       setImageDataUrl(json.imageDataUrl);
       void fetchCacheStatus();
     } catch {
@@ -215,6 +239,7 @@ export function LockerCheckerPanel() {
               <option value="kicks">Kicks</option>
               <option value="vehicles">Vehicles</option>
               <option value="jam_tracks">Jam Tracks</option>
+              <option value="extras">Extras (Sprays / Music / Contrails)</option>
             </select>
           </label>
 
@@ -336,7 +361,7 @@ export function LockerCheckerPanel() {
           <div className="space-y-3 pt-1">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 font-mono">
               <span>
-                {summary.totalValueVbucks.toLocaleString()} V-Bucks • {summary.displayedItems} shown /{' '}
+                {summary.totalValueVbucks.toLocaleString()} V-Bucks value • {summary.displayedItems} shown /{' '}
                 {summary.totalItems.toLocaleString()} owned
                 {summary.unreleasedExcluded
                   ? ` (${summary.unreleasedExcluded.toLocaleString()} unreleased excluded)`
@@ -347,6 +372,31 @@ export function LockerCheckerPanel() {
                 {summary.elapsedMs}ms • {summary.cacheHits} cached / {summary.cacheMisses} fetched
               </span>
             </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-slate-300 bg-slate-950/70 border border-slate-800 rounded-md px-3 py-2">
+              <span>Outfits: <strong className="text-sky-400">{summary.counts.outfits.toLocaleString()}</strong></span>
+              <span>Back Blings: <strong className="text-violet-400">{summary.counts.backBlings.toLocaleString()}</strong></span>
+              <span>Pickaxes: <strong className="text-amber-400">{summary.counts.pickaxes.toLocaleString()}</strong></span>
+              <span>Gliders: <strong className="text-emerald-400">{summary.counts.gliders.toLocaleString()}</strong></span>
+              <span>Emotes: <strong className="text-pink-400">{summary.counts.emotes.toLocaleString()}</strong></span>
+              <span>Wraps: <strong className="text-blue-400">{summary.counts.wraps.toLocaleString()}</strong></span>
+              <span>Kicks: <strong className="text-orange-400">{(summary.counts.kicks ?? 0).toLocaleString()}</strong></span>
+              <span>Extras: <strong className="text-slate-200">{(summary.counts.extras ?? 0).toLocaleString()}</strong></span>
+              <span>Exclusives: <strong className="text-amber-300">{summary.counts.exclusives.toLocaleString()}</strong></span>
+            </div>
+            {accountStats ? (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-slate-400 bg-slate-950/50 border border-slate-800/80 rounded-md px-3 py-2">
+                <span>Season: <strong className="text-slate-200">{accountStats.buildVersion}</strong></span>
+                <span>V-Bucks Bal: <strong className="text-amber-300">{accountStats.vbucks.toLocaleString()}</strong></span>
+                <span>BP LVL: <strong className="text-slate-200">{accountStats.battlePassLevel.toLocaleString()}</strong> ({accountStats.xp.toLocaleString()} XP)</span>
+                <span>Wins: <strong className="text-emerald-400">{accountStats.wins.toLocaleString()}</strong></span>
+                <span>Elims: <strong className="text-slate-200">{accountStats.eliminations.toLocaleString()}</strong></span>
+                <span>Matches: <strong className="text-slate-200">{accountStats.matchesPlayed.toLocaleString()}</strong></span>
+                <span>Refunds: <strong className="text-slate-200">{accountStats.returnTickets}/3</strong></span>
+                <span>Peely: <strong className="text-amber-300">{accountStats.solidGoldPeelyPercent}%</strong></span>
+                <span>8-Ball: <strong className="text-slate-200">{accountStats.scratched8BallPercent}%</strong></span>
+                <span>STW: <strong className="text-slate-200">PL {accountStats.stwPowerLevel}</strong></span>
+              </div>
+            ) : null}
             <div className="border border-slate-800 rounded-md bg-[#090d16] p-2 overflow-auto max-h-[640px]">
               <img
                 src={imageDataUrl}

@@ -16,7 +16,8 @@ export type LockerCategoryFilter =
   | 'wraps'
   | 'kicks'
   | 'vehicles'
-  | 'jam_tracks';
+  | 'jam_tracks'
+  | 'extras';
 export type LockerSortMode = 'rarity' | 'price' | 'season' | 'alphabetical';
 
 export interface CosmeticMetadata {
@@ -90,6 +91,7 @@ export interface LockerSummary {
     kicks: number;
     vehicles: number;
     jamTracks: number;
+    extras: number;
     exclusives: number;
   };
   width: number;
@@ -439,6 +441,8 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
 export function getCosmeticCacheStats(): {
   metadataCached: boolean;
   metadataCount: number;
+  releasedCount: number;
+  unreleasedExcluded: number;
   iconFilesCached: number;
   fetchedAt: string | null;
 } {
@@ -449,24 +453,33 @@ export function getCosmeticCacheStats(): {
   } catch {
     iconFilesCached = 0;
   }
-  if (metaIndexMem) {
+  const summarizeIndex = (idx: CompactMetaIndex) => {
+    const vals = Object.values(idx.itemsById || {});
+    let releasedCount = 0;
+    let unreleasedExcluded = 0;
+    for (const m of vals) {
+      if (m.isReleased) releasedCount += 1;
+      else unreleasedExcluded += 1;
+    }
     return {
-      metadataCached: true,
-      metadataCount: Object.keys(metaIndexMem.itemsById).length,
+      metadataCached: vals.length > 0,
+      metadataCount: vals.length,
+      releasedCount,
+      unreleasedExcluded,
       iconFilesCached,
-      fetchedAt: metaIndexMem.fetchedAt,
+      fetchedAt: idx.fetchedAt || null,
     };
+  };
+  if (metaIndexMem) {
+    return summarizeIndex(metaIndexMem);
   }
   if (fs.existsSync(META_CACHE_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(META_CACHE_FILE, 'utf8')) as CompactMetaIndex;
-      metaIndexMem = parsed;
-      return {
-        metadataCached: true,
-        metadataCount: Object.keys(parsed.itemsById || {}).length,
-        iconFilesCached,
-        fetchedAt: parsed.fetchedAt || null,
-      };
+      if (parsed?.schemaVersion === 2 && parsed?.itemsById) {
+        metaIndexMem = parsed;
+        return summarizeIndex(parsed);
+      }
     } catch {
       // Fall through
     }
@@ -474,6 +487,8 @@ export function getCosmeticCacheStats(): {
   return {
     metadataCached: false,
     metadataCount: 0,
+    releasedCount: 0,
+    unreleasedExcluded: 0,
     iconFilesCached,
     fetchedAt: null,
   };
@@ -799,6 +814,9 @@ export function buildVaultAthenaProfile(index: CompactMetaIndex): {
               scratched_8ball_percent: vault.scratched8BallPercent,
               stw_power_level: vault.stwPowerLevel,
               stw_twine_peaks_unlocked: vault.stwTwinePeaksUnlocked,
+              wins: vault.stats.wins,
+              eliminations: vault.stats.eliminations,
+              matches_played: vault.stats.matchesPlayed,
               progression_mode: vault.progressionMode,
               favorite_character: vault.equipped.character,
               favorite_backpack: vault.equipped.backpack,
@@ -845,6 +863,7 @@ function importFromAthenaJson(
 ): {
   displayName: string;
   accountLevel: number;
+  battleStars?: number;
   entries: ResolvedLockerEntry[];
   unreleasedExcluded: number;
   warnings: string[];
@@ -873,6 +892,8 @@ function importFromAthenaJson(
   const statsAttrs = (profile.stats?.attributes || {}) as Record<string, unknown>;
   const accountLevel =
     Number(statsAttrs['accountLevel'] ?? statsAttrs['level'] ?? statsAttrs['book_level'] ?? parsed.accountLevel ?? 1) || 1;
+  const battleStarsRaw = Number(statsAttrs['battlestars']);
+  const battleStars = Number.isFinite(battleStarsRaw) && battleStarsRaw > 0 ? battleStarsRaw : undefined;
   const displayName = String(
     parsed.displayName || statsAttrs['displayName'] || (profile as { accountId?: string }).accountId || 'Athena Profile',
   ).slice(0, 40);
@@ -933,6 +954,7 @@ function importFromAthenaJson(
   return {
     displayName,
     accountLevel,
+    battleStars,
     entries,
     unreleasedExcluded: Number(parsed.unreleasedExcluded || 0) || 0,
     warnings,
@@ -1219,6 +1241,7 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
   let imported: {
     displayName: string;
     accountLevel: number;
+    battleStars?: number;
     entries: ResolvedLockerEntry[];
     unreleasedExcluded?: number;
     warnings: string[];
@@ -1273,6 +1296,7 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     kicks: 0,
     vehicles: 0,
     jamTracks: 0,
+    extras: 0,
     exclusives: 0,
   };
   let totalValueVbucks = 0;
@@ -1308,6 +1332,9 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
       case 'Jam Tracks':
         counts.jamTracks += 1;
         break;
+      case 'Extras':
+        counts.extras += 1;
+        break;
     }
   }
 
@@ -1335,6 +1362,8 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
         return e.meta.category === 'Vehicles';
       case 'jam_tracks':
         return e.meta.category === 'Jam Tracks';
+      case 'extras':
+        return e.meta.category === 'Extras';
     }
   };
 
@@ -1433,7 +1462,11 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     (req.displayNameOverride || imported.displayName || 'ProjectRPlayer').trim(),
     28,
   );
-  const battleStars = Math.max(5, imported.accountLevel * 5);
+  const isUnlockAllAccount =
+    req.source === 'account' && getVault().progressionMode === 'unlock_all';
+  const battleStars =
+    imported.battleStars ??
+    (isUnlockAllAccount ? Math.max(9999, imported.accountLevel * 5) : Math.max(5, imported.accountLevel * 5));
 
   const pills: Array<{ label: string; count: number; color: string }> = [
     { label: 'OUTFITS', count: counts.outfits, color: '#38bdf8' },

@@ -302,11 +302,15 @@ fn slash_command_definitions() -> Value {
                     "choices": [
                         { "name": "All", "value": "all" },
                         { "name": "Outfits", "value": "outfits" },
-                        { "name": "Pickaxes", "value": "pickaxes" },
                         { "name": "Back Blings", "value": "back_blings" },
+                        { "name": "Pickaxes", "value": "pickaxes" },
                         { "name": "Gliders", "value": "gliders" },
                         { "name": "Emotes", "value": "emotes" },
                         { "name": "Wraps", "value": "wraps" },
+                        { "name": "Kicks", "value": "kicks" },
+                        { "name": "Vehicles", "value": "vehicles" },
+                        { "name": "Jam Tracks", "value": "jam_tracks" },
+                        { "name": "Extras", "value": "extras" },
                         { "name": "Exclusives", "value": "exclusives" }
                     ]
                 },

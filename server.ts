@@ -246,6 +246,10 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
           { name: 'Gliders', value: 'gliders' },
           { name: 'Emotes', value: 'emotes' },
           { name: 'Wraps', value: 'wraps' },
+          { name: 'Kicks', value: 'kicks' },
+          { name: 'Vehicles', value: 'vehicles' },
+          { name: 'Jam Tracks', value: 'jam_tracks' },
+          { name: 'Extras', value: 'extras' },
           { name: 'Exclusives', value: 'exclusives' },
         ],
       },
@@ -523,6 +527,7 @@ app.get('/api/vault', (_req, res) => {
     vault: getVault(),
     stwMissions: STW_MISSIONS,
     gatewayStatus: getBotGatewayStatus(),
+    cacheStats: getCosmeticCacheStats(),
   });
 });
 
@@ -710,6 +715,7 @@ app.post('/api/locker/render', async (req, res) => {
       'kicks',
       'vehicles',
       'jam_tracks',
+      'extras',
     ]);
     const rawCat = String(body['category'] || 'all') as LockerCategoryFilter;
     const category: LockerCategoryFilter = allowedCats.has(rawCat) ? rawCat : 'all';
@@ -731,9 +737,32 @@ app.post('/api/locker/render', async (req, res) => {
           : undefined,
     });
 
+    const isVaultBacked =
+      source === 'account' ||
+      (source === 'athena_json' &&
+        !(typeof body['athenaJson'] === 'string' && body['athenaJson'].trim()) &&
+        !(typeof body['target'] === 'string' && body['target'].trim()));
+    const v = isVaultBacked ? getVault() : null;
+
     res.json({
       ok: true,
       summary: result.summary,
+      accountStats: v
+        ? {
+            buildVersion: v.buildVersion,
+            progressionMode: v.progressionMode,
+            vbucks: v.vbucks,
+            returnTickets: v.returnTickets,
+            battlePassLevel: v.battlePassLevel,
+            xp: v.xp,
+            wins: v.stats.wins,
+            eliminations: v.stats.eliminations,
+            matchesPlayed: v.stats.matchesPlayed,
+            stwPowerLevel: v.stwPowerLevel,
+            solidGoldPeelyPercent: v.solidGoldPeelyPercent,
+            scratched8BallPercent: v.scratched8BallPercent,
+          }
+        : undefined,
       imageDataUrl: `data:${result.summary.mimeType};base64,${result.buffer.toString('base64')}`,
     });
   } catch (err) {
@@ -759,6 +788,7 @@ app.post('/api/vault/progressive', (req, res) => {
       v.scratched8BallPercent = Math.max(0, Math.min(100, Math.trunc(eightBall)));
     }
   }, 'Web Portal');
+  void syncVaultAthenaFile().catch(() => {});
   res.json({ ok: true, vault });
 });
 
@@ -792,6 +822,7 @@ app.post('/api/vault/stats', (req, res) => {
       v.stwPowerLevel = Math.max(1, Math.min(145, Math.trunc(body.stwPowerLevel)));
     }
   }, 'Web Portal');
+  void syncVaultAthenaFile().catch(() => {});
   res.json({ ok: true, vault });
 });
 
@@ -1395,6 +1426,7 @@ export class ErrorOverlay extends HTMLElement {}
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`Project R Discord Portal listening on http://0.0.0.0:${port}`);
+    void syncVaultAthenaFile().catch(() => {});
 
     const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();
     const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();

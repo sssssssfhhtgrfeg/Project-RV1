@@ -11,6 +11,7 @@ import {
   updateVault,
 } from './vaultStore.ts';
 import {
+  getCosmeticCacheStats,
   renderLockerCollage,
   type LockerCategoryFilter,
   type LockerSortMode,
@@ -68,6 +69,17 @@ function formatBuildLabel(version: string): string {
   return /^ot/i.test(clean) ? clean.toUpperCase() : `v${clean}`;
 }
 
+function formatLockerCountLabel(v: ReturnType<typeof getVault>): string {
+  if (v.progressionMode === 'unlock_all') {
+    const cache = getCosmeticCacheStats();
+    if (cache.releasedCount > 100) {
+      return `${cache.releasedCount.toLocaleString()} Released Cosmetics (${cache.unreleasedExcluded.toLocaleString()} unreleased excluded)`;
+    }
+    return 'All Released OT1–v44.10 Cosmetics (syncing index…)';
+  }
+  return `${v.grantedItems.length.toLocaleString()} Locker Items`;
+}
+
 function runCommandAgainstVault(
   commandName: string,
   options: InteractionOption[],
@@ -84,8 +96,9 @@ function runCommandAgainstVault(
       return {
         title: `Project R Cloud & Vault — ${formatBuildLabel(v.buildVersion)}`,
         description: [
-          `**Mode:** \`${v.progressionMode}\` (${v.grantedItems.length} Locker Items)`,
-          `**V-Bucks:** \`${v.vbucks.toLocaleString()}\` | **BP Level:** \`${v.battlePassLevel}\``,
+          `**Mode:** \`${v.progressionMode}\` (${formatLockerCountLabel(v)})`,
+          `**V-Bucks:** \`${v.vbucks.toLocaleString()}\` | **BP Level:** \`${v.battlePassLevel.toLocaleString()}\` (\`${v.xp.toLocaleString()} XP\`)`,
+          `**Refunds:** \`${v.returnTickets}/3\` | **STW:** \`PL ${v.stwPowerLevel}\``,
           `**Target Device:** \`${v.targetDevice}\` (LAN Host: \`${v.lanHostIp}\`)`,
           `**Playlist / Bots:** \`${v.playlistId}\` (\`${v.botCount}\` AI bots)`,
           `**Game Launch Required:** \`No\` — edits sync live to Portal & Game Vault`,
@@ -111,10 +124,10 @@ function runCommandAgainstVault(
         return {
           title: `Updated Locker & Career Stats — ${updated.displayName}`,
           description: [
-            `**Battle Pass Level:** \`${updated.battlePassLevel}\` (\`${updated.xp.toLocaleString()} XP\`)`,
-            `**Wins:** \`${updated.stats.wins}\` | **Eliminations:** \`${updated.stats.eliminations}\` | **Matches:** \`${updated.stats.matchesPlayed}\``,
+            `**Battle Pass Level:** \`${updated.battlePassLevel.toLocaleString()}\` (\`${updated.xp.toLocaleString()} XP\`)`,
+            `**Wins:** \`${updated.stats.wins.toLocaleString()}\` | **Eliminations:** \`${updated.stats.eliminations.toLocaleString()}\` | **Matches:** \`${updated.stats.matchesPlayed.toLocaleString()}\``,
             `**V-Bucks:** \`${updated.vbucks.toLocaleString()}\` | **Refund Tickets:** \`${updated.returnTickets}/3\``,
-            `**Locker Items:** \`${updated.grantedItems.length}\` | **STW Power Level:** \`PL ${updated.stwPowerLevel}\``,
+            `**Locker:** ${formatLockerCountLabel(updated)} | **STW Power Level:** \`PL ${updated.stwPowerLevel}\``,
           ].join('\n'),
           color: COLOR_GREEN,
         };
@@ -123,8 +136,9 @@ function runCommandAgainstVault(
         title: `Locker & Career Stats — ${v.displayName}`,
         description: [
           `**Active Season:** \`${formatBuildLabel(v.buildVersion)}\` | **Locker Mode:** \`${v.progressionMode}\``,
-          `**V-Bucks:** \`${v.vbucks.toLocaleString()}\` | **BP Level:** \`${v.battlePassLevel}\``,
-          `**Wins:** \`${v.stats.wins}\` | **Eliminations:** \`${v.stats.eliminations}\` | **Matches:** \`${v.stats.matchesPlayed}\``,
+          `**Locker:** ${formatLockerCountLabel(v)}`,
+          `**V-Bucks:** \`${v.vbucks.toLocaleString()}\` | **Refunds:** \`${v.returnTickets}/3\` | **BP Level:** \`${v.battlePassLevel.toLocaleString()}\` (\`${v.xp.toLocaleString()} XP\`)`,
+          `**Wins:** \`${v.stats.wins.toLocaleString()}\` | **Eliminations:** \`${v.stats.eliminations.toLocaleString()}\` | **Matches:** \`${v.stats.matchesPlayed.toLocaleString()}\``,
           `**Solid Gold Peely:** \`${v.solidGoldPeelyPercent}%\` | **Scratched 8-Ball:** \`${v.scratched8BallPercent}%\``,
           `**Equipped Outfit:** \`${v.equipped.character}\``,
           `**STW Power Level:** \`PL ${v.stwPowerLevel}\` (Twine Peaks: \`${v.stwTwinePeaksUnlocked ? 'Unlocked' : 'Locked'}\`)`,
@@ -205,7 +219,7 @@ function runCommandAgainstVault(
         title: `Locker Mode Updated: ${updated.progressionMode}`,
         description:
           modeRaw === 'unlock_all'
-            ? `**Maxed Everything (OT1–v44.10, Unreleased Excluded):**\n• **V-Bucks:** \`1,000,000\` | **BP Level:** \`1,000\` (\`80M XP\`)\n• **STW:** \`PL 145\` (Twine Peaks + 144s) | **Refunds:** \`3/3\`\n• **Golden Peely & 8-Ball:** \`100%\` | All **released** cosmetics owned.`
+            ? `**Maxed Everything (OT1–v44.10, Unreleased Excluded):**\n• **Locker:** ${formatLockerCountLabel(updated)}\n• **V-Bucks:** \`1,000,000\` | **BP Level:** \`1,000\` (\`80M XP\`)\n• **STW:** \`PL 145\` (Twine Peaks + 144s) | **Refunds:** \`3/3\`\n• **Golden Peely & 8-Ball:** \`100%\``
             : `Progression mode saved without launching Fortnite (**${updated.grantedItems.length}** tracked items).`,
         color: COLOR_GREEN,
       };
@@ -462,11 +476,14 @@ export function startDiscordBotGateway(token: string) {
             gatewayStatus.handledInteractions += 1;
             void (async () => {
               // Defer immediately so Discord's 3-second interaction window never times out
-              await fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
+              const deferResp = await fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ type: 5 }),
               });
+              if (!deferResp.ok) {
+                console.warn(`Discord /locker defer failed (${deferResp.status})`);
+              }
 
               const rawSource = (optStr(options, 'source') || 'account').toLowerCase();
               const source: LockerSource =
@@ -495,8 +512,6 @@ export function startDiscordBotGateway(token: string) {
                     throw new Error(`File not found: ${trimmed}. Leave target blank to check your synced Project R athena.json.`);
                   }
                 }
-                // If rawTarget is blank and no attachment was passed, renderLockerCollage
-                // automatically loads the full synced Project R Vault athena.json!
               }
 
               const theme: LockerTheme = optStr(options, 'theme') === 'fortnite_gg' ? 'fortnite_gg' : 'ak47';
@@ -514,21 +529,32 @@ export function startDiscordBotGateway(token: string) {
                 exclusivesOnly,
               });
 
+              const v = getVault();
+              const isVaultBacked = source === 'account' || (source === 'athena_json' && !athenaJson);
+              const statsLines = isVaultBacked
+                ? [
+                    `**Season:** \`${formatBuildLabel(v.buildVersion)}\` | **Mode:** \`${v.progressionMode}\` | **V-Bucks Bal:** \`${v.vbucks.toLocaleString()}\` | **Refunds:** \`${v.returnTickets}/3\``,
+                    `**BP Level:** \`${v.battlePassLevel.toLocaleString()}\` (\`${v.xp.toLocaleString()} XP\`) | **Wins:** \`${v.stats.wins.toLocaleString()}\` | **Elims:** \`${v.stats.eliminations.toLocaleString()}\` | **Matches:** \`${v.stats.matchesPlayed.toLocaleString()}\``,
+                    `**Peely:** \`${v.solidGoldPeelyPercent}%\` | **8-Ball:** \`${v.scratched8BallPercent}%\` | **STW:** \`PL ${v.stwPowerLevel}\``,
+                  ]
+                : [];
+
               const form = new FormData();
               form.append(
                 'payload_json',
                 JSON.stringify({
                   embeds: [
                     {
-                      title: `${summary.displayName} — Locker Check (${theme === 'ak47' ? 'AK47 1:1' : 'Fortnite.gg'})`,
+                      title: `${summary.displayName} — Locker & Stats (${theme === 'ak47' ? 'AK47 1:1' : 'Fortnite.gg'})`,
                       color: 0xf5c542,
                       description: [
-                        `**Source:** \`${summary.sourceLabel}\` | **Account Level:** \`${summary.accountLevel}\``,
+                        `**Source:** \`${summary.sourceLabel}\` | **Account Level:** \`${summary.accountLevel.toLocaleString()}\``,
                         `**Locker Value:** \`${summary.totalValueVbucks.toLocaleString()} V-Bucks\` | **Battle Stars:** \`${summary.battleStars.toLocaleString()}\``,
-                        `**Counts:** Outfits \`${summary.counts.outfits.toLocaleString()}\` • Back Blings \`${summary.counts.backBlings.toLocaleString()}\` • Pickaxes \`${summary.counts.pickaxes.toLocaleString()}\` • Gliders \`${summary.counts.gliders.toLocaleString()}\` • Emotes \`${summary.counts.emotes.toLocaleString()}\` • Wraps \`${summary.counts.wraps.toLocaleString()}\` • Exclusives \`${summary.counts.exclusives.toLocaleString()}\``,
+                        ...statsLines,
+                        `**Counts:** Outfits \`${summary.counts.outfits.toLocaleString()}\` • Back Blings \`${summary.counts.backBlings.toLocaleString()}\` • Pickaxes \`${summary.counts.pickaxes.toLocaleString()}\` • Gliders \`${summary.counts.gliders.toLocaleString()}\` • Emotes \`${summary.counts.emotes.toLocaleString()}\` • Wraps \`${summary.counts.wraps.toLocaleString()}\` • Kicks \`${summary.counts.kicks.toLocaleString()}\` • Vehicles \`${summary.counts.vehicles.toLocaleString()}\` • Jam Tracks \`${summary.counts.jamTracks.toLocaleString()}\` • Extras \`${summary.counts.extras.toLocaleString()}\` • Exclusives \`${summary.counts.exclusives.toLocaleString()}\``,
                         summary.unreleasedExcluded > 0
                           ? `**Released Only:** Showing top \`${summary.displayedItems}\` of \`${summary.totalItems.toLocaleString()}\` owned (\`${summary.unreleasedExcluded.toLocaleString()}\` unreleased excluded).`
-                          : '',
+                          : `**Total:** Showing \`${summary.displayedItems}\` of \`${summary.totalItems.toLocaleString()}\` owned.`,
                       ]
                         .filter(Boolean)
                         .join('\n'),
@@ -544,13 +570,33 @@ export function startDiscordBotGateway(token: string) {
               const blob = new Blob([new Uint8Array(buffer)], { type: summary.mimeType });
               form.append('files[0]', blob, summary.filename);
 
-              await fetch(
+              const patchResp = await fetch(
                 `${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`,
                 {
                   method: 'PATCH',
                   body: form,
                 },
               );
+              if (!patchResp.ok) {
+                const errText = await patchResp.text().catch(() => '');
+                console.warn(`Discord /locker PATCH failed (${patchResp.status}): ${errText.slice(0, 300)}`);
+                await fetch(
+                  `${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`,
+                  {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      embeds: [
+                        {
+                          title: 'Locker Upload Error',
+                          description: `Discord rejected the locker image upload (HTTP ${patchResp.status}). Try filtering a single category (e.g. Outfits or Exclusives).`,
+                          color: 0xdc2626,
+                        },
+                      ],
+                    }),
+                  },
+                ).catch(() => {});
+              }
             })().catch(async (err) => {
               const message = err instanceof Error ? err.message : 'Failed to render locker image.';
               await fetch(
