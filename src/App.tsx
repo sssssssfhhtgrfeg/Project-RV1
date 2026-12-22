@@ -833,7 +833,24 @@ export default function App() {
   const filteredLockerItems = useMemo(() => {
     if (!vault) return [];
     const q = lockerSearch.trim().toLowerCase();
-    return vault.grantedItems.filter((item) => {
+    const baseItems =
+      vault.progressionMode === 'unlock_all' && vault.grantedItems.length < 50
+        ? [
+            ...vault.grantedItems,
+            { templateId: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider', name: 'Renegade Raider', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_030_Athena_Commando_M_Halloween', name: 'Skull Trooper (Purple)', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_029_Athena_Commando_F_Halloween', name: 'Ghoul Trooper (Pink)', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval', name: 'Black Knight', category: 'Outfit' as const, rarity: 'Legendary' as const, seasonAdded: '2.00', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_175_Athena_Commando_M_Celestial', name: 'Galaxy', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '5.00', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_313_Athena_Commando_M_KpopFashion', name: 'IKONIK', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '8.00', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_434_Athena_Commando_F_Stealth', name: 'Wonder', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '8.20', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone', name: 'Travis Scott', category: 'Outfit' as const, rarity: 'Icon' as const, seasonAdded: '12.40', grantedAt: '' },
+            { templateId: 'AthenaPickaxe:Pickaxe_Lockjaw', name: "Raider's Revenge", category: 'Pickaxe' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaGlider:Glider_ID_001_Shark', name: 'Mako', category: 'Glider' as const, rarity: 'Rare' as const, seasonAdded: '1.8.0', grantedAt: '' },
+          ]
+        : vault.grantedItems;
+
+    return baseItems.filter((item) => {
       if (lockerCategory !== 'All' && item.category !== lockerCategory) return false;
       if (!q) return true;
       return (
@@ -1563,18 +1580,7 @@ export default function App() {
                     </label>
                   </div>
 
-                  <div className="flex items-end gap-2 pt-1">
-                    <label className="flex-1 space-y-1 text-xs">
-                      <span className="text-slate-400 block">STW Power Level (1–145)</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={145}
-                        value={stwPlInput}
-                        onChange={(e) => setStwPlInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 font-mono tabular-nums text-white"
-                      />
-                    </label>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-slate-800">
                     <button
                       type="button"
                       disabled={vaultBusy}
@@ -1588,12 +1594,47 @@ export default function App() {
                             battlePassLevel: Number(bpLevelInput),
                             stwPowerLevel: Number(stwPlInput),
                           },
-                          'Saved Career Stats & Battle Pass Level to Locker Vault.',
+                          'Saved Career Stats & Battle Pass Level.',
                         )
                       }
-                      className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white whitespace-nowrap"
+                      className="flex-1 px-3 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
                     >
                       Save Stats
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        const next = Math.min(1000, (vault?.battlePassLevel ?? 1) + 1);
+                        setBpLevelInput(String(next));
+                        void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Level +1 (Level ${next}).`);
+                      }}
+                      className="px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-amber-300"
+                    >
+                      +1 BP Lvl (950 V)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        const next = Math.min(1000, (vault?.battlePassLevel ?? 1) + 10);
+                        setBpLevelInput(String(next));
+                        void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Bundles +10 (Level ${next}).`);
+                      }}
+                      className="px-3 py-2 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-amber-300"
+                    >
+                      +10 Levels
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        setBpLevelInput('1000');
+                        void mutateVault('/api/vault/stats', { battlePassLevel: 1000 }, 'Maxed Battle Pass Level to 1000 (80M XP).');
+                      }}
+                      className="px-3 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950"
+                    >
+                      Max BP (1000)
                     </button>
                   </div>
                 </div>
@@ -1750,38 +1791,76 @@ export default function App() {
                     ))}
                   </div>
 
-                  {/* Quick-Grant Presets + Filters */}
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
+                  {/* Quick-Grant Presets + Exclusive Skins Presets + Filters */}
+                  <div className="space-y-3 pt-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-slate-400 mr-1">Quick Grant:</span>
-                      {QUICK_GRANT_PRESETS.map((preset) => (
+                      <span className="text-slate-400 mr-1">Exclusive Presets:</span>
+                      {[
+                        { label: 'Renegade Raider', tid: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider' },
+                        { label: 'Aerial Assault', tid: 'AthenaCharacter:CID_017_Athena_Commando_M' },
+                        { label: 'Purple Skull', tid: 'AthenaCharacter:CID_030_Athena_Commando_M_Halloween' },
+                        { label: 'Pink Ghoul', tid: 'AthenaCharacter:CID_029_Athena_Commando_F_Halloween' },
+                        { label: 'Black Knight', tid: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval' },
+                        { label: 'Galaxy', tid: 'AthenaCharacter:CID_175_Athena_Commando_M_Celestial' },
+                        { label: 'IKONIK', tid: 'AthenaCharacter:CID_313_Athena_Commando_M_KpopFashion' },
+                        { label: 'Wonder', tid: 'AthenaCharacter:CID_434_Athena_Commando_F_Stealth' },
+                        { label: 'Honor Guard', tid: 'AthenaCharacter:CID_342_Athena_Commando_M_StreetRacerMetallic' },
+                        { label: 'Wildcat', tid: 'AthenaCharacter:CID_909_Athena_Commando_M_Cat' },
+                        { label: 'Travis Scott', tid: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone' },
+                        { label: 'Raiders Revenge', tid: 'AthenaPickaxe:Pickaxe_Lockjaw' },
+                        { label: 'Mako Glider', tid: 'AthenaGlider:Glider_ID_001_Shark' },
+                        { label: 'Floss Emote', tid: 'AthenaDance:EID_Floss' },
+                      ].map((item) => (
                         <button
-                          key={preset.templateId}
+                          key={item.tid}
                           type="button"
                           disabled={vaultBusy}
                           onClick={() =>
                             void mutateVault(
                               '/api/vault/grant',
-                              { templateId: preset.templateId, name: preset.label },
-                              `Granted ${preset.label} to Locker.`,
+                              { templateId: item.tid, name: item.label },
+                              `Granted ${item.label} to Locker.`,
                             )
                           }
-                          className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] text-slate-200"
+                          className="px-2 py-1 rounded border border-amber-500/40 bg-amber-950/20 hover:bg-amber-900/30 text-[11px] text-amber-200"
                         >
-                          + {preset.label}
+                          ★ {item.label}
                         </button>
                       ))}
                     </div>
 
-                    <div className="relative w-full lg:w-64">
-                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={lockerSearch}
-                        onChange={(e) => setLockerSearch(e.target.value)}
-                        placeholder="Search Locker items..."
-                        className="w-full pl-8 pr-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                      />
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-slate-400 mr-1">Quick Grant:</span>
+                        {QUICK_GRANT_PRESETS.map((preset) => (
+                          <button
+                            key={preset.templateId}
+                            type="button"
+                            disabled={vaultBusy}
+                            onClick={() =>
+                              void mutateVault(
+                                '/api/vault/grant',
+                                { templateId: preset.templateId, name: preset.label },
+                                `Granted ${preset.label} to Locker.`,
+                              )
+                            }
+                            className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] text-slate-200"
+                          >
+                            + {preset.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="relative w-full lg:w-64">
+                        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={lockerSearch}
+                          onChange={(e) => setLockerSearch(e.target.value)}
+                          placeholder="Search Locker items..."
+                          className="w-full pl-8 pr-3 py-1.5 rounded-md border border-slate-700 bg-slate-950 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
