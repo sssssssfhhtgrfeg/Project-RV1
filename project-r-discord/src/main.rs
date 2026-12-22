@@ -2529,7 +2529,8 @@ async fn main() {
         };
         let payload = build_rich_presence_payload(&cfg, &state_text, &details, start_ts);
 
-        let discord_ipc_ok = false;
+        #[allow(unused_mut)]
+        let mut discord_ipc_ok = false;
         #[cfg(windows)]
         {
             if cfg.discord.enabled {
