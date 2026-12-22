@@ -1,0 +1,47 @@
+[project]
+name = "Project R"
+edition = "Chapter 5 Season 4"
+build_version = "31.40"
+engine_version = "UE 5.4"
+mode = "offline_single_player"
+progression_mode = "unlock_all"
+
+[network]
+bind_address = "127.0.0.1"
+http_eos_port = 3551
+xmpp_ws_port = 3552
+admin_api_port = 3553
+gameserver_udp_port = 7777
+net_tick_rate = 60
+
+[storage]
+database_dir = "./ProjectR_Data"
+database_file = "./ProjectR_Data/projectr_vault.redb"
+pak_data_dir = "./ProjectR_Data"
+
+[launcher]
+game_executable = "FortniteClient-Win64-Shipping.exe"
+hook_dll = "ProjectR_Hook.dll"
+gameserver_dll = "ProjectR_GS.dll"
+discord_bridge = "ProjectR-Bot.exe"
+backend_executable = "ProjectR-Backend.exe"
+
+[economy]
+starting_vbucks = 13500
+starting_return_tickets = 3
+reward_per_elim = 50
+reward_per_win = 500
+reward_per_stw_mission = 200
+reward_per_creative_15m = 75
+
+[shop_ai]
+rotation_hours = 24
+daily_slots = 12
+featured_slots = 8
+curated_bundle_slots = 4
+
+[shield]
+enabled = true
+enforce_loopback_only = true
+verify_dll_signatures = true
+telemetry_interval_secs = 15

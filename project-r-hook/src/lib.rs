@@ -1,0 +1,120 @@
+pub mod hooks_bypass;
+pub mod hooks_isolation;
+pub mod hooks_network;
+pub mod shield_guard;
+pub mod trainer;
+
+use project_r_shared::ProjectRConfig;
+use std::ffi::{c_char, CStr, CString};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static ACTIVE_HOOK_COUNT: AtomicUsize = AtomicUsize::new(0);
+static TARGET_URL: OnceLock<CString> = OnceLock::new();
+static TRAINER_JSON: OnceLock<std::sync::Mutex<CString>> = OnceLock::new();
+
+fn resolve_target_url() -> &'static CString {
+    TARGET_URL.get_or_init(|| {
+        let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
+        CString::new(format!("http://{}", cfg.http_addr())).expect("valid target URL")
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_Init() -> bool {
+    if INITIALIZED.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let _ = resolve_target_url();
+
+    #[cfg(windows)]
+    unsafe {
+        let mut count = 0usize;
+        count += hooks_network::win::install();
+        count += hooks_isolation::win::install();
+        count += hooks_bypass::win::install();
+        count += shield_guard::win::install();
+        ACTIVE_HOOK_COUNT.store(count, Ordering::SeqCst);
+        trainer::win::spawn_hotkey_watcher();
+    }
+
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_Shutdown() {
+    INITIALIZED.store(false, Ordering::SeqCst);
+    ACTIVE_HOOK_COUNT.store(0, Ordering::SeqCst);
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_GetTargetUrl() -> *const c_char {
+    resolve_target_url().as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_VerifyExports() -> u32 {
+    7 // Number of ProjectR_Hook_* exported symbols
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_GetActiveCount() -> usize {
+    ACTIVE_HOOK_COUNT.load(Ordering::Relaxed)
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_VerifyAdminSecret(secret_ptr: *const c_char) -> bool {
+    if secret_ptr.is_null() {
+        return false;
+    }
+    let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
+    #[cfg(windows)]
+    {
+        return shield_guard::win::authorize_admin_secret(&secret);
+    }
+    #[cfg(not(windows))]
+    {
+        shield_guard::verify_admin_secret(&secret)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_GetTrainerStateJson() -> *const c_char {
+    let lock = TRAINER_JSON
+        .get_or_init(|| std::sync::Mutex::new(CString::new("{}").unwrap()));
+    let json = trainer::snapshot_json();
+    if let Ok(mut guard) = lock.lock() {
+        *guard = CString::new(json).unwrap_or_else(|_| CString::new("{}").unwrap());
+        return guard.as_ptr();
+    }
+    b"{}\0".as_ptr() as *const c_char
+}
+
+#[cfg(windows)]
+#[no_mangle]
+pub extern "system" fn DllMain(
+    hinst_dll: windows::Win32::Foundation::HMODULE,
+    fdw_reason: u32,
+    _lpv_reserved: *mut std::ffi::c_void,
+) -> i32 {
+    const DLL_PROCESS_ATTACH: u32 = 1;
+    const DLL_PROCESS_DETACH: u32 = 0;
+
+    match fdw_reason {
+        DLL_PROCESS_ATTACH => {
+            unsafe {
+                let _ = windows::Win32::System::LibraryLoader::DisableThreadLibraryCalls(hinst_dll);
+            }
+            std::thread::spawn(|| {
+                ProjectR_Hook_Init();
+            });
+        }
+        DLL_PROCESS_DETACH => {
+            ProjectR_Hook_Shutdown();
+        }
+        _ => {}
+    }
+    1
+}

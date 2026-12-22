@@ -6,3 +6,28 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Rust
+target/
+Cargo.lock
+
+# .NET
+bin/
+obj/
+
+# C++ / MSVC
+.vs/
+x64/
+Debug/
+Release/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# Project R packaging & reference clones
+refs/
+release_pkg/
+ProjectR-Windows-x64.zip

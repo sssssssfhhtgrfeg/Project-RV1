@@ -1,0 +1,14 @@
+[package]
+name = "project-r-discord"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ProjectR-Bot"
+path = "src/main.rs"
+
+[dependencies]
+project-r-shared = { path = "../project-r-shared" }
+serde.workspace = true
+serde_json.workspace = true
