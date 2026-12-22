@@ -621,8 +621,8 @@ async function runCommandAgainstVault(
         extras: 'Extras',
         exclusives: 'Exclusives',
       };
-      const wantedCat = rawCat === 'all' ? null : categoryMap[rawCat];
-      if (rawCat !== 'all' && !wantedCat) {
+      const wantedCat = rawCat === 'all' || rawCat === 'exclusives' ? null : categoryMap[rawCat];
+      if (rawCat !== 'all' && rawCat !== 'exclusives' && !wantedCat) {
         return {
           title: 'Unknown Category',
           description: 'Use a category from the `/search` choices, or leave it out for all items.',
