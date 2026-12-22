@@ -289,5 +289,4 @@ To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or th
 #
 # Test from iPhone Safari: http://CHROMEBOOK_LAN_IP:3551/health
 
-sudo apt install -y usbmuxd libimobiledevice-utils
-idevice_id -l
+
