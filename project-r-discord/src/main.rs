@@ -1429,6 +1429,11 @@ async fn run_discord_gateway_loop(
                                         .find(|o| o["name"] == "exclusives_only")
                                         .and_then(|o| o["value"].as_bool())
                                         .unwrap_or(false);
+                                    let category = options
+                                        .iter()
+                                        .find(|o| o["name"] == "category")
+                                        .and_then(|o| o["value"].as_str())
+                                        .unwrap_or("all");
 
                                     let loaded: Result<(String, u32, Vec<locker_image::LockerRenderEntry>), String> =
                                         match source {
@@ -1527,6 +1532,21 @@ async fn run_discord_gateway_loop(
                                         Ok((dname, lvl, mut entries)) => {
                                             if exclusives_only {
                                                 entries.retain(|e| e.meta.exclusive);
+                                            } else {
+                                                match category {
+                                                    "outfits" => entries.retain(|e| e.meta.category == "Outfits"),
+                                                    "back_blings" => entries.retain(|e| e.meta.category == "Back Blings"),
+                                                    "pickaxes" => entries.retain(|e| e.meta.category == "Pickaxes"),
+                                                    "gliders" => entries.retain(|e| e.meta.category == "Gliders"),
+                                                    "emotes" => entries.retain(|e| e.meta.category == "Emotes"),
+                                                    "wraps" => entries.retain(|e| e.meta.category == "Wraps"),
+                                                    "kicks" => entries.retain(|e| e.meta.category == "Kicks"),
+                                                    "vehicles" => entries.retain(|e| e.meta.category == "Vehicles"),
+                                                    "jam_tracks" => entries.retain(|e| e.meta.category == "Jam Tracks"),
+                                                    "extras" => entries.retain(|e| e.meta.category == "Extras"),
+                                                    "exclusives" => entries.retain(|e| e.meta.exclusive),
+                                                    _ => {}
+                                                }
                                             }
                                             match locker_image::render_ak47_collage(
                                                 &rest_client,
