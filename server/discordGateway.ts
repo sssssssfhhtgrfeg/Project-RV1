@@ -7,6 +7,7 @@ import {
   isPrivateLanIpv4,
   isSupportedBuildVersion,
   normalizeDeviceId,
+  resolveVaultPath,
   rotateVaultShop,
   updateVault,
 } from './vaultStore.ts';
@@ -506,12 +507,18 @@ export function startDiscordBotGateway(token: string) {
                   const trimmed = rawTarget.trim();
                   if (trimmed.startsWith('{')) {
                     athenaJson = trimmed;
-                  } else if (fs.existsSync(trimmed)) {
-                    athenaJson = fs.readFileSync(trimmed, 'utf8');
                   } else {
-                    throw new Error(`File not found: ${trimmed}. Leave target blank to check your synced Project R athena.json.`);
-                  }
+                    try {
+                      const resolvedTarget = resolveVaultPath(trimmed);
+                      if (!fs.existsSync(resolvedTarget)) {
+                        throw new Error('File not found');
+                      }
+                      athenaJson = fs.readFileSync(resolvedTarget, 'utf8');
+                    } catch {
+                      throw new Error('Target must be a file inside ProjectR_Data.');
+                    }
                 }
+              }
               }
 
               const theme: LockerTheme = optStr(options, 'theme') === 'fortnite_gg' ? 'fortnite_gg' : 'ak47';

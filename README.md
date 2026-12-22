@@ -8,6 +8,28 @@
 
 # Project R (`OT1 – v44.10`)
 
+> **Local-only security boundary:** The web portal and backend bind to `127.0.0.1` only. Do not expose
+> their ports through a public tunnel or port-forwarding rule. The LAN console bridge, where explicitly
+> enabled, must remain restricted to private IPv4 networks and must not be used as an admin host.
+
+## Quick Start
+
+Project R does not include or download Fortnite game files. You must provide a legally obtained,
+locally stored Fortnite build that you are authorized to preserve and use.
+
+1. Install Node.js and Rust for the web/desktop tools you plan to run.
+2. Clone this repository and install web dependencies with `npm install`.
+3. Copy `.env.example` to `.env`, then set only the Discord credentials and secrets you intend to use.
+4. Run `npm run dev` to start the local web portal at `http://127.0.0.1:3000`.
+5. Open the launcher, select a supported local Fortnite build folder, and choose **Prepare & Clone Client**
+   before starting an offline session.
+
+The `ProjectR-Launcher` can prepare the build, select a target device, configure the offline backend,
+manage the locker and V-Bucks vault, render locker images, configure Discord, and start or stop
+a local session. The Rust backend and bot provide the local EOS/XMPP, vault, locker, matchmaking,
+Discord, and shield services. These services remain loopback-only unless a private-LAN bridge is
+explicitly configured and validated for a console or handheld.
+
 Offline, single-player Fortnite preservation suite supporting **Online Test Alpha (`OT1`) through Current Season (`v44.10`, Fortnite Infinite S1)** across all supported hardware:
 - **Windows Desktop (`x64`)**
 - **Gaming Laptops (`144Hz–240Hz DX12`)**
@@ -193,7 +215,7 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or the Web Portal even when Fortnite is closed, and control your launcher:
 
 1. Open the **Project R Web Portal** (`Locker & Stats` and `Discord Bot & Servers` tabs) to sign in with Discord, link your server, and inspect/edit your Cosmetics, V-Bucks, Career Stats, Battle Pass Level, and Item Shop anytime—with zero game launch required.
-2. Put your **Application Client ID** and **Server (Guild) ID** in `ProjectR.toml`:
+2. Create a Discord application and set its OAuth2 redirect URI to `http://127.0.0.1:3000/auth/callback`. Put its **Application Client ID** and **Client Secret** in your local `.env`, then add the **Server (Guild) ID** and client ID to `ProjectR.toml`:
    ```toml
    [discord]
    enabled = true
@@ -203,7 +225,7 @@ To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or th
    ipc_port = 3554
    presence_update_secs = 15
    ```
-3. Set your **Discord Bot Token** in AI Studio Secrets (keeps the bot online 24/7 via the Web Portal) or in your local terminal before running `ProjectR-Bot`:
+3. Set your **Discord Bot Token** in your local environment before running `ProjectR-Bot`:
    - **Windows PowerShell:** `$env:DISCORD_BOT_TOKEN = "YOUR_BOT_TOKEN"; .\ProjectR-Bot.exe`
    - **Linux / Mac:** `export DISCORD_BOT_TOKEN="YOUR_BOT_TOKEN" && ./ProjectR-Bot`
 

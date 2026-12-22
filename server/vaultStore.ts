@@ -76,8 +76,32 @@ export interface PortalVaultState {
   shopOffers: ShopCatalogOffer[];
 }
 
-const VAULT_DIR = path.resolve('ProjectR_Data');
+const VAULT_DIR = path.resolve(process.cwd(), 'ProjectR_Data');
 const VAULT_FILE = path.join(VAULT_DIR, 'portal_vault.json');
+
+export function resolveVaultPath(requestedName: string): string {
+  if (
+    !requestedName ||
+    path.isAbsolute(requestedName) ||
+    /^[a-zA-Z]:[\\/]/.test(requestedName) ||
+    requestedName.startsWith('\\\\') ||
+    requestedName.includes('\0')
+  ) {
+    throw new Error('Invalid vault path.');
+  }
+  const segments = requestedName.split(/[\\/]+/);
+  if (segments.includes('..')) throw new Error('Invalid vault path.');
+  const normalizedName = segments[0] === 'ProjectR_Data'
+    ? segments.slice(1).join(path.sep)
+    : requestedName;
+  const resolved = fs.realpathSync(path.resolve(VAULT_DIR, normalizedName));
+  const base = fs.realpathSync(VAULT_DIR);
+  const relative = path.relative(base, resolved);
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error('Invalid vault path.');
+  }
+  return resolved;
+}
 
 export const STW_MISSIONS: StwMission[] = [
   { zone: 'Stonewood', missionName: 'Fight the Storm (PL 5)', powerLevel: 5, vbucksReward: 50 },

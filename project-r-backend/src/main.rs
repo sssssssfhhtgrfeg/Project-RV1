@@ -4,7 +4,7 @@ mod shop_ai;
 mod xmpp;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
@@ -32,6 +32,7 @@ struct AppState {
     config: ProjectRConfig,
     store: Arc<VaultStore>,
     xmpp_tx: broadcast::Sender<String>,
+    xmpp_access_tokens: Arc<RwLock<HashMap<String, i64>>>,
     active_build_version: Arc<RwLock<String>>,
     remote_launcher: Arc<RwLock<LauncherRemoteState>>,
     target_device: Arc<RwLock<TargetDevicePlatform>>,
@@ -43,6 +44,7 @@ fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
         if is_supported_build_version(hdr) {
             return hdr.trim().to_string();
         }
+
     }
     if let Some(ua) = headers.get("user-agent").and_then(|v| v.to_str().ok()) {
         if let Some(idx) = ua.find("Release-") {
@@ -61,6 +63,41 @@ fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
         .read()
         .map(|g| g.clone())
         .unwrap_or_else(|_| state.config.project.build_version.clone())
+}
+
+fn issue_access_token(state: &AppState) -> Result<(String, i64, String), String> {
+    let token = format!("projectr_token_{}", Uuid::new_v4());
+    let expires_at = Utc::now() + chrono::Duration::hours(8);
+    let expires_at_unix = expires_at.timestamp();
+    let mut tokens = state
+        .xmpp_access_tokens
+        .write()
+        .map_err(|_| "XMPP access-token registry is unavailable".to_string())?;
+    let now = Utc::now().timestamp();
+    tokens.retain(|_, expiry| *expiry > now);
+    while tokens.len() >= 5000 {
+        let oldest_token = tokens
+            .iter()
+            .min_by_key(|(_, expiry)| **expiry)
+            .map(|(token, _)| token.clone());
+        if let Some(oldest_token) = oldest_token {
+            tokens.remove(&oldest_token);
+        } else {
+            break;
+        }
+    }
+    tokens.insert(token.clone(), expires_at_unix);
+    Ok((token, expires_at_unix, expires_at.to_rfc3339()))
+}
+
+fn access_token_expiry(state: &AppState, token: &str) -> Option<i64> {
+    state
+        .xmpp_access_tokens
+        .read()
+        .ok()?
+        .get(token)
+        .copied()
+        .filter(|expires_at| *expires_at > Utc::now().timestamp())
 }
 
 fn api_error(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<serde_json::Value>) {
@@ -153,7 +190,7 @@ async fn datarouter_stub() -> impl IntoResponse {
     StatusCode::NO_CONTENT
 }
 
-async fn oauth_token(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn oauth_token(State(state): State<Arc<AppState>>) -> axum::response::Response {
     let account_id = "ProjectR_OfflineUser";
     let vault = state
         .store
@@ -168,10 +205,18 @@ async fn oauth_token(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             )
         });
 
+    let (access_token, expires_at_unix, expires_at) = match issue_access_token(&state) {
+        Ok(token) => token,
+        Err(err) => {
+            error!("[ProjectR-Backend] Failed to issue OAuth token: {err}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Token service unavailable").into_response();
+        }
+    };
+
     Json(json!({
-        "access_token": format!("projectr_token_{}", Uuid::new_v4()),
-        "expires_in": 28800,
-        "expires_at": "2099-12-31T23:59:59.999Z",
+        "access_token": access_token,
+        "expires_in": expires_at_unix.saturating_sub(Utc::now().timestamp()),
+        "expires_at": expires_at,
         "token_type": "bearer",
         "refresh_token": format!("projectr_refresh_{}", Uuid::new_v4()),
         "refresh_expires": 115200,
@@ -181,7 +226,7 @@ async fn oauth_token(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "displayName": vault.display_name,
         "app": "fortnite",
         "in_app_id": vault.account_id
-    }))
+    })).into_response()
 }
 
 async fn account_info(Path(account_id): Path<String>, State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -529,7 +574,7 @@ async fn mcp_client_command(
                     item_id: None,
                     item: None,
                     name: Some("profile".to_string()),
-                    value: Some(serde_json::to_value(profile).unwrap_or_default()),
+                    value: Some(serde_json::to_value(&profile).unwrap_or_default()),
                 }],
                 profile_command_revision: profile.command_revision,
                 server_time: Utc::now(),
@@ -1114,22 +1159,41 @@ async fn post_launcher_remote(
     (StatusCode::OK, Json(out))
 }
 
-async fn oauth_verify() -> impl IntoResponse {
-    Json(json!({
-        "token": "projectr_verified_token",
+async fn oauth_verify(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let token_and_expiry = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .and_then(|token| access_token_expiry(&state, token).map(|expiry| (token, expiry)));
+    let Some((token, expires_at)) = token_and_expiry else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error":"Unauthorized"})));
+    };
+    let Some(expires_at_string) = chrono::DateTime::<Utc>::from_timestamp(expires_at, 0)
+        .map(|value| value.to_rfc3339())
+    else {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Token service unavailable");
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+        "token": token,
         "session_id": "projectr_session_v1",
         "token_type": "bearer",
         "client_id": "projectr_client",
         "internal_client": true,
         "client_service": "fortnite",
         "account_id": "ProjectR_OfflineUser",
-        "expires_in": 28800,
-        "expires_at": "2099-12-31T23:59:59.999Z",
+        "expires_in": expires_at.saturating_sub(Utc::now().timestamp()),
+        "expires_at": expires_at_string,
         "auth_method": "password",
         "display_name": "ProjectRUser",
         "app": "fortnite",
         "in_app_id": "ProjectR_OfflineUser"
-    }))
+        })),
+    )
 }
 
 async fn oauth_kill_sessions() -> impl IntoResponse {
@@ -1379,15 +1443,6 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/stw/missions", get(stw_missions))
         .route("/api/projectr/seasons", get(list_supported_seasons))
         .route("/api/projectr/platforms", get(list_supported_platforms))
-        .route("/api/projectr/admin/season", post(admin_set_season))
-        .route(
-            "/api/projectr/launcher/remote",
-            get(get_launcher_remote).post(post_launcher_remote),
-        )
-        .route("/api/projectr/admin/locker", post(admin_locker_command))
-        .route("/api/projectr/admin/locker/:action", post(admin_locker_named_action))
-        .route("/api/projectr/admin/mode", post(admin_toggle_progression))
-        .route("/api/projectr/admin/vault", get(admin_vault_snapshot))
         .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
         .route("/api/projectr/shield/status", get(shield_status))
         .layer(CorsLayer::permissive())
@@ -1453,10 +1508,14 @@ async fn main() {
         config: config.clone(),
         store,
         xmpp_tx: xmpp_tx.clone(),
+        xmpp_access_tokens: Arc::new(RwLock::new(HashMap::new())),
     });
 
     let http_addr = config.http_bind_addr();
     let xmpp_addr = config.xmpp_bind_addr();
+    let allow_private_lan =
+        (config.platform.lan_bridge_enabled || config.platform.target_device.requires_lan_bridge())
+            && is_private_lan_ipv4(&config.platform.lan_host_ip);
     // Admin API remains strictly loopback-bound even when console/mobile LAN bridge is enabled.
     let admin_addr = config.admin_addr();
 
@@ -1487,7 +1546,12 @@ async fn main() {
         res = axum::serve(admin_listener, admin_app) => {
             if let Err(e) = res { error!("[ProjectR-Backend] Admin API exited: {e}"); }
         }
-        res = xmpp::run_xmpp_server(xmpp_addr, xmpp_tx) => {
+        res = xmpp::run_xmpp_server(
+            xmpp_addr,
+            xmpp_tx,
+            allow_private_lan,
+            state.xmpp_access_tokens.clone(),
+        ) => {
             if let Err(e) = res { error!("[ProjectR-Backend] XMPP server exited: {e}"); }
         }
     }

@@ -816,12 +816,16 @@ impl Default for ProjectRConfig {
 impl ProjectRConfig {
     pub fn load_or_default(path: &Path) -> Self {
         let Ok(raw) = fs::read_to_string(path) else {
-            return Self::default();
+            let mut cfg = Self::default();
+            cfg.shield.enforce_loopback_only = true;
+            cfg.network.bind_address = "127.0.0.1".to_string();
+            return cfg;
         };
         let mut cfg: Self = toml::from_str(&raw).unwrap_or_default();
         let allow_lan = cfg.platform.lan_bridge_enabled || cfg.platform.target_device.requires_lan_bridge();
-        cfg.network.bind_address = if allow_lan {
-            "0.0.0.0".to_string()
+        cfg.shield.enforce_loopback_only = !allow_lan;
+        cfg.network.bind_address = if allow_lan && is_private_lan_ipv4(&cfg.platform.lan_host_ip) {
+            cfg.platform.lan_host_ip.clone()
         } else {
             "127.0.0.1".to_string()
         };
@@ -834,10 +838,11 @@ impl ProjectRConfig {
 
     pub fn bind_host(&self) -> &str {
         if self.platform.lan_bridge_enabled || self.platform.target_device.requires_lan_bridge() {
-            "0.0.0.0"
-        } else {
-            "127.0.0.1"
+            if is_private_lan_ipv4(&self.platform.lan_host_ip) {
+                return self.platform.lan_host_ip.as_str();
+            }
         }
+        "127.0.0.1"
     }
 
     pub fn advertised_host(&self) -> &str {

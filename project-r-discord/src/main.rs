@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 const DISCORD_API_BASE: &str = "https://discord.com/api/v10";
 const DISCORD_GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
+const COLOR_RED: u32 = 0xDC2626;
 
 #[derive(Clone)]
 struct BotRuntimeState {

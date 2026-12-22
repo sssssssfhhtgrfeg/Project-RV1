@@ -419,6 +419,95 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '12mb' }));
 app.use(cookieParser());
 
+const PUBLIC_API_PATHS = new Set([
+  '/api/bot/config',
+  '/api/bot/commands',
+  '/api/auth/url',
+  '/api/bot/invite-url',
+  '/api/auth/status',
+  '/api/auth/logout',
+]);
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  if (!address) return false;
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+interface RateBucket {
+  hits: number;
+  resetAt: number;
+}
+
+const rateBuckets = new Map<string, RateBucket>();
+
+function rateLimit(req: express.Request, res: express.Response, maxHits: number, windowMs: number): boolean {
+  const address = req.socket.remoteAddress || req.ip || 'unknown';
+  const routeGroup =
+    req.path === '/api/auth/url' || req.path === '/api/bot/invite-url'
+      ? req.path
+      : req.path.startsWith('/auth/callback')
+        ? 'oauth-callback'
+        : req.path.startsWith('/api/downloads/')
+          ? 'downloads'
+          : 'api';
+  const key = `${address}:${routeGroup}`;
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(key, { hits: 1, resetAt: now + windowMs });
+    return true;
+  }
+  bucket.hits += 1;
+  if (bucket.hits > maxHits) {
+    res.setHeader('Retry-After', Math.ceil((bucket.resetAt - now) / 1000));
+    res.status(429).json({ error: 'Too many requests.' });
+    return false;
+  }
+  return true;
+}
+
+function isPublicApiPath(req: express.Request): boolean {
+  if (req.method === 'GET' && req.path.startsWith('/api/downloads/')) return true;
+  if (req.method === 'GET' && req.path.startsWith('/auth/callback')) return true;
+  return PUBLIC_API_PATHS.has(req.path);
+}
+
+app.use((req, res, next) => {
+  if (!isLoopbackAddress(req.ip || req.socket.remoteAddress)) {
+    res.status(403).json({ error: 'Forbidden.' });
+    return;
+  }
+
+  if (req.path === '/api/auth/url' || req.path === '/api/bot/invite-url') {
+    if (!rateLimit(req, res, 10, 10 * 60 * 1000)) return;
+  } else if (req.path.startsWith('/auth/callback') || req.path.startsWith('/api/downloads/')) {
+    if (!rateLimit(req, res, 30, 60 * 1000)) return;
+  } else if (req.path.startsWith('/api/')) {
+    if (!rateLimit(req, res, 120, 60 * 1000)) return;
+  }
+
+  if (!req.path.startsWith('/api/') || isPublicApiPath(req)) {
+    next();
+    return;
+  }
+
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  if (!getSessionEntry(sid)) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!isAllowedRequestOrigin(req.headers.origin) && req.method !== 'GET') {
+    res.status(403).json({ error: 'Forbidden.' });
+    return;
+  }
+  next();
+});
+
+function hasExactJsonKeys(body: unknown, allowedKeys: string[]): body is Record<string, unknown> {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  return Object.keys(body).every((key) => allowedKeys.includes(key));
+}
+
 const BASE_COOKIE_OPTIONS = {
   httpOnly: true,
   secure: true,
@@ -536,6 +625,15 @@ app.post('/api/vault/mode', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
+  if (!hasExactJsonKeys(req.body, ['progressionMode']) ||
+      typeof req.body.progressionMode !== 'string') {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  if (!['unlock_all', 'progression'].includes(req.body.progressionMode)) {
+    res.status(400).json({ error: 'Invalid progression mode.' });
+    return;
+  }
   const mode = req.body?.progressionMode === 'progression' ? 'progression' : 'unlock_all';
   const vault = updateVault((v) => {
     if (mode === 'unlock_all') {
@@ -570,6 +668,10 @@ app.post('/api/vault/vbucks', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
+  if (!hasExactJsonKeys(req.body, ['amount']) || typeof req.body.amount !== 'number') {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
   const raw = Number(req.body?.amount);
   if (Number.isNaN(raw)) {
     res.status(400).json({ error: 'Provide a numeric V-Bucks amount.' });
@@ -587,6 +689,11 @@ app.post('/api/vault/season', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
+  if (!hasExactJsonKeys(req.body, ['buildVersion']) ||
+      typeof req.body.buildVersion !== 'string') {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
   const ver = String(req.body?.buildVersion || '').trim().replace(/^v/i, '');
   if (!isSupportedBuildVersion(ver)) {
     res.status(400).json({ error: 'Supported versions are OT1 (Alpha) through 44.10 (Current Season).' });
@@ -601,6 +708,12 @@ app.post('/api/vault/season', (req, res) => {
 app.post('/api/vault/platform', (req, res) => {
   if (!isAllowedRequestOrigin(req.headers.origin)) {
     res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  if (!hasExactJsonKeys(req.body, ['targetDevice', 'lanHostIp']) ||
+      typeof req.body.targetDevice !== 'string' ||
+      typeof req.body.lanHostIp !== 'string') {
+    res.status(400).json({ error: 'Invalid request payload.' });
     return;
   }
   const device = normalizeDeviceId(String(req.body?.targetDevice || ''));
@@ -625,7 +738,13 @@ app.post('/api/vault/grant', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
-  const templateId = String(req.body?.templateId || '').trim();
+  if (!hasExactJsonKeys(req.body, ['templateId', 'name']) ||
+      typeof req.body.templateId !== 'string' ||
+      (req.body.name !== undefined && typeof req.body.name !== 'string')) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const templateId = String(req.body.templateId || '').trim();
   if (!templateId || templateId.length > 160) {
     res.status(400).json({ error: 'Provide a valid Template ID (1 - 160 chars).' });
     return;
@@ -641,7 +760,12 @@ app.post('/api/vault/revoke', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
-  const templateId = String(req.body?.templateId || '').trim();
+  if (!hasExactJsonKeys(req.body, ['templateId']) ||
+      typeof req.body.templateId !== 'string') {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const templateId = String(req.body.templateId || '').trim();
   if (!templateId) {
     res.status(400).json({ error: 'Missing templateId.' });
     return;
@@ -655,8 +779,14 @@ app.post('/api/vault/equip', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
-  const slot = String(req.body?.slot || '') as keyof EquippedLoadout;
-  const templateId = String(req.body?.templateId || '').trim();
+  if (!hasExactJsonKeys(req.body, ['slot', 'templateId']) ||
+      typeof req.body.slot !== 'string' ||
+      typeof req.body.templateId !== 'string') {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const slot = String(req.body.slot || '') as keyof EquippedLoadout;
+  const templateId = String(req.body.templateId || '').trim();
   const validSlots: Array<keyof EquippedLoadout> = [
     'character',
     'backpack',
@@ -680,6 +810,10 @@ app.get('/api/locker/cache-status', (_req, res) => {
 });
 
 app.post('/api/locker/cache-warm', async (_req, res) => {
+  if (_req.body !== undefined && !hasExactJsonKeys(_req.body, [])) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
   try {
     await getCosmeticIndex(true);
     res.json({ ok: true, cache: getCosmeticCacheStats() });
@@ -694,6 +828,55 @@ app.post('/api/locker/cache-warm', async (_req, res) => {
 app.post('/api/locker/render', async (req, res) => {
   try {
     const body = (req.body || {}) as Record<string, unknown>;
+    if (!hasExactJsonKeys(body, [
+      'source',
+      'target',
+      'athenaJson',
+      'theme',
+      'category',
+      'sort',
+      'exclusivesOnly',
+      'displayName',
+    ])) {
+      res.status(400).json({ error: 'Invalid request payload.' });
+      return;
+    }
+    const sources = ['account', 'fortnite_gg', 'athena_json', 'athena'];
+    const themes = ['ak47', 'fortnite_gg'];
+    const categories = [
+      'all',
+      'exclusives',
+      'outfits',
+      'back_blings',
+      'pickaxes',
+      'gliders',
+      'emotes',
+      'wraps',
+      'kicks',
+      'vehicles',
+      'jam_tracks',
+      'extras',
+    ];
+    const sorts = ['rarity', 'price', 'season', 'alphabetical'];
+    if (
+      (body['source'] !== undefined &&
+        (typeof body['source'] !== 'string' || !sources.includes(body['source']))) ||
+      (body['target'] !== undefined &&
+        (typeof body['target'] !== 'string' || body['target'].length > 4096)) ||
+      (body['athenaJson'] !== undefined && typeof body['athenaJson'] !== 'string') ||
+      (body['theme'] !== undefined &&
+        (typeof body['theme'] !== 'string' || !themes.includes(body['theme']))) ||
+      (body['category'] !== undefined &&
+        (typeof body['category'] !== 'string' || !categories.includes(body['category']))) ||
+      (body['sort'] !== undefined &&
+        (typeof body['sort'] !== 'string' || !sorts.includes(body['sort']))) ||
+      (body['exclusivesOnly'] !== undefined && typeof body['exclusivesOnly'] !== 'boolean') ||
+      (body['displayName'] !== undefined &&
+        (typeof body['displayName'] !== 'string' || body['displayName'].length > 80))
+    ) {
+      res.status(400).json({ error: 'Invalid request payload.' });
+      return;
+    }
     const rawSource = String(body['source'] || 'account').toLowerCase();
     const source: LockerSource =
       rawSource === 'fortnite_gg'
@@ -778,8 +961,15 @@ app.post('/api/vault/progressive', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
-  const peely = req.body?.solidGoldPeelyPercent;
-  const eightBall = req.body?.scratched8BallPercent;
+  if (!hasExactJsonKeys(req.body, ['solidGoldPeelyPercent', 'scratched8BallPercent']) ||
+      (req.body.solidGoldPeelyPercent === undefined && req.body.scratched8BallPercent === undefined) ||
+      (req.body.solidGoldPeelyPercent !== undefined && typeof req.body.solidGoldPeelyPercent !== 'number') ||
+      (req.body.scratched8BallPercent !== undefined && typeof req.body.scratched8BallPercent !== 'number')) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const peely = req.body.solidGoldPeelyPercent;
+  const eightBall = req.body.scratched8BallPercent;
   const vault = updateVault((v) => {
     if (typeof peely === 'number' && !Number.isNaN(peely)) {
       v.solidGoldPeelyPercent = Math.max(0, Math.min(100, Math.trunc(peely)));
@@ -797,7 +987,24 @@ app.post('/api/vault/stats', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
-  const body = (req.body || {}) as {
+  if (!hasExactJsonKeys(req.body, [
+    'wins',
+    'eliminations',
+    'matchesPlayed',
+    'battlePassLevel',
+    'stwPowerLevel',
+  ])) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  if (
+    Object.keys(req.body).length === 0 ||
+    Object.values(req.body).some((value) => typeof value !== 'number' || !Number.isFinite(value))
+  ) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const body = req.body as {
     wins?: number;
     eliminations?: number;
     matchesPlayed?: number;
@@ -831,6 +1038,10 @@ app.post('/api/vault/shop/rotate', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
+  if (req.body !== undefined && !hasExactJsonKeys(req.body, [])) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
   const vault = rotateVaultShop('Web Portal');
   res.json({ ok: true, vault });
 });
@@ -840,7 +1051,11 @@ app.post('/api/vault/shop/buy', (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
-  const offerId = String(req.body?.offerId || '').trim();
+  if (!hasExactJsonKeys(req.body, ['offerId']) || typeof req.body.offerId !== 'string') {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const offerId = String(req.body.offerId || '').trim();
   const result = buyVaultShopOffer(offerId, 'Web Portal');
   if (!result.ok) {
     res.status(400).json({ error: result.error || 'Purchase failed.' });
@@ -856,7 +1071,7 @@ app.get('/api/auth/url', (_req, res) => {
   if (!clientId || !clientSecret) {
     res.status(500).json({
       error:
-        'DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are not configured in AI Studio Settings > Secrets.',
+        'DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are not configured in the local environment.',
     });
     return;
   }
@@ -886,7 +1101,7 @@ app.get('/api/bot/invite-url', (req, res) => {
   if (!clientId || !clientSecret) {
     res.status(500).json({
       error:
-        'DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are not configured in AI Studio Settings > Secrets.',
+        'DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are not configured in the local environment.',
     });
     return;
   }
@@ -941,25 +1156,16 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
     res
       .status(400)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, error || 'Missing authorization code from Discord'));
+      .send(renderOAuthCallbackHtml(false, 'OAuth authorization could not be completed.'));
     return;
   }
 
   const stateCheck = consumeOAuthStateDetailed(state, stateNonce);
   if (stateCheck !== 'ok') {
-    const messageByReason = {
-      missing_state: 'Invalid OAuth state (missing state parameter from Discord). Please try connecting again.',
-      missing_cookie:
-        'Your browser blocked the OAuth security cookie inside the preview frame. Click "Open in New Tab to Connect" below so Discord signs in with first-party cookies.',
-      unknown_or_expired:
-        'Your OAuth sign-in session expired or the server restarted before you finished authorizing. Click Connect again.',
-      nonce_mismatch:
-        'OAuth state mismatch (likely from opening two sign-in popups at once). Close extra popups and click Connect once.',
-    } as const;
     res
       .status(400)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, messageByReason[stateCheck]));
+      .send(renderOAuthCallbackHtml(false, 'OAuth authorization could not be completed.'));
     return;
   }
 
@@ -1127,6 +1333,10 @@ app.post('/api/discord/link', (req, res) => {
     return;
   }
 
+  if (!hasExactJsonKeys(req.body, ['guildId', 'guildName', 'botClientId', 'permissionsMask'])) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
   const body = req.body as {
     guildId?: unknown;
     guildName?: unknown;
@@ -1140,6 +1350,13 @@ app.post('/api/discord/link', (req, res) => {
   }
   if (!isSnowflake(body.botClientId)) {
     res.status(400).json({ error: 'Provide a valid numeric Discord Application Client ID.' });
+    return;
+  }
+  if (
+    body.permissionsMask !== undefined &&
+    (typeof body.permissionsMask !== 'string' || !/^\d+$/.test(body.permissionsMask))
+  ) {
+    res.status(400).json({ error: 'Provide a valid permissions value.' });
     return;
   }
   const permissionsMask =
@@ -1314,12 +1531,23 @@ app.post('/api/bot/register-commands', async (req, res) => {
   if (!botToken) {
     res.status(400).json({
       error:
-        'DISCORD_BOT_TOKEN is not configured in AI Studio Secrets. Alternatively, set $env:DISCORD_BOT_TOKEN locally on Windows and run ProjectR-Bot.exe to auto-register all commands.',
+        'DISCORD_BOT_TOKEN is not configured locally. Set $env:DISCORD_BOT_TOKEN on Windows or export DISCORD_BOT_TOKEN on Linux/macOS before running ProjectR-Bot.',
     });
     return;
   }
 
-  const body = (req.body || {}) as { guildId?: unknown; syncAll?: unknown };
+  if (!hasExactJsonKeys(req.body, ['guildId', 'syncAll'])) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const body = req.body as { guildId?: unknown; syncAll?: unknown };
+  if (
+    (body.guildId !== undefined && typeof body.guildId !== 'string') ||
+    (body.syncAll !== undefined && typeof body.syncAll !== 'boolean')
+  ) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
   const rawGuildId = typeof body.guildId === 'string' ? body.guildId.trim() : '';
   const syncAll = body.syncAll === true || rawGuildId === 'all';
 
@@ -1360,7 +1588,7 @@ async function startServer() {
       appType: 'spa',
     });
 
-    // HMR is disabled in AI Studio; serve a WebSocket-free Vite client runtime so CSS
+    // Serve a WebSocket-free Vite client runtime in local offline/preview mode so CSS
     // style injection and module helpers work cleanly without failing WS connections.
     app.get('/@vite/client', (_req, res) => {
       res.type('application/javascript; charset=utf-8').send(`
@@ -1424,8 +1652,8 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Project R Discord Portal listening on http://0.0.0.0:${port}`);
+  app.listen(port, '127.0.0.1', () => {
+    console.log(`Project R Discord Portal listening on http://127.0.0.1:${port}`);
     void syncVaultAthenaFile().catch(() => {});
 
     const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();

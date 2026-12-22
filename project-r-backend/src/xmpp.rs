@@ -1,7 +1,10 @@
 use futures_util::{SinkExt, StreamExt};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
+use project_r_shared::is_private_lan_ipv4;
+use std::collections::HashMap;
 use std::io::Cursor;
+use std::sync::{Arc, RwLock};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
@@ -28,33 +31,87 @@ pub fn build_profile_refresh_stanza(account_id: &str, reason: &str) -> String {
     String::from_utf8(writer.into_inner().into_inner()).unwrap_or_default()
 }
 
-fn parse_stanza_action(xml_text: &str) -> Option<(String, Option<String>)> {
+fn parse_stanza_action(xml_text: &str) -> Option<(String, Option<String>, Option<String>)> {
     let mut reader = Reader::from_str(xml_text);
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
+    let mut tag = None;
+    let mut id = None;
+    let mut text = None;
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let mut id = None;
+                if tag.is_none() {
+                    tag = Some(String::from_utf8_lossy(e.name().as_ref()).to_string());
+                }
                 for attr in e.attributes().flatten() {
-                    if attr.key.as_ref() == b"id" {
+                    if attr.key.as_ref() == b"id" && id.is_none() {
                         id = Some(String::from_utf8_lossy(&attr.value).to_string());
                     }
                 }
-                return Some((tag, id));
             }
-            Ok(Event::Eof) | Err(_) => return None,
+            Ok(Event::Text(e)) => text = Some(e.unescape().unwrap_or_default().into_owned()),
+            Ok(Event::Eof) => return tag.map(|tag| (tag, id, text)),
+            Err(_) => return None,
             _ => {}
         }
         buf.clear();
     }
 }
 
+fn decode_base64(value: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(value.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for &byte in value.as_bytes() {
+        if byte == b'=' { break; }
+        let val = match byte {
+            b'A'..=b'Z' => (byte - b'A') as u32,
+            b'a'..=b'z' => (byte - b'a' + 26) as u32,
+            b'0'..=b'9' => (byte - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        acc = (acc << 6) | val as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn is_valid_xmpp_auth(auth_text: Option<&str>, tokens: &HashMap<String, i64>) -> bool {
+    let Some(raw) = auth_text else { return false; };
+    let Some(decoded) = decode_base64(raw) else { return false; };
+    let mut fields = decoded.splitn(3, |byte| *byte == 0);
+    let Some(authzid) = fields.next() else { return false; };
+    let Some(username) = fields.next() else { return false; };
+    let Some(password) = fields.next() else { return false; };
+    if !authzid.is_empty() || (username != b"ProjectRUser" && username != b"ProjectR_OfflineUser") {
+        return false;
+    }
+    let Ok(token) = std::str::from_utf8(password) else { return false; };
+    tokens
+        .get(token)
+        .is_some_and(|expires_at| *expires_at > chrono::Utc::now().timestamp())
+}
+
 async fn handle_xmpp_connection(
     stream: TcpStream,
     mut refresh_rx: broadcast::Receiver<String>,
+    allow_private_lan: bool,
+    access_tokens: Arc<RwLock<HashMap<String, i64>>>,
 ) {
+    let peer_is_allowed = stream.peer_addr().map(|addr| {
+        let ip = addr.ip();
+        ip.is_loopback() || (allow_private_lan && ip.is_ipv4() && is_private_lan_ipv4(&ip.to_string()))
+    }).unwrap_or(false);
+    if !peer_is_allowed {
+        return;
+    }
     let ws = match tokio_tungstenite::accept_async(stream).await {
         Ok(ws) => ws,
         Err(err) => {
@@ -70,13 +127,21 @@ async fn handle_xmpp_connection(
             inbound = read.next() => {
                 match inbound {
                     Some(Ok(Message::Text(txt))) => {
-                        if let Some((tag, id)) = parse_stanza_action(&txt) {
+                        if let Some((tag, id, auth_text)) = parse_stanza_action(&txt) {
                             let reply = match tag.as_str() {
                                 "open" | "stream:stream" => {
                                     "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' from='projectr.local' id='projectr_xmpp_1' version='1.0'/>".to_string()
                                 }
                                 "auth" => {
-                                    "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>".to_string()
+                                    let authenticated = access_tokens
+                                        .read()
+                                        .map(|tokens| is_valid_xmpp_auth(auth_text.as_deref(), &tokens))
+                                        .unwrap_or(false);
+                                    if authenticated {
+                                        "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>".to_string()
+                                    } else {
+                                        "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>".to_string()
+                                    }
                                 }
                                 "iq" => {
                                     let iq_id = id.unwrap_or_else(|| "iq_1".to_string());
@@ -108,7 +173,12 @@ async fn handle_xmpp_connection(
     }
 }
 
-pub async fn run_xmpp_server(addr: String, tx: broadcast::Sender<String>) -> Result<(), String> {
+pub async fn run_xmpp_server(
+    addr: String,
+    tx: broadcast::Sender<String>,
+    allow_private_lan: bool,
+    access_tokens: Arc<RwLock<HashMap<String, i64>>>,
+) -> Result<(), String> {
     let listener = TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("Failed to bind XMPP WebSocket on {addr}: {e}"))?;
@@ -118,11 +188,54 @@ pub async fn run_xmpp_server(addr: String, tx: broadcast::Sender<String>) -> Res
         match listener.accept().await {
             Ok((stream, _)) => {
                 let rx = tx.subscribe();
-                tokio::spawn(handle_xmpp_connection(stream, rx));
+                tokio::spawn(handle_xmpp_connection(
+                    stream,
+                    rx,
+                    allow_private_lan,
+                    access_tokens.clone(),
+                ));
             }
             Err(err) => {
                 warn!("[ProjectR-XMPP] Accept error: {err}");
             }
         }
+
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_xmpp_auth;
+    use std::collections::HashMap;
+
+    #[test]
+    fn accepts_a_registered_sasl_access_token() {
+        let tokens = HashMap::from([("projectr_token_test".to_string(), i64::MAX)]);
+        assert!(is_valid_xmpp_auth(
+            Some("AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0"),
+            &tokens
+        ));
+    }
+
+    #[test]
+    fn rejects_unissued_tokens_and_spoofed_passwords() {
+        let tokens = HashMap::new();
+        assert!(!is_valid_xmpp_auth(
+            Some("AGp1bmsAanVuay1wcm9qZWN0cl9vZmZsaW5lLWp1bms="),
+            &tokens
+        ));
+        assert!(!is_valid_xmpp_auth(
+            Some("AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0"),
+            &tokens
+        ));
+    }
+
+    #[test]
+    fn rejects_expired_access_tokens() {
+        let tokens = HashMap::from([("projectr_token_test".to_string(), 0)]);
+        assert!(!is_valid_xmpp_auth(
+            Some("AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0"),
+            &tokens
+        ));
     }
 }

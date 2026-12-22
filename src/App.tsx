@@ -2122,7 +2122,7 @@ export default function App() {
                     <div className="border border-slate-800 bg-slate-900/50 rounded-md p-4 space-y-3">
                       <p className="text-xs text-slate-300 leading-relaxed">
                         {status && !status.oauthConfigured
-                          ? 'Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in AI Studio Settings > Secrets and register the callback URL below in the Discord Developer Portal.'
+                          ? 'Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in the local environment and register the callback URL below in the Discord Developer Portal.'
                           : 'Click Connect Discord Account to authorize read access to your Discord username and server list.'}
                       </p>
                       <button

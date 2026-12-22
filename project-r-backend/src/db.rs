@@ -1,6 +1,6 @@
 use dashmap::DashMap;
 use project_r_shared::{AccountVault, ProgressionMode, ProjectRConfig, ShieldTelemetryEvent, ShopAiCatalog};
-use redb::{Database, TableDefinition};
+use redb::{Database, ReadableTable, TableDefinition};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
