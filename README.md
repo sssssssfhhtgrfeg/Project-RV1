@@ -288,3 +288,6 @@ To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or th
 # Then open http://127.0.0.1:3000 in the Chromebook browser
 #
 # Test from iPhone Safari: http://CHROMEBOOK_LAN_IP:3551/health
+
+sudo apt install -y usbmuxd libimobiledevice-utils
+idevice_id -l
