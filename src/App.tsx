@@ -20,6 +20,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { isTrustedOAuthOrigin } from './lib/oauthOrigin';
+import { LockerCheckerPanel } from './components/LockerCheckerPanel';
 
 interface DiscordUser {
   id: string;
@@ -1653,6 +1654,9 @@ export default function App() {
                   </div>
                 </div>
               </div>
+
+              {/* AK47 × Fortnite.gg Locker Image Generator */}
+              <LockerCheckerPanel />
 
               {/* Active Equipped Loadout + Locker Inventory */}
               <div className="border border-slate-800 bg-[#0f172a] rounded-lg overflow-hidden">

@@ -33,6 +33,15 @@ import {
   updateVault,
   type EquippedLoadout,
 } from './server/vaultStore.ts';
+import {
+  getCosmeticCacheStats,
+  getCosmeticIndex,
+  renderLockerCollage,
+  type LockerCategoryFilter,
+  type LockerSortMode,
+  type LockerSource,
+  type LockerTheme,
+} from './server/lockerChecker.ts';
 import { getBotGatewayStatus, startDiscordBotGateway } from './server/discordGateway.ts';
 
 const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
@@ -189,16 +198,77 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
   },
   {
     name: 'locker',
-    description: 'Toggle between 100% Unlock All and Progression mode',
+    description: 'Generate an AK47 × Fortnite.gg locker collage PNG (or toggle unlock_all/progression)',
     type: 1,
     category: 'Game & Locker',
-    example: '/locker mode:Unlock All (OT1 through v44.10)',
+    example: '/locker source:Account theme:AK47 (1:1) category:All sort:Rarity',
     options: [
       {
-        name: 'mode',
-        description: 'Locker progression mode',
+        name: 'source',
+        description: 'Locker data source',
         type: 3,
-        required: true,
+        required: false,
+        choices: [
+          { name: 'Account', value: 'account' },
+          { name: 'Fortnite.gg ID/URL', value: 'fortnite_gg' },
+          { name: 'athena.json', value: 'athena_json' },
+        ],
+      },
+      {
+        name: 'target',
+        description: 'Fortnite.gg ID/URL, local athena.json path, or raw cosmetic IDs',
+        type: 3,
+        required: false,
+      },
+      {
+        name: 'theme',
+        description: 'Visual renderer theme',
+        type: 3,
+        required: false,
+        choices: [
+          { name: 'AK47 (1:1)', value: 'ak47' },
+          { name: 'Fortnite.gg Grid', value: 'fortnite_gg' },
+        ],
+      },
+      {
+        name: 'category',
+        description: 'Category section filter',
+        type: 3,
+        required: false,
+        choices: [
+          { name: 'All', value: 'all' },
+          { name: 'Outfits', value: 'outfits' },
+          { name: 'Pickaxes', value: 'pickaxes' },
+          { name: 'Back Blings', value: 'back_blings' },
+          { name: 'Gliders', value: 'gliders' },
+          { name: 'Emotes', value: 'emotes' },
+          { name: 'Wraps', value: 'wraps' },
+          { name: 'Exclusives', value: 'exclusives' },
+        ],
+      },
+      {
+        name: 'sort',
+        description: 'Item sort order',
+        type: 3,
+        required: false,
+        choices: [
+          { name: 'Rarity', value: 'rarity' },
+          { name: 'Price (V-Bucks)', value: 'price' },
+          { name: 'Season', value: 'season' },
+          { name: 'Alphabetical', value: 'alphabetical' },
+        ],
+      },
+      {
+        name: 'exclusives_only',
+        description: 'Only display OG / Exclusive highlighted items',
+        type: 5,
+        required: false,
+      },
+      {
+        name: 'mode',
+        description: 'Optional: toggle vault mode without generating an image',
+        type: 3,
+        required: false,
         choices: [
           { name: 'Unlock All (OT1 through v44.10)', value: 'unlock_all' },
           { name: 'Progression Mode', value: 'progression' },
@@ -339,7 +409,7 @@ function readProjectRTomlClientId(): string {
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json());
+app.use(express.json({ limit: '12mb' }));
 app.use(cookieParser());
 
 const BASE_COOKIE_OPTIONS = {
@@ -573,6 +643,76 @@ app.post('/api/vault/equip', (req, res) => {
   }
   const vault = equipVaultItem(slot, templateId, 'Web Portal');
   res.json({ ok: true, vault });
+});
+
+app.get('/api/locker/cache-status', (_req, res) => {
+  res.json({ ok: true, cache: getCosmeticCacheStats() });
+});
+
+app.post('/api/locker/cache-warm', async (_req, res) => {
+  try {
+    await getCosmeticIndex(true);
+    res.json({ ok: true, cache: getCosmeticCacheStats() });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to refresh cosmetic index.',
+    });
+  }
+});
+
+app.post('/api/locker/render', async (req, res) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawSource = String(body['source'] || 'account');
+    const source: LockerSource =
+      rawSource === 'fortnite_gg' || rawSource === 'athena_json' ? rawSource : 'account';
+    const rawTheme = String(body['theme'] || 'ak47');
+    const theme: LockerTheme = rawTheme === 'fortnite_gg' ? 'fortnite_gg' : 'ak47';
+    const allowedCats = new Set<LockerCategoryFilter>([
+      'all',
+      'exclusives',
+      'outfits',
+      'back_blings',
+      'pickaxes',
+      'gliders',
+      'emotes',
+      'wraps',
+      'kicks',
+      'vehicles',
+      'jam_tracks',
+    ]);
+    const rawCat = String(body['category'] || 'all') as LockerCategoryFilter;
+    const category: LockerCategoryFilter = allowedCats.has(rawCat) ? rawCat : 'all';
+    const allowedSorts = new Set<LockerSortMode>(['rarity', 'price', 'season', 'alphabetical']);
+    const rawSort = String(body['sort'] || 'rarity') as LockerSortMode;
+    const sort: LockerSortMode = allowedSorts.has(rawSort) ? rawSort : 'rarity';
+
+    const result = await renderLockerCollage({
+      source,
+      target: typeof body['target'] === 'string' ? body['target'] : undefined,
+      athenaJson: body['athenaJson'],
+      theme,
+      category,
+      sort,
+      exclusivesOnly: Boolean(body['exclusivesOnly']),
+      displayNameOverride:
+        typeof body['displayName'] === 'string' && body['displayName'].trim()
+          ? body['displayName'].trim()
+          : undefined,
+    });
+
+    res.json({
+      ok: true,
+      summary: result.summary,
+      imageDataUrl: `data:${result.summary.mimeType};base64,${result.buffer.toString('base64')}`,
+    });
+  } catch (err) {
+    res.status(400).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to generate locker image.',
+    });
+  }
 });
 
 app.post('/api/vault/progressive', (req, res) => {

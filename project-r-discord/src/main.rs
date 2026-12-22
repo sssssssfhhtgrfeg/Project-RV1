@@ -1,3 +1,5 @@
+mod locker_image;
+
 use futures_util::{SinkExt, StreamExt};
 use project_r_shared::{
     generate_device_engine_ini, is_private_lan_ipv4, is_supported_build_version, ProjectRConfig,
@@ -262,18 +264,81 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "locker",
-            "description": "Toggle between 100% Unlock All and Progression mode",
+            "description": "Generate an AK47 x Fortnite.gg locker collage PNG (or toggle unlock_all/progression)",
             "type": 1,
-            "options": [{
-                "name": "mode",
-                "description": "Locker progression mode",
-                "type": 3,
-                "required": true,
-                "choices": [
-                    { "name": "Unlock All (OT1 through v44.10)", "value": "unlock_all" },
-                    { "name": "Progression Mode", "value": "progression" }
-                ]
-            }]
+            "options": [
+                {
+                    "name": "source",
+                    "description": "Locker data source",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "Account", "value": "account" },
+                        { "name": "Fortnite.gg ID/URL", "value": "fortnite_gg" },
+                        { "name": "athena.json", "value": "athena_json" }
+                    ]
+                },
+                {
+                    "name": "target",
+                    "description": "Fortnite.gg ID/URL or local athena.json path",
+                    "type": 3,
+                    "required": false
+                },
+                {
+                    "name": "theme",
+                    "description": "Visual renderer theme",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "AK47 (1:1)", "value": "ak47" },
+                        { "name": "Fortnite.gg Grid", "value": "fortnite_gg" }
+                    ]
+                },
+                {
+                    "name": "category",
+                    "description": "Category section filter",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "All", "value": "all" },
+                        { "name": "Outfits", "value": "outfits" },
+                        { "name": "Pickaxes", "value": "pickaxes" },
+                        { "name": "Back Blings", "value": "back_blings" },
+                        { "name": "Gliders", "value": "gliders" },
+                        { "name": "Emotes", "value": "emotes" },
+                        { "name": "Wraps", "value": "wraps" },
+                        { "name": "Exclusives", "value": "exclusives" }
+                    ]
+                },
+                {
+                    "name": "sort",
+                    "description": "Item sort order",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "Rarity", "value": "rarity" },
+                        { "name": "Price (V-Bucks)", "value": "price" },
+                        { "name": "Season", "value": "season" },
+                        { "name": "Alphabetical", "value": "alphabetical" }
+                    ]
+                },
+                {
+                    "name": "exclusives_only",
+                    "description": "Only show OG / Exclusive highlighted items",
+                    "type": 5,
+                    "required": false
+                },
+                {
+                    "name": "mode",
+                    "description": "Optional: toggle vault mode without generating an image",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "Unlock All (OT1 through v44.10)", "value": "unlock_all" },
+                        { "name": "Progression Mode", "value": "progression" }
+                    ]
+                }
+            ]
         },
         {
             "name": "grant",
@@ -1319,6 +1384,7 @@ async fn run_discord_gateway_loop(
                             tokio::spawn(async move {
                                 let id = data["id"].as_str().unwrap_or("");
                                 let token_str = data["token"].as_str().unwrap_or("");
+                                let app_id = data["application_id"].as_str().unwrap_or("");
                                 let cmd_name = data["data"]["name"].as_str().unwrap_or("");
                                 let options = data["data"]["options"]
                                     .as_array()
@@ -1329,6 +1395,128 @@ async fn run_discord_gateway_loop(
                                     .or_else(|| data["user"]["username"].as_str())
                                     .unwrap_or("DiscordUser");
 
+                                let cb_url = format!(
+                                    "{DISCORD_API_BASE}/interactions/{id}/{token_str}/callback"
+                                );
+
+                                if cmd_name == "locker" && opt_str(&options, "mode").is_none() {
+                                    let _ = rest_client
+                                        .post(&cb_url)
+                                        .json(&json!({ "type": 5 }))
+                                        .send()
+                                        .await;
+
+                                    let index = locker_image::load_or_fetch_metadata_index(&rest_client).await;
+                                    let source = opt_str(&options, "source").unwrap_or("account");
+                                    let target = opt_str(&options, "target").unwrap_or("");
+                                    let theme = if opt_str(&options, "theme") == Some("fortnite_gg") {
+                                        locker_image::LockerTheme::FortniteGg
+                                    } else {
+                                        locker_image::LockerTheme::Ak47
+                                    };
+                                    let sort = match opt_str(&options, "sort") {
+                                        Some("price") => locker_image::LockerSort::Price,
+                                        Some("season") => locker_image::LockerSort::Season,
+                                        Some("alphabetical") => locker_image::LockerSort::Alphabetical,
+                                        _ => locker_image::LockerSort::Rarity,
+                                    };
+                                    let exclusives_only = options
+                                        .iter()
+                                        .find(|o| o["name"] == "exclusives_only")
+                                        .and_then(|o| o["value"].as_bool())
+                                        .unwrap_or(false);
+
+                                    let loaded: Result<(String, u32, Vec<locker_image::LockerRenderEntry>), String> =
+                                        match source {
+                                            "fortnite_gg" => locker_image::parse_fortnite_gg_locker(&rest_client, target, &index)
+                                                .await
+                                                .map(|(n, e)| (n, 1, e)),
+                                            "athena_json" => std::fs::read_to_string(target)
+                                                .map_err(|e| format!("Could not read {target}: {e}"))
+                                                .and_then(|txt| locker_image::parse_athena_profile_json(&txt, &index)),
+                                            _ => {
+                                                let v = load_or_init_portal_vault(&cfg_clone);
+                                                let mut items = Vec::new();
+                                                if let Some(arr) = v["grantedItems"].as_array() {
+                                                    for it in arr {
+                                                        if let Some(tid) = it["templateId"].as_str() {
+                                                            let raw_id = tid.split(':').nth(1).unwrap_or(tid);
+                                                            if let Some(meta) = index.get(&raw_id.to_lowercase()) {
+                                                                items.push(locker_image::LockerRenderEntry {
+                                                                    unlocked_styles: meta.style_count,
+                                                                    meta: meta.clone(),
+                                                                });
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Ok((
+                                                    v["displayName"].as_str().unwrap_or("ProjectRPlayer").to_string(),
+                                                    v["battlePassLevel"].as_u64().unwrap_or(1) as u32,
+                                                    items,
+                                                ))
+                                            }
+                                        };
+
+                                    let patch_url = format!(
+                                        "{DISCORD_API_BASE}/webhooks/{app_id}/{token_str}/messages/@original"
+                                    );
+                                    match loaded {
+                                        Ok((dname, lvl, mut entries)) => {
+                                            if exclusives_only {
+                                                entries.retain(|e| e.meta.exclusive);
+                                            }
+                                            match locker_image::render_ak47_collage(
+                                                &rest_client,
+                                                &dname,
+                                                lvl,
+                                                entries,
+                                                theme,
+                                                sort,
+                                            )
+                                            .await
+                                            {
+                                                Ok(out) => {
+                                                    let payload = json!({
+                                                        "embeds": [{
+                                                            "title": format!("{} — Locker Check", out.display_name),
+                                                            "description": format!(
+                                                                "**Locker Value:** `{} V-Bucks` | **Items:** `{}` | **Exclusives:** `{}`",
+                                                                out.total_value_vbucks, out.total_items, out.exclusives_count
+                                                            ),
+                                                            "color": 0xF5C542,
+                                                            "image": { "url": format!("attachment://{}", out.filename) },
+                                                            "footer": { "text": "Generated by Project R • AK47 × Fortnite.gg" }
+                                                        }],
+                                                        "attachments": [{ "id": 0, "filename": out.filename }]
+                                                    });
+                                                    let part = reqwest::multipart::Part::bytes(out.bytes)
+                                                        .file_name(out.filename.clone());
+                                                    let form = reqwest::multipart::Form::new()
+                                                        .text("payload_json", payload.to_string())
+                                                        .part("files[0]", part);
+                                                    let _ = rest_client.patch(&patch_url).multipart(form).send().await;
+                                                }
+                                                Err(e) => {
+                                                    let _ = rest_client
+                                                        .patch(&patch_url)
+                                                        .json(&json!({ "embeds": [{ "title": "Locker Render Error", "description": e, "color": COLOR_RED }] }))
+                                                        .send()
+                                                        .await;
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            let _ = rest_client
+                                                .patch(&patch_url)
+                                                .json(&json!({ "embeds": [{ "title": "Locker Import Error", "description": e, "color": COLOR_RED }] }))
+                                                .send()
+                                                .await;
+                                        }
+                                    }
+                                    return;
+                                }
+
                                 let (title, desc, color) = execute_slash_command(
                                     &rest_client,
                                     &cfg_clone,
@@ -1338,9 +1526,6 @@ async fn run_discord_gateway_loop(
                                 )
                                 .await;
 
-                                let cb_url = format!(
-                                    "{DISCORD_API_BASE}/interactions/{id}/{token_str}/callback"
-                                );
                                 let _ = rest_client
                                     .post(&cb_url)
                                     .json(&json!({

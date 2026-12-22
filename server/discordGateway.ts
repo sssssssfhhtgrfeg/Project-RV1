@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import {
   STW_MISSIONS,
   getVault,
@@ -8,6 +9,13 @@ import {
   rotateVaultShop,
   updateVault,
 } from './vaultStore.ts';
+import {
+  renderLockerCollage,
+  type LockerCategoryFilter,
+  type LockerSortMode,
+  type LockerSource,
+  type LockerTheme,
+} from './lockerChecker.ts';
 
 const DISCORD_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
@@ -427,34 +435,130 @@ export function startDiscordBotGateway(token: string) {
         } else if (eventType === 'INTERACTION_CREATE' && data['type'] === 2) {
           const interactionId = String(data['id'] || '');
           const interactionToken = String(data['token'] || '');
+          const applicationId = String(data['application_id'] || '');
           const cmdData = (data['data'] || {}) as {
             name?: string;
             options?: InteractionOption[];
           };
+          const options = Array.isArray(cmdData.options) ? cmdData.options : [];
           const memberUser = ((data['member'] as Record<string, unknown> | undefined)?.['user'] ||
             data['user'] ||
             {}) as { username?: string };
           const invoker = memberUser.username || 'DiscordUser';
 
-          const embed = runCommandAgainstVault(
-            cmdData.name || '',
-            Array.isArray(cmdData.options) ? cmdData.options : [],
-            invoker,
-          );
-          gatewayStatus.handledInteractions += 1;
+          const isLockerImageCmd =
+            cmdData.name === 'locker' &&
+            !optStr(options, 'mode');
 
-          void fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              type: 4,
-              data: {
-                embeds: [embed],
-              },
-            }),
-          }).catch((err) => {
-            console.warn('Interaction callback error:', err instanceof Error ? err.message : err);
-          });
+          if (isLockerImageCmd) {
+            gatewayStatus.handledInteractions += 1;
+            void (async () => {
+              // Defer immediately so Discord's 3-second interaction window never times out
+              await fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 5 }),
+              });
+
+              const rawSource = optStr(options, 'source') || 'account';
+              const source: LockerSource =
+                rawSource === 'fortnite_gg' || rawSource === 'athena_json' ? rawSource : 'account';
+              const rawTarget = optStr(options, 'target');
+              let athenaJson: unknown = undefined;
+              if (source === 'athena_json' && rawTarget) {
+                const trimmed = rawTarget.trim();
+                if (trimmed.startsWith('{')) {
+                  athenaJson = trimmed;
+                } else if (fs.existsSync(trimmed)) {
+                  athenaJson = fs.readFileSync(trimmed, 'utf8');
+                } else {
+                  throw new Error(`File not found: ${trimmed}`);
+                }
+              }
+
+              const theme: LockerTheme = optStr(options, 'theme') === 'fortnite_gg' ? 'fortnite_gg' : 'ak47';
+              const category = (optStr(options, 'category') || 'all') as LockerCategoryFilter;
+              const sort = (optStr(options, 'sort') || 'rarity') as LockerSortMode;
+              const exclusivesOnly = Boolean(optBool(options, 'exclusives_only'));
+
+              const { buffer, summary } = await renderLockerCollage({
+                source,
+                target: rawTarget,
+                athenaJson,
+                theme,
+                category,
+                sort,
+                exclusivesOnly,
+              });
+
+              const form = new FormData();
+              form.append(
+                'payload_json',
+                JSON.stringify({
+                  embeds: [
+                    {
+                      title: `${summary.displayName} — Locker Check (${theme === 'ak47' ? 'AK47 1:1' : 'Fortnite.gg'})`,
+                      color: 0xf5c542,
+                      description: [
+                        `**Source:** \`${summary.sourceLabel}\` | **Account Level:** \`${summary.accountLevel}\``,
+                        `**Locker Value:** \`${summary.totalValueVbucks.toLocaleString()} V-Bucks\` | **Battle Stars:** \`${summary.battleStars.toLocaleString()}\``,
+                        `**Counts:** Outfits \`${summary.counts.outfits}\` • Back Blings \`${summary.counts.backBlings}\` • Pickaxes \`${summary.counts.pickaxes}\` • Gliders \`${summary.counts.gliders}\` • Emotes \`${summary.counts.emotes}\` • Wraps \`${summary.counts.wraps}\` • Exclusives \`${summary.counts.exclusives}\``,
+                      ].join('\n'),
+                      image: { url: `attachment://${summary.filename}` },
+                      footer: {
+                        text: `Generated by Project R • AK47 × Fortnite.gg • ${summary.elapsedMs}ms (${summary.cacheHits} cached)`,
+                      },
+                    },
+                  ],
+                  attachments: [{ id: 0, filename: summary.filename }],
+                }),
+              );
+              const blob = new Blob([new Uint8Array(buffer)], { type: summary.mimeType });
+              form.append('files[0]', blob, summary.filename);
+
+              await fetch(
+                `${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`,
+                {
+                  method: 'PATCH',
+                  body: form,
+                },
+              );
+            })().catch(async (err) => {
+              const message = err instanceof Error ? err.message : 'Failed to render locker image.';
+              await fetch(
+                `${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`,
+                {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    embeds: [
+                      {
+                        title: 'Locker Image Error',
+                        description: message,
+                        color: 0xdc2626,
+                      },
+                    ],
+                  }),
+                },
+              ).catch(() => {});
+            });
+          } else {
+            const embed = runCommandAgainstVault(cmdData.name || '', options, invoker);
+            gatewayStatus.handledInteractions += 1;
+
+            void fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                type: 4,
+                data: {
+                  embeds: [embed],
+                },
+              }),
+            }).catch((err) => {
+              console.warn('Interaction callback error:', err instanceof Error ? err.message : err);
+            });
+          }
         }
       }
     });
