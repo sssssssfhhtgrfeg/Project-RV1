@@ -1,0 +1,1019 @@
+#include "gameserver_net.h"
+
+#include "anticheat.h"
+#include "bots.h"
+#include "creative.h"
+#include "gameplay_modern.h"
+#include "metaverse.h"
+#include "npcs.h"
+#include "playlist_registry.h"
+#include "stw.h"
+#include "ue_helpers.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <sstream>
+
+namespace ProjectR::Server {
+
+namespace {
+
+constexpr uint8_t kProtocolVersion = 1;
+constexpr size_t kHeaderSize = 12; // 'P' 'R' + version + type + u32 sequence + u32 player_id
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string Trim(const std::string& s) {
+    size_t a = 0;
+    size_t b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+    return s.substr(a, b - a);
+}
+
+std::vector<std::string> SplitLines(const std::string& body) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= body.size()) {
+        const size_t nl = body.find('\n', start);
+        if (nl == std::string::npos) {
+            out.push_back(body.substr(start));
+            break;
+        }
+        out.push_back(body.substr(start, nl - start));
+        start = nl + 1;
+    }
+    return out;
+}
+
+std::string FormatDouble(double v) {
+    char buf[64]{};
+    std::snprintf(buf, sizeof(buf), "%.4f", v);
+    return buf;
+}
+
+uint32_t StableHash(const std::string& s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+void AppendU32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFF));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+}
+
+uint32_t ReadU32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+double ElapsedNow() {
+    return GameModeManager::Instance().Runtime().Elapsed;
+}
+
+} // namespace
+
+GameServerNet& GameServerNet::Instance() {
+    static GameServerNet inst;
+    return inst;
+}
+
+bool GameServerNet::Start(uint16_t udp_port) {
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (Running_) return true;
+        Running_ = true;
+        Port_ = udp_port ? udp_port : 7777;
+        Players_.clear();
+        NextPlayerId_ = 1;
+        DatagramsReceived_ = 0;
+        DatagramsSent_ = 0;
+        char key[96]{};
+        const DWORD key_len = GetEnvironmentVariableA("PROJECTR_MATCH_KEY", key, static_cast<DWORD>(sizeof(key)));
+        if (key_len > 0 && key_len < static_cast<DWORD>(sizeof(key))) MatchKey_ = key;
+    }
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+        const SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (sock != INVALID_SOCKET) {
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(Port_);
+            addr.sin_addr = 0; // INADDR_ANY: loopback and private LAN clients
+            if (bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
+                closesocket(sock);
+            } else {
+                unsigned long nonblocking = 1;
+                ioctlsocket(sock, FIONBIO, &nonblocking);
+                std::lock_guard<std::mutex> lock(Mutex_);
+                Socket_ = sock;
+            }
+        }
+    }
+    InstallReflectionHooks();
+    return true;
+}
+
+void GameServerNet::Stop() {
+    SOCKET sock = INVALID_SOCKET;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (!Running_) return;
+        Running_ = false;
+        sock = Socket_;
+        Socket_ = INVALID_SOCKET;
+        Players_.clear();
+    }
+    if (sock != INVALID_SOCKET) {
+        closesocket(sock);
+        WSACleanup();
+    }
+}
+
+bool GameServerNet::IsRunning() const {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    return Running_;
+}
+
+uint16_t GameServerNet::Port() const {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    return Port_;
+}
+
+std::string GameServerNet::MatchKey() const {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    return MatchKey_;
+}
+
+void GameServerNet::SetMatchKey(const std::string& key) {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    if (!key.empty()) MatchKey_ = key;
+}
+
+uint32_t GameServerNet::AllocatePlayerIdLocked() {
+    return NextPlayerId_++;
+}
+
+NetPlayer* GameServerNet::FindPlayerLocked(uint32_t player_id) {
+    for (auto& p : Players_) {
+        if (p.PlayerId == player_id) return &p;
+    }
+    return nullptr;
+}
+
+bool GameServerNet::SendTo(const sockaddr_in& addr, const std::vector<uint8_t>& payload) {
+    SOCKET sock = INVALID_SOCKET;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        sock = Socket_;
+    }
+    if (sock == INVALID_SOCKET) return false;
+    const int sent = sendto(sock, reinterpret_cast<const char*>(payload.data()),
+                            static_cast<int>(payload.size()), 0, reinterpret_cast<const sockaddr*>(&addr),
+                            sizeof(addr));
+    if (sent > 0) {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        ++DatagramsSent_;
+        return true;
+    }
+    return false;
+}
+
+void GameServerNet::SendMessage(NetPlayer& player, NetMessageType type, const std::string& body) {
+    std::vector<uint8_t> packet;
+    packet.reserve(kHeaderSize + body.size());
+    packet.push_back('P');
+    packet.push_back('R');
+    packet.push_back(kProtocolVersion);
+    packet.push_back(static_cast<uint8_t>(type));
+    AppendU32(packet, ++player.LastSequence);
+    AppendU32(packet, player.PlayerId);
+    packet.insert(packet.end(), body.begin(), body.end());
+    SendTo(player.Addr, packet);
+}
+
+void GameServerNet::Broadcast(NetMessageType type, const std::string& body, uint32_t except_player) {
+    std::vector<NetPlayer> targets;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (auto& p : Players_) {
+            if (p.Connected && p.PlayerId != except_player) targets.push_back(p);
+        }
+    }
+    for (auto& target : targets) {
+        // Only update local sequence counter copy; SendMessage bumps the copy.
+        SendMessage(target, type, body);
+    }
+}
+
+uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::string& display_name,
+                                    const std::string& custom_key, const sockaddr_in& from) {
+    const std::string account = account_id.empty() ? ("guest_" + std::to_string(StableHash(display_name))) : account_id;
+    uint32_t id = 0;
+    NetPlayer welcome;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* existing = nullptr;
+        for (auto& p : Players_) {
+            if (p.AccountId == account) {
+                existing = &p;
+                break;
+            }
+        }
+        if (existing) {
+            existing->Addr = from;
+            existing->Connected = true;
+            existing->LastPacketTime = ElapsedNow();
+            if (!display_name.empty()) existing->DisplayName = display_name;
+            if (!custom_key.empty()) existing->CustomKey = custom_key;
+            id = existing->PlayerId;
+            welcome = *existing;
+        } else {
+            NetPlayer player;
+            player.PlayerId = AllocatePlayerIdLocked();
+            player.AccountId = account;
+            player.DisplayName = display_name.empty() ? account : display_name;
+            player.CustomKey = custom_key;
+            player.Addr = from;
+            player.Connected = true;
+            player.Authorized = false;
+            player.Host = Players_.empty();
+            player.ConnectedAt = ElapsedNow();
+            player.LastPacketTime = ElapsedNow();
+            player.TeamIndex = static_cast<int>(player.PlayerId);
+            player.SquadId = player.TeamIndex;
+            Players_.push_back(player);
+            id = player.PlayerId;
+            welcome = player;
+        }
+        if (MatchKey_ == "DEFAULT" && !custom_key.empty()) MatchKey_ = custom_key;
+    }
+    std::ostringstream os;
+    os << "Welcome\n" << welcome.PlayerId << "\n" << MatchKey() << "\n"
+       << GameModeManager::Instance().CurrentPlaylist() << "\n" << (welcome.Host ? 1 : 0) << "\n"
+       << welcome.TeamIndex << "\n" << welcome.SquadId;
+    SendMessage(welcome, NetMessageType::Welcome, os.str());
+    return id;
+}
+
+bool GameServerNet::HandleLogin(uint32_t player_id, const std::string& access_token) {
+    if (Trim(access_token).empty()) return false;
+    NetPlayer copy;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player) return false;
+        player->Authorized = true;
+        player->LastPacketTime = ElapsedNow();
+        copy = *player;
+    }
+    SendMessage(copy, NetMessageType::Ack, "Login\n" + std::to_string(player_id));
+    return true;
+}
+
+bool GameServerNet::HandleJoin(uint32_t player_id, const std::string& playlist_id, const std::string& custom_key) {
+    NetPlayer copy;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player || !player->Connected) return false;
+        if (!custom_key.empty()) {
+            player->CustomKey = custom_key;
+            if (MatchKey_ == "DEFAULT") {
+                MatchKey_ = custom_key;
+                // Every player in a custom match is a member of the same server instance.
+            }
+        }
+        if (!playlist_id.empty()) player->SelectedPlaylist = playlist_id;
+        // Party members share a team; solo players get a unique team.
+        if (!player->PartyId.empty()) {
+            player->TeamIndex = static_cast<int>((StableHash(player->PartyId) % 400) + 1);
+            player->SquadId = player->TeamIndex;
+        } else if (player->TeamIndex == 0) {
+            player->TeamIndex = static_cast<int>(player->PlayerId);
+            player->SquadId = player->TeamIndex;
+        }
+        copy = *player;
+    }
+    if (!playlist_id.empty()) {
+        GameModeManager::Instance().SetPlaylist(playlist_id);
+        auto& rules = GameModeManager::Instance();
+        (void)rules;
+    }
+    std::ostringstream os;
+    os << "Join\n" << copy.PlayerId << "\n" << copy.TeamIndex << "\n" << copy.SquadId << "\n"
+       << MatchKey() << "\n" << copy.SelectedPlaylist;
+    SendMessage(copy, NetMessageType::Ack, os.str());
+    return true;
+}
+
+bool GameServerNet::HandleDisconnect(uint32_t player_id) {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    auto it = std::remove_if(Players_.begin(), Players_.end(),
+                             [player_id](const NetPlayer& p) { return p.PlayerId == player_id; });
+    if (it == Players_.end()) return false;
+    Players_.erase(it, Players_.end());
+    return true;
+}
+
+bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, const sockaddr_in& from) {
+    if (!data || len < kHeaderSize) return false;
+    if (data[0] != 'P' || data[1] != 'R') return false;
+    const uint8_t type = data[3];
+    const uint32_t sequence = ReadU32(data + 4);
+    const uint32_t player_id = ReadU32(data + 8);
+    const std::string body(reinterpret_cast<const char*>(data + kHeaderSize), len - kHeaderSize);
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        ++DatagramsReceived_;
+    }
+    const std::vector<std::string> lines = SplitLines(body);
+    const double now = ElapsedNow();
+
+    switch (static_cast<NetMessageType>(type)) {
+        case NetMessageType::Hello: {
+            // Hello body lines: account, display name, custom key.
+            const std::string account = lines.size() > 0 ? lines[0] : "";
+            const std::string display = lines.size() > 1 ? lines[1] : "";
+            const std::string key = lines.size() > 2 ? lines[2] : "";
+            HandleHello(account, display, key, from);
+            return true;
+        }
+        case NetMessageType::Login: {
+            const std::string token = lines.size() > 1 ? lines[1] : (lines.empty() ? "" : lines[0]);
+            return HandleLogin(player_id, token);
+        }
+        case NetMessageType::Join: {
+            const std::string playlist = lines.size() > 1 ? lines[1] : "";
+            const std::string key = lines.size() > 2 ? lines[2] : "";
+            return HandleJoin(player_id, playlist, key);
+        }
+        case NetMessageType::State: {
+            // State lines: x, y, z, qx, qy, qz, qw, vx, vy, vz
+            if (lines.size() < 10) return false;
+            FVector position(std::atof(lines[0].c_str()), std::atof(lines[1].c_str()),
+                             std::atof(lines[2].c_str()));
+            FQuat rotation{};
+            rotation.X = std::atof(lines[3].c_str());
+            rotation.Y = std::atof(lines[4].c_str());
+            rotation.Z = std::atof(lines[5].c_str());
+            rotation.W = std::atof(lines[6].c_str());
+            FVector velocity(std::atof(lines[7].c_str()), std::atof(lines[8].c_str()),
+                             std::atof(lines[9].c_str()));
+            NetPlayer copy;
+            bool found = false;
+            {
+                std::lock_guard<std::mutex> lock(Mutex_);
+                NetPlayer* player = FindPlayerLocked(player_id);
+                if (!player || !player->Connected) return false;
+                const double delta = std::max(0.001, now - player->LastMoveTime);
+                if (!ServerShield::Instance().ValidatePlayerMovement(player->AccountId, player->Location,
+                                                                     position, delta)) {
+                    // Rejected by the anticheat layer: keep the previous position.
+                    copy = *player;
+                    found = true;
+                } else {
+                    player->Location = position;
+                    player->Rotation = rotation;
+                    player->Velocity = velocity;
+                    player->LastMoveTime = now;
+                    player->LastPacketTime = now;
+                    player->LastSequence = sequence;
+                }
+            }
+            (void)found;
+            return true;
+        }
+        case NetMessageType::Ack:
+        case NetMessageType::Ping: {
+            std::lock_guard<std::mutex> lock(Mutex_);
+            NetPlayer* player = FindPlayerLocked(player_id);
+            if (!player) return false;
+            player->LastAckTime = now;
+            player->LastPacketTime = now;
+            return true;
+        }
+        case NetMessageType::Chat: {
+            const std::string text = lines.size() > 1 ? lines[1] : (lines.empty() ? "" : lines[0]);
+            // Delulu proximity chat: messages only reach players within the voice radius.
+            NetPlayer copy;
+            {
+                std::lock_guard<std::mutex> lock(Mutex_);
+                NetPlayer* player = FindPlayerLocked(player_id);
+                if (!player) return false;
+                copy = *player;
+            }
+            const PlaylistRules rules = GameModeManager::Instance().CurrentRules();
+            std::string chat = "Chat\n" + std::to_string(copy.PlayerId) + "\n" + copy.DisplayName + "\n" + text;
+            if (rules.VoiceRadiusUnits > 0.0) {
+                std::vector<NetPlayer> targets;
+                {
+                    std::lock_guard<std::mutex> lock(Mutex_);
+                    for (auto& p : Players_) {
+                        if (!p.Connected) continue;
+                        if (p.PlayerId != copy.PlayerId &&
+                            p.Location.Distance(copy.Location) > rules.VoiceRadiusUnits) {
+                            continue;
+                        }
+                        targets.push_back(p);
+                    }
+                }
+                for (auto& target : targets) SendMessage(target, NetMessageType::Chat, chat);
+            } else {
+                Broadcast(NetMessageType::Chat, chat);
+            }
+            return true;
+        }
+        case NetMessageType::Emote: {
+            Broadcast(NetMessageType::Emote,
+                      "Emote\n" + std::to_string(player_id) + "\n" + (lines.empty() ? "" : lines[0]),
+                      player_id);
+            return true;
+        }
+        case NetMessageType::HostCommand: {
+            const std::string command = lines.size() > 1 ? lines[1] : "";
+            const std::string argument = lines.size() > 2 ? lines[2] : "";
+            return OnHostCommand(player_id, command, argument);
+        }
+        case NetMessageType::Spectate: {
+            const bool enable = lines.size() > 0 && (lines[0] == "1" || Lower(lines[0]) == "true");
+            SetSpectating(player_id, enable);
+            return true;
+        }
+        case NetMessageType::Build: {
+            if (lines.size() < 7) return false;
+            FVector location(std::atof(lines[1].c_str()), std::atof(lines[2].c_str()),
+                             std::atof(lines[3].c_str()));
+            FRotator rotation{};
+            rotation.Pitch = std::atof(lines[4].c_str());
+            rotation.Yaw = std::atof(lines[5].c_str());
+            rotation.Roll = std::atof(lines[6].c_str());
+            return ReplicateBuild(player_id, lines[0], location, rotation);
+        }
+        case NetMessageType::Fire: {
+            if (lines.size() < 7) return false;
+            FVector origin(std::atof(lines[1].c_str()), std::atof(lines[2].c_str()),
+                           std::atof(lines[3].c_str()));
+            FVector direction(std::atof(lines[4].c_str()), std::atof(lines[5].c_str()),
+                              std::atof(lines[6].c_str()));
+            return ReplicateFire(player_id, origin, direction, lines[0]);
+        }
+        case NetMessageType::Respawn: {
+            if (lines.size() < 3) return false;
+            FVector location(std::atof(lines[0].c_str()), std::atof(lines[1].c_str()),
+                             std::atof(lines[2].c_str()));
+            return ReplicateRespawn(player_id, location);
+        }
+        case NetMessageType::Reboot: {
+            return OnHostCommand(player_id, "reboot", "");
+        }
+        case NetMessageType::Disconnect: {
+            return HandleDisconnect(player_id);
+        }
+        case NetMessageType::Welcome:
+        case NetMessageType::Control:
+        case NetMessageType::PartySync:
+        default:
+            return false;
+    }
+}
+
+void GameServerNet::PumpSocket() {
+    SOCKET sock = INVALID_SOCKET;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (!Running_ || Socket_ == INVALID_SOCKET) return;
+        sock = Socket_;
+    }
+    uint8_t buffer[2048];
+    for (int i = 0; i < 64; ++i) {
+        sockaddr_in from{};
+        int from_len = static_cast<int>(sizeof(from));
+        const int received = recvfrom(sock, reinterpret_cast<char*>(buffer), static_cast<int>(sizeof(buffer)),
+                                      0, reinterpret_cast<sockaddr*>(&from), &from_len);
+        if (received <= 0) break;
+        if (!ProcessIncomingDatagram(buffer, static_cast<size_t>(received), from)) {
+            // Malformed or unsupported datagram; ignore and continue draining.
+            continue;
+        }
+    }
+}
+
+void GameServerNet::ReadTransformFromController(ProjectR::UE::UObject* controller, FVector& location,
+                                                FQuat& rotation, FVector& velocity) const {
+    ProjectR::UE::UObject* pawn = ProjectR::UE::ControllerPawn(controller);
+    if (!pawn) return;
+    FVector loc{};
+    if (ProjectR::UE::ReadActorLocation(pawn, loc)) location = loc;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    FVector vel{};
+    if (r.GetVectorProperty(pawn, "Velocity", vel)) velocity = vel;
+    ProjectR::UE::UObject* root = nullptr;
+    if (r.GetObjectProperty(pawn, "RootComponent", root) && root) {
+        FQuat rot{};
+        if (r.GetVectorProperty(root, "RelativeRotation", loc)) {
+            // Rotation stored as FRotator-like struct; read raw for availability only.
+        }
+        (void)rot;
+    }
+}
+
+void GameServerNet::InstallReflectionHooks() {
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    std::lock_guard<std::mutex> lock(Mutex_);
+    HooksInstalled_ = false;
+    NetDriver_ = nullptr;
+    NetDriverClassName_.clear();
+    if (!r.IsInitialized()) return;
+    for (const char* cls : {"IpNetDriver", "NetDriver", "DemoNetDriver"}) {
+        const auto drivers = r.FindObjectsByClass(cls, 8);
+        for (ProjectR::UE::UObject* driver : drivers) {
+            const std::string name = r.GetObjectName(driver);
+            if (name.empty() || name == cls || name.rfind("Default__", 0) == 0) continue;
+            NetDriver_ = driver;
+            NetDriverClassName_ = cls;
+            break;
+        }
+        if (NetDriver_) break;
+    }
+    if (!NetDriver_) {
+        ProjectR::UE::UObject* world = r.GetWorld();
+        ProjectR::UE::UObject* driver = nullptr;
+        if (world && r.GetObjectProperty(world, "NetDriver", driver) && driver) {
+            NetDriver_ = driver;
+            NetDriverClassName_ = r.GetClassName(driver);
+        }
+    }
+    HooksInstalled_ = NetDriver_ != nullptr;
+}
+
+void GameServerNet::RunHookTick(double delta_seconds) {
+    HookAccumulator_ += delta_seconds;
+    if (HookAccumulator_ < 0.05) return;
+    const double step = HookAccumulator_;
+    HookAccumulator_ = 0.0;
+
+    ProjectR::UE::UObject* driver = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        driver = NetDriver_;
+    }
+    if (driver) HookNetDriverTickFlush(driver, step);
+
+    // Refresh tracked player transforms from their live pawns before broadcasting.
+    std::vector<uint32_t> ids;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (const auto& p : Players_) {
+            if (p.Controller) ids.push_back(p.PlayerId);
+        }
+    }
+    for (uint32_t id : ids) {
+        ProjectR::UE::UObject* controller = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(Mutex_);
+            if (NetPlayer* p = FindPlayerLocked(id)) controller = p->Controller;
+        }
+        if (!controller) continue;
+        FVector loc{};
+        FQuat rot{};
+        FVector vel{};
+        ReadTransformFromController(controller, loc, rot, vel);
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (NetPlayer* p = FindPlayerLocked(id)) {
+            p->Location = loc;
+            p->Rotation = rot;
+            p->Velocity = vel;
+        }
+    }
+    BroadcastState(step);
+}
+
+void GameServerNet::Tick(double delta_seconds) {
+    if (!IsRunning()) return;
+    PumpSocket();
+    if (delta_seconds > 0.0) RunHookTick(delta_seconds);
+}
+
+void GameServerNet::BroadcastState(double delta_seconds) {
+    (void)delta_seconds;
+    std::vector<NetPlayer> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (const auto& p : Players_) {
+            if (p.Connected) snapshot.push_back(p);
+        }
+    }
+    if (snapshot.empty()) return;
+    for (auto& receiver : snapshot) {
+        std::ostringstream os;
+        os << "State\n" << snapshot.size() << "\n";
+        for (const auto& other : snapshot) {
+            if (other.PlayerId == receiver.PlayerId) continue;
+            os << other.PlayerId << "\n"
+               << FormatDouble(other.Location.X) << "\n" << FormatDouble(other.Location.Y) << "\n"
+               << FormatDouble(other.Location.Z) << "\n" << FormatDouble(other.Velocity.X) << "\n"
+               << FormatDouble(other.Velocity.Y) << "\n" << FormatDouble(other.Velocity.Z) << "\n"
+               << other.TeamIndex << "\n" << (other.Spectating ? 1 : 0) << "\n";
+        }
+        SendMessage(receiver, NetMessageType::State, os.str());
+    }
+}
+
+bool GameServerNet::SendChat(uint32_t player_id, const std::string& text) {
+    NetPlayer copy;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player) return false;
+        copy = *player;
+    }
+    Broadcast(NetMessageType::Chat, "Chat\n" + std::to_string(copy.PlayerId) + "\n" + copy.DisplayName + "\n" + text);
+    return true;
+}
+
+bool GameServerNet::SendHostCommand(uint32_t player_id, const std::string& command) {
+    NetPlayer copy;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player) return false;
+        copy = *player;
+    }
+    SendMessage(copy, NetMessageType::HostCommand, "HostCommand\n" + command);
+    return true;
+}
+
+bool GameServerNet::KickPlayer(uint32_t player_id, const std::string& reason) {
+    NetPlayer copy;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player) return false;
+        copy = *player;
+        player->Connected = false;
+    }
+    SendMessage(copy, NetMessageType::Disconnect, "Kick\n" + reason);
+    HandleDisconnect(player_id);
+    return true;
+}
+
+bool GameServerNet::KickPlayerByName(const std::string& display_name, const std::string& reason) {
+    const std::string target = Lower(Trim(display_name));
+    uint32_t id = 0;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (const auto& p : Players_) {
+            if (Lower(p.DisplayName) == target || Lower(p.AccountId) == target ||
+                std::to_string(p.PlayerId) == target) {
+                id = p.PlayerId;
+                break;
+            }
+        }
+    }
+    if (id == 0) return false;
+    return KickPlayer(id, reason);
+}
+
+void GameServerNet::SetSpectating(uint32_t player_id, bool enable) {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    if (NetPlayer* player = FindPlayerLocked(player_id)) player->Spectating = enable;
+}
+
+void GameServerNet::SharePartyTeams(const std::string& party_id, const std::vector<std::string>& accounts,
+                                    int first_team) {
+    if (party_id.empty()) return;
+    std::lock_guard<std::mutex> lock(Mutex_);
+    const int squad = static_cast<int>((StableHash(party_id) % 400) + 1);
+    for (const auto& account : accounts) {
+        for (auto& p : Players_) {
+            if (p.AccountId != account) continue;
+            p.PartyId = party_id;
+            p.TeamIndex = first_team;
+            p.SquadId = squad;
+        }
+    }
+}
+
+bool GameServerNet::ReplicateBuild(uint32_t player_id, const std::string& piece_id, const FVector& location,
+                                   const FRotator& rotation, int build_cost) {
+    NetPlayer copy;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player || !player->Connected || !player->Authorized) return false;
+        copy = *player;
+    }
+    if (!GameplayModern::Instance().ValidateBuildPlacement(copy.AccountId, piece_id, location,
+                                                           static_cast<double>(build_cost))) {
+        SendHostCommand(player_id, "build_rejected");
+        return false;
+    }
+    std::ostringstream os;
+    os << "Build\n" << player_id << "\n" << piece_id << "\n" << FormatDouble(location.X) << "\n"
+       << FormatDouble(location.Y) << "\n" << FormatDouble(location.Z) << "\n"
+       << FormatDouble(rotation.Pitch) << "\n" << FormatDouble(rotation.Yaw) << "\n"
+       << FormatDouble(rotation.Roll);
+    Broadcast(NetMessageType::Build, os.str(), player_id);
+    if (CreativeManager::Instance().PlacedCount() < 100000) {
+        const PlaylistRules rules = GameModeManager::Instance().CurrentRules();
+        if (rules.Creative) {
+            CreativeManager::Instance().RegisterBuildingActor(piece_id, location, rotation);
+        }
+    }
+    return true;
+}
+
+bool GameServerNet::ReplicateFire(uint32_t player_id, const FVector& origin, const FVector& direction,
+                                  const std::string& weapon_id) {
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player || !player->Connected || !player->Authorized) return false;
+    }
+    std::ostringstream os;
+    os << "Fire\n" << player_id << "\n" << weapon_id << "\n" << FormatDouble(origin.X) << "\n"
+       << FormatDouble(origin.Y) << "\n" << FormatDouble(origin.Z) << "\n" << FormatDouble(direction.X)
+       << "\n" << FormatDouble(direction.Y) << "\n" << FormatDouble(direction.Z);
+    Broadcast(NetMessageType::Fire, os.str(), player_id);
+    return true;
+}
+
+bool GameServerNet::ReplicateRespawn(uint32_t player_id, const FVector& location) {
+    NetPlayer copy;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player) return false;
+        player->Location = location;
+        copy = *player;
+    }
+    std::ostringstream os;
+    os << "Respawn\n" << player_id << "\n" << FormatDouble(location.X) << "\n" << FormatDouble(location.Y)
+       << "\n" << FormatDouble(location.Z);
+    Broadcast(NetMessageType::Respawn, os.str());
+    SendMessage(copy, NetMessageType::Respawn, "RespawnSelf\n" + os.str());
+    return true;
+}
+
+void GameServerNet::RebootMatch() {
+    std::vector<NetPlayer> targets;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (auto& p : Players_) {
+            if (!p.Connected) continue;
+            p.Connected = true;
+            p.Authorized = true;
+            p.Location = FVector(0.0, 0.0, 2500.0);
+            targets.push_back(p);
+        }
+    }
+    for (auto& target : targets) {
+        SendMessage(target, NetMessageType::Control, "Reboot\n" + MatchKey());
+    }
+    GameModeManager::Instance().ResetMatchRuntime();
+}
+
+bool GameServerNet::OnHostCommand(uint32_t player_id, const std::string& command, const std::string& argument) {
+    NetPlayer copy;
+    bool is_host = false;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player) return false;
+        copy = *player;
+        is_host = player->Host;
+        if (!is_host) {
+            // First connected player is host; allow the lowest player id as fallback host.
+            is_host = Players_.size() == 1;
+        }
+    }
+    if (!is_host) {
+        SendMessage(copy, NetMessageType::Control, "Error\nHost only");
+        return false;
+    }
+    std::string cmd = Lower(Trim(command));
+    if (!cmd.empty() && cmd[0] == '!') cmd.erase(0, 1);
+    auto& gm = GameModeManager::Instance();
+    if (cmd == "start") {
+        gm.StartMatch();
+        Broadcast(NetMessageType::Control, "Start\n" + gm.CurrentPlaylist(), player_id);
+        SendMessage(copy, NetMessageType::Control, "Start\n" + gm.CurrentPlaylist());
+        return true;
+    }
+    if (cmd == "kick") {
+        return KickPlayerByName(argument, "Kicked by host");
+    }
+    if (cmd == "reboot") {
+        RebootMatch();
+        return true;
+    }
+    if (cmd == "end") {
+        gm.EndMatch();
+        Broadcast(NetMessageType::Control, "End");
+        return true;
+    }
+    if (cmd == "spectate") {
+        SetSpectating(player_id, argument != "0");
+        return true;
+    }
+    if (cmd == "storm" || cmd == "gravity" || cmd == "bots") {
+        const bool ok = gm.ApplyHostCommand(cmd, argument);
+        Broadcast(NetMessageType::Control, "HostCommand\n" + cmd + "\n" + argument);
+        return ok;
+    }
+    if (cmd == "give") {
+        gm.ApplyHostCommand(cmd, argument);
+        if (copy.Controller) {
+            ProjectR::UE::GiveItemToController(copy.Controller, argument, 1, 0);
+        }
+        SendMessage(copy, NetMessageType::Control, "Given\n" + argument);
+        return true;
+    }
+    SendMessage(copy, NetMessageType::Control, "Error\nUnknown host command: " + command);
+    return false;
+}
+
+std::vector<NetPlayer> GameServerNet::Players() const {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    return Players_;
+}
+
+size_t GameServerNet::PlayerCount() const {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    return Players_.size();
+}
+
+const NetPlayer* GameServerNet::FindPlayer(uint32_t player_id) const {
+    static thread_local NetPlayer copy;
+    std::lock_guard<std::mutex> lock(Mutex_);
+    for (const auto& p : Players_) {
+        if (p.PlayerId == player_id) {
+            copy = p;
+            return &copy;
+        }
+    }
+    return nullptr;
+}
+
+const NetPlayer* GameServerNet::FindPlayerByAccount(const std::string& account_id) const {
+    static thread_local NetPlayer copy;
+    std::lock_guard<std::mutex> lock(Mutex_);
+    for (const auto& p : Players_) {
+        if (p.AccountId == account_id) {
+            copy = p;
+            return &copy;
+        }
+    }
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// NetDriver hooks
+// ---------------------------------------------------------------------------
+
+void GameServerNet::HookNetDriverTickFlush(ProjectR::UE::UObject* net_driver, double delta_seconds) {
+    if (net_driver) {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetDriver_ = net_driver;
+        if (NetDriverClassName_.empty()) {
+            NetDriverClassName_ = ProjectR::UE::ReflectionResolver::Instance().GetClassName(net_driver);
+        }
+    }
+    ++HookTicks_;
+    (void)delta_seconds;
+    // Replication itself runs from Tick() / RunHookTick() at 20 Hz so the hook is
+    // safe to invoke from either the engine thread or the dedicated tick loop.
+}
+
+void GameServerNet::HookServerAcknowledgePossession(ProjectR::UE::UObject* player_controller,
+                                                    ProjectR::UE::UObject* pawn) {
+    if (!player_controller) return;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    const std::string account = ProjectR::UE::ControllerAccountId(player_controller);
+    FVector location{};
+    if (pawn) ProjectR::UE::ReadActorLocation(pawn, location);
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* existing = nullptr;
+        for (auto& p : Players_) {
+            if (p.AccountId == account) {
+                existing = &p;
+                break;
+            }
+        }
+        if (!existing) {
+            NetPlayer player;
+            player.PlayerId = AllocatePlayerIdLocked();
+            player.AccountId = account;
+            player.DisplayName = account;
+            player.Connected = true;
+            player.Authorized = true;
+            player.Host = Players_.empty();
+            player.ConnectedAt = ElapsedNow();
+            player.LastPacketTime = ElapsedNow();
+            player.TeamIndex = static_cast<int>(player.PlayerId);
+            player.SquadId = player.TeamIndex;
+            Players_.push_back(player);
+            existing = &Players_.back();
+        }
+        existing->Controller = player_controller;
+        existing->Pawn = pawn;
+        existing->Location = location;
+        existing->LastPacketTime = ElapsedNow();
+    }
+    GameplayModern::Instance().HookOnPlayerSpawned(player_controller);
+    const PlaylistRules rules = GameModeManager::Instance().CurrentRules();
+    if (rules.Creative) {
+        CreativeManager::Instance().GrantCreativePhone(player_controller);
+    }
+    if (!r.IsInitialized()) return;
+}
+
+void GameServerNet::HookHandleStartingNewPlayer(ProjectR::UE::UObject* player_controller) {
+    if (!player_controller) return;
+    const std::string account = ProjectR::UE::ControllerAccountId(player_controller);
+    ProjectR::UE::UObject* pawn = ProjectR::UE::ControllerPawn(player_controller);
+    HookServerAcknowledgePossession(player_controller, pawn);
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (NetPlayer* player = FindPlayerLocked(
+                [&]() {
+                    for (const auto& p : Players_) {
+                        if (p.AccountId == account) return p.PlayerId;
+                    }
+                    return 0u;
+                }())) {
+            player->Authorized = true;
+            player->LastPacketTime = ElapsedNow();
+        }
+    }
+    GameModeManager::Instance().StartMatch();
+}
+
+bool GameServerNet::HookNotifyControlMessage(ProjectR::UE::UObject* /*connection*/, uint8_t message_type,
+                                             const void* data, size_t size) {
+    const std::string payload = (data && size > 0) ? std::string(reinterpret_cast<const char*>(data), size) : "";
+    std::vector<std::string> parts;
+    {
+        std::string current;
+        for (char c : payload) {
+            if (c == '|' || c == '\0' || c == '\n') {
+                parts.push_back(current);
+                current.clear();
+            } else {
+                current.push_back(c);
+            }
+        }
+        if (!current.empty()) parts.push_back(current);
+    }
+    switch (static_cast<NetControlMessage>(message_type)) {
+        case NetControlMessage::Hello: {
+            // NMT_Hello: "account|displayName|customKey"
+            sockaddr_in zero{};
+            const std::string account = parts.size() > 0 ? parts[0] : "";
+            const std::string display = parts.size() > 1 ? parts[1] : account;
+            const std::string key = parts.size() > 2 ? parts[2] : "";
+            HandleHello(account, display, key, zero);
+            return true;
+        }
+        case NetControlMessage::Login: {
+            // NMT_Login: "playerId|accessToken"
+            const uint32_t id = parts.size() > 0 ? static_cast<uint32_t>(std::strtoul(parts[0].c_str(), nullptr, 10)) : 0;
+            const std::string token = parts.size() > 1 ? parts[1] : "offline-token";
+            return HandleLogin(id, token);
+        }
+        case NetControlMessage::Join: {
+            // NMT_Join: "playerId|playlist|customKey"
+            const uint32_t id = parts.size() > 0 ? static_cast<uint32_t>(std::strtoul(parts[0].c_str(), nullptr, 10)) : 0;
+            const std::string playlist = parts.size() > 1 ? parts[1] : "";
+            const std::string key = parts.size() > 2 ? parts[2] : "";
+            return HandleJoin(id, playlist, key);
+        }
+        default:
+            return false;
+    }
+}
+
+bool GameServerNet::HooksInstalled() const {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    return HooksInstalled_;
+}
+
+std::string GameServerNet::NetDriverClassName() const {
+    std::lock_guard<std::mutex> lock(Mutex_);
+    return NetDriverClassName_;
+}
+
+} // namespace ProjectR::Server

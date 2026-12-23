@@ -1,57 +1,90 @@
 use futures_util::{SinkExt, StreamExt};
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 use project_r_shared::is_private_lan_ipv4;
+use quick_xml::events::Event;
+use quick_xml::Reader;
 use std::collections::HashMap;
-use std::io::Cursor;
 use std::sync::{Arc, RwLock};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 
+/// Build the profile-refresh message pushed after vault or reward changes.
 pub fn build_profile_refresh_stanza(account_id: &str, reason: &str) -> String {
-    let mut writer = Writer::new(Cursor::new(Vec::new()));
-    let to_jid = format!("{account_id}@projectr.local");
-    let mut msg = BytesStart::new("message");
-    msg.push_attribute(("from", "xmpp-admin@projectr.local"));
-    msg.push_attribute(("to", to_jid.as_str()));
-    msg.push_attribute(("type", "chat"));
-    let _ = writer.write_event(Event::Start(msg));
-
-    let _ = writer.write_event(Event::Start(BytesStart::new("body")));
-    let payload = format!(
+    let body = format!(
         "{{\"type\":\"com.epicgames.gift.received\",\"payload\":{{\"reason\":\"{reason}\",\"refreshProfile\":true}},\"timestamp\":\"{}\"}}",
         chrono::Utc::now().to_rfc3339()
     );
-    let _ = writer.write_event(Event::Text(BytesText::new(&payload)));
-    let _ = writer.write_event(Event::End(BytesEnd::new("body")));
-    let _ = writer.write_event(Event::End(BytesEnd::new("message")));
-
-    String::from_utf8(writer.into_inner().into_inner()).unwrap_or_default()
+    format!(
+        "<message from=\"xmpp-admin@projectr.local\" to=\"{}@projectr.local\" type=\"chat\"><body>{}</body></message>",
+        account_id, body
+    )
 }
 
-fn parse_stanza_action(xml_text: &str) -> Option<(String, Option<String>, Option<String>)> {
+/// Parsed view of one inbound XMPP stanza.
+#[derive(Debug, Default, Clone)]
+struct Stanza {
+    tag: String,
+    id: Option<String>,
+    to: Option<String>,
+    from: Option<String>,
+    kind: Option<String>,
+    text: Option<String>,
+    child_tags: Vec<String>,
+    raw: String,
+}
+
+fn record_element(stanza: &mut Stanza, depth: &mut usize, e: &quick_xml::events::BytesStart<'_>, opens: bool) {
+    let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+    if *depth == 0 {
+        stanza.tag = name;
+    } else {
+        stanza.child_tags.push(name);
+    }
+    for attr in e.attributes().flatten() {
+        let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+        let value = String::from_utf8_lossy(&attr.value).to_string();
+        match key.as_str() {
+            "id" if stanza.id.is_none() => stanza.id = Some(value),
+            "to" if stanza.to.is_none() => stanza.to = Some(value),
+            "from" if stanza.from.is_none() => stanza.from = Some(value),
+            "type" if stanza.kind.is_none() => stanza.kind = Some(value),
+            _ => {}
+        }
+    }
+    if opens {
+        *depth += 1;
+    }
+}
+
+fn parse_stanza(xml_text: &str) -> Option<Stanza> {
     let mut reader = Reader::from_str(xml_text);
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
-    let mut tag = None;
-    let mut id = None;
-    let mut text = None;
+    let mut stanza = Stanza::default();
+    let mut depth = 0usize;
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if tag.is_none() {
-                    tag = Some(String::from_utf8_lossy(e.name().as_ref()).to_string());
-                }
-                for attr in e.attributes().flatten() {
-                    if attr.key.as_ref() == b"id" && id.is_none() {
-                        id = Some(String::from_utf8_lossy(&attr.value).to_string());
-                    }
-                }
+            Ok(Event::Start(e)) => {
+                record_element(&mut stanza, &mut depth, &e, true);
             }
-            Ok(Event::Text(e)) => text = Some(e.unescape().unwrap_or_default().into_owned()),
-            Ok(Event::Eof) => return tag.map(|tag| (tag, id, text)),
+            Ok(Event::Empty(e)) => {
+                record_element(&mut stanza, &mut depth, &e, false);
+            }
+            Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Text(e)) => {
+                stanza.text = Some(e.unescape().unwrap_or_default().into_owned());
+            }
+            Ok(Event::Eof) => {
+                stanza.raw = xml_text.to_string();
+                return if stanza.tag.is_empty() {
+                    None
+                } else {
+                    Some(stanza)
+                };
+            }
             Err(_) => return None,
             _ => {}
         }
@@ -64,7 +97,9 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
     let mut acc = 0u32;
     let mut bits = 0u32;
     for &byte in value.as_bytes() {
-        if byte == b'=' { break; }
+        if byte == b'=' {
+            break;
+        }
         let val = match byte {
             b'A'..=b'Z' => (byte - b'A') as u32,
             b'a'..=b'z' => (byte - b'a' + 26) as u32,
@@ -73,7 +108,7 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
             b'/' => 63,
             _ => continue,
         };
-        acc = (acc << 6) | val as u32;
+        acc = (acc << 6) | val;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
@@ -84,31 +119,145 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
 }
 
 fn is_valid_xmpp_auth(auth_text: Option<&str>, tokens: &HashMap<String, i64>) -> bool {
-    let Some(raw) = auth_text else { return false; };
-    let Some(decoded) = decode_base64(raw) else { return false; };
+    let Some(raw) = auth_text else { return false };
+    let Some(decoded) = decode_base64(raw) else {
+        return false;
+    };
     let mut fields = decoded.splitn(3, |byte| *byte == 0);
-    let Some(authzid) = fields.next() else { return false; };
-    let Some(username) = fields.next() else { return false; };
-    let Some(password) = fields.next() else { return false; };
+    let Some(authzid) = fields.next() else {
+        return false;
+    };
+    let Some(username) = fields.next() else {
+        return false;
+    };
+    let Some(password) = fields.next() else {
+        return false;
+    };
     if !authzid.is_empty() || (username != b"ProjectRUser" && username != b"ProjectR_OfflineUser") {
         return false;
     }
-    let Ok(token) = std::str::from_utf8(password) else { return false; };
+    let Ok(token) = std::str::from_utf8(password) else {
+        return false;
+    };
     tokens
         .get(token)
         .is_some_and(|expires_at| *expires_at > chrono::Utc::now().timestamp())
 }
 
+fn jid_for(account_id: &str, resource: &str) -> String {
+    format!("{account_id}@projectr.local/{resource}")
+}
+
+fn xml_escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Build the reply for one stanza. Returns `None` when no reply is required.
+fn build_reply(
+    stanza: &Stanza,
+    authenticated: bool,
+    resource: &str,
+    tokens: &HashMap<String, i64>,
+    allow_private_lan: bool,
+) -> Option<String> {
+    let _ = allow_private_lan;
+    match stanza.tag.as_str() {
+        "open" | "stream:stream" => Some(
+            "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' from='projectr.local' id='projectr_xmpp_1' version='1.0'/>".to_string(),
+        ),
+        "auth" => Some(if authenticated {
+            "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>".to_string()
+        } else {
+            "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>".to_string()
+        }),
+        "iq" => {
+            let iq_id = stanza.id.clone().unwrap_or_else(|| "iq_1".to_string());
+            let to = stanza.to.clone().unwrap_or_else(|| "projectr.local".to_string());
+            let wants_bind = stanza.child_tags.iter().any(|c| c == "bind");
+            let wants_session = stanza.child_tags.iter().any(|c| c == "session");
+            let wants_roster = stanza.child_tags.iter().any(|c| c == "query");
+            if wants_bind {
+                let _ = &tokens;
+                let account = "ProjectR_OfflineUser";
+                Some(format!(
+                    "<iq type='result' id='{iq_id}' from='projectr.local' to='{}'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>{}</jid></bind></iq>",
+                    xml_escape(&to),
+                    jid_for(account, resource)
+                ))
+            } else if wants_session {
+                Some(format!(
+                    "<iq type='result' id='{iq_id}' from='projectr.local' to='{}'/>",
+                    xml_escape(&to)
+                ))
+            } else if wants_roster {
+                Some(format!(
+                    "<iq type='result' id='{iq_id}' from='projectr.local' to='{}'><query xmlns='jabber:iq:roster'/></iq>",
+                    xml_escape(&to)
+                ))
+            } else {
+                Some(format!(
+                    "<iq type='result' id='{iq_id}' from='projectr.local' to='{}'/>",
+                    xml_escape(&to)
+                ))
+            }
+        }
+        "presence" => {
+            if stanza.kind.as_deref() == Some("unavailable") {
+                Some(format!(
+                    "<presence from='{}@projectr.local/{resource}' type='unavailable'/>",
+                    stanza.from.clone().unwrap_or_else(|| "ProjectR_OfflineUser".to_string())
+                ))
+            } else {
+                let to = stanza.to.clone().unwrap_or_else(|| "projectr.local".to_string());
+                Some(format!(
+                    "<presence from='{}@projectr.local/{resource}' to='{}'/>",
+                    "ProjectR_OfflineUser",
+                    xml_escape(&to)
+                ))
+            }
+        }
+        "message" => {
+            // Direct chat relay: echo a chat message to its recipient JID through the broadcast bus.
+            let to = stanza.to.clone().unwrap_or_default();
+            let body = stanza.text.clone().unwrap_or_default();
+            if to.contains('@') && !body.is_empty() {
+                Some(format!(
+                    "<message from='{}' to='{}' type='{}'><body>{}</body></message>",
+                    xml_escape(stanza.from.as_deref().unwrap_or("ProjectR_OfflineUser@projectr.local/V31_40")),
+                    xml_escape(&to),
+                    xml_escape(stanza.kind.as_deref().unwrap_or("chat")),
+                    xml_escape(&body)
+                ))
+            } else {
+                None
+            }
+        }
+        "close" => Some(
+            "<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>".to_string(),
+        ),
+        _ => None,
+    }
+}
+
 async fn handle_xmpp_connection(
     stream: TcpStream,
     mut refresh_rx: broadcast::Receiver<String>,
+    relay_tx: broadcast::Sender<String>,
     allow_private_lan: bool,
     access_tokens: Arc<RwLock<HashMap<String, i64>>>,
 ) {
-    let peer_is_allowed = stream.peer_addr().map(|addr| {
-        let ip = addr.ip();
-        ip.is_loopback() || (allow_private_lan && ip.is_ipv4() && is_private_lan_ipv4(&ip.to_string()))
-    }).unwrap_or(false);
+    let peer_is_allowed = stream
+        .peer_addr()
+        .map(|addr| {
+            let ip = addr.ip();
+            ip.is_loopback()
+                || (allow_private_lan && ip.is_ipv4() && is_private_lan_ipv4(&ip.to_string()))
+        })
+        .unwrap_or(false);
     if !peer_is_allowed {
         return;
     }
@@ -121,39 +270,54 @@ async fn handle_xmpp_connection(
     };
 
     let (mut write, mut read) = ws.split();
+    let mut authenticated = false;
+    let resource = "V31_40";
 
     loop {
         tokio::select! {
             inbound = read.next() => {
                 match inbound {
                     Some(Ok(Message::Text(txt))) => {
-                        if let Some((tag, id, auth_text)) = parse_stanza_action(&txt) {
-                            let reply = match tag.as_str() {
-                                "open" | "stream:stream" => {
-                                    "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' from='projectr.local' id='projectr_xmpp_1' version='1.0'/>".to_string()
-                                }
-                                "auth" => {
-                                    let authenticated = access_tokens
-                                        .read()
-                                        .map(|tokens| is_valid_xmpp_auth(auth_text.as_deref(), &tokens))
-                                        .unwrap_or(false);
-                                    if authenticated {
-                                        "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>".to_string()
-                                    } else {
-                                        "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>".to_string()
-                                    }
-                                }
-                                "iq" => {
-                                    let iq_id = id.unwrap_or_else(|| "iq_1".to_string());
-                                    format!("<iq type='result' id='{iq_id}' from='projectr.local'/>")
-                                }
-                                "presence" => {
-                                    "<presence from='ProjectR_OfflineUser@projectr.local/V31_40' to='ProjectR_OfflineUser@projectr.local'/>".to_string()
-                                }
-                                _ => String::new(),
+                        let tokens_snapshot = access_tokens
+                            .read()
+                            .map(|t| t.clone())
+                            .unwrap_or_default();
+                        for chunk in split_stanzas(&txt) {
+                            let Some(stanza) = parse_stanza(&chunk) else { continue };
+                            if stanza.tag.starts_with('/') || stanza.tag == "close" {
+                                let _ = write.send(Message::Text("<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>".to_string())).await;
+                                return;
+                            }
+                            // Auth is checked against the live token table.
+                            let auth_ok = if stanza.tag == "auth" {
+                                let ok = access_tokens
+                                    .read()
+                                    .map(|tokens| is_valid_xmpp_auth(stanza.text.as_deref(), &tokens))
+                                    .unwrap_or(false);
+                                authenticated = ok;
+                                ok
+                            } else {
+                                false
                             };
-                            if !reply.is_empty() && write.send(Message::Text(reply)).await.is_err() {
-                                break;
+                            let _ = &tokens_snapshot;
+                            let reply = build_reply(&stanza, auth_ok, resource, &tokens_snapshot, allow_private_lan);
+                            if let Some(reply_text) = reply {
+                                if stanza.tag == "message" && reply_text.contains("type='chat'") {
+                                    // Relay direct chat to every connected client (local server bus).
+                                    let _ = relay_tx.send(reply_text);
+                                } else if write.send(Message::Text(reply_text)).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Binary(bin))) => {
+                        let txt = String::from_utf8_lossy(&bin).to_string();
+                        if let Some(stanza) = parse_stanza(&txt) {
+                            if let Some(reply) = build_reply(&stanza, authenticated, resource, &HashMap::new(), allow_private_lan) {
+                                if write.send(Message::Text(reply)).await.is_err() {
+                                    break;
+                                }
                             }
                         }
                     }
@@ -173,6 +337,58 @@ async fn handle_xmpp_connection(
     }
 }
 
+/// Some clients pack several stanzas into one WebSocket frame. Split on top-level
+/// element boundaries without a full XML tree walk.
+fn split_stanzas(frame: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    let bytes = frame.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                depth -= 1;
+            } else if i + 1 < bytes.len() && (bytes[i + 1] == b'?' || bytes[i + 1] == b'!') {
+                // Processing instruction or comment: skip to '>'.
+                if let Some(rel) = frame[i..].find('>') {
+                    i += rel + 1;
+                    continue;
+                }
+            } else {
+                depth += 1;
+            }
+            if let Some(rel) = frame[i..].find('>') {
+                let end = i + rel;
+                let self_closing = end > i && bytes[end - 1] == b'/';
+                if self_closing {
+                    depth -= 1;
+                }
+                if depth == 0 && end + 1 > start {
+                    let piece = frame[start..=end].trim();
+                    if !piece.is_empty() {
+                        out.push(piece.to_string());
+                    }
+                    start = end + 1;
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if start < frame.len() {
+        let rest = frame[start..].trim();
+        if !rest.is_empty() {
+            out.push(rest.to_string());
+        }
+    }
+    if out.is_empty() {
+        out.push(frame.trim().to_string());
+    }
+    out
+}
+
 pub async fn run_xmpp_server(
     addr: String,
     tx: broadcast::Sender<String>,
@@ -188,9 +404,11 @@ pub async fn run_xmpp_server(
         match listener.accept().await {
             Ok((stream, _)) => {
                 let rx = tx.subscribe();
+                let relay = tx.clone();
                 tokio::spawn(handle_xmpp_connection(
                     stream,
                     rx,
+                    relay,
                     allow_private_lan,
                     access_tokens.clone(),
                 ));
@@ -199,13 +417,12 @@ pub async fn run_xmpp_server(
                 warn!("[ProjectR-XMPP] Accept error: {err}");
             }
         }
-
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_valid_xmpp_auth;
+    use super::*;
     use std::collections::HashMap;
 
     #[test]
@@ -237,5 +454,35 @@ mod tests {
             Some("AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0"),
             &tokens
         ));
+    }
+
+    #[test]
+    fn parses_presence_and_bind_iq_stanzas() {
+        let presence = parse_stanza("<presence to='alice@projectr.local' type='available'/>").unwrap();
+        assert_eq!(presence.tag, "presence");
+        assert_eq!(presence.to.as_deref(), Some("alice@projectr.local"));
+        assert_eq!(presence.kind.as_deref(), Some("available"));
+
+        let iq = "<iq type='set' id='bind_1'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>V31_40</resource></bind></iq>";
+        let stanza = parse_stanza(iq).unwrap();
+        assert_eq!(stanza.tag, "iq");
+        assert_eq!(stanza.id.as_deref(), Some("bind_1"));
+        assert!(stanza.child_tags.iter().any(|c| c == "bind"));
+        let reply = build_reply(&stanza, true, "V31_40", &HashMap::new(), false).unwrap();
+        assert!(reply.contains("<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>"));
+        assert!(reply.contains("ProjectR_OfflineUser@projectr.local/V31_40"));
+    }
+
+    #[test]
+    fn splits_packed_stanzas_and_relays_chat() {
+        let frame = "<presence to='a@projectr.local'/><message to='b@projectr.local' type='chat'><body>hello</body></message>";
+        let chunks = split_stanzas(frame);
+        assert_eq!(chunks.len(), 2);
+        let msg = parse_stanza(&chunks[1]).unwrap();
+        assert_eq!(msg.tag, "message");
+        assert_eq!(msg.text.as_deref(), Some("hello"));
+        let reply = build_reply(&msg, true, "V31_40", &HashMap::new(), false).unwrap();
+        assert!(reply.contains("to='b@projectr.local'"));
+        assert!(reply.contains("<body>hello</body>"));
     }
 }

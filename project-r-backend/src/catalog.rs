@@ -380,7 +380,13 @@ pub fn build_default_vault(
                                     "Dance": { "items": ["AthenaDance:EID_Floss", "", "", "", "", ""], "activeVariants": [] },
                                     "ItemWrap": { "items": ["", "", "", "", "", "", ""], "activeVariants": [] },
                                     "MusicPack": { "items": [""], "activeVariants": [] },
-                                    "LoadingScreen": { "items": [""], "activeVariants": [] }
+                                    "LoadingScreen": { "items": [""], "activeVariants": [] },
+                                    "Kicks": { "items": [""], "activeVariants": [] },
+                                    "Sidekick": { "items": [""], "activeVariants": [] },
+                                    "JamTrack": { "items": [""], "activeVariants": [] },
+                                    "Instrument": { "items": [""], "activeVariants": [] },
+                                    "Vehicle": { "items": [""], "activeVariants": [] },
+                                    "LEGOKit": { "items": [""], "activeVariants": [] }
                                 }
                             },
                             "use_count": 1,
@@ -410,7 +416,13 @@ pub fn build_default_vault(
                         "favorite_dance": ["AthenaDance:EID_Floss", "", "", "", "", ""],
                         "favorite_itemwraps": ["", "", "", "", "", "", ""],
                         "favorite_musicpack": "",
-                        "favorite_loadingscreen": ""
+                        "favorite_loadingscreen": "",
+                        "favorite_kicks": "",
+                        "favorite_sidekick": "",
+                        "favorite_jamtrack": "",
+                        "favorite_instrument": "",
+                        "favorite_vehicle": "",
+                        "favorite_legokit": ""
                     }
                 })
             }

@@ -326,3 +326,38 @@ To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or th
 - `/ping` — Check bot gateway, vault speed, and backend reachability
 
 > **Bot experience:** The TypeScript bot and the Rust `ProjectR-Bot` share the same 20 commands. Every response has an **Open Web Portal** button and a footer. Error messages are visible only to the user who ran the command. `/search` replies privately and can take a few seconds on first use while it builds the cosmetic index. The Rust bot reads `PROJECTR_PORTAL_URL` for the portal button (default `http://127.0.0.1:3000`). **Bot Fill** is a placeholder bot count; it does not run real Creative or NPC AI.
+
+## 6. Universe Stack — Multiplayer, Friends/Party, Custom Matches, STW, Creative, Metaverse
+
+Project R now ships a shared cross-build universe layer on top of the Rust backend and the C++ game server (`project-r-gameserver/ProjectR_GS.dll`).
+
+### Backend (Rust) — new modules
+- `project-r-shared/src/universe.rs` — curated catalog for every mode family (OT/Chapter 1 through Chapter 7+, LTMs, Creative, STW, Lego, Festival, Rocket Racing, Ballistic), era detection, playlist classifier and merge logic.
+- `registry.rs` — merges the catalog with playlists/assets discovered by the game server. Endpoints: `GET /api/projectr/playlists`, `GET /api/projectr/playlists/:id/rules`, `GET /api/projectr/registry/summary`, `POST /api/projectr/registry/discovered`; `enabled_features` now lists the active build's playlists.
+- `social.rs` + `xmpp.rs` — friends, presence, blocklist, recent players, Party V1/V2 (`/party/api/v1/Fortnite/*`), party invites/ready/emote/squad/playlist/chat. Built-in XMPP stanza server (SASL auth, bind/session, roster, presence, message relay) and XMPP notifications (`com.epicgames.social.party.notification.v0.*`).
+- `matches.rs` — custom matches with host commands (`!start`, `!kick`, `!storm 1-12`, `!gravity 0.1-5`, `!give WID_…`, `!bots 0-99`, `!end`), plus matchmaking ticket/session endpoints that map `customKey` to the dedicated game server.
+- `creative.rs` — Discovery v1/v2/v3 and Creative surfaces (era-aware), favorites, history, island save/load (`/fortnite/api/game/v2/creative/island/:code/save|load`) stored in redb + JSON on disk.
+- `campaign.rs` — Save the World profile (heroes, survivors, defenders, schematics, backpack/storage, Storm Shield zones, Ventures, expeditions, power level) with mission completion, crafting, venture claims and expedition endpoints.
+- `passes.rs` — Battle Pass, OG Pass, Music Pass and LEGO Pass tracks (10,000 XP per tier, 100 tiers), tier claims and Gold Bars. Match rewards now grant XP to all four passes.
+
+All universe data lives in `ProjectR_Data/project_r_universe.redb`.
+
+### Game server (C++) — new modules
+- `ue_reflection.{h,cpp}` — runtime reflection for UE4.16 through UE5.5+: pattern scan for GObjects (contiguous legacy and 64K chunked), GNames (TNameEntryArray and FNamePool), ProcessEvent; UField and FField property-chain walking; LWC double-precision math; dynamic `UFunction` argument buffers; property get/set; `SpawnActor` and `K2_GiveItemToPlayer` helpers.
+- `playlist_registry.{h,cpp}` — scans GObjects and mounted build files (`PROJECTR_FORTNITE_DIR`) for `UFortPlaylistAthena`, `UFortPlaysetItemDefinition`, `UFortWeaponItemDefinition`, AI definitions, Tandem NPCs and `UFortZoneTheme`, then pushes the snapshot to `/api/projectr/registry/discovered`.
+- `gamemodes.{h,cpp}` — rules for every mode family and LTM (Zero Build overshield, Reload team-wipe respawns, Blitz 32-player fast circles, Respawn Rumble, Boxfights, Delulu proximity radius, Impostors, Air Royale, Floor is Lava, Arsenal, The Getaway, Getaway safes, Party Royale, Lego, Festival, Ballistic, Rocket Racing, STW), match runtime (storm, lava, gravity, score limits) and host commands.
+- `gameserver_net.{h,cpp}` — UDP dedicated server (`PR` protocol) with Hello/Login/Join/State/Chat/Emote/Build/Fire/Respawn/HostCommand messages, custom match keys, party squad teams, movement validation and NetDriver hooks (`TickFlush`, `ServerAcknowledgePossession`, `HandleStartingNewPlayer`, `NotifyControlMessage`).
+- `bots.{h,cpp}` — discovers AI definitions, spawns bots and bosses, runs combat AI via reflection, and drops Mythics, Vault Keycards, Medallions (Ch4–5) and Sprites/Boons (Ch6–7).
+- `npcs.{h,cpp}` — 30 service NPCs across POIs (vendors, medics, hirelings, rift operators, upgrade benches, bounty boards, vehicle dealers), Gold-Bar purchase validation (`WID_Athena_GoldBars`), `ServerAttemptInteract`, and hireable follower AI (follow, 5000-unit teleport catch-up, DBNO revive, squad pings).
+- `stw.{h,cpp}` — hero abilities (Teddy, Shockwave, Dragon Slash, Going Commando, BASE), `ServerCraftSchematic`, traps, defender posts, BluGlo, objectives, husk waves, Mythic Storm King (crystals → horn → Mythic drops), Dungeons (keys, urns, monolith, mini-boss), Frostnite, Survive the Horde, Hit the Road and Ventures.
+- `creative.{h,cpp}` — Creative Phone grant (`WID_CreativeTool`), playset loading, placed actor/device tracking, JSON save/load matching the backend island format and auto-save.
+- `metaverse.{h,cpp}` — Lego Odyssey/Brick Life worlds (bricks, recipes, blueprint snapping, villagers, jobs, housing, hunger/temperature), Festival (song/jam catalogs, rhythm scoring), Ballistic (buy phase, Rift Point plant/defuse, viewmodel), Rocket Racing (boost, drift, lap/checkpoint validation).
+- `gameplay_modern.{h,cpp}` — Sidekicks, DBNO overhaul (self revive 10s, DBNO sprint with faster bleed-out, Roll & Tumble), drivable Reboot Vans, Simple/Turbo Building, Wingsuits, Ledge Jump/Wall Kick, modern locker slots (Kicks, Sidekick, Jam Track, Instrument, Vehicle, LEGO Kit) and 4-pass progression.
+- `dllmain.cpp` — DLL exports: `ProjectR_GS_Init`, `Shutdown`, `SetPlaylist`, `SetBuildVersion`, `SetBotCount`, `ApplyHostCommand`, `RescanUniverse`, `PushDiscovery`, `DiscoveryJson`, `AuthorizeAdmin`, `NetPlayerCount`.
+
+### Environment variables (game server)
+`PROJECTR_FORTNITE_DIR` (mounted build directory for asset scan), `PROJECTR_PLAYLIST`, `PROJECTR_BUILD_VERSION`, `PROJECTR_BOT_FILL`, `PROJECTR_MATCH_KEY`, `PROJECTR_CREATIVE_ISLAND`, `PROJECTR_ADMIN_SECRET`.
+
+### Verification status
+- Rust: `cargo check`, `cargo test -p project-r-shared -p project-r-backend`, `cargo check -p project-r-discord` pass.
+- C++: every `.cpp` file and the full DLL link were syntax-checked with g++ 20 against Win32 stub headers, and an offline smoke harness exercised playlist rules, host commands, bots, modern gameplay, metaverse modes, STW endgame, Creative save/load and the UDP session state machine. **MSVC was not available in this environment, so the DLL was not compiled with MSBuild/`v143` and was not loaded into a real Fortnite client.** Runtime reflection pattern offsets, NetDriver hook invocation and live engine calls must be validated on a Windows machine with the matching Fortnite build.

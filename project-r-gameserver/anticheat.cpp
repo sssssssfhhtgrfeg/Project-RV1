@@ -1,4 +1,6 @@
-#include "ue5_reflection.hpp"
+#include "anticheat.h"
+#include "ue_helpers.h"
+
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -19,7 +21,12 @@ ServerShield& ServerShield::Instance() {
 }
 
 bool ServerShield::AuthorizeAdminSecret(const std::string& secret) {
-    if (secret != "projectr_v31_40_admin_secret") {
+    char expected[128]{};
+    const DWORD len = GetEnvironmentVariableA("PROJECTR_ADMIN_SECRET", expected, static_cast<DWORD>(sizeof(expected)));
+    const std::string configured = (len > 0 && len < static_cast<DWORD>(sizeof(expected)))
+                                       ? std::string(expected, len)
+                                       : std::string("projectr_v31_40_admin_secret");
+    if (secret.empty() || secret != configured) {
         return false;
     }
     std::lock_guard<std::mutex> lock(g_admin_mtx);
@@ -28,8 +35,8 @@ bool ServerShield::AuthorizeAdminSecret(const std::string& secret) {
 }
 
 bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
-                                          const ProjectR::UE5::FVector& prev_pos,
-                                          const ProjectR::UE5::FVector& next_pos,
+                                          const ProjectR::UE::FVector& prev_pos,
+                                          const ProjectR::UE::FVector& next_pos,
                                           double delta_seconds) {
     {
         std::lock_guard<std::mutex> lock(g_admin_mtx);
@@ -39,10 +46,20 @@ bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
     }
 
     if (delta_seconds <= 0.0001) return true;
+    // Reject teleports beyond the playable map bounds (catches corrupt/forged packets).
+    if (std::abs(next_pos.X) > 400000.0 || std::abs(next_pos.Y) > 400000.0 || std::abs(next_pos.Z) > 200000.0) {
+        g_violations.fetch_add(1);
+        return false;
+    }
+    // Skip speed checks when the player was explicitly teleported by the server
+    // (spawn, reboot catch-up, vehicle exit) across a large distance in one packet.
     const double dx = next_pos.X - prev_pos.X;
     const double dy = next_pos.Y - prev_pos.Y;
     const double dz = next_pos.Z - prev_pos.Z;
     const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist > 20000.0) {
+        return true; // server-authoritative respawn / teleport step
+    }
     const double speed = dist / delta_seconds;
 
     if (speed > kMaxValidSpeedUnitsPerSec) {

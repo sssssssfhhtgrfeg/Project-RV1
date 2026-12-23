@@ -1,4 +1,5 @@
-#include "ue5_reflection.hpp"
+#include "rewards.h"
+
 #include <winhttp.h>
 #include <sstream>
 
@@ -9,17 +10,9 @@ RewardReporter& RewardReporter::Instance() {
     return inst;
 }
 
-bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
-    std::ostringstream json;
-    json << "{"
-         << "\"mode\":\"" << payload.mode << "\","
-         << "\"eliminations\":" << payload.eliminations << ","
-         << "\"victory_royale\":" << (payload.victory_royale ? "true" : "false") << ","
-         << "\"creative_minutes\":" << payload.creative_minutes << ","
-         << "\"stw_mission_completed\":" << (payload.stw_mission_completed ? "true" : "false")
-         << "}";
-    const std::string body = json.str();
-
+bool RewardReporter::PostJson(const std::string& path, const std::string& body) const {
+    if (path.empty() || body.empty()) return false;
+    const std::wstring wide_path(path.begin(), path.end());
     HINTERNET session = WinHttpOpen(L"ProjectR-GameServer/31.40",
                                     WINHTTP_ACCESS_TYPE_NO_PROXY,
                                     WINHTTP_NO_PROXY_NAME,
@@ -35,7 +28,7 @@ bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
 
     HINTERNET request = WinHttpOpenRequest(connect,
                                            L"POST",
-                                           L"/api/projectr/match/reward",
+                                           wide_path.c_str(),
                                            nullptr,
                                            WINHTTP_NO_REFERER,
                                            WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -63,6 +56,18 @@ bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
     return ok == TRUE;
+}
+
+bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
+    std::ostringstream json;
+    json << "{"
+         << "\"mode\":\"" << payload.mode << "\","
+         << "\"eliminations\":" << payload.eliminations << ","
+         << "\"victory_royale\":" << (payload.victory_royale ? "true" : "false") << ","
+         << "\"creative_minutes\":" << payload.creative_minutes << ","
+         << "\"stw_mission_completed\":" << (payload.stw_mission_completed ? "true" : "false")
+         << "}";
+    return PostJson("/api/projectr/match/reward", json.str());
 }
 
 } // namespace ProjectR::Server
