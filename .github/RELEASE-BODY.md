@@ -10,6 +10,11 @@
 - **Discord `/news`** — previews or posts the holiday / 12.41 teaser to your news channel.
 - **MSVC + .NET + DirectX packaging** — Windows CI builds Release|x64 with MSVC, publishes the Backport Studio helper self-contained, ships `Install-ProjectR-Prereqs.ps1`, and CI no longer builds duplicate bundles on Linux/macOS.
 - **Docs** — slim visual README, zero-to-MSVC tutorial in `BUILD-WINDOWS.md`, and the new [Live Era Test Checklist](https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/docs/LIVE-ERA-TEST-CHECKLIST.md).
+- **Cloud gaming PCs** — Shadow PC, Stim.io, AirGPU, Paperspace, and other Windows cloud VMs use the VM preset. Cloud aliases (`cloud_pc`, `shadow`, `stim`, `stim.io`, `airgpu`, `paperspace`) map to `virtual_machine`. Guide: [packaging/cloud/CLOUD-GAMING-PCS.md](https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/cloud/CLOUD-GAMING-PCS.md).
+- **All released cosmetics and styles** — the portal catalog lists all 16,717 released items and excludes 525 unreleased items. Every cosmetic can add, use, remove, and reset style options from the catalog. Unlock All uses the released sprite cache.
+- **Released sprite pack** — `ProjectR-Released-Sprites.zip` contains 16,717 released cosmetic PNGs and `released-sprites.json`. Windows and Linux installers copy the sprites into the local cache on install; the portal Sync button can fetch missing sprites later.
+- **Site security** — the offline and multiplayer sites send CSP, HSTS, no-referrer, frame-deny, COOP/CORP, and permissions headers, allow only GET/HEAD, block common scanner paths, and serve `/.well-known/security.txt`.
+- **Separate Multiplayer edition (progression only)** — own Windows installer and `multiplayer_data/` folder, own Linux server installer (`projectr-multiplayer` service), own ports (portal 3100, backend 3651, XMPP 3652, admin 3653, UDP 7778), and separate site: [project-r-multiplayer-42pxnu.freebuff.site](https://project-r-multiplayer-42pxnu.freebuff.site). Unlock All is rejected by the portal and the Rust backend, and Discord `/locker` forces progression in this edition. Nothing syncs with offline Project R. Separate Windows and Linux bundles are built for each release. Live two-client play is not verified yet.
 
 ## Easy Windows install
 
@@ -29,6 +34,10 @@
 - [ProjectR.toml](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR.toml)
 - [WINDOWS-NOTES.md](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/WINDOWS-NOTES.md)
 - [Install-ProjectR-Prereqs.ps1](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Install-ProjectR-Prereqs.ps1)
+- [Multiplayer Windows bundle](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Windows.zip) — progression mode only, separate data and ports
+- [Multiplayer Linux server](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Linux-Server.tar.gz) — `setup-multiplayer-server.sh`, `projectr-multiplayer` service
+- [Released sprite pack](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Released-Sprites.zip) — all 16,717 released cosmetic sprites
+- [Multiplayer site](https://project-r-multiplayer-42pxnu.freebuff.site) — setup tutorials, host guide, downloads, and limits
 - [All releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases)
 
 ### Optional Root CA for the LAN HTTPS bridge
@@ -44,7 +53,8 @@ Double-click `Install-ProjectR-Cert.bat`. It installs the certificate for the cu
 
 Every platform tutorial is in the [website platform hub](https://project-r-b6qqdc.freebuff.site/#platforms) and the [README](https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/README.md):
 
-- **Windows PC / laptop** — extract the zip, run `Install-ProjectR.bat`, then Play Offline Session in the launcher.
+- **Windows PC / laptop** — extract the zip, run `Install-ProjectR.bat` (it also installs the released sprite pack), then Play Offline Session in the launcher.
+- **Cloud gaming PC** (Shadow PC, Stim.io, AirGPU, Paperspace, other Windows cloud VMs) — use the same Windows zip inside the cloud PC, pick Virtual Machine, and keep the backend on loopback. Back up `portal_vault.json`, `athena.json`, and `cache/cosmetics` before a provider reset.
 - **Windows handheld** (ROG Ally, Legion Go, MSI Claw) — same zip; choose Windows Handheld for the 30 Hz tier.
 - **Linux / Steam Deck** — extract the `.tar.gz`, run `./install-projectr.sh`, then launch through Proton/Wine.
 - **Apple Silicon Mac** — extract the zip, run `./Install-ProjectR.command`, patch the bottle, then `./launch-crossover.sh`.

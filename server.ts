@@ -1181,6 +1181,10 @@ function buildCosmeticsCatalogUncached(
     const existing = byTemplate.get(key);
     if (existing) {
       if (item.owned) existing.owned = true;
+      if (item.styleChannels && !existing.styleChannels) existing.styleChannels = item.styleChannels;
+      if (item.iconUrl && !existing.iconUrl) existing.iconUrl = item.iconUrl;
+      if (item.rarity && !existing.rarity) existing.rarity = item.rarity;
+      if (item.isReleased) existing.isReleased = true;
       return;
     }
     byTemplate.set(key, { ...item, owned: item.owned || ownedTemplates.has(key) });

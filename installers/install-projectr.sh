@@ -23,6 +23,22 @@ rm -f "$DEST/install-projectr.sh"
 chmod +x "$DEST/ProjectR-Launcher" "$DEST/ProjectR-Backend" "$DEST/ProjectR-Bot" \
   "$DEST/ProjectR-Shield" "$DEST/launch-steamdeck.sh" 2>/dev/null || true
 
+# Ship released cosmetic sprites on install (optional; portal Sync can fetch later).
+SPRITE_URL="${PROJECTR_SPRITE_PACK_URL:-https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Released-Sprites.zip}"
+if [[ -z "${PROJECTR_SKIP_SPRITES:-}" ]] && command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+  SPRITE_TMP="$(mktemp -d)"
+  if curl -fsSL --retry 2 --connect-timeout 15 -o "$SPRITE_TMP/sprites.zip" "$SPRITE_URL" 2>/dev/null; then
+    if unzip -q -o "$SPRITE_TMP/sprites.zip" -d "$SPRITE_TMP/pack" 2>/dev/null && [[ -d "$SPRITE_TMP/pack/icons" ]]; then
+      mkdir -p "$DEST/cache/cosmetics/icons"
+      cp -f "$SPRITE_TMP"/pack/icons/*.png "$DEST/cache/cosmetics/icons/" 2>/dev/null || true
+      echo "Installed released sprites: $(find "$DEST/cache/cosmetics/icons" -name '*.png' | wc -l) PNGs"
+    fi
+  else
+    echo "Sprite pack not downloaded. Use Sync Metadata + Sprites in the portal later."
+  fi
+  rm -rf "$SPRITE_TMP"
+fi
+
 if [[ -f "$DEST/ProjectR-Launcher" ]]; then
   cat > "$APPS_DIR/project-r.desktop" <<EOF
 [Desktop Entry]

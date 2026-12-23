@@ -377,6 +377,7 @@ if (-not $instCrlf.EndsWith("`r`n")) { $instCrlf += "`r`n" }
 [System.IO.File]::WriteAllText((Join-Path $Win "Install-ProjectR.bat"), $instCrlf, (New-Object System.Text.ASCIIEncoding))
 Copy-Item -Force -LiteralPath (Join-Path $Root "installers/install-root-ca.ps1") -Destination (Join-Path $Win "install-root-ca.ps1")
 Copy-Item -Force -LiteralPath (Join-Path $Root "installers/Install-ProjectR-Prereqs.ps1") -Destination (Join-Path $Win "Install-ProjectR-Prereqs.ps1")
+Copy-Item -Force -LiteralPath (Join-Path $Root "installers/Install-ProjectR-Sprites.ps1") -Destination (Join-Path $Win "Install-ProjectR-Sprites.ps1")
 $certBat = Get-Content -LiteralPath (Join-Path $Root "installers/Install-ProjectR-Cert.bat") -Raw
 $certCrlf = ($certBat -replace "`r?`n", "`r`n")
 if (-not $certCrlf.EndsWith("`r`n")) { $certCrlf += "`r`n" }

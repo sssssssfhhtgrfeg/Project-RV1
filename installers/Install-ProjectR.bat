@@ -30,6 +30,11 @@ if errorlevel 8 (
   exit /b 1
 )
 
+if exist "%DEST%\Install-ProjectR-Sprites.ps1" (
+  echo Installing released sprites...
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%DEST%\Install-ProjectR-Sprites.ps1" -Dest "%DEST%\cache\cosmetics\icons"
+)
+
 set "TARGET=%DEST%\ProjectR-Launcher.exe"
 if not exist "%TARGET%" set "TARGET=%DEST%\Launch-ProjectR.bat"
 

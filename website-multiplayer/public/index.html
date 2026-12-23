@@ -4,67 +4,206 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="description" content="Project R Multiplayer edition: separate installer, separate server, separate data, progression mode only." />
+    <meta name="description" content="Project R Multiplayer edition: separate installer, separate server, separate data, progression mode only. Setup tutorials, server guide, and what you can do." />
     <title>Project R Multiplayer — separate edition</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <header class="topbar">
+      <span class="brand">Project R <b>Multiplayer</b></span>
+      <nav aria-label="Page sections">
+        <a href="#start">Start</a>
+        <a href="#play">Play</a>
+        <a href="#host">Host</a>
+        <a href="#downloads">Downloads</a>
+        <a href="#help">Help</a>
+      </nav>
+    </header>
+
     <main>
       <section class="hero">
         <p class="kicker">Separate edition · Progression mode only</p>
         <h1>Project R <span>Multiplayer</span></h1>
-        <p class="lead">A separate multiplayer server and installer. It has its own data folder, its own ports, and its own site. Nothing syncs with offline Project R.</p>
+        <p class="lead">A separate multiplayer server and installer. It has its own data folder, its own ports, its own downloads, and its own site. It never syncs with offline Project R.</p>
         <div class="actions">
           <a class="btn primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Windows.zip" target="_blank" rel="noopener noreferrer">Download Windows bundle</a>
           <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Linux-Server.tar.gz" target="_blank" rel="noopener noreferrer">Download Linux server</a>
+          <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Released-Sprites.zip" target="_blank" rel="noopener noreferrer">Sprite pack</a>
         </div>
-        <p class="note">These assets appear on GitHub after the new build workflow runs and the release is published.</p>
+        <p class="note">Downloads use the latest GitHub release. If a file is missing, the current release build is still running. Check the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases page</a>.</p>
       </section>
 
-      <section class="grid">
+      <section class="grid" aria-label="Quick summary">
         <article>
           <h2>Separate from offline</h2>
           <ul>
-            <li>Multiplayer uses <code>multiplayer_data/</code>. Offline uses <code>ProjectR_Data/</code>.</li>
-            <li>Multiplayer installs to <code>Project R Multiplayer</code>. Offline keeps <code>Project R</code>.</li>
-            <li>Multiplayer ports: portal 3100, backend 3651, XMPP 3652, admin 3653, game UDP 7778.</li>
+            <li>Data: <code>multiplayer_data/</code>. Offline uses <code>ProjectR_Data/</code>.</li>
+            <li>Install folder: <code>Project R Multiplayer</code>. Offline keeps <code>Project R</code>.</li>
+            <li>Ports: portal 3100, backend 3651, XMPP 3652, admin 3653, game UDP 7778.</li>
             <li>Offline stays on 3000, 3551, 3552, 3553, and 7777. Both can run on one PC.</li>
           </ul>
         </article>
         <article>
           <h2>Progression only</h2>
           <ul>
-            <li>Unlock All is disabled in multiplayer.</li>
-            <li>The portal rejects Unlock All requests.</li>
-            <li>The multiplayer config starts in progression mode with 0 V-Bucks.</li>
+            <li>Unlock All is disabled in the portal and in the Rust backend.</li>
+            <li>Old Unlock All saves are converted to fresh progression saves.</li>
+            <li>Starting V-Bucks are 0. Earn rewards by playing.</li>
             <li>Anti-cheat is signal-only and never blocks a platform or VM.</li>
           </ul>
         </article>
-        <article>
-          <h2>Windows setup</h2>
-          <ol>
-            <li>Extract <code>ProjectR-Multiplayer-Windows.zip</code>.</li>
-            <li>Run <code>Install-ProjectR-Multiplayer.bat</code>.</li>
-            <li>Open the <strong>Project R Multiplayer</strong> shortcut.</li>
-            <li>Keep ports on loopback or a private network. Never expose them to the internet.</li>
-          </ol>
-        </article>
-        <article>
-          <h2>Linux server</h2>
-          <ol>
-            <li>Extract <code>ProjectR-Multiplayer-Linux-Server.tar.gz</code>.</li>
-            <li>Run <code>sudo ./setup-multiplayer-server.sh</code>.</li>
-            <li>Service: <code>projectr-multiplayer</code>, data: <code>/opt/projectr-multiplayer/multiplayer_data</code>.</li>
-            <li>Use <code>--bind &lt;private-ip&gt;</code> only for a private LAN or Tailscale address.</li>
-          </ol>
-        </article>
+      </section>
+
+      <section id="start" class="section">
+        <p class="kicker">Tutorial 1</p>
+        <h2>Windows setup, step by step</h2>
+        <ol class="steps">
+          <li><strong>Download the Windows bundle.</strong> Use the button above or the <a href="#downloads">downloads table</a>. Save <code>ProjectR-Multiplayer-Windows.zip</code>.</li>
+          <li><strong>Extract it.</strong> Right-click the zip, choose <em>Extract All</em>, and pick a folder you can write to, such as <code>C:\Users\&lt;you&gt;\Project R Multiplayer</code>.</li>
+          <li><strong>Install prerequisites if needed.</strong> If the folder has <code>Install-ProjectR-Prereqs.ps1</code>, run it once with PowerShell to check VC++, DirectX, and the .NET runtime. Skip this only if you already have them.</li>
+          <li><strong>Run <code>Install-ProjectR-Multiplayer.bat</code>.</strong> It copies files to <code>%LOCALAPPDATA%\Programs\Project R Multiplayer</code>, adds a <strong>Project R Multiplayer</strong> shortcut, and installs the released sprite pack into <code>multiplayer_data\cosmetics_cache\icons</code>.</li>
+          <li><strong>Open the shortcut.</strong> <code>Launch-ProjectR-Multiplayer.bat</code> sets <code>PROJECTR_EDITION=multiplayer</code>, uses <code>multiplayer_data\</code>, and starts the backend with the multiplayer config (progression mode, ports 3651-3653, UDP 7778).</li>
+          <li><strong>Keep it private.</strong> The backend binds <code>127.0.0.1</code> by default. Do not expose port 3651, 3100, or UDP 7778 to the public internet. For friends, use a private LAN or Tailscale.</li>
+        </ol>
+        <p class="note">You do not need to uninstall offline Project R. The two editions use different folders, configs, ports, and saves.</p>
+      </section>
+
+      <section id="host" class="section">
+        <p class="kicker">Tutorial 2</p>
+        <h2>Host a Linux server, step by step</h2>
+        <ol class="steps">
+          <li><strong>Download <code>ProjectR-Multiplayer-Linux-Server.tar.gz</code></strong> and copy it to an Ubuntu or Debian x86_64 machine or VM.</li>
+          <li><strong>Extract it:</strong> <code>tar -xzf ProjectR-Multiplayer-Linux-Server.tar.gz</code>.</li>
+          <li><strong>Run the installer:</strong> <code>sudo ./setup-multiplayer-server.sh</code>. It installs to <code>/opt/projectr-multiplayer</code> and enables the <code>projectr-multiplayer</code> service.</li>
+          <li><strong>Use a private address for friends:</strong> <code>sudo ./setup-multiplayer-server.sh --bind 100.x.y.z</code> (a Tailscale address) or a private LAN IP. Never bind a public internet address.</li>
+          <li><strong>Check the service:</strong> <code>systemctl status projectr-multiplayer</code> and <code>journalctl -u projectr-multiplayer -f</code>.</li>
+          <li><strong>Back up the save folder:</strong> copy <code>/opt/projectr-multiplayer/multiplayer_data</code> on a schedule. It is separate from any offline <code>ProjectR_Data</code>.</li>
+        </ol>
+        <div class="callout compact">
+          <h3>Port table</h3>
+          <table>
+            <thead><tr><th>Service</th><th>Offline</th><th>Multiplayer</th></tr></thead>
+            <tbody>
+              <tr><td>Portal (Node)</td><td>3000</td><td>3100</td></tr>
+              <tr><td>HTTP/EOS backend</td><td>3551</td><td>3651</td></tr>
+              <tr><td>XMPP WebSocket</td><td>3552</td><td>3652</td></tr>
+              <tr><td>Admin API</td><td>3553</td><td>3653</td></tr>
+              <tr><td>Game server UDP</td><td>7777</td><td>7778</td></tr>
+              <tr><td>Orchestrator UDP base</td><td>7777</td><td>7780</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="play" class="section">
+        <p class="kicker">What you can do</p>
+        <h2>Things to do in the Multiplayer edition</h2>
+        <div class="grid">
+          <article>
+            <h3>Start from zero and level up</h3>
+            <p>Play in progression mode. Earn XP, V-Bucks, and battle pass levels. Buy items from the rotating Item Shop with earned V-Bucks instead of starting with everything unlocked.</p>
+          </article>
+          <article>
+            <h3>Play matches and bot lobbies</h3>
+            <p>Use the launcher and backend matchmaking APIs for solo sessions, bot matches, and private party rooms. Playlists and match keys are listed in the backend API.</p>
+          </article>
+          <article>
+            <h3>Build your locker and styles</h3>
+            <p>Equip outfits, back blings, pickaxes, gliders, emotes, wraps, kicks, vehicles, and instruments. Edit cosmetic styles in the offline portal; multiplayer keeps its own vault and locker.</p>
+          </article>
+          <article>
+            <h3>Run a private server for friends</h3>
+            <p>Install the Linux server on a private network or Tailscale node. Each account gets its own vault, progression, and login mapping. Keep the server off the public internet.</p>
+          </article>
+          <article>
+            <h3>Use a Cloud PC or VM</h3>
+            <p>Shadow PC, Stim.io, AirGPU, Paperspace, and other Windows VMs map to the VM preset. Keep the backend and game on the same cloud PC for loopback play.</p>
+          </article>
+          <article>
+            <h3>Customize the shop and admin view</h3>
+            <p>The backend admin API and portal can manage shop rotation, accounts, and moderation. Unlock All stays disabled, even through admin mode toggles.</p>
+          </article>
+          <article>
+            <h3>Play offline on the same PC</h3>
+            <p>Keep the offline edition installed too. Offline stays on its own ports and data folder. Nothing syncs between the two editions.</p>
+          </article>
+          <article>
+            <h3>Use the sprite pack</h3>
+            <p>Installers copy 16,717 released cosmetic sprites into the multiplayer cache. The portal Sync button can also download missing sprites later.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="downloads" class="section">
+        <p class="kicker">Downloads</p>
+        <h2>Multiplayer files</h2>
+        <div class="callout compact">
+          <table>
+            <thead><tr><th>File</th><th>Use</th></tr></thead>
+            <tbody>
+              <tr><td><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Windows.zip" target="_blank" rel="noopener noreferrer">ProjectR-Multiplayer-Windows.zip</a></td><td>Windows installer, launcher, config, docs.</td></tr>
+              <tr><td><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Linux-Server.tar.gz" target="_blank" rel="noopener noreferrer">ProjectR-Multiplayer-Linux-Server.tar.gz</a></td><td>Linux dedicated server: backend binary, systemd installer, config, docs.</td></tr>
+              <tr><td><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Released-Sprites.zip" target="_blank" rel="noopener noreferrer">ProjectR-Released-Sprites.zip</a></td><td>All 16,717 released cosmetic sprites and the released sprite manifest.</td></tr>
+              <tr><td><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/multiplayer/MULTIPLAYER.md" target="_blank" rel="noopener noreferrer">MULTIPLAYER.md</a></td><td>Full written guide and rules.</td></tr>
+              <tr><td><a href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">Offline Project R site</a></td><td>The separate offline edition. Different files and saves.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="help" class="section">
+        <p class="kicker">Help</p>
+        <h2>Troubleshooting</h2>
+        <div class="grid">
+          <article>
+            <h3>A download says 404</h3>
+            <p>The release workflow may still be building or publishing. Open the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases page</a> and check the newest release assets. The oldest offline bundles are not multiplayer files.</p>
+          </article>
+          <article>
+            <h3>Unlock All is missing</h3>
+            <p>That is expected. Multiplayer is progression only. The portal hides Unlock All, the portal API returns 403, and the Rust backend rejects it and converts old Unlock All saves.</p>
+          </article>
+          <article>
+            <h3>Sprites are missing</h3>
+            <p>Run <code>Install-ProjectR-Sprites.ps1</code> from the install folder, or download <code>ProjectR-Released-Sprites.zip</code> and copy the <code>icons</code> folder into the multiplayer cache. The portal Sync button also works.</p>
+          </article>
+          <article>
+            <h3>Port already in use</h3>
+            <p>Multiplayer uses 3100, 3651-3653, 7778, and 7780. If one is busy, stop the other program or edit the multiplayer <code>ProjectR.toml</code> and launch script. Do not change offline ports.</p>
+          </article>
+          <article>
+            <h3>Friends cannot connect</h3>
+            <p>Use a private Tailscale or LAN address and keep the same private network. Do not open ports to the public internet. Live two-client match flow is not verified yet; report what you see.</p>
+          </article>
+          <article>
+            <h3>Backend is not in the folder</h3>
+            <p>Use the Linux server tar for a server binary, or build on Windows with the MSVC steps in <code>BUILD-WINDOWS.md</code>. A locally built multiplayer zip is scripts-only until CI builds it with the Windows bundle.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section">
+        <p class="kicker">Later ideas</p>
+        <h2>Follow-up ideas (not shipped yet)</h2>
+        <ul class="ideas">
+          <li>One-click Windows multiplayer installer EXE with the backend and launcher bundled.</li>
+          <li>In-portal server browser for private lobbies and friend invites.</li>
+          <li>Live match status page with player count, playlist, and uptime.</li>
+          <li>Account migration tool that copies only cosmetics and progress between offline and multiplayer (opt-in, never automatic).</li>
+          <li>Dedicated Docker image and compose file for the Linux server.</li>
+          <li>Signed sprite pack checksums and a verify button in the portal.</li>
+          <li>Guided Tailscale setup script for private friend servers.</li>
+          <li>Style presets that can be saved and shared as small JSON files.</li>
+          <li>Automated two-client smoke test in CI for matchmaking and XMPP.</li>
+          <li>Per-server MOTD, rules, and progression XP rate settings.</li>
+        </ul>
       </section>
 
       <section class="callout">
         <h2>Status and limits</h2>
-        <p>This split is implemented in the portal, config, installer scripts, and build scripts. A live two-client match and a real Windows or systemd install were not tested in the build environment. Project R is not affiliated with Epic Games. It does not connect to live game services or bypass live anti-cheat.</p>
-        <p>Need the offline edition? <a href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">Open the Project R offline site</a> · <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/multiplayer/MULTIPLAYER.md" target="_blank" rel="noopener noreferrer">Multiplayer notes</a></p>
+        <p>Multiplayer enforcement is implemented in the Node portal, Rust backend, and Discord bot. Separate data paths, ports, installers, and release bundles are implemented. A live two-client match, a real Windows install, and a real systemd install were not tested in this build environment. Project R is not affiliated with Epic Games. It does not connect to live game services or bypass live anti-cheat.</p>
+        <p><a href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">Offline Project R site</a> · <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub</a></p>
       </section>
     </main>
     <footer>

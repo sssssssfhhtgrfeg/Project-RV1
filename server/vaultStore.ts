@@ -847,9 +847,6 @@ export function applyItemStyleAction(
       entry.owned[channel] = existing.slice(0, 64);
       entry.active[channel] = option;
       hidden.delete(channel.toLowerCase());
-      if (optionName && optionName.toLowerCase() !== option.toLowerCase() && !existing.some((t) => t.toLowerCase() === optionName.toLowerCase())) {
-        // Keep only the tag in owned; display names come from the public catalog.
-      }
     } else if (action === 'remove') {
       const remaining = existing.filter((t) => t.toLowerCase() !== option.toLowerCase());
       if (remaining.length > 0) {
@@ -864,7 +861,7 @@ export function applyItemStyleAction(
       }
     }
     entry.hiddenChannels = [...hidden];
-    if (Object.keys(entry.owned).length === 0) {
+    if (Object.keys(entry.owned).length === 0 && entry.hiddenChannels.length === 0) {
       delete v.itemStyles[key];
     } else {
       v.itemStyles[key] = entry;

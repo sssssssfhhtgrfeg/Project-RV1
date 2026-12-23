@@ -1406,6 +1406,7 @@ export default function App() {
                               <button
                                 type="button"
                                 className="pr-btn pr-btn-sm pr-btn-ghost"
+                                aria-expanded={styleEditorFor === item.templateId}
                                 onClick={() => {
                                   setStyleEditorFor((current) => (current === item.templateId ? null : item.templateId));
                                   setStyleChannelInput('');
@@ -1449,10 +1450,13 @@ export default function App() {
                                     Reset to default
                                   </button>
                                 </div>
+                                <p className="pr-muted" style={{ fontSize: 12, margin: '0 0 8px' }}>
+                                  Use makes a style active. Add unlocks it. Remove takes it out. Changes save to the vault and athena.json.
+                                </p>
                                 {(item.styleChannels || []).map((ch) => (
                                   <div key={ch.channel} style={{ marginBottom: 10 }}>
                                     <div className="pr-muted" style={{ fontSize: 12, marginBottom: 4 }}>
-                                      <strong>{ch.channel}</strong>{ch.hidden ? ' — hidden (no styles owned)' : ''}
+                                      <strong>{ch.channel}</strong> · {ch.options.filter((o) => o.owned).length}/{ch.options.length} owned{ch.hidden ? ' — hidden (no styles owned)' : ''}
                                     </div>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                                       {ch.options.map((opt) => {
@@ -1469,10 +1473,15 @@ export default function App() {
                                           });
                                         return (
                                           <span key={opt.tag} className="pr-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                            <span title={opt.tag}>{opt.name}{opt.active ? ' ✓' : ''}{!opt.owned ? ' (off)' : ''}</span>
-                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy)} onClick={() => styleAction('set')}>Use</button>
-                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy)} onClick={() => styleAction('add')}>Add</button>
-                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy)} onClick={() => styleAction('remove')}>Remove</button>
+                                            {opt.image ? (
+                                              <img src={opt.image} alt="" width={22} height={22} loading="lazy" style={{ borderRadius: 4, background: '#18181b' }} />
+                                            ) : null}
+                                            <span title={opt.tag} style={{ fontWeight: opt.active ? 700 : 400 }}>
+                                              {opt.name}{opt.active ? ' · active' : opt.owned ? ' · owned' : ' · not owned'}
+                                            </span>
+                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy) || opt.active} onClick={() => styleAction('set')}>Use</button>
+                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy) || opt.owned} onClick={() => styleAction('add')}>Add</button>
+                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy) || !opt.owned} onClick={() => styleAction('remove')}>Remove</button>
                                           </span>
                                         );
                                       })}

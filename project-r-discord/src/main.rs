@@ -678,7 +678,10 @@ fn prettify_template_name(template_id: &str) -> String {
 
 fn load_or_init_portal_vault(cfg: &ProjectRConfig) -> Value {
     if let Ok(raw) = std::fs::read_to_string(PORTAL_VAULT_PATH) {
-        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+        if let Ok(mut val) = serde_json::from_str::<Value>(&raw) {
+            if cfg.project.is_multiplayer() {
+                val["progressionMode"] = json!("progression");
+            }
             return val;
         }
     }
@@ -686,7 +689,7 @@ fn load_or_init_portal_vault(cfg: &ProjectRConfig) -> Value {
         "accountId": "ProjectR_Offline_Account",
         "displayName": "ProjectRPlayer",
         "buildVersion": cfg.project.build_version,
-        "progressionMode": "unlock_all",
+        "progressionMode": if cfg.project.is_multiplayer() { "progression" } else { "unlock_all" },
         "vbucks": cfg.economy.starting_vbucks,
         "returnTickets": 3,
         "battlePassLevel": 200,
@@ -1709,7 +1712,8 @@ async fn execute_slash_command(
             }
         }
         "locker" => {
-            let mode = if opt_str(options, "mode") == Some("progression") {
+            let multiplayer_only = cfg.project.is_multiplayer();
+            let mode = if multiplayer_only || opt_str(options, "mode") == Some("progression") {
                 "progression"
             } else {
                 "unlock_all"
