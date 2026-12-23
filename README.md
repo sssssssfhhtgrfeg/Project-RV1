@@ -45,6 +45,15 @@ Select **Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox /
 - `ProjectR-Shield plan virtual_machine` (or `/api/projectr/bridge/plan/virtual_machine`) returns a plan with transport `native_dll_vm` and env `PROJECTR_PLATFORM=virtual_machine`, `PROJECTR_PERF_PROFILE=vm`, `PROJECTR_BACKEND_URL`.
 - Give the VM 3D acceleration and at least 4 GB RAM. For host-to-VM play, use a bridged or host-only adapter on a private network.
 
+## Windows Root CA (optional)
+
+Local loopback play on a regular Windows PC does not need a certificate. Install `ProjectR_RootCA.crt` only for the LAN HTTPS bridge, a console or phone through this PC, or browser trust.
+
+- In the Windows bundle, double-click `Install-ProjectR-Cert.bat`. It asks for Administrator rights, generates the Root CA if it is missing, imports it into `Cert:\LocalMachine\Root`, and prints the thumbprint.
+- Manual install in an Administrator PowerShell: `Import-Certificate -FilePath .\ProjectR_RootCA.crt -CertStoreLocation Cert:\LocalMachine\Root`.
+- Current user only: `powershell -ExecutionPolicy Bypass -File .\install-root-ca.ps1 -Scope CurrentUser`.
+- Keep `ProjectR_RootCA.key` private on the host PC. Never share that key.
+
 ## When you load into Fortnite
 
 Use this tutorial after the client reaches the lobby. The launcher has already started the backend on `127.0.0.1` and injected `ProjectR_Hook.dll` and `ProjectR_GS.dll`.

@@ -44,6 +44,8 @@ MSI Claw).
 - `Launch-ProjectR.bat` — sets `PROJECTR_PERF_PROFILE=auto`, checks for
   `ProjectR-Backend.exe`, starts it in the background, waits one second, then
   starts `ProjectR-Launcher.exe`.
+- `Install-ProjectR-Cert.bat` and `install-root-ca.ps1` — optional one-click
+  installer that trusts `ProjectR_RootCA.crt` for the LAN HTTPS bridge.
 - `ProjectR-Backend.exe` — Rust backend (HTTP 3551, XMPP 3552, admin 3553).
 - `ProjectR-Bot.exe` — optional Discord bot. Set `DISCORD_BOT_TOKEN` before
   starting it to enable the 20 slash commands.
@@ -68,6 +70,42 @@ From the folder that holds the `.exe` files:
 `--mock-verify` loads `ProjectR_Hook.dll` (checks `ProjectR_Hook_VerifyExports`
 and `ProjectR_Hook_GetTargetUrl`), starts `ProjectR-Backend.exe`, checks the
 profile, shop, admin, reward, season, and bot endpoints, then stops the backend.
+
+## Optional: install the Root CA on Windows
+
+Local loopback play does not need the Root CA. Install it only if you use the
+LAN HTTPS bridge, a console or phone through this PC, or a browser with the
+local certificate.
+
+1. Double-click `Install-ProjectR-Cert.bat` in the bundle folder.
+2. Click **Yes** on the UAC prompt. The script asks for Administrator rights
+   because it writes to the machine certificate store.
+3. The script uses `ProjectR_RootCA.crt` from the bundle. If it is missing, it
+   generates one with `ProjectR-Shield.exe gen-ca ProjectR_Data\bridge`.
+4. It imports the certificate into `Cert:\LocalMachine\Root` and prints the
+   subject, thumbprint and expiry date.
+
+Manual install in an Administrator PowerShell:
+
+```powershell
+Import-Certificate -FilePath .\ProjectR_RootCA.crt -CertStoreLocation Cert:\LocalMachine\Root
+```
+
+Install for the current user only (no UAC prompt):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-root-ca.ps1 -Scope CurrentUser
+```
+
+Check or remove the certificate later:
+
+```powershell
+Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like '*ProjectR*' }
+Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like '*ProjectR*' } | Remove-Item
+```
+
+Keep `ProjectR_RootCA.key` private on the host PC. Never copy that key to
+another PC or include it in a zip.
 
 ## Handhelds
 

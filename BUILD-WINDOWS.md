@@ -146,8 +146,8 @@ Bundles in `dist\`:
 The Windows zip must contain: `ProjectR-Launcher.exe`, `ProjectR-Backend.exe`,
 `ProjectR-Bot.exe`, `ProjectR-Shield.exe`, `ProjectR_Hook.dll`,
 `ProjectR_GS.dll`, `ProjectR-E2E.exe`, `project-r-backporter.exe` (if built),
-`Install-ProjectR.bat`, `Launch-ProjectR.bat`, `WINDOWS-NOTES.md`,
-`README-BUNDLE.txt`, `ProjectR.toml`,
+`Install-ProjectR.bat`, `Launch-ProjectR.bat`, `Install-ProjectR-Cert.bat`,
+`install-root-ca.ps1`, `WINDOWS-NOTES.md`, `README-BUNDLE.txt`, `ProjectR.toml`,
 `ProjectR_RootCA.crt`, `connection-plan.json`.
 
 `README-BUNDLE.txt` must have **no `NOT INCLUDED` lines** for the required

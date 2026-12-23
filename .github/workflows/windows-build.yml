@@ -232,6 +232,7 @@ jobs:
             "ProjectR-Launcher.exe", "ProjectR-Backend.exe", "ProjectR-Bot.exe", "ProjectR-Shield.exe",
             "ProjectR_Hook.dll", "ProjectR_GS.dll",
             "Install-ProjectR.bat", "Launch-ProjectR.bat",
+            "Install-ProjectR-Cert.bat", "install-root-ca.ps1",
             "ProjectR.toml", "ProjectR_RootCA.crt", "connection-plan.json",
             "WINDOWS-NOTES.md", "README-BUNDLE.txt",
             "version-packs/README.md", "version-packs/44.10.json", "version-packs/index.json"

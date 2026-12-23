@@ -1124,6 +1124,16 @@ const DOWNLOAD_ALLOWLIST: Record<string, { diskPath: string; contentType: string
     contentType: 'application/octet-stream',
     downloadName: 'Install-ProjectR.bat',
   },
+  'Install-ProjectR-Cert.bat': {
+    diskPath: 'installers/Install-ProjectR-Cert.bat',
+    contentType: 'application/octet-stream',
+    downloadName: 'Install-ProjectR-Cert.bat',
+  },
+  'install-root-ca.ps1': {
+    diskPath: 'installers/install-root-ca.ps1',
+    contentType: 'text/plain; charset=utf-8',
+    downloadName: 'install-root-ca.ps1',
+  },
   'Install-ProjectR.command': {
     diskPath: 'installers/Install-ProjectR.command',
     contentType: 'application/octet-stream',
