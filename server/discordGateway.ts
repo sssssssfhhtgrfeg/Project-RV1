@@ -621,8 +621,8 @@ async function runCommandAgainstVault(
         extras: 'Extras',
         exclusives: 'Exclusives',
       };
-      const wantedCat = rawCat === 'all' ? null : categoryMap[rawCat];
-      if (rawCat !== 'all' && !wantedCat) {
+      const wantedCat = rawCat === 'all' || rawCat === 'exclusives' ? null : categoryMap[rawCat];
+      if (rawCat !== 'all' && rawCat !== 'exclusives' && !wantedCat) {
         return {
           title: 'Unknown Category',
           description: 'Use a category from the `/search` choices, or leave it out for all items.',
@@ -1053,11 +1053,12 @@ export function startDiscordBotGateway(token: string) {
                 const components = portalLinkComponents();
 
                 if (deferred) {
-                  await fetch(`${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`, {
+                  const patchResp = await fetch(`${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ embeds: [embed], components }),
                   });
+                  if (!patchResp.ok) console.warn(`Deferred edit failed for /${commandName} (${patchResp.status})`);
                   return;
                 }
 

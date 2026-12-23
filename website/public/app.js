@@ -89,17 +89,18 @@ function initCommands() {
     const btn = event.target instanceof HTMLElement ? event.target.closest("[data-copy]") : null;
     if (!btn) return;
     const text = btn.getAttribute("data-copy") || "";
+    const reset = () => {
+      btn.textContent = "Copy";
+      btn.classList.remove("is-copied");
+    };
     try {
       await navigator.clipboard.writeText(text);
-      const old = btn.textContent;
       btn.textContent = "Copied";
       btn.classList.add("is-copied");
-      setTimeout(() => {
-        btn.textContent = old;
-        btn.classList.remove("is-copied");
-      }, 1400);
+      setTimeout(reset, 1400);
     } catch {
       btn.textContent = "Select and copy";
+      setTimeout(reset, 1400);
     }
   });
 
