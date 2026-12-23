@@ -1,0 +1,909 @@
+#include "gamemodes.h"
+
+#include "bots.h"
+#include "creative.h"
+#include "gameserver_net.h"
+#include "gameplay_modern.h"
+#include "metaverse.h"
+#include "npcs.h"
+#include "playlist_registry.h"
+#include "rewards.h"
+#include "stw.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
+
+namespace ProjectR::Server {
+
+namespace {
+
+std::atomic<bool> g_running{false};
+std::atomic<uint32_t> g_tick_rate{60};
+std::atomic<uint64_t> g_tick_count{0};
+std::mutex g_playlist_mtx;
+std::string g_playlist_id = "Playlist_DefaultSolo";
+std::string g_build_version = "31.40";
+PlaylistRules g_rules;
+MatchRuntime g_runtime;
+std::thread g_tick_thread;
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::vector<std::string> DefaultDowngradeChain() {
+    return {"WID_Shotgun_Combat_Athena_Legendary", "WID_Rifle_Assault_Athena_Epic",
+            "WID_Pistol_HandCannon_Athena_Rare", "WID_SMG_Compact_Athena_Uncommon",
+            "WID_Pistol_Default_Athena_Common", "WID_Pickaxe_Default"};
+}
+
+} // namespace
+
+PlaylistFamily ClassifyPlaylistFamily(const std::string& raw_id) {
+    std::string id = Lower(raw_id);
+    while (!id.empty() && std::isspace(static_cast<unsigned char>(id.front()))) id.erase(0, 1);
+    while (!id.empty() && std::isspace(static_cast<unsigned char>(id.back()))) id.pop_back();
+    if (id.rfind("default__", 0) == 0) id.erase(0, 9);
+    if (id.empty()) return PlaylistFamily::Unknown;
+
+    auto has = [&id](const char* needle) { return id.find(needle) != std::string::npos; };
+
+    // Save the World first: "Campaign_StormKing" must not hit the BR Storm King LTM.
+    if (has("campaign") || has("outpost") || has("theater") || has("stw") || has("stormking_campaign")) {
+        return PlaylistFamily::SaveTheWorld;
+    }
+    // Metaverse modes.
+    if (has("feral") || has("ballistic")) return PlaylistFamily::Ballistic;
+    if (has("brickblife") || has("bricklife") || has("brick_life") || has("juno_brick") || has("junobrick")) {
+        return PlaylistFamily::LEGO_BrickLife;
+    }
+    if (has("juno") || has("lego")) return PlaylistFamily::LEGO_Odyssey;
+    if (has("pilgrim") || has("fmclub") || has("festival")) return PlaylistFamily::Festival;
+    if (has("delmar")) return PlaylistFamily::RocketRacing;
+    // Creative.
+    if (has("playground") || has("creative") || has("pid_playset")) return PlaylistFamily::Creative;
+    // Social hubs.
+    if (has("papaya") || has("legendslanding") || has("legends_landing") || has("partyroyale")) {
+        return PlaylistFamily::PartyRoyale;
+    }
+    if (has("impostors")) return PlaylistFamily::Impostors;
+    if (has("delulu")) return PlaylistFamily::Delulu;
+    if (has("boxfight")) return PlaylistFamily::Boxfights;
+    if (has("respawnrumble") || has("respawn_rumble")) return PlaylistFamily::RespawnRumble;
+    if (has("figment") || has("og_") || has("fortniteog")) return PlaylistFamily::OG;
+    if (has("nobuild")) return PlaylistFamily::ZeroBuild;
+    if (has("blastberry")) return PlaylistFamily::Reload;
+    if (has("blitz")) return PlaylistFamily::Blitz;
+    if (has("showdown") || has("arena") || has("ranked")) return PlaylistFamily::Ranked;
+    if (has("teamrumble") || has("50v50") || has("teamsof20") || has("foodfight") ||
+        has("discodomination")) {
+        return PlaylistFamily::LargeTeam;
+    }
+    if (has("horderush") || has("stormking") || has("fortnitemares") || has("shadows") ||
+        has("daybreak")) {
+        return PlaylistFamily::PveBoss;
+    }
+    if (has("airroyale") || has("floorislava") || has("arsenal") || has("oneshot") ||
+        has("solidgold") || has("unvaulted") || has("closeencounters") || has("snipershootout") ||
+        has("getaway") || has("ltm")) {
+        return PlaylistFamily::Specialty;
+    }
+    if (has("defaultsolo") || has("defaultduo") || has("defaulttrio") || has("defaultsquad") ||
+        has("playlist_default")) {
+        return PlaylistFamily::BattleRoyale;
+    }
+    return PlaylistFamily::Unknown;
+}
+
+const char* FamilyName(PlaylistFamily family) {
+    switch (family) {
+        case PlaylistFamily::BattleRoyale: return "battle_royale";
+        case PlaylistFamily::Ranked: return "ranked";
+        case PlaylistFamily::OG: return "og";
+        case PlaylistFamily::ZeroBuild: return "zero_build";
+        case PlaylistFamily::Reload: return "reload";
+        case PlaylistFamily::Blitz: return "blitz";
+        case PlaylistFamily::LargeTeam: return "large_team";
+        case PlaylistFamily::RespawnRumble: return "respawn_rumble";
+        case PlaylistFamily::Boxfights: return "boxfights";
+        case PlaylistFamily::Delulu: return "delulu";
+        case PlaylistFamily::PveBoss: return "pve_boss";
+        case PlaylistFamily::Specialty: return "specialty";
+        case PlaylistFamily::PartyRoyale: return "party_royale";
+        case PlaylistFamily::Impostors: return "impostors";
+        case PlaylistFamily::Creative: return "creative";
+        case PlaylistFamily::SaveTheWorld: return "stw";
+        case PlaylistFamily::LEGO_Odyssey: return "lego_odyssey";
+        case PlaylistFamily::LEGO_BrickLife: return "lego_brick_life";
+        case PlaylistFamily::Festival: return "festival";
+        case PlaylistFamily::Ballistic: return "ballistic";
+        case PlaylistFamily::RocketRacing: return "rocket_racing";
+        default: return "unknown";
+    }
+}
+
+GamePlaylistMode ModeForFamily(PlaylistFamily family) {
+    switch (family) {
+        case PlaylistFamily::ZeroBuild: return GamePlaylistMode::ZeroBuild;
+        case PlaylistFamily::Reload: return GamePlaylistMode::Reload;
+        case PlaylistFamily::OG: return GamePlaylistMode::OG;
+        case PlaylistFamily::Blitz: return GamePlaylistMode::Blitz;
+        case PlaylistFamily::LargeTeam: return GamePlaylistMode::LargeTeam;
+        case PlaylistFamily::RespawnRumble: return GamePlaylistMode::RespawnRumble;
+        case PlaylistFamily::Boxfights: return GamePlaylistMode::Boxfights;
+        case PlaylistFamily::Delulu: return GamePlaylistMode::Delulu;
+        case PlaylistFamily::PveBoss: return GamePlaylistMode::PveBoss;
+        case PlaylistFamily::Specialty: return GamePlaylistMode::Specialty;
+        case PlaylistFamily::PartyRoyale: return GamePlaylistMode::PartyRoyale;
+        case PlaylistFamily::Impostors: return GamePlaylistMode::Impostors;
+        case PlaylistFamily::Creative: return GamePlaylistMode::Creative;
+        case PlaylistFamily::SaveTheWorld: return GamePlaylistMode::SaveTheWorld;
+        case PlaylistFamily::LEGO_Odyssey:
+        case PlaylistFamily::LEGO_BrickLife: return GamePlaylistMode::LEGO;
+        case PlaylistFamily::Festival: return GamePlaylistMode::Festival;
+        case PlaylistFamily::Ballistic: return GamePlaylistMode::Ballistic;
+        case PlaylistFamily::RocketRacing: return GamePlaylistMode::RocketRacing;
+        default: return GamePlaylistMode::BattleRoyale;
+    }
+}
+
+PlaylistRules BuildRulesForPlaylist(const std::string& playlist_id) {
+    PlaylistRules r;
+    r.PlaylistId = playlist_id.empty() ? "Playlist_DefaultSolo" : playlist_id;
+    const std::string id = Lower(playlist_id);
+    auto has = [&id](const char* needle) { return id.find(needle) != std::string::npos; };
+
+    r.Family = ClassifyPlaylistFamily(playlist_id);
+    r.Mode = ModeForFamily(r.Family);
+    r.DisplayName = playlist_id;
+    if (r.DisplayName.rfind("Playlist_", 0) == 0) r.DisplayName.erase(0, 9);
+
+    switch (r.Family) {
+        case PlaylistFamily::BattleRoyale:
+            break;
+        case PlaylistFamily::Ranked:
+            r.RankedPoints = true;
+            r.RankedHypePerElim = 20;
+            r.Notes.push_back("Ranked / Arena Hype points persist in redb.");
+            break;
+        case PlaylistFamily::OG:
+            r.ClassicLoot = true;
+            r.LootPool = "og_classic";
+            r.StormSpeedMultiplier = 0.85;
+            r.Notes.push_back("Classic Chapter 1/2 loot pools, movement and storm circles.");
+            break;
+        case PlaylistFamily::ZeroBuild:
+            r.AllowBuilding = false;
+            r.AllowEditing = false;
+            r.TurboBuild = false;
+            r.SimpleBuilding = false;
+            r.OvershieldEnabled = true;
+            r.OvershieldMax = 50.0;
+            r.OvershieldRegenDelay = 5.0;
+            r.LootPool = "br_standard_no_build";
+            r.Notes.push_back("Building disabled; 50 point Overshield regenerates.");
+            break;
+        case PlaylistFamily::Reload:
+            r.RespawnEnabled = true;
+            r.RespawnOnTeamWipe = true;
+            r.RespawnTimerSeconds = has("solo") ? 15.0 : 10.0;
+            r.DisableRespawnLate = true;
+            r.RespawnDisabledLateCircle = true;
+            r.StormSpeedMultiplier = 1.35;
+            r.StormPhases = 7;
+            r.DownedBleedOut = 45.0;
+            r.RebootVans = false;
+            r.LootPool = "reload_small_map";
+            r.Notes.push_back("Team-wipe reboot timers; faster storm; short downed timer; no respawn late.");
+            break;
+        case PlaylistFamily::Blitz:
+            r.MaxPlayers = 32;
+            r.MaxTeams = 32;
+            r.StormSpeedMultiplier = 1.9;
+            r.StormPhases = 5;
+            r.SmallZone = true;
+            r.StartingWeapons = {"WID_Assault_Auto_Athena_SR"};
+            r.StartingShield = 100.0;
+            r.StartingHealth = 100.0;
+            r.MaxWeaponTier = 5;
+            r.DownedBleedOut = 30.0;
+            r.LootPool = "blitz_fast";
+            r.Notes.push_back("32 players, fast circles, starting weapon, full shield spawn.");
+            break;
+        case PlaylistFamily::LargeTeam:
+            r.RespawnEnabled = true;
+            r.RespawnTimerSeconds = 5.0;
+            r.MaxTeams = 2;
+            r.TeamSize = 20;
+            r.MaxPlayers = 40;
+            r.LootPool = "large_team";
+            if (has("teamrumble")) {
+                r.MaxPlayers = 32;
+                r.TeamSize = 16;
+                r.ScoreLimit = 100;
+                r.EliminationGoal = 100;
+                r.Notes.push_back("Team Rumble: first team to the elimination goal wins.");
+            } else if (has("50v50")) {
+                r.TeamSize = 50;
+                r.MaxPlayers = 100;
+                r.BotFillCap = 98;
+            } else if (has("teamsof20")) {
+                r.TeamSize = 20;
+                r.MaxPlayers = 60;
+                r.MaxTeams = 3;
+            } else if (has("foodfight")) {
+                r.BarrierEnabled = true;
+                r.MascotCount = 2;
+                r.Notes.push_back("Food Fight: two mascots, barrier, team deathmatch.");
+            } else if (has("discodomination")) {
+                r.CapturePoints = 5;
+                r.RespawnTimerSeconds = 5.0;
+                r.Notes.push_back("Disco Domination: dance floors capture points.");
+            }
+            break;
+        case PlaylistFamily::RespawnRumble:
+            r.RespawnEnabled = true;
+            r.InstantLoadoutRespawn = true;
+            r.RespawnTimerSeconds = 3.0;
+            r.SmallZone = true;
+            r.MaxTeams = 2;
+            r.TeamSize = 6;
+            r.MaxPlayers = 12;
+            r.EliminationGoal = 30;
+            r.ScoreLimit = 30;
+            r.ElimSiphonPercent = 25.0;
+            r.StormPhases = 4;
+            r.StormSpeedMultiplier = 1.5;
+            r.LootPool = "respawn_rumble_loadout";
+            r.BotFillCap = 11;
+            r.Notes.push_back("Small-zone team deathmatch: instant loadout respawns, siphon, score limit 30.");
+            break;
+        case PlaylistFamily::Boxfights:
+            r.RoundBased = true;
+            r.RoundCount = 7;
+            r.MaxTeams = 8;
+            r.MaxPlayers = 8;
+            r.TeamSize = 1;
+            r.BoxRadius = 1200.0;
+            r.BuildsResetOnRound = true;
+            r.AllowBuilding = true;
+            r.SimpleBuilding = true;
+            r.TurboBuild = true;
+            r.RebootVans = false;
+            r.StormPhases = 0;
+            r.BattleBus = false;
+            r.StartingShield = 100.0;
+            r.StartingHealth = 100.0;
+            r.MaterialsStart = 500;
+            r.LootPool = "boxfight_competitive";
+            r.StartingWeapons = {"WID_Shotgun_Combat_Athena_Rare", "WID_SMG_Compact_Athena_Rare",
+                                 "WID_Rifle_Assault_Athena_Rare"};
+            r.Notes.push_back("Round-based 1v1 to 4v4 boxfights with preset loadouts and build resets.");
+            break;
+        case PlaylistFamily::Delulu:
+            r.MaxTeams = 10;
+            r.MaxPlayers = 10;
+            r.VoiceRadiusUnits = 2500.0;
+            r.TruceBetrayal = true;
+            r.LootPool = "delulu";
+            r.Notes.push_back("Proximity voice/text within 2500 units; truce and betrayal team swaps.");
+            break;
+        case PlaylistFamily::PveBoss:
+            r.RespawnEnabled = true;
+            r.RespawnTimerSeconds = 8.0;
+            r.MaxTeams = 4;
+            r.TeamSize = 4;
+            r.MaxPlayers = 16;
+            r.StormPhases = 0;
+            r.LootPool = "pve_boss";
+            if (has("horderush")) {
+                r.Notes.push_back("Horde Rush: survive escalating husk waves and collect score multipliers.");
+            } else if (has("stormking")) {
+                r.Notes.push_back("The Storm King: crystal phases then horn phase with Mythic loot.");
+            } else if (has("fortnitemares") || has("shadows")) {
+                r.Notes.push_back("Fortnitemares Shadows: Cube monsters and boss wave survival.");
+            } else if (has("daybreak")) {
+                r.Notes.push_back("Daybreak: hold out against demon waves until sunrise.");
+            }
+            break;
+        case PlaylistFamily::Specialty:
+            r.LootPool = "specialty";
+            if (has("airroyale")) {
+                r.SkyRings = true;
+                r.SkyRingCount = 12;
+                r.BattleBus = false;
+                r.Wingsuit = true;
+                r.StartingWeapons = {"WID_Athena_X4_Stormwing", "WID_SkyTube_Athena"};
+                r.Notes.push_back("Air Royale: Stormwing planes, sky rings and dogfight respawns.");
+            } else if (has("floorislava")) {
+                r.RisingLava = true;
+                r.LavaRiseSpeed = 1.5;
+                r.MaterialRegen = true;
+                r.MaxWeaponTier = 3;
+                r.LootPool = "floor_lava";
+                r.Notes.push_back("Floor is Lava: rising lava, regenerating materials.");
+            } else if (has("arsenal")) {
+                r.AutoSwapOnElim = true;
+                r.DowngradeChain = DefaultDowngradeChain();
+                r.LootPool = "arsenal";
+                r.Notes.push_back("Arsenal: each elimination downgrades the weapon until the pickaxe.");
+            } else if (has("oneshot")) {
+                r.StartingWeapons = {"WID_Sniper_BoltAction_Scope_Athena_Rare"};
+                r.LootPool = "one_shot";
+                r.StartingShield = 0.0;
+                r.SelfRevive = false;
+                r.ShieldDrops = 0;
+                r.Notes.push_back("One Shot: sniper only, no healing.");
+            } else if (has("solidgold")) {
+                r.LootPool = "solid_gold";
+                r.StartingGoldBars = 150;
+                r.MaxWeaponTier = 5;
+                r.Notes.push_back("Solid Gold: every weapon is Legendary.");
+            } else if (has("unvaulted")) {
+                r.ClassicLoot = true;
+                r.LootPool = "unvaulted";
+                r.Notes.push_back("Unvaulted: vaulted weapons and items return.");
+            } else if (has("closeencounters")) {
+                r.LootPool = "close_encounters";
+                r.StartingWeapons = {"WID_Shotgun_Pump_Athena_Rare"};
+                r.Notes.push_back("Close Encounters: shotguns, SMGs and grapplers.");
+            } else if (has("snipershootout")) {
+                r.LootPool = "sniper_shootout";
+                r.StartingWeapons = {"WID_Sniper_BoltAction_Scope_Athena_Rare"};
+                r.ShieldDrops = 0;
+                r.Notes.push_back("Sniper Shootout: snipers only.");
+            } else if (has("getaway")) {
+                r.JewelSafes = true;
+                r.JewelCount = 4;
+                r.EscapeVans = 4;
+                r.MaxTeams = 20;
+                r.TeamSize = 4;
+                r.MaxPlayers = 40;
+                r.LootPool = "getaway";
+                r.Notes.push_back("The Getaway: crack safes for jewels and escape in vans.");
+            } else {
+                r.Notes.push_back("Specialty LTM configured from playlist name.");
+            }
+            break;
+        case PlaylistFamily::PartyRoyale:
+            r.SocialHub = true;
+            r.MaxPlayers = 16;
+            r.TeamSize = 1;
+            r.MaxTeams = 16;
+            r.AllowBuilding = false;
+            r.AllowEditing = false;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RespawnEnabled = true;
+            r.RespawnTimerSeconds = 0.0;
+            r.RebootVans = false;
+            r.SelfRevive = false;
+            r.DbnoSprint = false;
+            r.RollTumble = false;
+            r.BotFillCap = 0;
+            r.AllowBots = false;
+            r.LootPool = "party_royale";
+            r.Notes.push_back("Non-combat social hub with vehicles, grapplers, paint launchers and stage events.");
+            break;
+        case PlaylistFamily::Impostors:
+            r.ImpostorRoles = true;
+            r.ImpostorTaskCount = 8;
+            r.MaxTeams = 2;
+            r.TeamSize = 5;
+            r.MaxPlayers = 10;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.AllowBuilding = false;
+            r.RoundBased = true;
+            r.RoundCount = 1;
+            r.LootPool = "impostors";
+            r.BotFillCap = 9;
+            r.Notes.push_back("Impostors: roles, tasks, sabotages and emergency meetings.");
+            break;
+        case PlaylistFamily::Creative:
+            r.Creative = true;
+            r.CreativePhone = true;
+            r.AllowBuilding = true;
+            r.AllowEditing = true;
+            r.TurboBuild = true;
+            r.SimpleBuilding = true;
+            r.MaxPlayers = 16;
+            r.TeamSize = 16;
+            r.MaxTeams = 1;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RespawnEnabled = true;
+            r.RespawnTimerSeconds = 0.0;
+            r.RebootVans = false;
+            r.BotFillCap = 0;
+            r.AllowBots = false;
+            r.LootPool = "creative";
+            r.Notes.push_back("Creative: Creative Phone (WID_CreativeTool), playsets, auto-save placed actors.");
+            break;
+        case PlaylistFamily::SaveTheWorld:
+            r.Stw = true;
+            r.MaxPlayers = 4;
+            r.TeamSize = 4;
+            r.MaxTeams = 1;
+            r.AllowBuilding = true;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RebootVans = false;
+            r.RespawnEnabled = true;
+            r.RespawnTimerSeconds = 0.0;
+            r.DownedBleedOut = 60.0;
+            r.BotFillCap = 0;
+            r.AllowBots = false;
+            r.LootPool = "stw";
+            r.StwZone = "Stonewood";
+            r.StwMission = "Atlas";
+            if (has("plankerton")) {
+                r.StwZone = "Plankerton";
+            } else if (has("canny")) {
+                r.StwZone = "CannyValley";
+            } else if (has("twine")) {
+                r.StwZone = "TwinePeaks";
+            }
+            if (has("stormking")) {
+                r.StwZone = "TwinePeaks";
+                r.StwMission = "MythicStormKing";
+                r.Notes.push_back("Mythic Storm King: 6 crystals, horn phase, Mythic drops.");
+            } else if (has("dungeon")) {
+                r.StwMission = "Dungeons";
+                r.Notes.push_back("STW Dungeons: keys, urns, monolith, mini-boss.");
+            } else if (has("frostnite")) {
+                r.StwMission = "Frostnite";
+                r.Notes.push_back("Frostnite: survive the cold and escalating husk waves.");
+            } else if (has("venture")) {
+                r.StwMission = "Ventures";
+                r.Notes.push_back("Ventures: seasonal progression and Superchargers.");
+            } else if (has("ssd") || has("stormshield")) {
+                r.StwMission = "StormShieldDefense";
+            }
+            break;
+        case PlaylistFamily::LEGO_Odyssey:
+            r.MetaverseKind = "lego_odyssey";
+            r.MaxPlayers = 8;
+            r.TeamSize = 8;
+            r.MaxTeams = 1;
+            r.AllowBuilding = false;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RespawnEnabled = true;
+            r.RebootVans = false;
+            r.SelfRevive = false;
+            r.BotFillCap = 0;
+            r.AllowBots = false;
+            r.LootPool = "lego";
+            r.Notes.push_back("LEGO Fortnite Odyssey: survival crafting, villagers, hunger and temperature.");
+            break;
+        case PlaylistFamily::LEGO_BrickLife:
+            r.MetaverseKind = "lego_brick_life";
+            r.MaxPlayers = 16;
+            r.TeamSize = 1;
+            r.MaxTeams = 16;
+            r.AllowBuilding = false;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RespawnEnabled = true;
+            r.RebootVans = false;
+            r.BotFillCap = 0;
+            r.AllowBots = false;
+            r.LootPool = "lego";
+            r.Notes.push_back("LEGO Fortnite Brick Life: social city, jobs, housing, vehicles.");
+            break;
+        case PlaylistFamily::Festival:
+            r.MetaverseKind = "festival";
+            r.MaxPlayers = 16;
+            r.TeamSize = 16;
+            r.MaxTeams = 1;
+            r.RoundBased = has("pilgrim");
+            r.AllowBuilding = false;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RespawnEnabled = true;
+            r.RebootVans = false;
+            r.BotFillCap = 0;
+            r.AllowBots = false;
+            r.LootPool = "festival";
+            r.Notes.push_back("Fortnite Festival: Main Stage, Jam Stage and Battle Stage scoring.");
+            break;
+        case PlaylistFamily::Ballistic:
+            r.MetaverseKind = "ballistic";
+            r.MaxPlayers = 10;
+            r.TeamSize = 5;
+            r.MaxTeams = 2;
+            r.FirstPersonOnly = true;
+            r.BuyPhaseEnabled = true;
+            r.StartingCredits = 800;
+            r.RoundBased = true;
+            r.RoundCount = 13;
+            r.AllowBuilding = false;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RebootVans = false;
+            r.BotFillCap = 9;
+            r.LootPool = "ballistic";
+            r.Notes.push_back("Ballistic 5v5: buy phases, first-person viewmodels, Rift Point plant/defuse.");
+            break;
+        case PlaylistFamily::RocketRacing:
+            r.MetaverseKind = "rocket_racing";
+            r.MaxPlayers = 12;
+            r.TeamSize = 1;
+            r.MaxTeams = 12;
+            r.RoundBased = true;
+            r.AllowBuilding = false;
+            r.BattleBus = false;
+            r.StormPhases = 0;
+            r.RebootVans = false;
+            r.BotFillCap = 11;
+            r.LootPool = "rocket_racing";
+            r.Notes.push_back("Rocket Racing: boost, drift and lap validation.");
+            break;
+        case PlaylistFamily::Unknown:
+        default:
+            r.Notes.push_back("Unknown playlist family: default Battle Royale rules applied.");
+            break;
+    }
+
+    // Per-playlist tuning that applies on top of the family rules.
+    if (has("figment")) {
+        r.ClassicLoot = true;
+        r.LootPool = "og_classic";
+        r.StormSpeedMultiplier = 0.85;
+    }
+    if (r.Family == PlaylistFamily::BattleRoyale || r.Family == PlaylistFamily::Unknown) {
+        if (has("duo")) {
+            r.TeamSize = 2;
+            r.MaxTeams = 50;
+            r.MaxPlayers = 100;
+        } else if (has("trio")) {
+            r.TeamSize = 3;
+            r.MaxTeams = 33;
+            r.MaxPlayers = 100;
+        } else if (has("squad")) {
+            r.TeamSize = 4;
+            r.MaxTeams = 25;
+            r.MaxPlayers = 100;
+        }
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------------------
+// GameModeManager
+// ---------------------------------------------------------------------------
+
+GameModeManager& GameModeManager::Instance() {
+    static GameModeManager inst;
+    return inst;
+}
+
+bool GameModeManager::Start(uint16_t udp_port, uint32_t tick_rate_hz) {
+    if (g_running.exchange(true)) return true;
+    g_tick_rate.store(tick_rate_hz > 0 ? tick_rate_hz : 60);
+    g_tick_count.store(0);
+
+    // 1. Universal reflection, then dynamic playlist / asset discovery.
+    auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
+    resolver.InitializeRuntime();
+    PlaylistRegistry::Instance().Clear();
+    PlaylistRegistry::Instance().Scan(resolver);
+    PlaylistRegistry::Instance().ScanConfiguredBuildDirectory();
+    if (PlaylistRegistry::Instance().PlaylistCount() == 0) {
+        PlaylistRegistry::Instance().AddPlaylistCandidate("Playlist_DefaultSolo", "FortPlaylistAthena", "", false);
+    }
+
+    // 2. Rules for the configured playlist.
+    {
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        g_rules = BuildRulesForPlaylist(g_playlist_id);
+        g_runtime = MatchRuntime{};
+        g_runtime.StormMaxPhases = g_rules.StormPhases;
+    }
+
+    // 3. Subsystems.
+    BotManager::Instance().ScanBotDefinitions();
+    BotManager::Instance().SpawnBotsForMatch();
+    NpcManager::Instance().Initialize();
+    StwManager::Instance().Initialize();
+    CreativeManager::Instance().Initialize();
+    MetaverseManager::Instance().Initialize();
+    GameplayModern::Instance().Initialize();
+    GameServerNet::Instance().Start(udp_port);
+
+    g_tick_thread = std::thread([this]() { TickLoop(); });
+    return true;
+}
+
+void GameModeManager::Stop() {
+    if (!g_running.exchange(false)) return;
+    if (g_tick_thread.joinable()) g_tick_thread.join();
+    GameServerNet::Instance().Stop();
+}
+
+bool GameModeManager::IsRunning() const {
+    return g_running.load();
+}
+
+void GameModeManager::SetPlaylist(const std::string& playlist_id) {
+    if (playlist_id.empty()) return;
+    PlaylistRules rules = BuildRulesForPlaylist(playlist_id);
+    {
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        g_playlist_id = playlist_id;
+        g_rules = rules;
+        g_runtime.StormMaxPhases = g_rules.StormPhases;
+    }
+    GameplayModern::Instance().ResetMatch();
+    MetaverseManager::Instance().Reset();
+    if (rules.MetaverseKind.empty() == false) {
+        MetaverseManager::Instance().StartFromPlaylist(playlist_id);
+    }
+    if (rules.Stw) {
+        StwManager::Instance().StartMission(playlist_id, "", 0);
+    } else {
+        StwManager::Instance().EndMission();
+    }
+    if (rules.Creative) {
+        CreativeManager::Instance().ResetForMatch();
+    }
+    BotManager::Instance().ConfigureBotFill(static_cast<uint32_t>(std::clamp(rules.BotFillCap, 0, 99)));
+}
+
+void GameModeManager::SetBuildVersion(const std::string& version) {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    g_build_version = version;
+}
+
+std::string GameModeManager::CurrentBuildVersion() const {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    return g_build_version;
+}
+
+std::string GameModeManager::CurrentPlaylist() const {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    return g_playlist_id;
+}
+
+GamePlaylistMode GameModeManager::CurrentMode() const {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    return g_rules.Mode;
+}
+
+PlaylistRules GameModeManager::CurrentRules() const {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    return g_rules;
+}
+
+MatchRuntime GameModeManager::Runtime() const {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    return g_runtime;
+}
+
+void GameModeManager::ResetMatchRuntime() {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    const int phases = g_rules.StormPhases;
+    g_runtime = MatchRuntime{};
+    g_runtime.StormMaxPhases = phases;
+}
+
+uint32_t GameModeManager::TickRate() const {
+    return g_tick_rate.load();
+}
+
+uint64_t GameModeManager::TickCount() const {
+    return g_tick_count.load();
+}
+
+void GameModeManager::StartMatch() {
+    {
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        const int phases = g_rules.StormPhases;
+        g_runtime = MatchRuntime{};
+        g_runtime.Running = true;
+        g_runtime.StormMaxPhases = phases;
+        g_runtime.StormPhase = 0;
+        g_runtime.StormRadius = 250000.0;
+        g_runtime.StormTargetRadius = 250000.0;
+        g_runtime.StormNextMoveIn = 60.0;
+        g_runtime.GravityScale = 1.0;
+        g_runtime.AliveTeams = g_rules.MaxTeams;
+        g_runtime.AlivePlayers = g_rules.MaxPlayers;
+        g_runtime.MascotsAlive = g_rules.MascotCount;
+        g_runtime.InventoryGoldBars = g_rules.StartingGoldBars;
+        for (const auto& weapon : g_rules.StartingWeapons) g_runtime.GrantedWeapons.push_back(weapon);
+    }
+    BotManager::Instance().SpawnBotsForMatch();
+    NpcManager::Instance().ResetForMatch();
+    if (ProjectR::UE::ReflectionResolver::Instance().IsInitialized()) {
+        NpcManager::Instance().SpawnAllServiceNpcs(FVector(0.0, 0.0, 0.0));
+    }
+    const PlaylistRules rules = CurrentRules();
+    if (rules.Stw) {
+        StwManager::Instance().StartMission(rules.PlaylistId, "", 0);
+    }
+    if (!rules.MetaverseKind.empty()) {
+        MetaverseManager::Instance().StartFromPlaylist(rules.PlaylistId);
+    }
+    if (rules.Creative) {
+        CreativeManager::Instance().Initialize();
+    }
+}
+
+void GameModeManager::EndMatch() {
+    MatchRewardPayload payload;
+    {
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        if (!g_runtime.Running) return;
+        g_runtime.Running = false;
+        payload.mode = g_rules.Creative ? "creative"
+                       : g_rules.Mode == GamePlaylistMode::PartyRoyale ? "party_royale"
+                       : g_rules.Stw ? "save_the_world"
+                                     : "battle_royale";
+        payload.eliminations = static_cast<uint32_t>(std::max(0, g_runtime.EliminationsTotal));
+        payload.victory_royale = !g_runtime.Winner.empty();
+        payload.stw_mission_completed = g_rules.Stw && StwManager::Instance().Snapshot().MissionComplete;
+        if (g_rules.Creative) payload.creative_minutes = static_cast<uint32_t>(g_runtime.Elapsed / 60.0);
+    }
+    RewardReporter::Instance().PostMatchReward(payload);
+}
+
+bool GameModeManager::ApplyHostCommand(const std::string& command, const std::string& argument) {
+    std::string cmd = Lower(command);
+    if (!cmd.empty() && cmd[0] == '!') cmd.erase(0, 1);
+    if (cmd == "start") {
+        StartMatch();
+        return true;
+    }
+    if (cmd == "end") {
+        EndMatch();
+        return true;
+    }
+    if (cmd == "storm") {
+        const int phase = std::clamp(std::atoi(argument.c_str()), 1, 12);
+        if (argument.empty()) return false;
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        g_runtime.StormPhase = phase;
+        g_runtime.LateCircle = phase >= std::max(1, g_runtime.StormMaxPhases - 1);
+        const double shrink = std::pow(0.72, static_cast<double>(phase));
+        g_runtime.StormTargetRadius = std::max(15000.0, 250000.0 * shrink);
+        g_runtime.StormRadius = std::min(g_runtime.StormRadius, g_runtime.StormTargetRadius);
+        return true;
+    }
+    if (cmd == "gravity") {
+        char* end = nullptr;
+        const double scale = std::strtod(argument.c_str(), &end);
+        if (end == argument.c_str()) return false;
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        g_runtime.GravityScale = std::clamp(scale, 0.1, 5.0);
+        return true;
+    }
+    if (cmd == "give") {
+        if (argument.empty()) return false;
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        g_runtime.GrantedWeapons.push_back(argument);
+        if (Lower(argument).find("goldbars") != std::string::npos) g_runtime.InventoryGoldBars += 100;
+        return true;
+    }
+    if (cmd == "bots") {
+        const int count = std::clamp(std::atoi(argument.c_str()), 0, 99);
+        BotManager::Instance().ConfigureBotFill(static_cast<uint32_t>(count));
+        {
+            std::lock_guard<std::mutex> lock(g_playlist_mtx);
+            if (g_rules.AllowBots) g_rules.BotFillCap = count;
+        }
+        BotManager::Instance().SpawnBotsForMatch();
+        return true;
+    }
+    if (cmd == "kick") {
+        return GameServerNet::Instance().KickPlayerByName(argument, "Kicked by host");
+    }
+    if (cmd == "reboot") {
+        GameServerNet::Instance().RebootMatch();
+        return true;
+    }
+    return false;
+}
+
+void GameModeManager::TickRules(double dt) {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    if (!g_runtime.Running) return;
+    g_runtime.Elapsed += dt;
+
+    // Storm phases.
+    if (g_rules.StormPhases > 0 && !g_runtime.StormEnded) {
+        g_runtime.StormNextMoveIn -= dt * std::max(0.05, g_rules.StormSpeedMultiplier);
+        if (g_runtime.StormNextMoveIn <= 0.0) {
+            g_runtime.StormNextMoveIn = 60.0;
+            if (g_runtime.StormPhase < g_runtime.StormMaxPhases) {
+                g_runtime.StormPhase++;
+                const double factor = 1.0 - 0.14 * g_runtime.StormPhase / std::max(1, g_runtime.StormMaxPhases);
+                g_runtime.StormTargetRadius = std::max(15000.0, g_runtime.StormTargetRadius * std::clamp(factor, 0.4, 0.95));
+                g_runtime.LateCircle = g_runtime.StormPhase >= std::max(1, g_runtime.StormMaxPhases - 2);
+                // Safe zone center drifts toward a new point each phase.
+                g_runtime.StormCenter.X += std::sin(g_runtime.StormPhase * 1.7) * 3500.0;
+                g_runtime.StormCenter.Y += std::cos(g_runtime.StormPhase * 2.3) * 3500.0;
+            } else {
+                g_runtime.StormEnded = true;
+            }
+        }
+        const double diff = g_runtime.StormRadius - g_runtime.StormTargetRadius;
+        if (diff > 1.0) {
+            g_runtime.StormRadius -= diff * std::min(1.0, dt * 0.05);
+        }
+        g_runtime.LateCircle = g_runtime.LateCircle ||
+                               g_runtime.StormPhase >= std::max(1, g_runtime.StormMaxPhases - 2);
+    }
+
+    // Floor is Lava.
+    if (g_rules.RisingLava) {
+        g_runtime.LavaHeight += g_rules.LavaRiseSpeed * dt;
+    }
+
+    // Score limits.
+    if (g_rules.ScoreLimit > 0) {
+        for (int i = 0; i < 2; ++i) {
+            if (g_runtime.Score[i] >= g_rules.ScoreLimit) {
+                g_runtime.Winner = i == 0 ? "Team 0" : "Team 1";
+            }
+        }
+    }
+    if (g_rules.EliminationGoal > 0) {
+        for (int i = 0; i < 2; ++i) {
+            if (g_runtime.Score[i] >= g_rules.EliminationGoal) {
+                g_runtime.Winner = i == 0 ? "Team 0" : "Team 1";
+            }
+        }
+    }
+}
+
+void GameModeManager::TickOnce(double delta_seconds) {
+    if (delta_seconds <= 0.0) return;
+    g_tick_count.fetch_add(1);
+
+    // Order matters: gameplay hooks before bots so bots see fresh positions.
+    GameServerNet::Instance().Tick(delta_seconds);
+    GameplayModern::Instance().Tick(delta_seconds);
+    TickRules(delta_seconds);
+    BotManager::Instance().TickBots(delta_seconds);
+    NpcManager::Instance().Tick(delta_seconds);
+    StwManager::Instance().Tick(delta_seconds);
+    CreativeManager::Instance().Tick(delta_seconds);
+    MetaverseManager::Instance().Tick(delta_seconds);
+
+    // Creative / Party Royale periodic 15-minute reward heartbeat (54,000 ticks at 60 Hz).
+    const uint64_t tick = g_tick_count.load();
+    const auto mode = CurrentMode();
+    if ((mode == GamePlaylistMode::Creative || mode == GamePlaylistMode::PartyRoyale) &&
+        tick > 0 && (tick % (60ULL * 60ULL * 15ULL) == 0)) {
+        MatchRewardPayload reward;
+        reward.mode = (mode == GamePlaylistMode::Creative) ? "creative" : "party_royale";
+        reward.creative_minutes = 15;
+        RewardReporter::Instance().PostMatchReward(reward);
+    }
+}
+
+void GameModeManager::TickLoop() {
+    const uint32_t hz = g_tick_rate.load();
+    const auto interval = std::chrono::microseconds(1'000'000 / (hz > 0 ? hz : 60));
+    const double dt = 1.0 / static_cast<double>(hz > 0 ? hz : 60);
+
+    while (g_running.load()) {
+        const auto frame_start = std::chrono::steady_clock::now();
+        TickOnce(dt);
+        const auto elapsed = std::chrono::steady_clock::now() - frame_start;
+        if (elapsed < interval) {
+            std::this_thread::sleep_for(interval - elapsed);
+        }
+    }
+}
+
+} // namespace ProjectR::Server

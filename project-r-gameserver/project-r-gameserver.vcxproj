@@ -55,6 +55,7 @@
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_DEBUG;PROJECTR_GS_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -71,6 +72,7 @@
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;NDEBUG;PROJECTR_GS_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -81,14 +83,35 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="ue_reflection.h" />
+    <ClInclude Include="ue_helpers.h" />
     <ClInclude Include="ue5_reflection.hpp" />
+    <ClInclude Include="gamemodes.h" />
+    <ClInclude Include="playlist_registry.h" />
+    <ClInclude Include="anticheat.h" />
+    <ClInclude Include="rewards.h" />
+    <ClInclude Include="bots.h" />
+    <ClInclude Include="npcs.h" />
+    <ClInclude Include="stw.h" />
+    <ClInclude Include="creative.h" />
+    <ClInclude Include="metaverse.h" />
+    <ClInclude Include="gameplay_modern.h" />
+    <ClInclude Include="gameserver_net.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />
-    <ClCompile Include="gamemode.cpp" />
-    <ClCompile Include="bots.cpp" />
+    <ClCompile Include="ue_reflection.cpp" />
+    <ClCompile Include="playlist_registry.cpp" />
+    <ClCompile Include="gamemodes.cpp" />
     <ClCompile Include="anticheat.cpp" />
     <ClCompile Include="rewards.cpp" />
+    <ClCompile Include="bots.cpp" />
+    <ClCompile Include="npcs.cpp" />
+    <ClCompile Include="stw.cpp" />
+    <ClCompile Include="creative.cpp" />
+    <ClCompile Include="metaverse.cpp" />
+    <ClCompile Include="gameplay_modern.cpp" />
+    <ClCompile Include="gameserver_net.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

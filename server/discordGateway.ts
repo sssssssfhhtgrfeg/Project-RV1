@@ -2,17 +2,23 @@ import fs from 'node:fs';
 import {
   STW_MISSIONS,
   applyUnlockAllMax,
+  buyVaultShopOffer,
+  equipVaultItem,
   getVault,
   grantVaultItem,
   isPrivateLanIpv4,
   isSupportedBuildVersion,
   normalizeDeviceId,
+  prettifyTemplateName,
   resolveVaultPath,
+  revokeVaultItem,
   rotateVaultShop,
   updateVault,
+  type EquippedLoadout,
 } from './vaultStore.ts';
 import {
   getCosmeticCacheStats,
+  getCosmeticIndex,
   renderLockerCollage,
   type LockerCategoryFilter,
   type LockerSortMode,
@@ -44,6 +50,63 @@ const gatewayStatus: BotGatewayStatus = {
 export function getBotGatewayStatus(): BotGatewayStatus {
   return { ...gatewayStatus };
 }
+
+// Keep this equal to the number of entries in DISCORD_SLASH_COMMANDS (server.ts).
+const SLASH_COMMAND_COUNT = 20;
+const COLOR_ERROR = 0xdc2626;
+
+function portalOrigin(): string {
+  const port = (process.env['PORT'] || '3000').trim() || '3000';
+  return `http://127.0.0.1:${port}`;
+}
+
+function portalLinkComponents() {
+  return [
+    {
+      type: 1,
+      components: [{ type: 2, style: 5, label: 'Open Web Portal', url: portalOrigin() }],
+    },
+  ];
+}
+
+const EMBED_FOOTER = { text: `Project R • /help lists all ${SLASH_COMMAND_COUNT} commands` };
+
+const LOADOUT_SLOT_ALIASES: Record<string, keyof EquippedLoadout> = {
+  outfit: 'character',
+  character: 'character',
+  back_bling: 'backpack',
+  backpack: 'backpack',
+  pickaxe: 'pickaxe',
+  glider: 'glider',
+  emote: 'emote',
+  wrap: 'wrap',
+  shoes: 'shoes',
+  kicks: 'shoes',
+  vehicle: 'vehicle',
+};
+
+const LOADOUT_SLOT_LABELS: Record<keyof EquippedLoadout, string> = {
+  character: 'Outfit',
+  backpack: 'Back Bling',
+  pickaxe: 'Pickaxe',
+  glider: 'Glider',
+  emote: 'Emote',
+  wrap: 'Wrap',
+  shoes: 'Kicks',
+  vehicle: 'Vehicle',
+};
+
+const SEASON_MILESTONES: { version: string; label: string }[] = [
+  { version: '44.10', label: 'v44.10 — Current Season (Fortnite Infinite S1 / Winterfest)' },
+  { version: '31.40', label: 'v31.40 — Chapter 5 Season 4 (Absolute Doom)' },
+  { version: '27.00', label: 'v27.00 — Fortnite OG' },
+  { version: '17.50', label: 'v17.50 — Chapter 2 Season 7 (Invasion)' },
+  { version: '12.61', label: 'v12.61 — Chapter 2 Season 2 (Golden Peely)' },
+  { version: '8.51', label: 'v8.51 — Chapter 1 Season 8' },
+  { version: '3.50', label: 'v3.50 — Chapter 1 Season 3 (iOS v3.5 target)' },
+  { version: 'OT6.5', label: 'OT6.5 — Online Test 6.5 (Alpha)' },
+  { version: 'OT1', label: 'OT1 — Online Test 1 (Earliest Alpha)' },
+];
 
 interface InteractionOption {
   name: string;
@@ -81,11 +144,11 @@ function formatLockerCountLabel(v: ReturnType<typeof getVault>): string {
   return `${v.grantedItems.length.toLocaleString()} Locker Items`;
 }
 
-function runCommandAgainstVault(
+async function runCommandAgainstVault(
   commandName: string,
   options: InteractionOption[],
   invoker: string,
-): { title: string; description: string; color: number } {
+): Promise<{ title: string; description: string; color: number }> {
   const COLOR_GOLD = 0xf59e0b;
   const COLOR_GREEN = 0x16a34a;
   const COLOR_RED = 0xdc2626;
@@ -101,7 +164,7 @@ function runCommandAgainstVault(
           `**V-Bucks:** \`${v.vbucks.toLocaleString()}\` | **BP Level:** \`${v.battlePassLevel.toLocaleString()}\` (\`${v.xp.toLocaleString()} XP\`)`,
           `**Refunds:** \`${v.returnTickets}/3\` | **STW:** \`PL ${v.stwPowerLevel}\``,
           `**Target Device:** \`${v.targetDevice}\` (LAN Host: \`${v.lanHostIp}\`)`,
-          `**Playlist / Bots:** \`${v.playlistId}\` (\`${v.botCount}\` AI bots)`,
+          `**Playlist / Bots:** \`${v.playlistId}\` (\`${v.botCount}\` Bot Fill)`,
           `**Game Launch Required:** \`No\` — edits sync live to Portal & Game Vault`,
         ].join('\n'),
         color: COLOR_GREEN,
@@ -176,7 +239,7 @@ function runCommandAgainstVault(
           description: [
             `**Version:** \`${formatBuildLabel(v.buildVersion)}\``,
             `**Target Device:** \`${v.targetDevice}\``,
-            `**Playlist:** \`${v.playlistId}\` | **AI Bots:** \`${v.botCount}\``,
+            `**Playlist:** \`${v.playlistId}\` | **Bot Fill:** \`${v.botCount}\``,
             `**Queued Action:** \`${v.launcherPendingAction || 'none'}\``,
           ].join('\n'),
           color: COLOR_GOLD,
@@ -202,7 +265,7 @@ function runCommandAgainstVault(
       }, actor);
       return {
         title: `Launcher Preset Updated: ${action}`,
-        description: `Queued \`${action}\` (Season \`${formatBuildLabel(updated.buildVersion)}\`, Playlist \`${updated.playlistId}\`, AI Bots \`${updated.botCount}\`). Saved cleanly even with game closed.`,
+        description: `Queued \`${action}\` (Season \`${formatBuildLabel(updated.buildVersion)}\`, Playlist \`${updated.playlistId}\`, Bot Fill \`${updated.botCount}\`). Saved cleanly even with game closed.\nUse \`/play\` for a one-step session launch.`,
         color: COLOR_GREEN,
       };
     }
@@ -283,7 +346,7 @@ function runCommandAgainstVault(
       );
       return {
         title: rotate ? 'ProjectR-ShopAI Rotated' : 'ProjectR-ShopAI 24h Item Shop',
-        description: `${lines.join('\n')}\n\nOpen the web **Locker & Stats** tab to buy items with your **${v.vbucks.toLocaleString()}** offline V-Bucks.`,
+        description: `${lines.join('\n')}\n\n**Your balance:** \`${v.vbucks.toLocaleString()} V-Bucks\`\nBuy with \`/buy item:<title>\` • Rotate with \`/shop rotate:True\` • Full shop in the web **Locker & Stats** tab.`,
         color: COLOR_GOLD,
       };
     }
@@ -295,7 +358,7 @@ function runCommandAgainstVault(
       );
       return {
         title: `Save the World — Power Level ${v.stwPowerLevel}`,
-        description: `Twine Peaks & 144 Schematics Unlocked:\n\n${lines.join('\n')}`,
+        description: `Twine Peaks & 144 Schematics Unlocked:\n\n${lines.join('\n')}\n\nStart Twine Peaks with \`/play playlist:Save the World (Twine Peaks)\`.`,
         color: COLOR_GOLD,
       };
     }
@@ -367,6 +430,331 @@ function runCommandAgainstVault(
         ]
           .filter(Boolean)
           .join('\n'),
+        color: COLOR_GREEN,
+      };
+    }
+
+    case 'help': {
+      const v = getVault();
+      return {
+        title: 'Project R Bot — Command Guide',
+        description: [
+          '**Start here**',
+          '• `/status` — bot, vault, season, and playlist at a glance',
+          '• `/play playlist:… bots:…` — set a preset and queue a game session in one step',
+          '',
+          '**Locker & Loadout**',
+          '• `/stats [wins] [eliminations] [level]` — view or edit career stats',
+          '• `/vbucks amount:<n>` — set V-Bucks (0 – 1,000,000)',
+          '• `/locker mode:<unlock_all|progression>` — switch locker mode (no options = generate a locker image)',
+          '• `/search query:<name>` — find template IDs for cosmetics',
+          '• `/grant template_id:<id>` — add a cosmetic to your locker',
+          '• `/revoke template_id:<id>` — remove a granted cosmetic',
+          '• `/loadout [slot] [template_id]` — view or change your equipped items',
+          '• `/peely skin:<peely|8ball> percent:<0–100>` — set progressive skin level',
+          '',
+          '**Launcher & Hardware**',
+          '• `/launcher action:<status|prepare|launch|stop>` — control the launcher queue',
+          '• `/platform device:<id> [host_ip]` — switch target hardware and get `DefaultEngine.ini`',
+          '• `/season version:<ver>` and `/seasons` — switch or list build versions',
+          '',
+          '**Shop & Save the World**',
+          '• `/shop [rotate]` — view or rotate the 24h Item Shop',
+          '• `/buy item:<title or offer ID>` — buy a shop offer with offline V-Bucks',
+          '• `/stw` — list Save the World missions',
+          '',
+          '**Diagnostics**',
+          '• `/shield` — loopback isolation status',
+          '• `/ping` — bot gateway, vault speed, and portal address',
+          '',
+          `\`${SLASH_COMMAND_COUNT}\` commands • Active season \`${formatBuildLabel(v.buildVersion)}\` • Errors are visible only to you.`,
+        ].join('\n'),
+        color: COLOR_GOLD,
+      };
+    }
+
+    case 'play': {
+      const playlist = optStr(options, 'playlist');
+      const bots = optNum(options, 'bots');
+      const verRaw = optStr(options, 'version')?.trim().replace(/^v/i, '');
+      if (verRaw && !isSupportedBuildVersion(verRaw)) {
+        return {
+          title: 'Unsupported Build Version',
+          description: `Version \`${verRaw}\` is outside supported range \`OT1 – 44.10\`.`,
+          color: COLOR_RED,
+        };
+      }
+      if (bots !== undefined && (bots < 0 || bots > 99)) {
+        return {
+          title: 'Invalid Bot Count',
+          description: 'Bot fill must be between `0` and `99`.',
+          color: COLOR_RED,
+        };
+      }
+      const updated = updateVault((v) => {
+        v.launcherPendingAction = 'launch';
+        v.sessionActive = true;
+        if (playlist) v.playlistId = playlist;
+        if (bots !== undefined) v.botCount = Math.max(0, Math.min(99, Math.trunc(bots)));
+        if (verRaw) v.buildVersion = verRaw;
+      }, actor);
+      return {
+        title: 'Session Queued to Launch',
+        description: [
+          `**Season:** \`${formatBuildLabel(updated.buildVersion)}\` | **Playlist:** \`${updated.playlistId}\` | **Bot Fill:** \`${updated.botCount}\``,
+          `**Target Device:** \`${updated.targetDevice}\` | **LAN Host:** \`${updated.lanHostIp}\``,
+          'Open **ProjectR-Launcher** on the same machine to run the queued session.',
+          'Change device with `/platform`, or stop with `/launcher action:stop`.',
+        ].join('\n'),
+        color: COLOR_GREEN,
+      };
+    }
+
+    case 'seasons': {
+      const v = getVault();
+      const current = v.buildVersion.trim().toLowerCase();
+      const lines = SEASON_MILESTONES.map((s) => {
+        const active = s.version.toLowerCase() === current || s.version.replace(/^v/i, '').toLowerCase() === current;
+        return active ? `**▶ ${s.label} — current**` : `• ${s.label}`;
+      });
+      return {
+        title: 'Supported Seasons — OT1 through v44.10',
+        description: [`**Active Season:** \`${formatBuildLabel(v.buildVersion)}\``, '', ...lines, '', 'Switch with `/season version:<version>`.'].join('\n'),
+        color: COLOR_GOLD,
+      };
+    }
+
+    case 'ping': {
+      const started = Date.now();
+      const v = getVault();
+      const elapsed = Math.max(0, Date.now() - started);
+      const connectedAtMs = gatewayStatus.connectedAt ? new Date(gatewayStatus.connectedAt).getTime() : 0;
+      const uptimeMin = connectedAtMs > 0 ? Math.max(0, Math.round((Date.now() - connectedAtMs) / 60000)) : 0;
+      return {
+        title: 'Pong — Project R Bot Health',
+        description: [
+          `**Vault Read:** \`${elapsed} ms\` | **Season:** \`${formatBuildLabel(v.buildVersion)}\``,
+          `**Bot Gateway:** \`${gatewayStatus.connected ? 'Online' : 'Standby'}\`${gatewayStatus.botTag ? ` (@${gatewayStatus.botTag})` : ''}`,
+          `**Connected For:** \`${uptimeMin} min\` | **Commands Handled:** \`${gatewayStatus.handledInteractions}\``,
+          `**Web Portal:** \`${portalOrigin()}\` (loopback only)`,
+        ].join('\n'),
+        color: COLOR_GREEN,
+      };
+    }
+
+    case 'loadout': {
+      const rawSlot = (optStr(options, 'slot') || '').trim().toLowerCase();
+      const tid = (optStr(options, 'template_id') || '').trim();
+      const slot = rawSlot ? LOADOUT_SLOT_ALIASES[rawSlot] : undefined;
+      if (rawSlot && !slot) {
+        return {
+          title: 'Unknown Loadout Slot',
+          description: 'Use one of: outfit, back_bling, pickaxe, glider, emote, wrap, shoes, kicks, vehicle.',
+          color: COLOR_RED,
+        };
+      }
+      if (tid && tid.length > 160) {
+        return {
+          title: 'Invalid Template ID',
+          description: 'Template IDs are 1 - 160 characters long. Find IDs with `/search`.',
+          color: COLOR_RED,
+        };
+      }
+      const labelFor = (templateId: string, vault: ReturnType<typeof getVault>) =>
+        vault.grantedItems.find((item) => item.templateId.toLowerCase() === templateId.toLowerCase())?.name ||
+        prettifyTemplateName(templateId);
+      let vault = getVault();
+      if (slot && tid) {
+        vault = equipVaultItem(slot, tid, actor);
+        return {
+          title: `Equipped ${LOADOUT_SLOT_LABELS[slot]}: ${labelFor(tid, vault)}`,
+          description: [
+            `**Slot:** ${LOADOUT_SLOT_LABELS[slot]}`,
+            `**Template ID:** \`${tid}\``,
+            `**Locker Mode:** \`${vault.progressionMode}\``,
+            'View the full loadout with `/loadout`, or find more items with `/search`.',
+          ].join('\n'),
+          color: COLOR_GREEN,
+        };
+      }
+      const slots = slot
+        ? [slot]
+        : (Object.keys(LOADOUT_SLOT_LABELS) as Array<keyof EquippedLoadout>);
+      const lines = slots.map((key) => {
+        const templateId = vault.equipped[key];
+        return templateId
+          ? `• **${LOADOUT_SLOT_LABELS[key]}:** ${labelFor(templateId, vault)} (\`${templateId}\`)`
+          : `• **${LOADOUT_SLOT_LABELS[key]}:** \`empty\``;
+      });
+      return {
+        title: slot ? `Equipped ${LOADOUT_SLOT_LABELS[slot]}` : `Equipped Loadout — ${vault.displayName}`,
+        description: [
+          ...lines,
+          '',
+          'Change a slot with `/loadout slot:<outfit|back_bling|pickaxe|glider|emote|wrap|shoes|vehicle> template_id:<id>`.',
+          'Find template IDs with `/search`.',
+        ].join('\n'),
+        color: COLOR_GOLD,
+      };
+    }
+
+    case 'search': {
+      const query = (optStr(options, 'query') || '').trim();
+      if (query.length < 2) {
+        return {
+          title: 'Search Query Too Short',
+          description: 'Type at least 2 characters to search cosmetics.',
+          color: COLOR_RED,
+        };
+      }
+      const rawCat = (optStr(options, 'category') || 'all').toLowerCase();
+      const categoryMap: Record<string, string> = {
+        outfits: 'Outfits',
+        back_blings: 'Back Blings',
+        pickaxes: 'Pickaxes',
+        gliders: 'Gliders',
+        emotes: 'Emotes',
+        wraps: 'Wraps',
+        kicks: 'Kicks',
+        vehicles: 'Vehicles',
+        jam_tracks: 'Jam Tracks',
+        extras: 'Extras',
+        exclusives: 'Exclusives',
+      };
+      const wantedCat = rawCat === 'all' || rawCat === 'exclusives' ? null : categoryMap[rawCat];
+      if (rawCat !== 'all' && rawCat !== 'exclusives' && !wantedCat) {
+        return {
+          title: 'Unknown Category',
+          description: 'Use a category from the `/search` choices, or leave it out for all items.',
+          color: COLOR_RED,
+        };
+      }
+      const limit = Math.max(1, Math.min(15, Math.trunc(optNum(options, 'limit') ?? 8)));
+      let index: Awaited<ReturnType<typeof getCosmeticIndex>> | null = null;
+      try {
+        index = await getCosmeticIndex();
+      } catch {
+        index = null;
+      }
+      const all = index ? Object.values(index.itemsById) : [];
+      if (all.length === 0) {
+        return {
+          title: 'Cosmetic Index Not Ready',
+          description: 'The cosmetic index is empty. Run `/locker` once or open the portal to sync it, then try `/search` again.',
+          color: COLOR_RED,
+        };
+      }
+      const q = query.toLowerCase();
+      const matches = all
+        .filter((item) => {
+          if (wantedCat && item.category !== wantedCat) return false;
+          if (rawCat === 'exclusives' && !item.exclusive) return false;
+          return (
+            item.name.toLowerCase().includes(q) ||
+            item.id.toLowerCase().includes(q) ||
+            (item.templateId || '').toLowerCase().includes(q)
+          );
+        })
+        .sort((a, b) => {
+          const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+          const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+          if (aStarts !== bStarts) return aStarts - bStarts;
+          const aRel = a.isReleased === false ? 1 : 0;
+          const bRel = b.isReleased === false ? 1 : 0;
+          if (aRel !== bRel) return aRel - bRel;
+          return a.name.localeCompare(b.name);
+        });
+      if (matches.length === 0) {
+        return {
+          title: 'No Cosmetics Found',
+          description: `No item matches \`${query}\`${wantedCat ? ` in **${wantedCat}**` : ''}. Try a shorter name, or remove the category filter.`,
+          color: COLOR_GOLD,
+        };
+      }
+      const shown = matches.slice(0, limit);
+      const lines = shown.map(
+        (m) =>
+          `• **${m.name}** — ${m.category} • ${m.rarity}${m.seasonNum > 0 ? ` • S${m.seasonNum}` : ''}${m.isReleased === false ? ' • *unreleased*' : ''}\n  \`${m.templateId}\``,
+      );
+      return {
+        title: `Cosmetic Search: "${query}" (${matches.length} match${matches.length === 1 ? '' : 'es'})`,
+        description: [
+          ...lines,
+          '',
+          `Showing \`${shown.length}\` of \`${matches.length}\`. Grant with \`/grant template_id:<id>\` or equip with \`/loadout slot:<slot> template_id:<id>\`.`,
+        ].join('\n'),
+        color: COLOR_GOLD,
+      };
+    }
+
+    case 'revoke': {
+      const tid = (optStr(options, 'template_id') || '').trim();
+      if (!tid || tid.length > 160) {
+        return {
+          title: 'Invalid Template ID',
+          description: 'Provide a template ID to remove from your granted items. Find IDs with `/search`.',
+          color: COLOR_RED,
+        };
+      }
+      const before = getVault();
+      const existing = before.grantedItems.find((item) => item.templateId.toLowerCase() === tid.toLowerCase());
+      if (!existing) {
+        return {
+          title: 'Item Not Found in Locker',
+          description: `\`${tid}\` is not in your granted items. Use \`/stats\` or the portal to view your locker.`,
+          color: COLOR_RED,
+        };
+      }
+      const updated = revokeVaultItem(tid, actor);
+      return {
+        title: `Removed: ${existing.name}`,
+        description: `Removed \`${existing.templateId}\` from your locker (**${updated.grantedItems.length}** tracked items remain). In \`unlock_all\` mode, all released items stay unlocked.`,
+        color: COLOR_GREEN,
+      };
+    }
+
+    case 'buy': {
+      const raw = (optStr(options, 'item') || '').trim();
+      if (!raw) {
+        return {
+          title: 'Missing Item',
+          description: 'Provide an item title or offer ID from `/shop`, for example `/buy item:Star Wand`.',
+          color: COLOR_RED,
+        };
+      }
+      const current = getVault();
+      const needle = raw.toLowerCase();
+      const offer =
+        current.shopOffers.find((o) => o.offerId.toLowerCase() === needle) ??
+        current.shopOffers.find((o) => o.title.toLowerCase() === needle) ??
+        current.shopOffers.find((o) => o.title.toLowerCase().includes(needle) || o.offerId.toLowerCase().includes(needle));
+      if (!offer) {
+        const list = current.shopOffers
+          .map((o) => `• **${o.title}** — \`${o.priceVbucks.toLocaleString()} V-Bucks\` (\`${o.offerId}\`)`)
+          .join('\n');
+        return {
+          title: 'Item Not in Current Shop',
+          description: `No shop offer matches \`${raw}\`.\n\n**Current rotation:**\n${list}\n\nRotate with \`/shop rotate:True\`.`,
+          color: COLOR_RED,
+        };
+      }
+      const alreadyOwned = current.grantedItems.some((item) => item.templateId.toLowerCase() === offer.templateId.toLowerCase());
+      const result = buyVaultShopOffer(offer.offerId, actor);
+      if (!result.ok) {
+        return {
+          title: 'Purchase Failed',
+          description: `${result.error || 'Purchase failed.'}\n**Your balance:** \`${result.vault.vbucks.toLocaleString()} V-Bucks\` | **Price:** \`${offer.priceVbucks.toLocaleString()} V-Bucks\`.`,
+          color: COLOR_RED,
+        };
+      }
+      return {
+        title: `Purchased ${result.boughtTitle || offer.title}`,
+        description: [
+          `**Price:** \`-${offer.priceVbucks.toLocaleString()} V-Bucks\` | **New Balance:** \`${result.vault.vbucks.toLocaleString()} V-Bucks\``,
+          `**Item:** \`${offer.templateId}\` (${offer.category} • ${offer.rarity})`,
+          alreadyOwned ? 'This item was already in your locker (one entry kept).' : 'Added to your offline locker.',
+          'Rotate with `/shop rotate:True`, or view it in the web **Locker & Stats** tab.',
+        ].join('\n'),
         color: COLOR_GREEN,
       };
     }
@@ -586,6 +974,7 @@ export function startDiscordBotGateway(token: string) {
                     },
                   ],
                   attachments: [{ id: 0, filename: summary.filename }],
+                  components: portalLinkComponents(),
                 }),
               );
               const blob = new Blob([new Uint8Array(buffer)], { type: summary.mimeType });
@@ -638,21 +1027,74 @@ export function startDiscordBotGateway(token: string) {
               ).catch(() => {});
             });
           } else {
-            const embed = runCommandAgainstVault(cmdData.name || '', options, invoker);
+            const commandName = cmdData.name || '';
             gatewayStatus.handledInteractions += 1;
 
-            void fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                type: 4,
-                data: {
-                  embeds: [embed],
-                },
-              }),
-            }).catch((err) => {
-              console.warn('Interaction callback error:', err instanceof Error ? err.message : err);
-            });
+            void (async () => {
+              let deferred = false;
+              try {
+                // /search can build the cosmetic index on first use, so defer it first.
+                if (commandName === 'search') {
+                  const deferResp = await fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: 5, data: { flags: 64 } }),
+                  });
+                  if (deferResp.ok) {
+                    deferred = true;
+                  } else {
+                    console.warn(`Discord /${commandName} defer failed (${deferResp.status})`);
+                  }
+                }
+
+                const result = await runCommandAgainstVault(commandName, options, invoker);
+                const isError = result.color === COLOR_ERROR;
+                const embed = { ...result, footer: EMBED_FOOTER };
+                const components = portalLinkComponents();
+
+                if (deferred) {
+                  const patchResp = await fetch(`${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ embeds: [embed], components }),
+                  });
+                  if (!patchResp.ok) console.warn(`Deferred edit failed for /${commandName} (${patchResp.status})`);
+                  return;
+                }
+
+                const resp = await fetch(`${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    type: 4,
+                    data: {
+                      embeds: [embed],
+                      components,
+                      ...(isError ? { flags: 64 } : {}),
+                    },
+                  }),
+                });
+                if (!resp.ok) {
+                  console.warn(`Interaction callback error for /${commandName} (${resp.status})`);
+                }
+              } catch (err) {
+                const message = err instanceof Error ? err.message : 'Command failed.';
+                const data = {
+                  embeds: [{ title: 'Command Error', description: message, color: COLOR_ERROR, footer: EMBED_FOOTER }],
+                  components: portalLinkComponents(),
+                  ...(deferred ? {} : { flags: 64 }),
+                };
+                const url = deferred
+                  ? `${DISCORD_API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`
+                  : `${DISCORD_API_BASE}/interactions/${interactionId}/${interactionToken}/callback`;
+                const payload = deferred ? data : { type: 4, data };
+                await fetch(url, {
+                  method: deferred ? 'PATCH' : 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(payload),
+                }).catch(() => {});
+              }
+            })();
           }
         }
       }

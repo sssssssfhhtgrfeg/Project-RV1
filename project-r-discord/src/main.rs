@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -217,7 +217,7 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "launcher",
-            "description": "Control or check ProjectR-Launcher.exe session, playlist, and AI bots",
+            "description": "Control or check ProjectR-Launcher.exe session, playlist, and bot fill (or use /play)",
             "type": 1,
             "options": [
                 {
@@ -249,7 +249,7 @@ fn slash_command_definitions() -> Value {
                 },
                 {
                     "name": "bots",
-                    "description": "AI Bot Fill count (0 - 99)",
+                    "description": "Bot Fill count (0 - 99, placeholder bots)",
                     "type": 4,
                     "required": false,
                     "min_value": 0,
@@ -347,7 +347,7 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "grant",
-            "description": "Grant a Fortnite cosmetic or item template ID to your offline locker",
+            "description": "Grant a Fortnite cosmetic or item template ID to your offline locker (find IDs with /search)",
             "type": 1,
             "options": [{
                 "name": "template_id",
@@ -396,7 +396,7 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "shop",
-            "description": "View today's 24h ProjectR-ShopAI rotation or force a refresh",
+            "description": "View today's 24h ProjectR-ShopAI rotation, force a refresh, or buy with /buy",
             "type": 1,
             "options": [{
                 "name": "rotate",
@@ -452,60 +452,151 @@ fn slash_command_definitions() -> Value {
             ]
         },
         {
-            "name": "presets",
-            "description": "Shows your BR locker presets.",
+            "name": "help",
+            "description": "Show every Project R command, categories, and quick tips",
             "type": 1
         },
         {
-            "name": "backpack",
-            "description": "Shows your STW backpack inventory.",
+            "name": "play",
+            "description": "Set playlist, bot fill, or version and queue an offline game session in one step",
+            "type": 1,
+            "options": [
+                {
+                    "name": "playlist",
+                    "description": "Game mode / playlist ID",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "Battle Royale (Solo)", "value": "Playlist_DefaultSolo" },
+                        { "name": "Zero Build (Solo)", "value": "Playlist_NoBuildBR_Solo" },
+                        { "name": "Reload (Solo)", "value": "Playlist_BlastBerry_Solo" },
+                        { "name": "Reload (Squads)", "value": "Playlist_BlastBerry_Squads" },
+                        { "name": "Party Royale", "value": "Playlist_Papaya" },
+                        { "name": "Creative", "value": "Playlist_PlaygroundV2" },
+                        { "name": "Save the World (Twine Peaks)", "value": "Playlist_Campaign_TwinePeaks" }
+                    ]
+                },
+                {
+                    "name": "bots",
+                    "description": "Bot Fill count (0 - 99, placeholder bots)",
+                    "type": 4,
+                    "required": false,
+                    "min_value": 0,
+                    "max_value": 99
+                },
+                {
+                    "name": "version",
+                    "description": "Optional build version override (OT1 - 44.10)",
+                    "type": 3,
+                    "required": false
+                }
+            ]
+        },
+        {
+            "name": "seasons",
+            "description": "List supported Fortnite build versions (OT1 - 44.10) and the active season",
             "type": 1
         },
         {
-            "name": "claim",
-            "description": "Claim STW rewards, mission alerts, or reward caches",
+            "name": "loadout",
+            "description": "View your equipped loadout, or equip a cosmetic by slot and template ID",
             "type": 1,
-            "options": [{
-                "name": "type",
-                "description": "Claim type",
-                "type": 3,
-                "required": false,
-                "choices": [
-                    { "name": "All Rewards & Chests", "value": "all" },
-                    { "name": "Mission Alerts", "value": "alerts" },
-                    { "name": "Reward Caches", "value": "caches" }
-                ]
-            }]
+            "options": [
+                {
+                    "name": "slot",
+                    "description": "Loadout slot to view or change",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "Outfit", "value": "outfit" },
+                        { "name": "Back Bling", "value": "back_bling" },
+                        { "name": "Pickaxe", "value": "pickaxe" },
+                        { "name": "Glider", "value": "glider" },
+                        { "name": "Emote", "value": "emote" },
+                        { "name": "Wrap", "value": "wrap" },
+                        { "name": "Kicks", "value": "shoes" },
+                        { "name": "Vehicle", "value": "vehicle" }
+                    ]
+                },
+                {
+                    "name": "template_id",
+                    "description": "Template ID to equip (find IDs with /search)",
+                    "type": 3,
+                    "required": false
+                }
+            ]
         },
         {
-            "name": "stwshop",
-            "description": "Save the World daily shop and purchases",
+            "name": "search",
+            "description": "Search the cosmetic index by name and return template IDs for /grant and /loadout",
             "type": 1,
-            "options": [{
-                "name": "action",
-                "description": "Shop action",
-                "type": 3,
-                "required": false,
-                "choices": [
-                    { "name": "View Shop", "value": "view" },
-                    { "name": "Buy All Items", "value": "buyall" }
-                ]
-            }]
+            "options": [
+                {
+                    "name": "query",
+                    "description": "Cosmetic name or ID text to search for",
+                    "type": 3,
+                    "required": true
+                },
+                {
+                    "name": "category",
+                    "description": "Optional category filter",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "All", "value": "all" },
+                        { "name": "Outfits", "value": "outfits" },
+                        { "name": "Back Blings", "value": "back_blings" },
+                        { "name": "Pickaxes", "value": "pickaxes" },
+                        { "name": "Gliders", "value": "gliders" },
+                        { "name": "Emotes", "value": "emotes" },
+                        { "name": "Wraps", "value": "wraps" },
+                        { "name": "Kicks", "value": "kicks" },
+                        { "name": "Vehicles", "value": "vehicles" },
+                        { "name": "Jam Tracks", "value": "jam_tracks" },
+                        { "name": "Extras", "value": "extras" },
+                        { "name": "Exclusives", "value": "exclusives" }
+                    ]
+                },
+                {
+                    "name": "limit",
+                    "description": "Maximum results to show (1 - 15, default 8)",
+                    "type": 4,
+                    "required": false,
+                    "min_value": 1,
+                    "max_value": 15
+                }
+            ]
         },
         {
-            "name": "stw-quests",
-            "description": "Save the World quest log and details",
+            "name": "revoke",
+            "description": "Remove a granted cosmetic template ID from your offline locker",
             "type": 1,
-            "options": [{
-                "name": "mode",
-                "description": "Quest action",
-                "type": 3,
-                "required": false,
-                "choices": [
-                    { "name": "View Quest Log", "value": "view" },
-                    { "name": "Quest Details", "value": "detail" }
-                ]
-            }]
+            "options": [
+                {
+                    "name": "template_id",
+                    "description": "Template ID to remove from granted items",
+                    "type": 3,
+                    "required": true
+                }
+            ]
+        },
+        {
+            "name": "buy",
+            "description": "Buy an item from the current 24h Item Shop using your offline V-Bucks",
+            "type": 1,
+            "options": [
+                {
+                    "name": "item",
+                    "description": "Item title or offer ID from /shop",
+                    "type": 3,
+                    "required": true
+                }
+            ]
+        },
+        {
+            "name": "ping",
+            "description": "Check bot gateway, vault speed, and backend reachability",
+            "type": 1
         }
     ])
 }
@@ -622,6 +713,86 @@ fn save_portal_vault(vault: &mut Value, actor: &str) {
     }
 }
 
+const LOADOUT_SLOTS: &[(&str, &str, &str)] = &[
+    ("outfit", "character", "Outfit"),
+    ("back_bling", "backpack", "Back Bling"),
+    ("pickaxe", "pickaxe", "Pickaxe"),
+    ("glider", "glider", "Glider"),
+    ("emote", "emote", "Emote"),
+    ("wrap", "wrap", "Wrap"),
+    ("shoes", "shoes", "Kicks"),
+    ("vehicle", "vehicle", "Vehicle"),
+];
+
+fn season_milestones() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("44.10", "v44.10 — Current Season (Fortnite Infinite S1 / Winterfest)"),
+        ("31.40", "v31.40 — Chapter 5 Season 4 (Absolute Doom)"),
+        ("27.00", "v27.00 — Fortnite OG"),
+        ("17.50", "v17.50 — Chapter 2 Season 7 (Invasion)"),
+        ("12.61", "v12.61 — Chapter 2 Season 2 (Golden Peely)"),
+        ("8.51", "v8.51 — Chapter 1 Season 8"),
+        ("3.50", "v3.50 — Chapter 1 Season 3 (iOS v3.5 target)"),
+        ("OT6.5", "OT6.5 — Online Test 6.5 (Alpha)"),
+        ("OT1", "OT1 — Online Test 1 (Earliest Alpha)"),
+    ]
+}
+
+fn portal_url() -> String {
+    std::env::var("PROJECTR_PORTAL_URL").unwrap_or_else(|_| "http://127.0.0.1:3000".to_string())
+}
+
+fn portal_components() -> Value {
+    json!([{
+        "type": 1,
+        "components": [{
+            "type": 2,
+            "style": 5,
+            "label": "Open Web Portal",
+            "url": portal_url()
+        }]
+    }])
+}
+
+fn slash_command_count() -> usize {
+    slash_command_definitions()
+        .as_array()
+        .map(|a| a.len())
+        .unwrap_or(0)
+}
+
+fn embed_footer() -> Value {
+    json!({
+        "text": format!("Project R • /help lists all {} commands", slash_command_count())
+    })
+}
+
+fn build_embed(title: String, description: String, color: u32) -> Value {
+    json!({
+        "title": title,
+        "description": description,
+        "color": color,
+        "footer": embed_footer()
+    })
+}
+
+fn item_display_name(v: &Value, template_id: &str) -> String {
+    if let Some(arr) = v["grantedItems"].as_array() {
+        for it in arr {
+            if it["templateId"]
+                .as_str()
+                .map(|s| s.eq_ignore_ascii_case(template_id))
+                .unwrap_or(false)
+            {
+                if let Some(name) = it["name"].as_str() {
+                    return name.to_string();
+                }
+            }
+        }
+    }
+    prettify_template_name(template_id)
+}
+
 async fn execute_slash_command(
     client: &Client,
     cfg: &ProjectRConfig,
@@ -668,7 +839,7 @@ async fn execute_slash_command(
                     (
                         format!("Project R Online — v{ver}"),
                         format!(
-                            "**Backend:** `127.0.0.1:{}` (Online)\n**GameServer:** `127.0.0.1:{}` (`{} Hz`)\n**Launcher Session:** `{}`\n**Playlist / Bots:** `{playlist}` (`{bots}` AI bots)\n**Locker Mode:** `{mode}`\n**V-Bucks:** `{vbucks}`",
+                            "**Backend:** `127.0.0.1:{}` (Online)\n**GameServer:** `127.0.0.1:{}` (`{} Hz`)\n**Launcher Session:** `{}`\n**Playlist / Bots:** `{playlist}` (`{bots}` Bot Fill)\n**Locker Mode:** `{mode}`\n**V-Bucks:** `{vbucks}`",
                             cfg.network.http_eos_port,
                             cfg.network.gameserver_udp_port,
                             cfg.network.net_tick_rate,
@@ -690,7 +861,7 @@ async fn execute_slash_command(
                     (
                         format!("Project R Vault (Standby) — v{ver}"),
                         format!(
-                            "**Game Client:** `Closed / Standby` (Edits apply directly without launching)\n**Locker Mode:** `{mode}` (`{item_count}` tracked items)\n**V-Bucks:** `{vbucks}` | **BP Level:** `{level}`\n**Target Device:** `{device}` | **Playlist:** `{playlist}` (`{bots}` AI bots)"
+                            "**Game Client:** `Closed / Standby` (Edits apply directly without launching)\n**Locker Mode:** `{mode}` (`{item_count}` tracked items)\n**V-Bucks:** `{vbucks}` | **BP Level:** `{level}`\n**Target Device:** `{device}` | **Playlist:** `{playlist}` (`{bots}` Bot Fill)"
                         ),
                         COLOR_GOLD,
                     )
@@ -780,42 +951,535 @@ async fn execute_slash_command(
                 ),
             }
         }
-        "presets" => {
+        "help" => {
             let v = load_or_init_portal_vault(cfg);
-            let name = v["displayName"].as_str().unwrap_or("ProjectRPlayer");
+            let desc = format!(
+                r#"**Start here**
+• `/status` — bot, vault, season, and playlist at a glance
+• `/play playlist:… bots:…` — set a preset and queue a game session in one step
+
+**Locker & Loadout**
+• `/stats [wins] [eliminations] [level]` — view or edit career stats
+• `/vbucks amount:<n>` — set V-Bucks (0 – 1,000,000)
+• `/locker mode:<unlock_all|progression>` — switch locker mode (no options = generate a locker image)
+• `/search query:<name>` — find template IDs for cosmetics
+• `/grant template_id:<id>` — add a cosmetic to your locker
+• `/revoke template_id:<id>` — remove a granted cosmetic
+• `/loadout [slot] [template_id]` — view or change your equipped items
+• `/peely skin:<peely|8ball> percent:<0–100>` — set progressive skin level
+
+**Launcher & Hardware**
+• `/launcher action:<status|prepare|launch|stop>` — control the launcher queue
+• `/platform device:<id> [host_ip]` — switch target hardware and get `DefaultEngine.ini`
+• `/season version:<ver>` and `/seasons` — switch or list build versions
+
+**Shop & Save the World**
+• `/shop [rotate]` — view or rotate the 24h Item Shop
+• `/buy item:<title or offer ID>` — buy a shop offer with offline V-Bucks
+• `/stw` — list Save the World missions
+
+**Diagnostics**
+• `/shield` — loopback isolation status
+• `/ping` — bot gateway, vault speed, and portal address
+
+`{}` commands • Active season `{}` • Errors are visible only to you."#,
+                slash_command_count(),
+                v["buildVersion"].as_str().unwrap_or("44.10")
+            );
+            ("Project R Bot — Command Guide".to_string(), desc, COLOR_GOLD)
+        }
+        "play" => {
+            let playlist_opt = opt_str(options, "playlist");
+            let raw_bots = opt_i64(options, "bots");
+            if let Some(b) = raw_bots {
+                if !(0..=99).contains(&b) {
+                    return (
+                        "Invalid Bot Count".to_string(),
+                        "Bot fill must be between `0` and `99`.".to_string(),
+                        COLOR_RED,
+                    );
+                }
+            }
+            let bots_opt = raw_bots.map(|b| b.clamp(0, 99) as u32);
+            let ver_opt = opt_str(options, "version")
+                .map(|v| v.trim().trim_start_matches(['v', 'V']).to_string());
+            if let Some(ref ver) = ver_opt {
+                if !is_supported_build_version(ver) {
+                    return (
+                        "Unsupported Build Version".to_string(),
+                        format!("Version `{ver}` is outside the supported range `OT1 – 44.10`."),
+                        COLOR_RED,
+                    );
+                }
+            }
+
+            let mut v = load_or_init_portal_vault(cfg);
+            v["launcherPendingAction"] = json!("launch");
+            v["sessionActive"] = json!(true);
+            if let Some(pl) = playlist_opt {
+                v["playlistId"] = json!(pl);
+            }
+            if let Some(bots) = bots_opt {
+                v["botCount"] = json!(bots);
+            }
+            if let Some(ref ver) = ver_opt {
+                v["buildVersion"] = json!(ver);
+            }
+            save_portal_vault(&mut v, &actor);
+
+            let payload = json!({
+                "action": "launch",
+                "playlist_id": playlist_opt,
+                "bot_count": bots_opt,
+                "build_version": ver_opt,
+                "requested_by": invoker
+            });
+            let queued_live = match client
+                .post(format!("{admin_base}/api/projectr/launcher/remote"))
+                .json(&payload)
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => true,
+                _ => false,
+            };
+            let raw_ver = v["buildVersion"].as_str().unwrap_or("44.10");
+            let ver_label = if raw_ver.to_ascii_lowercase().starts_with("ot") {
+                raw_ver.to_uppercase()
+            } else {
+                format!("v{raw_ver}")
+            };
             (
-                format!("BR Locker Presets — {name}"),
-                "**Active Preset:** `Exclusives Master v1`\n**Loadout:** Renegade Raider, Black Knight, Mako, Raiders Revenge, Floss\n**Total Saved Presets:** `15 / 15` (Synced locally & ready)".to_string(),
-                COLOR_GOLD,
-            )
-        },
-        "backpack" => {
-            let v = load_or_init_portal_vault(cfg);
-            let pl = v["stwPowerLevel"].as_i64().unwrap_or(145);
-            (
-                format!("STW Backpack & Storage (PL {})", pl),
-                "**Active Storage:** `Maxed Storage & Storm Shield Vault`\n**Items:** 130+ Godroll Nocturnos, Spectral Blades, 144 Sunbeam, Blast Powder, Ore & Crystal Mats\n**Status:** `Fully Synced`".to_string(),
-                COLOR_GOLD,
-            )
-        },
-        "claim" => {
-            (
-                "Save the World Rewards Claimed".to_string(),
-                "Successfully claimed **All Pending Mission Alerts, Daily Reward Caches, V-Bucks Dailies, and Storm Shield Reward Chests** to your account vault!".to_string(),
+                "Session Queued to Launch".to_string(),
+                format!(
+                    "**Season:** `{ver_label}` | **Playlist:** `{}` | **Bot Fill:** `{}`\n**Target Device:** `{}` | **LAN Host:** `{}`\n**Launcher:** {}\nChange device with `/platform`, or stop with `/launcher action:stop`.",
+                    v["playlistId"].as_str().unwrap_or("Playlist_DefaultSolo"),
+                    v["botCount"].as_u64().unwrap_or(99),
+                    v["targetDevice"].as_str().unwrap_or("windows_desktop"),
+                    v["lanHostIp"].as_str().unwrap_or("127.0.0.1"),
+                    if queued_live {
+                        "Queue updated live."
+                    } else {
+                        "Saved to `portal_vault.json`; open ProjectR-Launcher to run it."
+                    }
+                ),
                 COLOR_GREEN,
             )
-        },
-        "stwshop" => {
+        }
+        "seasons" => {
+            let v = load_or_init_portal_vault(cfg);
+            let raw_current = v["buildVersion"].as_str().unwrap_or("44.10").trim().to_lowercase();
+            let current = raw_current.trim_start_matches('v').to_string();
+            let mut lines = Vec::new();
+            for (ver, label) in season_milestones() {
+                let active = ver.to_lowercase() == raw_current || ver.to_lowercase() == current;
+                if active {
+                    lines.push(format!("**▶ {label} — current**"));
+                } else {
+                    lines.push(format!("• {label}"));
+                }
+            }
+            let current_label = if current.starts_with("ot") {
+                current.to_uppercase()
+            } else {
+                format!("v{current}")
+            };
             (
-                "Save the World Weekly / Daily Shop".to_string(),
-                "**Featured Event Shop Items:** `144 Legendary Schematic Cache`, `Epic Perk-UP`, `Legendary Perk-UP`, `Re-Perk`, `Survivor Supercharger`\n*All items automatically purchased and added to inventory.*".to_string(),
+                "Supported Seasons — OT1 through v44.10".to_string(),
+                format!(
+                    "**Active Season:** `{current_label}`\n\n{}\n\nSwitch with `/season version:<version>`.",
+                    lines.join("\n")
+                ),
                 COLOR_GOLD,
             )
-        },
-        "stw-quests" => {
+        }
+        "ping" => {
+            let started = Instant::now();
+            let health = client.get(format!("{http_base}/health")).send().await;
+            let elapsed_ms = started.elapsed().as_millis();
+            let v = load_or_init_portal_vault(cfg);
+            let ver = v["buildVersion"].as_str().unwrap_or("44.10");
+            match health {
+                Ok(r) if r.status().is_success() => (
+                    "Pong — Project R Bot Health".to_string(),
+                    format!(
+                        "**Backend:** `Online` (`127.0.0.1:{}`, `{elapsed_ms} ms`)\n**Bot Gateway:** `Online` | **Commands Registered:** `{}`\n**Vault Season:** `{ver}`\n**Web Portal:** `{}` (loopback only)",
+                        cfg.network.http_eos_port,
+                        slash_command_count(),
+                        portal_url()
+                    ),
+                    COLOR_GREEN,
+                ),
+                _ => (
+                    "Pong — Bot Standby".to_string(),
+                    format!(
+                        "**Backend:** `Offline / Standby` (`{elapsed_ms} ms`)\n**Vault Season:** `{ver}` — command edits still save to `portal_vault.json`.\n**Web Portal:** `{}`",
+                        portal_url()
+                    ),
+                    COLOR_GOLD,
+                ),
+            }
+        }
+        "loadout" => {
+            let raw_slot = opt_str(options, "slot").unwrap_or("").trim().to_lowercase();
+            let tid_opt = opt_str(options, "template_id")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let slot_info = if raw_slot.is_empty() {
+                None
+            } else {
+                LOADOUT_SLOTS
+                    .iter()
+                    .find(|(alias, _, _)| *alias == raw_slot)
+                    .copied()
+            };
+            if !raw_slot.is_empty() && slot_info.is_none() {
+                return (
+                    "Unknown Loadout Slot".to_string(),
+                    "Use one of: `outfit`, `back_bling`, `pickaxe`, `glider`, `emote`, `wrap`, `shoes`, `vehicle`."
+                        .to_string(),
+                    COLOR_RED,
+                );
+            }
+            let mut v = load_or_init_portal_vault(cfg);
+            if !v["equipped"].is_object() {
+                v["equipped"] = json!({});
+            }
+            if let (Some((_, key, label)), Some(tid)) = (slot_info, tid_opt.as_ref()) {
+                if tid.chars().count() > 160 {
+                    return (
+                        "Invalid Template ID".to_string(),
+                        "Template IDs are 1 - 160 characters long. Find IDs with `/search`.".to_string(),
+                        COLOR_RED,
+                    );
+                }
+                v["equipped"][key] = json!(tid);
+                save_portal_vault(&mut v, &actor);
+                let name = item_display_name(&v, tid);
+                let mode = v["progressionMode"].as_str().unwrap_or("unlock_all");
+                return (
+                    format!("Equipped {label}: {name}"),
+                    format!(
+                        "**Slot:** {label}\n**Template ID:** `{tid}`\n**Locker Mode:** `{mode}`\nView the full loadout with `/loadout`, or find more items with `/search`."
+                    ),
+                    COLOR_GREEN,
+                );
+            }
+            let mut lines = Vec::new();
+            for (_, key, label) in LOADOUT_SLOTS {
+                if let Some((_, wanted_key, _)) = slot_info {
+                    if wanted_key != *key {
+                        continue;
+                    }
+                }
+                let tid = v["equipped"][key].as_str().unwrap_or("");
+                if tid.is_empty() {
+                    lines.push(format!("• **{label}:** `empty`"));
+                } else {
+                    lines.push(format!(
+                        "• **{label}:** {} (`{tid}`)",
+                        item_display_name(&v, tid)
+                    ));
+                }
+            }
+            let title = match slot_info {
+                Some((_, _, label)) => format!("Equipped {label}"),
+                None => format!(
+                    "Equipped Loadout — {}",
+                    v["displayName"].as_str().unwrap_or("ProjectRPlayer")
+                ),
+            };
             (
-                "Save the World Quest Log (Twine Peaks)".to_string(),
-                "**Active Main Quest:** `Twine Peaks Defense 10` (Completed)\n**Side Quests:** `All Event Quests & Event Stores Unlocked`\n**Mission Progress:** `100% Complete`".to_string(),
+                title,
+                format!(
+                    "{}\n\nChange a slot with `/loadout slot:<outfit|back_bling|pickaxe|glider|emote|wrap|shoes|vehicle> template_id:<id>`.\nFind template IDs with `/search`.",
+                    lines.join("\n")
+                ),
+                COLOR_GOLD,
+            )
+        }
+        "search" => {
+            let query = opt_str(options, "query").unwrap_or("").trim().to_string();
+            if query.chars().count() < 2 {
+                return (
+                    "Search Query Too Short".to_string(),
+                    "Type at least 2 characters to search cosmetics.".to_string(),
+                    COLOR_RED,
+                );
+            }
+            let raw_cat = opt_str(options, "category").unwrap_or("all").to_lowercase();
+            let wanted_cat = match raw_cat.as_str() {
+                "all" => None,
+                "outfits" => Some("Outfits"),
+                "back_blings" => Some("Back Blings"),
+                "pickaxes" => Some("Pickaxes"),
+                "gliders" => Some("Gliders"),
+                "emotes" => Some("Emotes"),
+                "wraps" => Some("Wraps"),
+                "kicks" => Some("Kicks"),
+                "vehicles" => Some("Vehicles"),
+                "jam_tracks" => Some("Jam Tracks"),
+                "extras" => Some("Extras"),
+                "exclusives" => Some("Exclusives"),
+                _ => {
+                    return (
+                        "Unknown Category".to_string(),
+                        "Use a category from the `/search` choices, or leave it out for all items."
+                            .to_string(),
+                        COLOR_RED,
+                    );
+                }
+            };
+            let limit = opt_i64(options, "limit").unwrap_or(8).clamp(1, 15) as usize;
+            let index = locker_image::load_or_fetch_metadata_index(client).await;
+            if index.is_empty() {
+                return (
+                    "Cosmetic Index Not Ready".to_string(),
+                    "The cosmetic index is empty. Run `/locker` once, then try `/search` again."
+                        .to_string(),
+                    COLOR_RED,
+                );
+            }
+            let q = query.to_lowercase();
+            let mut matches: Vec<&locker_image::CosmeticMeta> = index
+                .values()
+                .filter(|m| {
+                    if let Some(cat) = wanted_cat {
+                        if m.category != cat {
+                            return false;
+                        }
+                    }
+                    if raw_cat == "exclusives" && !m.exclusive {
+                        return false;
+                    }
+                    m.name.to_lowercase().contains(&q)
+                        || m.id.to_lowercase().contains(&q)
+                        || m.template_id.to_lowercase().contains(&q)
+                })
+                .collect();
+            matches.sort_by(|a, b| {
+                let a_start = !a.name.to_lowercase().starts_with(&q);
+                let b_start = !b.name.to_lowercase().starts_with(&q);
+                a_start
+                    .cmp(&b_start)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+            if matches.is_empty() {
+                let cat_note = match wanted_cat {
+                    Some(cat) => format!(" in **{cat}**"),
+                    None => String::new(),
+                };
+                return (
+                    "No Cosmetics Found".to_string(),
+                    format!(
+                        "No item matches `{query}`{cat_note}. Try a shorter name, or remove the category filter."
+                    ),
+                    COLOR_GOLD,
+                );
+            }
+            let total = matches.len();
+            let shown: Vec<&locker_image::CosmeticMeta> = matches.into_iter().take(limit).collect();
+            let lines: Vec<String> = shown
+                .iter()
+                .map(|m| {
+                    let season = if m.season_num > 0 {
+                        format!(" • S{}", m.season_num)
+                    } else {
+                        String::new()
+                    };
+                    let exclusive = if m.exclusive { " • Exclusive" } else { "" };
+                    format!(
+                        "• **{}** — {} • {}{}{}\n  `{}`",
+                        m.name, m.category, m.rarity, season, exclusive, m.template_id
+                    )
+                })
+                .collect();
+            (
+                format!(
+                    "Cosmetic Search: \"{query}\" ({total} match{})",
+                    if total == 1 { "" } else { "es" }
+                ),
+                format!(
+                    "{}\n\nShowing `{}` of `{total}`. Grant with `/grant template_id:<id>` or equip with `/loadout slot:<slot> template_id:<id>`.",
+                    lines.join("\n"),
+                    shown.len()
+                ),
+                COLOR_GOLD,
+            )
+        }
+        "revoke" => {
+            let tid = opt_str(options, "template_id").unwrap_or("").trim();
+            if tid.is_empty() || tid.chars().count() > 160 {
+                return (
+                    "Invalid Template ID".to_string(),
+                    "Provide a template ID to remove from your granted items. Find IDs with `/search`."
+                        .to_string(),
+                    COLOR_RED,
+                );
+            }
+            let mut v = load_or_init_portal_vault(cfg);
+            let before = v["grantedItems"].as_array().map(|a| a.len()).unwrap_or(0);
+            let mut removed: Option<(String, String)> = None;
+            if let Some(arr) = v["grantedItems"].as_array_mut() {
+                if let Some(pos) = arr.iter().position(|x| {
+                    x["templateId"]
+                        .as_str()
+                        .map(|s| s.eq_ignore_ascii_case(tid))
+                        .unwrap_or(false)
+                }) {
+                    let item = arr.remove(pos);
+                    let name = item["name"]
+                        .as_str()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| prettify_template_name(tid));
+                    removed = Some((name, item["templateId"].as_str().unwrap_or(tid).to_string()));
+                }
+            }
+            let Some((name, removed_tid)) = removed else {
+                return (
+                    "Item Not Found in Locker".to_string(),
+                    format!(
+                        "`{tid}` is not in your granted items. Use `/stats` or the portal to view your locker."
+                    ),
+                    COLOR_RED,
+                );
+            };
+            save_portal_vault(&mut v, &actor);
+            let after = v["grantedItems"].as_array().map(|a| a.len()).unwrap_or(0);
+            (
+                format!("Removed: {name}"),
+                format!(
+                    "Removed `{removed_tid}` from your locker (`{before}` → `{after}` tracked items). In `unlock_all` mode, all released items stay unlocked."
+                ),
+                COLOR_GREEN,
+            )
+        }
+        "buy" => {
+            let raw = opt_str(options, "item").unwrap_or("").trim();
+            if raw.is_empty() {
+                return (
+                    "Missing Item".to_string(),
+                    "Provide an item title or offer ID from `/shop`, for example `/buy item:Star Wand`."
+                        .to_string(),
+                    COLOR_RED,
+                );
+            }
+            let mut v = load_or_init_portal_vault(cfg);
+            let needle = raw.to_lowercase();
+            let offers = v["shopOffers"].as_array().cloned().unwrap_or_default();
+            let found = offers
+                .iter()
+                .find(|o| {
+                    o["offerId"]
+                        .as_str()
+                        .map(|s| s.to_lowercase() == needle)
+                        .unwrap_or(false)
+                })
+                .or_else(|| {
+                    offers.iter().find(|o| {
+                        o["title"]
+                            .as_str()
+                            .map(|s| s.to_lowercase() == needle)
+                            .unwrap_or(false)
+                    })
+                })
+                .or_else(|| {
+                    offers.iter().find(|o| {
+                        o["title"]
+                            .as_str()
+                            .map(|s| s.to_lowercase().contains(&needle))
+                            .unwrap_or(false)
+                            || o["offerId"]
+                                .as_str()
+                                .map(|s| s.to_lowercase().contains(&needle))
+                                .unwrap_or(false)
+                    })
+                })
+                .cloned();
+            let Some(offer) = found else {
+                let list = offers
+                    .iter()
+                    .take(8)
+                    .map(|o| {
+                        format!(
+                            "• **{}** — `{} V-Bucks` (`{}`)",
+                            o["title"].as_str().unwrap_or("Item"),
+                            o["priceVbucks"].as_i64().unwrap_or(0),
+                            o["offerId"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return (
+                    "Item Not in Current Shop".to_string(),
+                    format!(
+                        "No shop offer matches `{raw}`.\n\n**Current rotation:**\n{list}\n\nRotate with `/shop rotate:True`."
+                    ),
+                    COLOR_RED,
+                );
+            };
+            let title = offer["title"].as_str().unwrap_or("Item").to_string();
+            let offer_id = offer["offerId"].as_str().unwrap_or("").to_string();
+            let price = offer["priceVbucks"].as_i64().unwrap_or(0);
+            let template_id = offer["templateId"].as_str().unwrap_or("").trim().to_string();
+            if template_id.is_empty() {
+                return (
+                    "Shop Offer Incomplete".to_string(),
+                    "This offer has no template ID in the local vault. Open the web portal once to sync the shop rotation, then try `/buy` again."
+                        .to_string(),
+                    COLOR_RED,
+                );
+            }
+            let balance = v["vbucks"].as_i64().unwrap_or(0);
+            if balance < price {
+                return (
+                    "Purchase Failed".to_string(),
+                    format!(
+                        "Not enough V-Bucks (`{balance} < {price}`). Add V-Bucks with `/vbucks amount:<n>`, then try again."
+                    ),
+                    COLOR_RED,
+                );
+            }
+            let already_owned = v["grantedItems"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter().any(|x| {
+                        x["templateId"]
+                            .as_str()
+                            .map(|s| s.eq_ignore_ascii_case(&template_id))
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            v["vbucks"] = json!(balance - price);
+            if !already_owned {
+                let season_added = v["buildVersion"].as_str().unwrap_or("44.10").to_string();
+                let item = json!({
+                    "templateId": template_id,
+                    "name": title,
+                    "category": offer["category"].as_str().unwrap_or("Other"),
+                    "rarity": offer["rarity"].as_str().unwrap_or("Epic"),
+                    "seasonAdded": season_added,
+                    "grantedAt": "offline-bot"
+                });
+                if let Some(arr) = v["grantedItems"].as_array_mut() {
+                    arr.insert(0, item);
+                } else {
+                    v["grantedItems"] = json!([item]);
+                }
+            }
+            save_portal_vault(&mut v, &actor);
+            let new_balance = v["vbucks"].as_i64().unwrap_or(0);
+            (
+                format!("Purchased {title}"),
+                format!(
+                    "**Price:** `-{price} V-Bucks` | **New Balance:** `{new_balance} V-Bucks`\n**Offer ID:** `{offer_id}`\n{}\nRotate with `/shop rotate:True`, or view it in the web **Locker & Stats** tab.",
+                    if already_owned {
+                        "This item was already in your locker (one entry kept)."
+                    } else {
+                        "Added to your offline locker."
+                    }
+                ),
                 COLOR_GREEN,
             )
         }
@@ -832,7 +1496,7 @@ async fn execute_slash_command(
                         return (
                             "ProjectR-Launcher Status".to_string(),
                             format!(
-                                "**Session Active:** `{}`\n**Version:** `v{}`\n**Playlist:** `{}`\n**AI Bot Fill:** `{}`\n**Pending Action:** `{}`",
+                                "**Session Active:** `{}`\n**Version:** `v{}`\n**Playlist:** `{}`\n**Bot Fill:** `{}`\n**Pending Action:** `{}`",
                                 s["session_active"].as_bool().unwrap_or(false),
                                 s["build_version"].as_str().unwrap_or("44.10"),
                                 s["playlist_id"].as_str().unwrap_or("Playlist_DefaultSolo"),
@@ -847,7 +1511,7 @@ async fn execute_slash_command(
                         return (
                             "ProjectR-Launcher Standby Vault".to_string(),
                             format!(
-                                "**Session Active:** `{}`\n**Version:** `v{}`\n**Playlist:** `{}`\n**AI Bot Fill:** `{}`\n**Queued Action:** `{}`",
+                                "**Session Active:** `{}`\n**Version:** `v{}`\n**Playlist:** `{}`\n**Bot Fill:** `{}`\n**Queued Action:** `{}`",
                                 v["sessionActive"].as_bool().unwrap_or(false),
                                 v["buildVersion"].as_str().unwrap_or("44.10"),
                                 v["playlistId"].as_str().unwrap_or("Playlist_DefaultSolo"),
@@ -1681,7 +2345,8 @@ async fn run_discord_gateway_loop(
                                                             "image": { "url": format!("attachment://{}", out.filename) },
                                                             "footer": { "text": "Generated by Project R • AK47 × Fortnite.gg" }
                                                         }],
-                                                        "attachments": [{ "id": 0, "filename": out.filename }]
+                                                        "attachments": [{ "id": 0, "filename": out.filename }],
+                                                        "components": portal_components()
                                                     });
                                                     let part = reqwest::multipart::Part::bytes(out.bytes)
                                                         .file_name(out.filename.clone());
@@ -1710,6 +2375,34 @@ async fn run_discord_gateway_loop(
                                     return;
                                 }
 
+                                if cmd_name == "search" {
+                                    let _ = rest_client
+                                        .post(&cb_url)
+                                        .json(&json!({ "type": 5, "data": { "flags": 64 } }))
+                                        .send()
+                                        .await;
+                                    let (title, desc, color) = execute_slash_command(
+                                        &rest_client,
+                                        &cfg_clone,
+                                        cmd_name,
+                                        &options,
+                                        invoker,
+                                    )
+                                    .await;
+                                    let patch_url = format!(
+                                        "{DISCORD_API_BASE}/webhooks/{app_id}/{token_str}/messages/@original"
+                                    );
+                                    let _ = rest_client
+                                        .patch(&patch_url)
+                                        .json(&json!({
+                                            "embeds": [build_embed(title, desc, color)],
+                                            "components": portal_components()
+                                        }))
+                                        .send()
+                                        .await;
+                                    return;
+                                }
+
                                 let (title, desc, color) = execute_slash_command(
                                     &rest_client,
                                     &cfg_clone,
@@ -1719,17 +2412,18 @@ async fn run_discord_gateway_loop(
                                 )
                                 .await;
 
+                                let mut data = json!({
+                                    "embeds": [build_embed(title, desc, color)],
+                                    "components": portal_components()
+                                });
+                                if color == COLOR_RED {
+                                    data["flags"] = json!(64);
+                                }
                                 let _ = rest_client
                                     .post(&cb_url)
                                     .json(&json!({
                                         "type": 4,
-                                        "data": {
-                                            "embeds": [{
-                                                "title": title,
-                                                "description": desc,
-                                                "color": color
-                                            }]
-                                        }
+                                        "data": data
                                     }))
                                     .send()
                                     .await;
@@ -1835,6 +2529,7 @@ async fn main() {
         };
         let payload = build_rich_presence_payload(&cfg, &state_text, &details, start_ts);
 
+        #[allow(unused_mut)]
         let mut discord_ipc_ok = false;
         #[cfg(windows)]
         {

@@ -1,6 +1,12 @@
+mod campaign;
 mod catalog;
+mod creative;
 mod db;
+mod matches;
+mod passes;
+mod registry;
 mod shop_ai;
+mod social;
 mod xmpp;
 
 use axum::extract::{Path, Query, State};
@@ -37,6 +43,8 @@ struct AppState {
     remote_launcher: Arc<RwLock<LauncherRemoteState>>,
     target_device: Arc<RwLock<TargetDevicePlatform>>,
     lan_host_ip: Arc<RwLock<String>>,
+    registry: Arc<registry::RegistryStore>,
+    social: Arc<social::SocialService>,
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -510,6 +518,12 @@ async fn mcp_client_command(
                         "SkyDiveContrail" => { attrs.insert("favorite_skydivecontrail".to_string(), json!(item_to_slot)); }
                         "MusicPack" => { attrs.insert("favorite_musicpack".to_string(), json!(item_to_slot)); }
                         "LoadingScreen" => { attrs.insert("favorite_loadingscreen".to_string(), json!(item_to_slot)); }
+                        "Kicks" => { attrs.insert("favorite_kicks".to_string(), json!(item_to_slot)); }
+                        "Sidekick" => { attrs.insert("favorite_sidekick".to_string(), json!(item_to_slot)); }
+                        "JamTrack" => { attrs.insert("favorite_jamtrack".to_string(), json!(item_to_slot)); }
+                        "Instrument" => { attrs.insert("favorite_instrument".to_string(), json!(item_to_slot)); }
+                        "Vehicle" => { attrs.insert("favorite_vehicle".to_string(), json!(item_to_slot)); }
+                        "LEGOKit" => { attrs.insert("favorite_legokit".to_string(), json!(item_to_slot)); }
                         "Dance" => {
                             let arr = attrs.entry("favorite_dance").or_insert_with(|| json!(vec![""; 6]));
                             if let Some(list) = arr.as_array_mut() {
@@ -650,21 +664,29 @@ async fn match_reward(
         .unwrap_or_else(|| "ProjectR_OfflineUser".to_string());
 
     let mut reward_res = None;
+    let mut xp_gained = 0u64;
     let updated = state.store.mutate_account(&account_id, |vault| {
+        let before_xp = vault.xp;
         reward_res = Some(shop_ai::apply_match_reward(&state.config, vault, &req));
+        xp_gained = vault.xp.saturating_sub(before_xp);
         Ok(())
     });
 
     match updated {
         Ok(_) => {
+            // Every played mode feeds all four passes with the same XP.
+            let mut pass_progress = passes::load_passes(&state, &account_id);
+            pass_progress.grant_xp(xp_gained);
+            let _ = passes::save_passes(&state, &pass_progress);
             let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
                 &account_id,
                 "MatchReward",
             ));
-            (
-                StatusCode::OK,
-                Json(serde_json::to_value(reward_res.unwrap()).unwrap_or_default()),
-            )
+            let mut body = serde_json::to_value(reward_res.unwrap()).unwrap_or_default();
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("passes".to_string(), pass_progress.view());
+            }
+            (StatusCode::OK, Json(body))
         }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1219,10 +1241,6 @@ async fn waitingroom_stub() -> impl IntoResponse {
     StatusCode::NO_CONTENT
 }
 
-async fn enabled_features_stub() -> impl IntoResponse {
-    Json(json!([]))
-}
-
 async fn try_play_on_platform() -> impl IntoResponse {
     (StatusCode::OK, "true")
 }
@@ -1311,83 +1329,8 @@ async fn friends_list_empty() -> impl IntoResponse {
     Json(json!([]))
 }
 
-async fn friends_summary() -> impl IntoResponse {
-    Json(json!({
-        "friends": [],
-        "incoming": [],
-        "outgoing": [],
-        "suggested": [],
-        "blocklist": [],
-        "settings": { "acceptInvites": "public" }
-    }))
-}
-
-async fn party_user_state() -> impl IntoResponse {
-    Json(json!({
-        "current": [],
-        "pending": [],
-        "invites": [],
-        "pings": []
-    }))
-}
-
 async fn matchmaking_find_player() -> impl IntoResponse {
     Json(json!([]))
-}
-
-async fn matchmaking_ticket(
-    Path(account_id): Path<String>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    let host = effective_advertised_host(&state);
-    Json(json!({
-        "serviceUrl": format!("ws://{}:{}", host, state.config.network.xmpp_ws_port),
-        "ticketType": "mms-player",
-        "payload": account_id,
-        "signature": "projectr_offline_ticket"
-    }))
-}
-
-async fn matchmaking_session_info(
-    Path(session_id): Path<String>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    let host = effective_advertised_host(&state);
-    Json(json!({
-        "id": session_id,
-        "ownerId": "ProjectR_OfflineUser",
-        "ownerName": "[ProjectR]LocalServer",
-        "serverName": "[ProjectR]LocalServer",
-        "serverAddress": host,
-        "serverPort": state.config.network.gameserver_udp_port,
-        "maxPublicPlayers": 100,
-        "openPublicPlayers": 99,
-        "maxPrivatePlayers": 0,
-        "openPrivatePlayers": 0,
-        "shouldAdvertise": false,
-        "allowJoinInProgress": true,
-        "allowInvites": true,
-        "usesPresence": false,
-        "allowJoinViaPresence": true,
-        "allowJoinViaPresenceFriendsOnly": false,
-        "buildUniqueId": "projectr_v1_to_v31",
-        "attributes": {
-            "REGION_s": "LOCAL",
-            "GAMEMODE_s": "FORTATHENA",
-            "ALLOWBROADCASTING_b": false,
-            "SUBREGION_s": "LOOPBACK",
-            "DCID_s": "PROJECTR-LOCAL"
-        },
-        "serverKey": "projectr_local_key",
-        "publicPlayers": [],
-        "privatePlayers": [],
-        "totalPlayers": 1,
-        "started": false
-    }))
-}
-
-async fn matchmaking_session_join(Path(session_id): Path<String>) -> impl IntoResponse {
-    Json(json!({ "joined": true, "sessionId": session_id }))
 }
 
 fn build_http_router(state: Arc<AppState>) -> Router {
@@ -1408,7 +1351,7 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/account/api/public/account/:account_id/externalAuths", get(friends_list_empty))
         .route("/eulatracking/api/public/agreements/fn/account/:account_id", get(eula_stub))
         .route("/eulatracking/api/shared/agreements/fn", get(eula_stub))
-        .route("/fortnite/api/game/v2/enabled_features", get(enabled_features_stub))
+        .route("/fortnite/api/game/v2/enabled_features", get(registry::enabled_features))
         .route("/fortnite/api/game/v2/tryPlayOnPlatform/account/:account_id", post(try_play_on_platform))
         .route("/fortnite/api/game/v2/grant_access/:account_id", post(grant_access_stub))
         .route("/fortnite/api/calendar/v1/timeline", get(calendar_timeline))
@@ -1417,15 +1360,137 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/fortnite/api/cloudstorage/system/config", get(cloudstorage_system_config))
         .route("/fortnite/api/cloudstorage/user/:account_id", get(cloudstorage_user))
         .route("/fortnite/api/storefront/v2/catalog", get(storefront_catalog))
-        .route("/friends/api/public/friends/:account_id", get(friends_list_empty))
-        .route("/friends/api/public/blocklist/:account_id", get(friends_list_empty))
-        .route("/friends/api/public/list/fortnite/:account_id/recentPlayers", get(friends_list_empty))
-        .route("/friends/api/v1/:account_id/summary", get(friends_summary))
-        .route("/party/api/v1/Fortnite/user/:account_id", get(party_user_state))
+        // Discovery v1/v2/v3-style surfaces, Creative Mode, islands
+        .route(
+            "/fortnite/api/game/v2/discovery/surface/:account_id",
+            get(creative::discovery_surface).post(creative::discovery_surface),
+        )
+        .route("/fortnite/api/discovery/surface/:account_id", get(creative::discovery_surface))
+        .route("/api/v1/discovery/surface/:account_id", post(creative::discovery_surface))
+        .route(
+            "/fortnite/api/game/v2/creative/discovery/surface/:account_id",
+            get(creative::creative_surface).post(creative::creative_surface),
+        )
+        .route(
+            "/fortnite/api/game/v2/creative/favorites/:account_id",
+            get(creative::creative_favorites).post(creative::creative_favorites),
+        )
+        .route(
+            "/fortnite/api/game/v2/creative/favorites/:account_id/:island_code",
+            delete(creative::creative_favorite_remove),
+        )
+        .route(
+            "/fortnite/api/game/v2/creative/history/:account_id",
+            get(creative::creative_history).post(creative::creative_history),
+        )
+        .route(
+            "/fortnite/api/game/v2/creative/island/:island_code/save",
+            post(creative::creative_island_save),
+        )
+        .route(
+            "/fortnite/api/game/v2/creative/island/:island_code/load",
+            get(creative::creative_island_load),
+        )
+        .route("/api/projectr/creative/islands", get(creative::list_creative_islands))
+        // Cross-build playlist registry
+        .route("/api/projectr/registry/discovered", post(registry::post_discovered_registry))
+        .route("/api/projectr/registry/summary", get(registry::get_registry_summary))
+        .route("/api/projectr/playlists", get(registry::get_playlists))
+        .route("/api/projectr/playlists/:playlist_id/rules", get(registry::get_playlist_rules))
+        // Friends, presence, Party V1/V2
+        .route("/friends/api/public/friends/:account_id", get(social::friends_list))
+        .route("/friends/api/public/blocklist/:account_id", get(social::friends_blocklist))
+        .route(
+            "/friends/api/public/list/fortnite/:account_id/recentPlayers",
+            get(social::friends_recent),
+        )
+        .route("/friends/api/v1/:account_id/summary", get(social::friends_summary))
+        .route(
+            "/friends/api/v1/:account_id/friends/:friend_id",
+            post(social::friends_add).delete(social::friends_remove),
+        )
+        .route(
+            "/friends/api/v1/:account_id/blocklist/:target_id",
+            post(social::friends_block).delete(social::friends_unblock),
+        )
+        .route("/api/projectr/social/presence/:account_id", post(social::set_presence))
+        .route("/api/projectr/social/summary", get(social::social_summary))
+        .route("/party/api/v1/Fortnite/parties", post(social::party_create))
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id",
+            get(social::party_get).patch(social::party_patch),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/members/:account_id/join",
+            post(social::party_join),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/members/:account_id",
+            delete(social::party_leave),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/members/:account_id/kick",
+            post(social::party_kick),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/members/:account_id/promote",
+            post(social::party_promote),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/invites/:account_id",
+            post(social::party_invite).delete(social::party_invite_delete),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/invites/:account_id/confirm",
+            post(social::party_invite_confirm),
+        )
+        .route("/party/api/v1/Fortnite/parties/:party_id/ready", post(social::party_ready))
+        .route("/party/api/v1/Fortnite/parties/:party_id/emote", post(social::party_emote))
+        .route("/party/api/v1/Fortnite/parties/:party_id/squad", post(social::party_squad))
+        .route("/party/api/v1/Fortnite/parties/:party_id/playlist", post(social::party_playlist))
+        .route("/party/api/v1/Fortnite/parties/:party_id/chat", post(social::party_chat))
+        .route("/party/api/v1/Fortnite/user/:account_id", get(social::party_user_state))
+        // Custom match hosting
+        .route(
+            "/api/projectr/matches",
+            post(matches::create_match).get(matches::list_matches),
+        )
+        .route("/api/projectr/matches/:key", get(matches::get_match))
+        .route("/api/projectr/matches/:key/host-command", post(matches::post_host_command))
+        .route("/api/projectr/matches/:key/commands", get(matches::get_host_commands))
+        .route("/api/projectr/matches/:key/join", post(matches::join_match))
+        .route("/api/projectr/matches/:key/leave", post(matches::leave_match))
+        // Matchmaking ticket and session
         .route("/fortnite/api/matchmaking/session/findPlayer/:account_id", get(matchmaking_find_player))
-        .route("/fortnite/api/game/v2/matchmakingservice/ticket/player/:account_id", get(matchmaking_ticket))
-        .route("/fortnite/api/matchmaking/session/:session_id", get(matchmaking_session_info))
-        .route("/fortnite/api/matchmaking/session/:session_id/join", post(matchmaking_session_join))
+        .route(
+            "/fortnite/api/game/v2/matchmakingservice/ticket/player/:account_id",
+            get(matches::matchmaking_ticket),
+        )
+        .route(
+            "/fortnite/api/matchmaking/session/:session_id",
+            get(matches::matchmaking_session_info),
+        )
+        .route(
+            "/fortnite/api/matchmaking/session/:session_id/join",
+            post(matches::matchmaking_session_join),
+        )
+        // Four-pass progression and Save the World campaign
+        .route("/api/projectr/passes/:account_id", get(passes::get_passes))
+        .route("/api/projectr/passes/:account_id/xp", post(passes::post_pass_xp))
+        .route("/api/projectr/passes/:account_id/claim", post(passes::post_pass_claim))
+        .route("/api/projectr/passes/:account_id/gold-bars", post(passes::post_gold_bars))
+        .route(
+            "/api/projectr/stw/campaign/:account_id",
+            get(campaign::get_campaign).put(campaign::put_campaign),
+        )
+        .route("/api/projectr/stw/campaign/:account_id/roster", post(campaign::post_roster))
+        .route("/api/projectr/stw/campaign/:account_id/mission", post(campaign::post_mission_complete))
+        .route("/api/projectr/stw/campaign/:account_id/craft", post(campaign::post_craft))
+        .route(
+            "/api/projectr/stw/campaign/:account_id/ventures/claim",
+            post(campaign::post_venture_claim),
+        )
+        .route("/api/projectr/stw/campaign/:account_id/expedition", post(campaign::post_expedition))
         .route("/api/projectr/shop/rotate", post(rotate_shop_now))
         .route(
             "/fortnite/api/game/v2/profile/:account_id/client/:operation",
@@ -1467,6 +1532,23 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/match/reward", post(match_reward))
         .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
         .route("/api/projectr/shield/status", get(shield_status))
+        .route("/api/projectr/registry/discovered", post(registry::post_discovered_registry))
+        .route("/api/projectr/registry/summary", get(registry::get_registry_summary))
+        .route("/api/projectr/playlists", get(registry::get_playlists))
+        .route(
+            "/api/projectr/playlists/:playlist_id/rules",
+            get(registry::get_playlist_rules),
+        )
+        .route(
+            "/api/projectr/matches",
+            post(matches::create_match).get(matches::list_matches),
+        )
+        .route("/api/projectr/matches/:key", get(matches::get_match))
+        .route("/api/projectr/matches/:key/host-command", post(matches::post_host_command))
+        .route("/api/projectr/matches/:key/commands", get(matches::get_host_commands))
+        .route("/api/projectr/stw/campaign/:account_id", get(campaign::get_campaign))
+        .route("/api/projectr/passes/:account_id", get(passes::get_passes))
+        .route("/api/projectr/creative/islands", get(creative::list_creative_islands))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -1489,6 +1571,15 @@ async fn main() {
         }
     };
 
+    let registry = match registry::RegistryStore::open(&config.storage.database_dir) {
+        Ok(r) => r,
+        Err(e) => {
+            error!("[ProjectR-Backend] Failed to initialize universe registry: {e}");
+            std::process::exit(1);
+        }
+    };
+    let social = social::SocialService::new();
+
     let (xmpp_tx, _) = broadcast::channel::<String>(64);
     let initial_launcher_state = LauncherRemoteState {
         pending_action: None,
@@ -1509,6 +1600,8 @@ async fn main() {
         store,
         xmpp_tx: xmpp_tx.clone(),
         xmpp_access_tokens: Arc::new(RwLock::new(HashMap::new())),
+        registry,
+        social,
     });
 
     let http_addr = config.http_bind_addr();

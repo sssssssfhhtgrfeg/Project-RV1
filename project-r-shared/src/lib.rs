@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+pub mod universe;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectRConfig {
     pub project: ProjectSection,
