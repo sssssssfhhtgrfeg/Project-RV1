@@ -13,6 +13,7 @@ project-r-shared = { path = "../project-r-shared" }
 eframe = "0.29"
 serde.workspace = true
 serde_json.workspace = true
+chrono.workspace = true
 sha2 = "0.10"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 

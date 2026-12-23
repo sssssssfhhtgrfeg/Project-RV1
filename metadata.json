@@ -1,6 +1,4 @@
 {
   "name": "Project R",
-  "description": "Offline preservation suite (OT1 through v44.10) with Rust backend, hook DLL, launcher, .NET 10 backporter, and C++20 game server.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "description": "Offline preservation suite (OT1 through v44.10) with Rust backend, hook DLL, launcher, .NET 10 backporter, and C++20 game server."
 }

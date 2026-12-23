@@ -257,7 +257,8 @@ export function LockerCheckerPanel() {
               <option value="kicks">Kicks</option>
               <option value="vehicles">Vehicles</option>
               <option value="jam_tracks">Jam Tracks</option>
-              <option value="extras">Extras (Sprays / Music / Contrails)</option>
+              <option value="instruments">Instruments</option>
+              <option value="extras">Extras (Sprays / Kits / Contrails)</option>
             </select>
           </label>
 

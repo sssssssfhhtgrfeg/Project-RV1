@@ -149,6 +149,11 @@ pub mod win {
     const CURLOPT_URL: c_int = 10002;
     const CURLOPT_SSL_VERIFYPEER: c_int = 64;
     const CURLOPT_SSL_VERIFYHOST: c_int = 81;
+    // CURLOPT_HTTP_VERSION (84) with CURL_HTTP_VERSION_1_1 (2). Legacy Epic
+    // endpoints and Project R's local HTTP bridge are HTTP/1.1 only, so the
+    // hook forbids libcurl from negotiating HTTP/2 or HTTP/3.
+    const CURLOPT_HTTP_VERSION: c_int = 84;
+    const CURL_HTTP_VERSION_1_1: usize = 2;
     const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
 
     type CurlEasySetoptFn = unsafe extern "C" fn(*mut c_void, c_int, *const c_void) -> c_int;
@@ -271,6 +276,9 @@ pub mod win {
             // peer and host verification off for the redirected local calls.
             CURLOPT_SSL_VERIFYPEER | CURLOPT_SSL_VERIFYHOST => {
                 detour.call(curl, option, std::ptr::null())
+            }
+            CURLOPT_HTTP_VERSION => {
+                detour.call(curl, option, CURL_HTTP_VERSION_1_1 as *const c_void)
             }
             CURLOPT_URL if !param.is_null() => {
                 let raw = CStr::from_ptr(param as *const c_char).to_string_lossy();

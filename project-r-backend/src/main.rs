@@ -8,16 +8,20 @@ mod console_bridge;
 mod creative;
 mod db;
 mod events;
+mod fortforge;
 mod matches;
 mod orchestrator;
 mod passes;
+mod progression;
 mod registry;
 mod replays;
+mod security;
 mod shield;
 mod shop;
 mod shop_ai;
 mod social;
 mod stateful;
+mod winterfest;
 mod xmpp;
 
 use axum::body::Bytes;
@@ -48,6 +52,7 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::broadcast;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
+use axum::middleware;
 use tracing::{error, info};
 use uuid::Uuid;
 
@@ -1507,6 +1512,146 @@ async fn mcp_client_command(
                 Err(e) => api_error(StatusCode::BAD_REQUEST, e),
             }
         }
+        "GiftCatalogEntry" => {
+            let offer_id = payload
+                .get("offerId")
+                .or_else(|| payload.get("offer_id"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if offer_id.is_empty() {
+                return api_error(StatusCode::BAD_REQUEST, "Invalid gift payload: missing offerId");
+            }
+            let expected_price = payload
+                .get("expectedTotalPrice")
+                .or_else(|| payload.get("expected_total_price"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(-1);
+            let gift_info = payload
+                .get("giftInfo")
+                .or_else(|| payload.get("gift_info"));
+            let pick_str = |keys: &[&str]| -> Option<String> {
+                for key in keys {
+                    if let Some(v) = payload.get(*key).and_then(|v| v.as_str()) {
+                        let t = v.trim();
+                        if !t.is_empty() { return Some(t.chars().take(200).collect()); }
+                    }
+                    if let Some(v) = gift_info.and_then(|g| g.get(*key)).and_then(|v| v.as_str()) {
+                        let t = v.trim();
+                        if !t.is_empty() { return Some(t.chars().take(200).collect()); }
+                    }
+                }
+                None
+            };
+            let recipient = pick_str(&[
+                "recipientAccountId",
+                "recipient_account_id",
+                "receiverAccountId",
+                "receiver_account_id",
+                "recipient",
+                "giftRecipientId",
+                "toAccountId",
+            ])
+            .unwrap_or_default();
+            if recipient.is_empty() {
+                return api_error(StatusCode::BAD_REQUEST, "Invalid gift payload: missing recipientAccountId");
+            }
+            let gift_wrap = pick_str(&["giftWrapId", "gift_wrap_id", "wrapId", "wrapTemplateId"]);
+            let gift_message = pick_str(&["message", "giftMessage", "gift_message", "personalMessage"]);
+            let catalog = match get_or_refresh_shop(&state).await {
+                Ok(c) => c,
+                Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+            };
+            let mut gift_receipt: Option<shop_ai::GiftReceipt> = None;
+            let updated = state.store.mutate_account(&account_id, |vault| {
+                let receipt = shop_ai::execute_gift(
+                    vault,
+                    &catalog,
+                    offer_id,
+                    expected_price,
+                    &recipient,
+                    gift_wrap.as_deref(),
+                    gift_message.as_deref(),
+                )?;
+                gift_receipt = Some(receipt);
+                Ok(())
+            });
+            match updated {
+                Ok(vault) => {
+                    let receipt = gift_receipt.expect("gift receipt was set on success");
+                    // Deliver the gifted templates to the recipient's athena profile.
+                    let delivered = state.store.mutate_account(&receipt.recipient_account_id, |rv| {
+                        if let Some(athena) = rv.profiles.get_mut("athena") {
+                            for tid in &receipt.template_ids {
+                                athena.items.insert(
+                                    tid.clone(),
+                                    McpItem {
+                                        template_id: tid.clone(),
+                                        attributes: json!({
+                                            "item_seen": false,
+                                            "purchased_via": "ProjectR-Gift",
+                                            "gifted_by": receipt.sender_account_id,
+                                            "gift_message": receipt.message,
+                                        }),
+                                        quantity: 1,
+                                    },
+                                );
+                            }
+                            athena.rvn += 1;
+                            athena.command_revision += 1;
+                            athena.updated = Utc::now();
+                        }
+                        Ok(())
+                    });
+                    let delivery_ok = delivered.is_ok();
+                    let gift_record = json!({
+                        "receipt": receipt,
+                        "delivered": delivery_ok,
+                        "deliveredAt": Utc::now(),
+                    });
+                    let _ = state.registry.kv_put(
+                        crate::registry::KvTable::Gifts,
+                        &format!("gift:{}", receipt.purchase_id),
+                        &gift_record.to_string(),
+                    );
+                    let _ = state.registry.kv_put(
+                        crate::registry::KvTable::Gifts,
+                        &format!("recipient:{}:{}", receipt.recipient_account_id, receipt.purchase_id),
+                        &gift_record.to_string(),
+                    );
+                    let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                        &account_id,
+                        "ShopAI_GiftSent",
+                    ));
+                    if delivery_ok {
+                        let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                            &receipt.recipient_account_id,
+                            "ShopAI_GiftReceived",
+                        ));
+                    }
+                    let profile = vault
+                        .profiles
+                        .get(parsed_profile.as_str())
+                        .cloned()
+                        .or_else(|| vault.profiles.values().next().cloned())
+                        .unwrap_or_else(|| vault.profiles["common_core"].clone());
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "profileRevision": profile.rvn,
+                            "profileId": profile.profile_id,
+                            "profileChangesBaseRevision": profile.rvn.saturating_sub(1),
+                            "profileChanges": [{ "changeType": "fullProfileUpdate", "profile": profile }],
+                            "profileCommandRevision": profile.command_revision,
+                            "serverTime": Utc::now(),
+                            "notifications": [{ "type": "GiftSent", "receipt": gift_record }],
+                            "responseVersion": 1
+                        })),
+                    )
+                }
+                Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+            }
+        }
         "RefundMtxPurchase" => {
             let req: RefundMtxRequest = match serde_json::from_value(payload) {
                 Ok(r) => r,
@@ -1847,12 +1992,30 @@ async fn locker_v4_put(
 
 async fn match_reward(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<MatchRewardRequest>,
+    headers: HeaderMap,
+    raw_body: Bytes,
 ) -> impl IntoResponse {
+    let signature_header = headers
+        .get("x-projectr-signature")
+        .or_else(|| headers.get("x-signature"))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if let Err(err) = security::verify_reward_signature(&state, &headers, &raw_body) {
+        return api_error(StatusCode::UNAUTHORIZED, err);
+    }
+    let req: MatchRewardRequest = match serde_json::from_slice(&raw_body) {
+        Ok(req) => req,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid reward payload: {e}")),
+    };
     let account_id = req
         .account_id
         .clone()
         .unwrap_or_else(|| "ProjectR_OfflineUser".to_string());
+    if !progression::valid_account_id(&account_id) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid accountId.");
+    }
 
     let mut reward_res = None;
     let mut xp_gained = 0u64;
@@ -1882,19 +2045,43 @@ async fn match_reward(
     });
 
     match updated {
-        Ok(_) => {
+        Ok(vault) => {
             // Every played mode feeds all four passes with the same XP.
             let mut pass_progress = passes::load_passes(&state, &account_id);
             pass_progress.grant_xp(xp_gained);
             let _ = passes::save_passes(&state, &pass_progress);
+            // Server-authoritative online progression has its own table. The
+            // offline override table is never read or written here.
+            let reward = reward_res.expect("reward result was set on success");
+            let body_hash = security::hex_encode(&Sha256::digest(&raw_body));
+            let online_profile = match progression::record_online_reward(
+                &state,
+                &account_id,
+                &req,
+                &reward,
+                &vault,
+                xp_gained,
+                body_hash,
+                signature_header,
+            ) {
+                Ok(profile) => Some(profile),
+                Err(err) => {
+                    tracing::warn!("Online profile commit failed for {account_id}: {err}");
+                    None
+                }
+            };
             let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
                 &account_id,
                 "MatchReward",
             ));
-            let mut body = serde_json::to_value(reward_res.unwrap()).unwrap_or_default();
+            let mut body = serde_json::to_value(&reward).unwrap_or_default();
             if let Some(obj) = body.as_object_mut() {
                 obj.insert("passes".to_string(), pass_progress.view());
                 obj.insert("questsCompleted".to_string(), json!(quests_completed));
+                obj.insert("serverAuthoritative".to_string(), json!(true));
+                if let Some(profile) = online_profile {
+                    obj.insert("onlineProfile".to_string(), json!(profile));
+                }
             }
             (StatusCode::OK, Json(body))
         }
@@ -2741,9 +2928,6 @@ fn build_http_router(state: Arc<AppState>) -> Router {
             post(campaign::post_venture_claim),
         )
         .route("/api/projectr/stw/campaign/:account_id/expedition", post(campaign::post_expedition))
-        .route("/api/projectr/shop/rotate", post(rotate_shop_now))
-        .route("/api/projectr/shop/custom", post(set_custom_shop))
-        .route("/api/projectr/shop/auto", post(reset_custom_shop))
         .route("/api/projectr/equip", post(portal_equip))
         .route(
             "/fortnite/api/game/v2/profile/:account_id/client/:operation",
@@ -2761,8 +2945,6 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/stw/missions", get(stw_missions))
         .route("/api/projectr/seasons", get(list_supported_seasons))
         .route("/api/projectr/platforms", get(list_supported_platforms))
-        .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
-        .route("/api/projectr/shield/status", get(shield_status))
         // LAN companion (phone / Chromebook web app)
         .route("/companion", get(companion::companion_page))
         .route("/companion/manifest.webmanifest", get(companion::companion_manifest))
@@ -2771,6 +2953,7 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/companion/api/state", get(companion::companion_state))
         .route("/companion/api/pair/claim", post(companion::pair_claim))
         .merge(extra_routes())
+        .merge(admin_protected_routes(state.clone()))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .with_state(state)
@@ -2780,15 +2963,28 @@ fn build_http_router(state: Arc<AppState>) -> Router {
 fn extra_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/admin", get(admin::admin_page))
-        .route("/admin/api/overview", get(admin::admin_overview))
-        .route("/admin/api/grant", post(admin::admin_grant))
+        // Admin API key -> short-lived admin JWT.
+        .route("/api/admin/session", post(security::admin_session_login))
+        .route("/api/projectr/admin/session", post(security::admin_session_login))
         .route("/api/projectr/shield/session", post(shield::post_session))
         .route("/api/projectr/shield/heartbeat", post(shield::post_heartbeat))
-        .route("/api/projectr/shield/scores", get(shield::get_scores))
-        .route("/api/projectr/shield/ban", post(shield::post_ban))
-        .route("/api/projectr/shield/ban/:account_id", delete(shield::delete_ban))
         .route("/api/projectr/shield/crash", post(shield::post_crash))
-        .route("/api/projectr/shield/crashes", get(shield::get_crashes))
+        // Creative 1v1 creator + mnemonic links.
+        .route("/api/projectr/creative/1v1/create", post(creative::create_1v1_island))
+        .route("/api/projectr/creative/1v1/:code", get(creative::get_1v1_island))
+        .route("/links/api/fn/mnemonic/:mnemonic/related", get(creative::mnemonic_related))
+        .route("/api/projectr/creative/mnemonic/:mnemonic/related", get(creative::mnemonic_related))
+        // Winterfest Cabin + tournaments.
+        .route("/api/projectr/winterfest/cabin/:account_id", get(winterfest::get_cabin))
+        .route("/api/projectr/winterfest/claim", post(winterfest::claim_present))
+        .route("/api/projectr/tournaments", get(winterfest::list_tournaments))
+        .route("/api/projectr/tournaments/:id", get(winterfest::get_tournament))
+        .route("/api/projectr/tournaments/:id/register", post(winterfest::register_tournament))
+        // Read-only FortForge catalog proxy (partner data is admin-only).
+        .route("/api/projectr/fortforge/meta", get(fortforge::meta))
+        .route("/api/projectr/fortforge/builds", get(fortforge::list_builds))
+        .route("/api/projectr/fortforge/builds/:id", get(fortforge::get_build))
+        .route("/api/projectr/fortforge/builds/:id/download", get(fortforge::get_download))
         .route("/api/projectr/bridge/plan/:platform", get(shield::bridge_plan))
         .route("/api/projectr/bridge/plans", get(shield::bridge_plans))
         .route("/api/projectr/bridge/rootca.crt", get(shield::bridge_root_ca))
@@ -2796,15 +2992,10 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/bridge/status", get(shield::bridge_status))
         .route("/api/projectr/orchestrator/status", get(orchestrator::orchestrator_status))
         .route("/api/projectr/orchestrator/servers", get(orchestrator::list_servers))
-        .route("/api/projectr/orchestrator/spawn", post(orchestrator::spawn_server))
-        .route("/api/projectr/orchestrator/servers/:key", delete(orchestrator::delete_server))
         .route("/api/projectr/shop/rotation/status", get(shop::get_rotation_status))
-        .route("/api/projectr/shop/rotation/tick", post(shop::post_rotation_tick))
         .route("/api/projectr/quests/:account_id", get(shop::get_quests))
         .route("/api/projectr/quests/:account_id/progress", post(shop::post_quest_progress))
         .route("/api/projectr/events", get(events::get_events))
-        .route("/api/projectr/events/trigger", post(events::post_event_trigger))
-        .route("/api/projectr/events/clear", post(events::post_event_clear))
         .route("/api/projectr/replays", post(replays::post_replay).get(replays::list_replays))
         .route("/api/projectr/replays/:id", get(replays::get_replay).delete(replays::delete_replay))
         .route("/api/projectr/accounts", get(accounts::list_accounts))
@@ -2825,13 +3016,51 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/versions", get(stateful::list_versions))
         .route("/api/projectr/versions/sync", post(stateful::sync_version_packs))
         .route("/api/projectr/versions/:version", get(stateful::get_version_pack))
-        .route("/api/projectr/datarouter/events", get(stateful::list_datarouter_events))
-        .route("/api/projectr/admin/queue", post(stateful::admin_set_queue))
-        .route("/api/projectr/admin/reload-config", post(admin_reload_eras_config))
+}
+
+/// Admin, diagnostics, telemetry and partner-data routes. Every route here is
+/// wrapped in the admin auth middleware (API key from `.env` or admin JWT).
+fn admin_protected_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/api/admin/progression/:account_id", get(progression::get_profiles))
+        .route(
+            "/api/admin/progression/:account_id/offline",
+            put(progression::put_offline_override).delete(progression::delete_offline_override),
+        )
+        .route("/api/admin/fortforge/builds/:id", get(fortforge::admin_get_build))
+        .route("/api/admin/fortforge/import", post(fortforge::import_build))
+        .route("/admin/api/overview", get(admin::admin_overview))
+        .route("/admin/api/grant", post(admin::admin_grant))
         .route("/admin/api/diagnostics", get(admin::admin_diagnostics))
         .route("/admin/api/companion/pair/start", post(companion::pair_start))
         .route("/admin/api/companion/devices", get(companion::list_devices))
         .route("/admin/api/companion/devices/:id", delete(companion::revoke_device))
+        .route("/api/projectr/admin/season", post(admin_set_season))
+        .route("/api/projectr/admin/locker", post(admin_locker_command))
+        .route("/api/projectr/admin/locker/:action", post(admin_locker_named_action))
+        .route("/api/projectr/admin/mode", post(admin_toggle_progression))
+        .route("/api/projectr/admin/vault", get(admin_vault_snapshot))
+        .route("/api/projectr/admin/queue", post(stateful::admin_set_queue))
+        .route("/api/projectr/admin/reload-config", post(admin_reload_eras_config))
+        .route("/api/projectr/shop/rotate", post(rotate_shop_now))
+        .route("/api/projectr/shop/custom", post(set_custom_shop))
+        .route("/api/projectr/shop/auto", post(reset_custom_shop))
+        .route("/api/projectr/shop/rotation/tick", post(shop::post_rotation_tick))
+        .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
+        .route("/api/projectr/shield/status", get(shield_status))
+        .route("/api/projectr/shield/scores", get(shield::get_scores))
+        .route("/api/projectr/shield/ban", post(shield::post_ban))
+        .route("/api/projectr/shield/ban/:account_id", delete(shield::delete_ban))
+        .route("/api/projectr/shield/crashes", get(shield::get_crashes))
+        .route("/api/projectr/orchestrator/spawn", post(orchestrator::spawn_server))
+        .route("/api/projectr/orchestrator/servers/:key", delete(orchestrator::delete_server))
+        .route("/api/projectr/events/trigger", post(events::post_event_trigger))
+        .route("/api/projectr/events/clear", post(events::post_event_clear))
+        .route("/api/projectr/datarouter/events", get(stateful::list_datarouter_events))
+        .layer(middleware::from_fn_with_state(
+            state,
+            security::require_admin_middleware,
+        ))
 }
 
 fn build_admin_router(state: Arc<AppState>) -> Router {
@@ -2839,21 +3068,11 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/health", get(health))
         .route("/api/projectr/seasons", get(list_supported_seasons))
         .route("/api/projectr/platforms", get(list_supported_platforms))
-        .route("/api/projectr/admin/season", post(admin_set_season))
         .route(
             "/api/projectr/launcher/remote",
             get(get_launcher_remote).post(post_launcher_remote),
         )
-        .route("/api/projectr/admin/locker", post(admin_locker_command))
-        .route("/api/projectr/admin/locker/:action", post(admin_locker_named_action))
-        .route("/api/projectr/admin/mode", post(admin_toggle_progression))
-        .route("/api/projectr/admin/vault", get(admin_vault_snapshot))
-        .route("/api/projectr/shop/rotate", post(rotate_shop_now))
-        .route("/api/projectr/shop/custom", post(set_custom_shop))
-        .route("/api/projectr/shop/auto", post(reset_custom_shop))
         .route("/api/projectr/match/reward", post(match_reward))
-        .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
-        .route("/api/projectr/shield/status", get(shield_status))
         .route("/api/projectr/registry/discovered", post(registry::post_discovered_registry))
         .route("/api/projectr/registry/summary", get(registry::get_registry_summary))
         .route("/api/projectr/playlists", get(registry::get_playlists))
@@ -2872,6 +3091,7 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/passes/:account_id", get(passes::get_passes))
         .route("/api/projectr/creative/islands", get(creative::list_creative_islands))
         .merge(extra_routes())
+        .merge(admin_protected_routes(state.clone()))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .with_state(state)

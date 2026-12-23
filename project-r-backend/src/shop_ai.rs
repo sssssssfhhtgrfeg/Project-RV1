@@ -1,10 +1,11 @@
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use project_r_shared::auto_update::{AutoAsset, AutoUpdateManifest};
 use project_r_shared::{
     AccountVault, MatchRewardBreakdown, MatchRewardMode, MatchRewardRequest, MatchRewardResponse,
     McpItem, ProjectRConfig, PurchaseCatalogRequest, PurchaseHistoryEntry, RefundMtxRequest,
     ShopAiCatalog, ShopAiEntry,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -421,6 +422,95 @@ pub fn execute_purchase(
     };
     vault.purchase_history.push(entry.clone());
     Ok(entry)
+}
+
+/// Receipt returned by MCP `GiftCatalogEntry`. The buyer is charged V-Bucks;
+/// the purchased templates are delivered to the recipient account's athena
+/// profile rather than to the buyer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GiftReceipt {
+    pub purchase_id: String,
+    pub offer_id: String,
+    pub template_ids: Vec<String>,
+    pub total_mtx_paid: i64,
+    pub sender_account_id: String,
+    pub recipient_account_id: String,
+    pub gift_wrap_id: Option<String>,
+    pub message: Option<String>,
+    pub purchased_at: DateTime<Utc>,
+    pub gifted: bool,
+}
+
+fn valid_gift_recipient(account_id: &str) -> bool {
+    !account_id.is_empty()
+        && account_id.len() <= 64
+        && account_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
+/// Validate and charge a catalog gift without adding the templates to the
+/// buyer's profile. Callers deliver `template_ids` to `recipient_account_id`
+/// after this returns `Ok`.
+pub fn execute_gift(
+    vault: &mut AccountVault,
+    catalog: &ShopAiCatalog,
+    offer_id: &str,
+    expected_total_price: i64,
+    recipient_account_id: &str,
+    gift_wrap_id: Option<&str>,
+    message: Option<&str>,
+) -> Result<GiftReceipt, String> {
+    let offer_id = offer_id.trim();
+    if offer_id.is_empty() {
+        return Err("Invalid gift payload: missing offerId".to_string());
+    }
+    let recipient = recipient_account_id.trim();
+    if !valid_gift_recipient(recipient) {
+        return Err("Invalid gift payload: missing or invalid recipientAccountId".to_string());
+    }
+    if recipient.eq_ignore_ascii_case(&vault.account_id) {
+        return Err("You cannot gift a catalog item to yourself.".to_string());
+    }
+    let offer = find_offer(catalog, offer_id)
+        .ok_or_else(|| format!("Offer not found in ShopAI catalog: {offer_id}"))?;
+    if expected_total_price >= 0 && expected_total_price != offer.price_vbucks {
+        return Err(format!(
+            "Price mismatch for {}: expected {}, actual {}",
+            offer.offer_id, expected_total_price, offer.price_vbucks
+        ));
+    }
+    if vault.vbucks < offer.price_vbucks {
+        return Err(format!(
+            "Insufficient V-Bucks: have {}, need {}",
+            vault.vbucks, offer.price_vbucks
+        ));
+    }
+    vault.vbucks -= offer.price_vbucks;
+    if let Some(cc) = vault.profiles.get_mut("common_core") {
+        if let Some(mtx) = cc.items.get_mut("Currency:MtxPurchased") {
+            mtx.quantity = vault.vbucks;
+        }
+        cc.rvn += 1;
+        cc.command_revision += 1;
+        cc.updated = Utc::now();
+    }
+    let now = Utc::now();
+    let wrap = gift_wrap_id.map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(96).collect::<String>());
+    let note = message.map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(200).collect::<String>());
+    Ok(GiftReceipt {
+        purchase_id: Uuid::new_v4().to_string(),
+        offer_id: offer.offer_id,
+        template_ids: offer.template_ids,
+        total_mtx_paid: offer.price_vbucks,
+        sender_account_id: vault.account_id.clone(),
+        recipient_account_id: recipient.to_string(),
+        gift_wrap_id: wrap,
+        message: note,
+        purchased_at: now,
+        gifted: true,
+    })
 }
 
 pub fn execute_refund(
