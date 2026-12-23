@@ -745,9 +745,9 @@ bool AutoUpdateManifestStore::FindAsset(AutoAssetCategory category, const std::s
     const std::string q = TrimCopy(query);
     if (q.empty()) return false;
     const std::vector<AutoAsset> assets = RawAssets(category);
+    const std::string ql = LowerCopy(q);
     // Prefer exact id / name / template matches before substring matches.
     for (const AutoAsset& asset : assets) {
-        const std::string ql = LowerCopy(q);
         if (LowerCopy(asset.Id) == ql || LowerCopy(asset.Name) == ql ||
             LowerCopy(asset.TemplateId) == ql || LowerCopy(asset.Path) == ql) {
             out = asset;

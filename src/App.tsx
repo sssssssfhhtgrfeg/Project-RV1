@@ -259,7 +259,9 @@ const TABS: Array<{ id: TabId; label: string }> = [
 const DOWNLOADS = [
   { file: 'ProjectR.toml', label: 'ProjectR.toml', note: 'Default local config.' },
   { file: 'Install-ProjectR.bat', label: 'Install-ProjectR.bat', note: 'Windows installer script.' },
-  { file: 'Install-ProjectR-Cert.bat', label: 'Install-ProjectR-Cert.bat', note: 'Optional Windows Root CA installer for the LAN HTTPS bridge.' },
+  { file: 'Install-ProjectR-Cert.bat', label: 'Install-ProjectR-Cert.bat', note: 'Optional Windows Root CA installer for the LAN HTTPS bridge. No admin prompt.' },
+  { file: 'install-root-ca.ps1', label: 'install-root-ca.ps1', note: 'PowerShell Root CA install script (current user by default).' },
+  { file: 'ProjectR-Setup.iss', label: 'ProjectR-Setup.iss', note: 'Inno Setup installer source for Windows.' },
   { file: 'install-projectr.sh', label: 'install-projectr.sh', note: 'Linux install script.' },
   { file: 'Install-ProjectR.command', label: 'Install-ProjectR.command', note: 'macOS install script.' },
   { file: 'patch_ios_ipa.py', label: 'patch_ios_ipa.py', note: 'iOS IPA patch helper.' },

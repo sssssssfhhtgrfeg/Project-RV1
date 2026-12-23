@@ -79,7 +79,8 @@ impl ManagedServer {
 
 pub struct Orchestrator {
     config: OrchestratorSection,
-    perf: PerformanceSection,
+    perf: Mutex<PerformanceSection>,
+    default_profile: String,
     http_port: u16,
     servers: Mutex<HashMap<String, ManagedServer>>,
     max_port_probe: AtomicU64,
@@ -107,9 +108,11 @@ impl Orchestrator {
                 }
             }
         }
+        let default_profile = perf.profile.clone();
         Arc::new(Self {
             config: config.orchestrator.clone(),
-            perf,
+            perf: Mutex::new(perf),
+            default_profile,
             http_port: config.network.http_eos_port,
             servers: Mutex::new(HashMap::new()),
             max_port_probe: AtomicU64::new(0),
@@ -121,36 +124,50 @@ impl Orchestrator {
         &self.config
     }
 
+    /// Set an explicit headless performance profile, or clear it to return to
+    /// the startup profile. Called when the launcher changes the target device.
+    pub fn set_profile_override(&self, profile: Option<&str>) {
+        if let Ok(mut perf) = self.perf.lock() {
+            perf.profile = match profile {
+                Some(p) if !p.trim().is_empty() => p.trim().to_ascii_lowercase(),
+                _ => self.default_profile.clone(),
+            };
+        }
+    }
+
     fn tick_rate_for_profile(&self) -> u32 {
-        match self.perf.profile.as_str() {
+        let perf = self.perf.lock().unwrap_or_else(|e| e.into_inner());
+        match perf.profile.as_str() {
             "vm" | "virtual_machine" => 45,
-            "low_end_handheld" | "handheld" => self.perf.handheld_tick_rate,
-            "legacy_console" => self.perf.legacy_console_tick_rate,
-            "current_console" => self.perf.current_console_tick_rate,
-            "high_end" => self.perf.high_end_tick_rate,
-            _ => self.perf.desktop_tick_rate,
+            "low_end_handheld" | "handheld" => perf.handheld_tick_rate,
+            "legacy_console" => perf.legacy_console_tick_rate,
+            "current_console" => perf.current_console_tick_rate,
+            "high_end" => perf.high_end_tick_rate,
+            _ => perf.desktop_tick_rate,
         }
     }
 
     fn cull_distance_for_profile(&self) -> f64 {
-        match self.perf.profile.as_str() {
+        let perf = self.perf.lock().unwrap_or_else(|e| e.into_inner());
+        match perf.profile.as_str() {
             "vm" | "virtual_machine" => 200000.0,
-            "low_end_handheld" | "handheld" => self.perf.cull_distance_handheld,
-            "legacy_console" => self.perf.cull_distance_legacy_console,
-            "current_console" => self.perf.cull_distance_current_console,
-            "high_end" => self.perf.cull_distance_high_end,
-            _ => self.perf.cull_distance_desktop,
+            "low_end_handheld" | "handheld" => perf.cull_distance_handheld,
+            "legacy_console" => perf.cull_distance_legacy_console,
+            "current_console" => perf.cull_distance_current_console,
+            "high_end" => perf.cull_distance_high_end,
+            _ => perf.cull_distance_desktop,
         }
     }
 
     fn ai_hz_for_profile(&self) -> f64 {
-        match self.perf.profile.as_str() {
+        let perf = self.perf.lock().unwrap_or_else(|e| e.into_inner());
+        match perf.profile.as_str() {
             "vm" | "virtual_machine" => 12.0,
-            "low_end_handheld" | "handheld" => self.perf.ai_hz_handheld,
-            "legacy_console" => self.perf.ai_hz_legacy_console,
-            "current_console" => self.perf.ai_hz_current_console,
-            "high_end" => self.perf.ai_hz_high_end,
-            _ => self.perf.ai_hz_desktop,
+            "low_end_handheld" | "handheld" => perf.ai_hz_handheld,
+            "legacy_console" => perf.ai_hz_legacy_console,
+            "current_console" => perf.ai_hz_current_console,
+            "high_end" => perf.ai_hz_high_end,
+            _ => perf.ai_hz_desktop,
         }
     }
 
@@ -187,6 +204,7 @@ impl Orchestrator {
             .open(log_path)
             .map_err(|e| format!("open log {}: {e}", log_path.display()))?;
         let stderr = stdout.try_clone().map_err(|e| format!("clone log handle: {e}"))?;
+        let profile = self.perf.lock().unwrap_or_else(|e| e.into_inner()).profile.clone();
         let mut cmd = Command::new(&self.config.headless_executable);
         cmd.args(&args)
             .env("PROJECTR_UDP_PORT", port.to_string())
@@ -194,7 +212,7 @@ impl Orchestrator {
             .env("PROJECTR_MATCH_ID", match_id)
             .env("PROJECTR_PLAYLIST", playlist)
             .env("PROJECTR_BACKEND_URL", format!("http://127.0.0.1:{}", self.http_port))
-            .env("PROJECTR_PERF_PROFILE", &self.perf.profile)
+            .env("PROJECTR_PERF_PROFILE", &profile)
             .env("PROJECTR_TICK_RATE", self.tick_rate_for_profile().to_string())
             .env("PROJECTR_CULL_DISTANCE", format!("{:.0}", self.cull_distance_for_profile()))
             .env("PROJECTR_AI_HZ", format!("{:.0}", self.ai_hz_for_profile()))
@@ -440,7 +458,7 @@ impl Orchestrator {
             "servers": servers,
             "lastEvent": self.last_event.lock().unwrap().clone(),
             "performance": {
-                "profile": self.perf.profile,
+                "profile": self.perf.lock().unwrap_or_else(|e| e.into_inner()).profile.clone(),
                 "tickRate": self.tick_rate_for_profile(),
                 "cullDistance": self.cull_distance_for_profile(),
                 "aiHz": self.ai_hz_for_profile(),

@@ -65,7 +65,7 @@ Select **Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox /
 
 - The VM profile writes `PreferredRHI=DX11`, dynamic resolution, 1280×720, 60 FPS and fullscreen to `GameUserSettings.ini`.
 - The game server has a `vm` hardware tier between handheld and legacy console: 45 Hz tick, 200000 cull distance, 12 Hz AI, 8 Hz NPC, 120 replicated actors. `PROJECTR_PERF_PROFILE=vm` selects it; `virtual_machine` clients also select it automatically.
-- The launcher sets `PROJECTR_PLATFORM=virtual_machine` and `PROJECTR_PERF_PROFILE=vm` for a VM session when those variables are empty.
+- The launcher sets `PROJECTR_PLATFORM=virtual_machine` and `PROJECTR_PERF_PROFILE=vm` for a VM session, even if an `auto` value was inherited.
 - `ProjectR-Shield plan virtual_machine` (or `/api/projectr/bridge/plan/virtual_machine`) returns a plan with transport `native_dll_vm` and env `PROJECTR_PLATFORM=virtual_machine`, `PROJECTR_PERF_PROFILE=vm`, `PROJECTR_BACKEND_URL`.
 - Give the VM 3D acceleration and at least 4 GB RAM. For host-to-VM play, use a bridged or host-only adapter on a private network.
 
@@ -359,7 +359,7 @@ PROJECTR_LAN_IP=127.0.0.1 bash build_release.sh
 | `project-r-gameserver/` | C++ game server, reflection helpers, sandbox, bots, NPCs, modern mechanics, E2E runner |
 | `project-r-launcher/` | Desktop launcher, build prep, pre-launch auto-update sync, launch flags and DLL injection |
 | `project-r-hook/` | In-process network redirect, TLS bypass, pak/IoStore signature patches, trainer, console bridge poll |
-| `project-r-bot/`, `project-r-discord/` | Rust Discord bot and shared bot types |
+| `project-r-discord/` | Rust Discord bot and shared bot types |
 | `project-r-shield/`, `project-r-backporter/` | Connection plans, Root CA, LAN bridge, doctor and version packs (no anti-cheat); optional backport helper |
 | `src/`, `server.ts`, `website/` | React portal, local portal server, static site |
 | `public/shop/`, `website/public/shop/`, `scripts/generate-shop-pngs.ts` | Shop PNG tiles and their generator |

@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const UPDATE_FILE_NAME: &str = "ProjectR-Launcher.update";
-pub const DEFAULT_MANIFEST_URL: &str = "http://127.0.0.1:3551/api/projectr/updates/manifest";
 pub const MANIFEST_URL_ENV: &str = "PROJECTR_UPDATE_MANIFEST_URL";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -34,12 +33,12 @@ pub struct UpdateInfo {
     pub current_version: String,
 }
 
-pub fn manifest_url_from_env() -> String {
+pub fn manifest_url_for_port(port: u16) -> String {
     std::env::var(MANIFEST_URL_ENV)
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_MANIFEST_URL.to_string())
+        .unwrap_or_else(|| format!("http://127.0.0.1:{port}/api/projectr/updates/manifest"))
 }
 
 fn numeric_parts(version: &str) -> Vec<u64> {

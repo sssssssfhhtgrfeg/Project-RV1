@@ -229,6 +229,7 @@ public:
 
     // ----- Safe memory helpers -----
     bool IsReadable(const void* ptr, size_t size) const;
+    bool IsWritable(const void* ptr, size_t size) const;
     template <typename T>
     bool Read(const void* ptr, T& out) const {
         if (!ptr || !IsReadable(ptr, sizeof(T))) return false;
@@ -237,7 +238,7 @@ public:
     }
     template <typename T>
     bool Write(void* ptr, const T& value) const {
-        if (!ptr || !IsReadable(ptr, sizeof(T))) return false;
+        if (!ptr || !IsWritable(ptr, sizeof(T))) return false;
         std::memcpy(ptr, &value, sizeof(T));
         return true;
     }

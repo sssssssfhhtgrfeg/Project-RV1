@@ -480,10 +480,11 @@ bool NpcManager::TryHire(ProjectR::UE::UObject* player_controller, uint64_t npc_
     const std::string account = AccountIdFor(player_controller);
     SpawnedNpc hired;
     ServiceNpcDef def;
-    bool ok = false;
+    int cost = 0;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
-        for (auto& npc : Npcs_) {
+        bool found = false;
+        for (const auto& npc : Npcs_) {
             if (npc.Id != npc_actor_id) continue;
             if (npc.Service != NpcService::Hire && npc.Service != NpcService::Vendor) {
                 // Service NPCs without a hire interaction cannot be recruited.
@@ -499,11 +500,29 @@ bool NpcManager::TryHire(ProjectR::UE::UObject* player_controller, uint64_t npc_
                     break;
                 }
             }
-            int cost = def.HireCost > 0 ? def.HireCost : 200;
+            cost = def.HireCost > 0 ? def.HireCost : 200;
+            found = true;
+            break;
+        }
+        if (!found) return false;
+    }
+
+    // Validate and deduct Gold Bars before dismissing the current follower, so
+    // a failed hire leaves the existing follower in place.
+    if (GetGoldBars(player_controller) < cost) return false;
+    if (cost > 0 && !AddGoldBars(player_controller, -cost)) return false;
+
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (auto& npc : Npcs_) {
+            if (npc.Id != npc_actor_id) continue;
+            if (npc.Hired) break;
             // Hiring replaces any existing follower.
             for (auto& other : Npcs_) {
                 if (other.Hired && other.OwnerAccount == account) {
                     other.Hired = false;
+                    other.OwnerAccount.clear();
                     other.State = FollowerState::Dismissed;
                     other.TeamIndex = 0;
                     other.SquadId = 0;
@@ -517,36 +536,11 @@ bool NpcManager::TryHire(ProjectR::UE::UObject* player_controller, uint64_t npc_
             npc.FollowTarget = npc.Location;
             hired = npc;
             ok = true;
-            (void)cost;
             break;
         }
     }
-    if (!ok) return false;
-
-    // Gold-Bar validation and deduction.
-    int cost = def.HireCost > 0 ? def.HireCost : 200;
-    if (GetGoldBars(player_controller) < cost) {
-        std::lock_guard<std::mutex> lock(Mutex_);
-        for (auto& npc : Npcs_) {
-            if (npc.Id == hired.Id) {
-                npc.Hired = false;
-                npc.OwnerAccount.clear();
-                npc.State = FollowerState::Idle;
-                break;
-            }
-        }
-        return false;
-    }
-    if (!AddGoldBars(player_controller, -cost)) {
-        std::lock_guard<std::mutex> lock(Mutex_);
-        for (auto& npc : Npcs_) {
-            if (npc.Id == hired.Id) {
-                npc.Hired = false;
-                npc.OwnerAccount.clear();
-                npc.State = FollowerState::Idle;
-                break;
-            }
-        }
+    if (!ok) {
+        if (cost > 0) AddGoldBars(player_controller, cost);
         return false;
     }
 
@@ -816,17 +810,16 @@ void NpcManager::RunFollowerAi(SpawnedNpc& npc, double delta_seconds, ProjectR::
                                const FVector& owner_velocity) {
     (void)delta_seconds;
     auto& r = ProjectR::UE::ReflectionResolver::Instance();
-    const bool engine = r.IsInitialized();
 
-    // Downed-teammate revive has priority over movement.
+    // Downed-teammate revive has priority over movement. Read both flags so the
+    // second is checked even when the engine exposes bIsDBNO with a false value.
     bool owner_downed = false;
     if (owner_pawn) {
-        if (r.GetBoolProperty(owner_pawn, "bIsDBNO", owner_downed) ||
-            r.GetBoolProperty(owner_pawn, "bIsDowned", owner_downed)) {
-            // owner_downed holds the value.
-        } else {
-            owner_downed = false;
-        }
+        bool dbno = false;
+        bool downed = false;
+        const bool has_dbno = r.GetBoolProperty(owner_pawn, "bIsDBNO", dbno);
+        const bool has_downed = r.GetBoolProperty(owner_pawn, "bIsDowned", downed);
+        owner_downed = (has_dbno && dbno) || (has_downed && downed);
     }
     // Fall back to the offline DBNO state when the engine flag is not exposed.
     if (!owner_downed && owner_controller) {

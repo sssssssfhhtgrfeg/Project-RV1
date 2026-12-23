@@ -374,7 +374,7 @@ jobs:
   release:
     name: Publish GitHub Release (tag)
     needs: build-windows
-    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -414,6 +414,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="$RELEASE_TAG"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            tag="latest"
+          fi
           if [ -z "$tag" ]; then
             echo "::error::No release tag was selected. Set the release_tag workflow input."
             exit 1
@@ -424,7 +427,15 @@ jobs:
             exit 1
           fi
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --verify-tag --title "Project R $tag" --notes-file "$notes"
+            if [ "$tag" = "latest" ]; then
+              if ! gh release create latest --target "$GITHUB_SHA" --title "Project R (latest)" --notes-file "$notes" --latest; then
+                gh release view latest >/dev/null 2>&1 || { echo "::error::Could not create or find release latest."; exit 1; }
+              fi
+            elif ! gh release create "$tag" --verify-tag --title "Project R $tag" --notes-file "$notes"; then
+              gh release view "$tag" >/dev/null 2>&1 || { echo "::error::Could not create or find release $tag."; exit 1; }
+            fi
+          elif [ "$tag" = "latest" ]; then
+            gh release edit latest --notes-file "$notes" --latest
           else
             gh release edit "$tag" --notes-file "$notes"
           fi

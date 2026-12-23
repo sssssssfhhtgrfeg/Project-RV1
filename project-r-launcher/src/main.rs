@@ -116,7 +116,7 @@ impl ProjectRLauncherApp {
             account_password_input: String::new(),
             logged_in_account: env::var("PROJECTR_ACCOUNT_ID").ok().filter(|s| !s.trim().is_empty()),
             account_status: "Register a local account or log in. Sessions launched after login inherit PROJECTR_ACCOUNT_ID.".to_string(),
-            update_manifest_url: updater::manifest_url_from_env(),
+            update_manifest_url: updater::manifest_url_for_port(config.network.http_eos_port),
             update_status: format!("Current launcher version: {}. Set PROJECTR_UPDATE_MANIFEST_URL or edit the manifest URL to check for updates.", env!("CARGO_PKG_VERSION")),
             pending_update: None,
             staged_update: None,
@@ -171,6 +171,11 @@ impl ProjectRLauncherApp {
     }
 
     fn start_session_with_current(&mut self) {
+        // Stop the previous session first so a second Play click cannot leak
+        // processes or overwrite the handles needed to stop them later.
+        if self.client_child.is_some() || self.bot_child.is_some() || self.backend_child.is_some() {
+            self.stop_session();
+        }
         if let Some(account) = &self.logged_in_account {
             env::set_var("PROJECTR_ACCOUNT_ID", account);
         }
@@ -1235,10 +1240,10 @@ fn run_scan_fortnite_cli(args: &[String], cfg: &ProjectRConfig) -> i32 {
 }
 
 fn run_auto_update_cli(args: &[String]) -> i32 {
-    let manifest_url = updater::manifest_url_from_env();
     let skip_packs = args.iter().any(|a| a == "--no-packs");
     let skip_auto_scan = args.iter().any(|a| a == "--no-auto-scan");
     let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
+    let manifest_url = updater::manifest_url_for_port(cfg.network.http_eos_port);
     let mut launcher_ok = true;
     println!("Project R auto-update");
     println!("  Launcher manifest: {manifest_url}");

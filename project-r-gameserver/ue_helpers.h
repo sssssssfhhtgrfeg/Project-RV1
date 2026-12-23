@@ -54,37 +54,48 @@ inline UObject* SpawnActorThroughWorld(UObject* world, UObject* actor_class, con
     FVector loc = location;
     FRotator rot = rotation;
     for (const PropertyInfo& p : params) {
-        if (p.Offset < 0 || static_cast<size_t>(p.Offset) + 8 > buffer.size()) continue;
+        if (p.Offset < 0 || static_cast<size_t>(p.Offset) >= buffer.size()) continue;
+        const size_t available = buffer.size() - static_cast<size_t>(p.Offset);
+        const size_t declared = static_cast<size_t>(std::max(p.Size, 0));
         uint8_t* dst = buffer.data() + p.Offset;
         const std::string name = LowerCopy(p.Name);
         if (name == "class" || name == "actorclass" || name == "actorclassptr") {
-            std::memcpy(dst, &actor_class, sizeof(void*));
+            if (available >= sizeof(void*)) std::memcpy(dst, &actor_class, sizeof(void*));
         } else if (name == "location" || name == "spawnlocation" || name == "transformlocation") {
             if (p.Size == 8) {
-                FVector* ptr = &loc;
-                std::memcpy(dst, &ptr, sizeof(void*));
+                if (available >= sizeof(FVector*)) {
+                    FVector* ptr = &loc;
+                    std::memcpy(dst, &ptr, sizeof(void*));
+                }
             } else if (p.Size >= 24) {
-                std::memcpy(dst, &loc, 24);
+                if (available >= 24) std::memcpy(dst, &loc, 24);
             } else if (p.Size >= 12) {
-                const float xyz[3] = {static_cast<float>(loc.X), static_cast<float>(loc.Y), static_cast<float>(loc.Z)};
-                std::memcpy(dst, xyz, 12);
+                if (available >= 12) {
+                    const float xyz[3] = {static_cast<float>(loc.X), static_cast<float>(loc.Y), static_cast<float>(loc.Z)};
+                    std::memcpy(dst, xyz, 12);
+                }
             }
         } else if (name == "rotation" || name == "spawnrotation" || name == "transformrotation") {
             if (p.Size == 8) {
-                FRotator* ptr = &rot;
-                std::memcpy(dst, &ptr, sizeof(void*));
+                if (available >= sizeof(FRotator*)) {
+                    FRotator* ptr = &rot;
+                    std::memcpy(dst, &ptr, sizeof(void*));
+                }
             } else if (p.Size >= 24) {
-                std::memcpy(dst, &rot, 24);
+                if (available >= 24) std::memcpy(dst, &rot, 24);
             } else if (p.Size >= 12) {
-                const float pyr[3] = {static_cast<float>(rot.Pitch), static_cast<float>(rot.Yaw),
-                                      static_cast<float>(rot.Roll)};
-                std::memcpy(dst, pyr, 12);
+                if (available >= 12) {
+                    const float pyr[3] = {static_cast<float>(rot.Pitch), static_cast<float>(rot.Yaw),
+                                          static_cast<float>(rot.Roll)};
+                    std::memcpy(dst, pyr, 12);
+                }
             }
         } else if (name == "transform") {
-            FTransform t;
-            t.Translation = loc;
-            t.Rotation = FQuat{};
-            std::memcpy(dst, &t, std::min<size_t>(static_cast<size_t>(p.Size), sizeof(FTransform)));
+            if (declared != 8 && available > 0) {
+                FTransform t;
+                t.Translation = loc;
+                std::memcpy(dst, &t, std::min({declared, available, sizeof(FTransform)}));
+            }
         } else if (name == "ownerspawnparameters" || name == "spawnparameters") {
             // Left zeroed: defaults (no owner, always spawn, default collision).
         }
