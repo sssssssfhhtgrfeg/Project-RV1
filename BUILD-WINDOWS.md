@@ -1,6 +1,6 @@
 # Project R — Windows (MSVC) Build Guide
 
-Hand-off guide for building the real Windows files on a Windows machine.
+Hand-off guide for building the real Windows files on a Windows machine with **Microsoft Visual Studio / MSVC**.
 Use this file if you have MSVC / Visual Studio Build Tools and need to produce
 `ProjectR_GS.dll`, `ProjectR-E2E.exe`, the Rust `.exe` files, `ProjectR_Hook.dll`,
 and the seven release bundles.
@@ -36,7 +36,8 @@ git checkout freebuff/7594475e4c013e5a38ca830f
 | **Windows 10/11 SDK** | Real Windows headers and import libraries (`winhttp.lib`, `ws2_32.lib`) | Install a current SDK (for example 10.0.22621 or newer) |
 | **Rust (stable, `x86_64-pc-windows-msvc`)** via rustup | Builds `ProjectR-Launcher.exe`, `ProjectR-Backend.exe`, `ProjectR-Bot.exe`, `ProjectR-Shield.exe`, `ProjectR_Hook.dll` | https://rustup.rs — default host toolchain on Windows is MSVC |
 | **Git** | Clone the branch | |
-| **.NET 10 SDK** (optional) | `project-r-backporter.exe` for Backport Studio | Skip if not needed |
+| **.NET 10 SDK** | `project-r-backporter.exe` for Backport Studio | Bundled as a self-contained single-file .exe in CI and when using the command below |
+| **DirectX End-User Runtime** | Legacy D3DX/D3DCompiler DLLs for older Fortnite builds | `Install-ProjectR-Prereqs.ps1` checks or installs it with winget |
 | **Inno Setup 6** (optional) | Builds `ProjectR-Setup-Windows-x64.exe` | Skip; the zip with `Install-ProjectR.bat` is the default |
 | **PowerShell** | Runs `build_release.ps1` | Windows PowerShell 5.1 or PowerShell 7+ |
 
@@ -92,8 +93,8 @@ cargo build --release --workspace
 # 2. C++ game-server DLL + E2E runner -> project-r-gameserver\x64\Release\
 msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64
 
-# 3. Optional Backport Studio helper -> target\release\project-r-backporter.exe
-dotnet publish project-r-backporter\project-r-backporter.csproj -c Release -r win-x64 --self-contained false -o target\release
+# 3. Backport Studio helper -> target\release\project-r-backporter.exe (includes .NET runtime)
+dotnet publish project-r-backporter\project-r-backporter.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o target\release
 
 # 4. Build all seven bundles into dist\ (reuses the binaries above)
 powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -SkipRust -LanIp 192.168.1.50
@@ -365,3 +366,66 @@ dumpbin /exports project-r-gameserver\x64\Release\ProjectR_GS.dll
 .\project-r-gameserver\x64\Release\ProjectR-E2E.exe --e2e-test --backend .\target\release\ProjectR-Backend.exe
 # Then extract dist\ProjectR-Windows-PC-Handheld.zip and run ProjectR-Launcher.exe --mock-verify inside it.
 ```
+
+## 9. MSVC from zero (copy-paste tutorial)
+
+This is the shortest path on a clean Windows 10/11 x64 PC.
+
+1. **Install Visual Studio Build Tools 2022** (the C++ compiler, linker, MSBuild, and Windows SDK):
+
+   ```powershell
+   winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+
+   Or open **Visual Studio Installer** → **Build Tools 2022** → **Modify** → check **Desktop development with C++** → install. That includes MSVC v143, the Windows 10/11 SDK, and CMake tools.
+
+2. **Install Rust (MSVC host)** and the .NET 10 SDK:
+
+   ```powershell
+   winget install --id Rustlang.Rustup --exact
+   winget install --id Microsoft.DotNet.SDK.10 --exact
+   rustup default stable-x86_64-pc-windows-msvc
+   ```
+
+3. **Close and reopen** a new **Developer PowerShell for VS 2022**. Confirm the tools:
+
+   ```powershell
+   cl 2>&1 | Select-Object -First 2
+   msbuild -version
+   rustc -vV
+   ```
+
+4. **Clone and build everything:**
+
+   ```powershell
+   git clone https://github.com/sssssssfhhtgrfeg/Project-RV1.git
+   cd Project-RV1
+   cargo build --release --workspace
+   msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64
+   dotnet publish project-r-backporter\project-r-backporter.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o target\release
+   powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -SkipRust
+   ```
+
+5. **Install runtime prerequisites on the gaming PC** (VC++ x64, DirectX, .NET Desktop Runtime 10):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\installers\Install-ProjectR-Prereqs.ps1
+   ```
+
+   The Windows bundle also contains `Install-ProjectR-Prereqs.ps1` and `project-r-backporter.exe` (self-contained), so end users do not need the .NET SDK.
+
+6. **Check the hardware profile** the launcher/backend will use:
+
+   ```powershell
+   .\target\release\ProjectR-Launcher.exe --hardware-report
+   ```
+
+### CI packaging without duplicate bundles
+
+- The Windows job builds only the Windows bundle (`PROJECTR_BUNDLES_ONLY=windows` env in `.github/workflows/windows-build.yml`) and runs the MSVC Release|x64 build, .NET self-contained publish, 25-export check, offline/online E2E, and bundle check.
+- The Linux runner job builds only Linux + utility bundles (`PROJECTR_BUNDLES_ONLY=linux`).
+- The macOS runner job builds only the macOS bundle (`PROJECTR_BUNDLES_ONLY=macos`).
+- `bash build_release.sh` with no env still builds all seven bundles for local use.
+- A push to `main` or a version tag triggers the release job, which attaches the built archives and Windows executables to the GitHub Release.
+
+If the MSVC build fails, open the `windows-build-logs` artifact from the failed Actions run. Do not delete exports or features to force a pass.

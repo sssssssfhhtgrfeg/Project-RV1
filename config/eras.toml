@@ -1,0 +1,67 @@
+# Project R era matrix. Edit and call POST /api/projectr/admin/reload-config
+# (or restart) to change client capability gating without recompiling.
+# Version ranges are [min, max). A missing max means open-ended (future builds).
+schema = 1
+
+[[eras]]
+name = "legacy"
+min = "0.0"
+max = "14.0"
+categories = [
+  "AthenaCharacter", "AthenaBackpack", "AthenaPickaxe", "AthenaGlider",
+  "AthenaSkyDiveContrail", "AthenaDance", "AthenaItemWrap", "AthenaMusicPack",
+  "AthenaLoadingScreen", "AthenaBannerToken"
+]
+default_playlist = "Playlist_DefaultSolo"
+
+[[eras]]
+name = "mid"
+min = "14.0"
+max = "28.0"
+categories = [
+  "AthenaCharacter", "AthenaBackpack", "AthenaPickaxe", "AthenaGlider",
+  "AthenaSkyDiveContrail", "AthenaDance", "AthenaItemWrap", "AthenaMusicPack",
+  "AthenaLoadingScreen", "AthenaBannerToken", "AthenaEmoji", "AthenaSpray", "AthenaToy"
+]
+supports_set_cosmetic_locker_slot = true
+supports_iostore = true
+requires_ssl_pin_bypass = true
+uses_fname_pool = true
+default_playlist = "Playlist_DefaultSolo"
+
+[[eras]]
+name = "modern"
+min = "28.0"
+max = "32.10"
+categories = [
+  "AthenaCharacter", "AthenaBackpack", "AthenaPickaxe", "AthenaGlider",
+  "AthenaSkyDiveContrail", "AthenaDance", "AthenaItemWrap", "AthenaMusicPack",
+  "AthenaLoadingScreen", "AthenaBannerToken", "AthenaEmoji", "AthenaSpray", "AthenaToy",
+  "Sparks*", "VehicleCosmetics*", "CosmeticCompanion", "AthenaSidekick", "LEGOKit"
+]
+supports_set_cosmetic_locker_slot = true
+supports_iostore = true
+requires_ssl_pin_bypass = true
+uses_fname_pool = true
+uses_fproperty = true
+uses_lwc_vectors = true
+default_playlist = "Playlist_DefaultSolo"
+
+# Open-ended fallback: future builds (v45.00+ / UE 5.6+) inherit this profile.
+[[eras]]
+name = "modern_kicks"
+min = "32.10"
+categories = [
+  "AthenaCharacter", "AthenaBackpack", "AthenaPickaxe", "AthenaGlider",
+  "AthenaSkyDiveContrail", "AthenaDance", "AthenaItemWrap", "AthenaMusicPack",
+  "AthenaLoadingScreen", "AthenaBannerToken", "AthenaEmoji", "AthenaSpray", "AthenaToy",
+  "Sparks*", "VehicleCosmetics*", "CosmeticCompanion", "AthenaSidekick", "LEGOKit",
+  "AthenaShoe", "CosmeticShoes"
+]
+supports_set_cosmetic_locker_slot = true
+supports_iostore = true
+requires_ssl_pin_bypass = true
+uses_fname_pool = true
+uses_fproperty = true
+uses_lwc_vectors = true
+default_playlist = "Playlist_DefaultSolo"

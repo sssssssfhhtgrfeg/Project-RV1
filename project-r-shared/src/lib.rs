@@ -5,6 +5,8 @@ use std::fs;
 use std::path::Path;
 
 pub mod auto_update;
+pub mod eras;
+pub mod hardware;
 pub mod universe;
 pub mod version_packs;
 

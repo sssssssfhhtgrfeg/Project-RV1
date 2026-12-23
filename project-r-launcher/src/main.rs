@@ -1416,6 +1416,19 @@ fn main() {
     let is_scan = args.iter().any(|a| a == "--scan-fortnite");
     let is_e2e = args.iter().any(|a| a == "--e2e-test");
     let is_mock_verify = args.iter().any(|a| a == "--mock-verify");
+    let is_hardware_report = args.iter().any(|a| a == "--hardware-report");
+
+    if is_hardware_report {
+        let report = project_r_shared::hardware::detect_hardware_report();
+        match serde_json::to_string_pretty(&report) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("Could not serialize hardware report: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
 
     if is_scan {
         let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));

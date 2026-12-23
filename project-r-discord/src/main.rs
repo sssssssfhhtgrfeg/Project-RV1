@@ -598,6 +598,31 @@ fn slash_command_definitions() -> Value {
             "name": "ping",
             "description": "Check bot gateway, vault speed, and backend reachability",
             "type": 1
+        },
+        {
+            "name": "news",
+            "description": "Preview or post the Project R holiday and 12.41 multiplayer teaser",
+            "type": 1,
+            "options": [
+                {
+                    "name": "post",
+                    "description": "Post the news embed to the configured news channel (default true)",
+                    "type": 5,
+                    "required": false
+                },
+                {
+                    "name": "message",
+                    "description": "Optional custom announcement text (default is the holiday/12.41 teaser)",
+                    "type": 3,
+                    "required": false
+                },
+                {
+                    "name": "channel_id",
+                    "description": "Optional target channel ID (defaults to DISCORD_NEWS_CHANNEL_ID)",
+                    "type": 3,
+                    "required": false
+                }
+            ]
         }
     ])
 }
@@ -794,6 +819,66 @@ fn item_display_name(v: &Value, template_id: &str) -> String {
     prettify_template_name(template_id)
 }
 
+const DEFAULT_NEWS_TEXT: &str = "🎄 **Project R Holiday Update — 12.41 Multiplayer arrives Late January 2027**\n\n• 🎁 **v12.41 Multiplayer** — target window is Late January 2027. Shared lobby work is in progress; live two-player play is not verified yet.\n• 🔐 **Accounts** — launcher register/login and per-login OAuth mapping so two local or LAN clients keep separate profiles and vaults.\n• 🧥 **Era-aware lockers** — v12.41 gets legacy categories only; Kicks, Jam Tracks, Cars and other modern slots stay hidden until a modern build such as v44.10 asks for them.\n• ⚙️ **Hardware auto-tuning** — new CPU/NUMA, GPU/VRAM, RAM and storage probe picks safe profiles from 8 GB laptops up to workstations. Run `ProjectR-Launcher.exe --hardware-report`.\n• 🖼️ **Shop refresh** — all 24 shop tiles now use real fetched Fortnite cosmetic artwork.\n• 🌐 Site: https://project-r-b6qqdc.freebuff.site\n• 🤝 Built with FortForge: https://fortforge.co.uk\n\n🎅 Happy holidays from Project R! Get the release: https://github.com/sssssssfhhtgrfeg/Project-RV1/releases";
+
+fn news_embed_payload(text: &str) -> Value {
+    json!({
+        "embeds": [{
+            "title": "🎄 Project R Holiday News",
+            "url": "https://project-r-b6qqdc.freebuff.site",
+            "description": text,
+            "color": 0x16A34A,
+            "footer": { "text": "Project R • FortForge • 12.41 Multiplayer — Late January 2027" }
+        }]
+    })
+}
+
+async fn post_news_to_discord(
+    client: &Client,
+    cfg: &ProjectRConfig,
+    channel_override: Option<&str>,
+    text: &str,
+) -> Result<String, String> {
+    let token_env = if cfg.discord.bot_token_env.trim().is_empty() {
+        "DISCORD_BOT_TOKEN"
+    } else {
+        cfg.discord.bot_token_env.trim()
+    };
+    let token = std::env::var(token_env)
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+        .ok_or_else(|| format!("{token_env} is not set for the bot."))?;
+    let channel = channel_override
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("DISCORD_NEWS_CHANNEL_ID")
+                .ok()
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+        })
+        .ok_or_else(|| "Set DISCORD_NEWS_CHANNEL_ID or pass channel_id to post news.".to_string())?;
+    if !channel.chars().all(|c| c.is_ascii_digit()) {
+        return Err("News channel ID must be numeric.".to_string());
+    }
+    let resp = client
+        .post(format!("{DISCORD_API_BASE}/channels/{channel}/messages"))
+        .header("Authorization", format!("Bot {}", token.trim()))
+        .json(&news_embed_payload(text))
+        .send()
+        .await
+        .map_err(|e| format!("Discord request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or_default();
+    if !status.is_success() {
+        let msg = body["message"].as_str().unwrap_or("unknown Discord error");
+        return Err(format!("Discord returned {} ({msg}).", status.as_u16()));
+    }
+    let msg_id = body["id"].as_str().unwrap_or("unknown");
+    Ok(format!("Posted news embed to <#{channel}> (message `{msg_id}`)."))
+}
+
 async fn execute_slash_command(
     client: &Client,
     cfg: &ProjectRConfig,
@@ -952,6 +1037,34 @@ async fn execute_slash_command(
                 ),
             }
         }
+        "news" => {
+            let text = opt_str(options, "message")
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .unwrap_or(DEFAULT_NEWS_TEXT)
+                .to_string();
+            let post = opt_bool(options, "post").unwrap_or(true);
+            if !post {
+                return (
+                    "Project R Holiday News (preview)".to_string(),
+                    format!("{text}\n\n_Posting is off. Run `/news post:true` to publish to the news channel._"),
+                    COLOR_GOLD,
+                );
+            }
+            let channel_override = opt_str(options, "channel_id");
+            match post_news_to_discord(client, cfg, channel_override, &text).await {
+                Ok(detail) => (
+                    "🎄 Project R Holiday News posted".to_string(),
+                    format!("{text}\n\n**Status:** {detail}"),
+                    COLOR_GREEN,
+                ),
+                Err(e) => (
+                    "News preview (not posted)".to_string(),
+                    format!("{text}\n\n⚠️ **Channel post skipped:** {e}"),
+                    COLOR_GOLD,
+                ),
+            }
+        }
         "help" => {
             let v = load_or_init_portal_vault(cfg);
             let desc = format!(
@@ -979,9 +1092,10 @@ async fn execute_slash_command(
 • `/buy item:<title or offer ID>` — buy a shop offer with offline V-Bucks
 • `/stw` — list Save the World missions
 
-**Diagnostics**
+**Diagnostics & News**
 • `/shield` — loopback isolation status
 • `/ping` — bot gateway, vault speed, and portal address
+• `/news [post] [message] [channel_id]` — preview or post the holiday / 12.41 Multiplayer teaser to the news channel
 
 `{}` commands • Active season `{}` • Errors are visible only to you."#,
                 slash_command_count(),
@@ -2606,7 +2720,7 @@ mod tests {
     fn slash_command_definitions_match_discord_limits() {
         let cmds = slash_command_definitions();
         let arr = cmds.as_array().expect("command array");
-        assert_eq!(arr.len(), 20, "expected 20 slash commands");
+        assert_eq!(arr.len(), 21, "expected 21 slash commands");
         let mut names = std::collections::HashSet::new();
         for c in arr {
             let name = c["name"].as_str().expect("command name");

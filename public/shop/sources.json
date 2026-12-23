@@ -1,0 +1,173 @@
+{
+  "generatedAt": "2026-12-23T18:30:40.793Z",
+  "tiles": [
+    {
+      "slug": "renegade-raider",
+      "title": "Renegade Raider",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_028_athena_commando_f/featured.png",
+      "matchedId": "CID_028_Athena_Commando_F",
+      "bytes": 111722
+    },
+    {
+      "slug": "aerial-assault-trooper",
+      "title": "Aerial Assault Trooper",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_017_athena_commando_m/featured.png",
+      "matchedId": "CID_017_Athena_Commando_M",
+      "bytes": 84904
+    },
+    {
+      "slug": "skull-trooper",
+      "title": "Skull Trooper (Purple Glow)",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_030_athena_commando_m_halloween/featured.png",
+      "matchedId": "CID_030_Athena_Commando_M_Halloween",
+      "bytes": 88129
+    },
+    {
+      "slug": "ghoul-trooper",
+      "title": "Ghoul Trooper (Pink Style)",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_029_athena_commando_f_halloween/featured.png",
+      "matchedId": "CID_029_Athena_Commando_F_Halloween",
+      "bytes": 85466
+    },
+    {
+      "slug": "black-knight",
+      "title": "Black Knight",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_035_athena_commando_m_medieval/featured.png",
+      "matchedId": "CID_035_Athena_Commando_M_Medieval",
+      "bytes": 85155
+    },
+    {
+      "slug": "calamity",
+      "title": "Calamity",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_237_athena_commando_f_cowgirl/featured.png",
+      "matchedId": "CID_237_Athena_Commando_F_Cowgirl",
+      "bytes": 87694
+    },
+    {
+      "slug": "dj-yonder",
+      "title": "DJ Yonder",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_233_athena_commando_m_fortnitedj/featured.png",
+      "matchedId": "CID_233_Athena_Commando_M_FortniteDJ",
+      "bytes": 103125
+    },
+    {
+      "slug": "dire",
+      "title": "Dire",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_230_athena_commando_m_werewolf/featured.png",
+      "matchedId": "CID_230_Athena_Commando_M_Werewolf",
+      "bytes": 83854
+    },
+    {
+      "slug": "star-wand",
+      "title": "Star Wand",
+      "source": "https://fortnite-api.com/images/cosmetics/br/pickaxe_id_179_starwand/featured.png",
+      "matchedId": "Pickaxe_ID_179_StarWand",
+      "bytes": 55181
+    },
+    {
+      "slug": "reaper-scythe",
+      "title": "Reaper Scythe",
+      "source": "https://fortnite-api.com/images/cosmetics/br/halloweenscythe/featured.png",
+      "matchedId": "HalloweenScythe",
+      "bytes": 47298
+    },
+    {
+      "slug": "griddy",
+      "title": "Griddy",
+      "source": "https://image.fnbr.co/emote/6087ca583eb5564b5d49b29e/icon.png",
+      "matchedId": null,
+      "bytes": 53248
+    },
+    {
+      "slug": "air-jordan-1",
+      "title": "Air Jordan 1 High OG (Kicks)",
+      "source": "https://fortnite.gg/img/items/15510/featured.png?1",
+      "matchedId": null,
+      "bytes": 90564
+    },
+    {
+      "slug": "ice-breaker",
+      "title": "Ice Breaker",
+      "source": "https://fortnite-api.com/images/cosmetics/br/pickaxe_id_014_wintercamo/featured.png",
+      "matchedId": "Pickaxe_ID_014_WinterCamo",
+      "bytes": 52410
+    },
+    {
+      "slug": "mako-glider",
+      "title": "Mako Glider",
+      "source": "https://fortnite-api.com/images/cosmetics/br/glider_warthog/featured.png",
+      "matchedId": "Glider_Warthog",
+      "bytes": 66702
+    },
+    {
+      "slug": "orange-justice",
+      "title": "Orange Justice",
+      "source": "https://fortnite-api.com/images/cosmetics/br/eid_goodvibes/icon.png",
+      "matchedId": "EID_GoodVibes",
+      "bytes": 48577
+    },
+    {
+      "slug": "golden-wrap",
+      "title": "Golden Wrap",
+      "source": "https://fortnite.gg/img/items/3123/icon.png?4",
+      "matchedId": null,
+      "bytes": 91914
+    },
+    {
+      "slug": "black-shield",
+      "title": "Black Shield",
+      "source": "https://fortnite-api.com/images/cosmetics/br/bid_004_blackknight/featured.png",
+      "matchedId": "BID_004_BlackKnight",
+      "bytes": 70605
+    },
+    {
+      "slug": "octane-classic",
+      "title": "Octane Classic",
+      "source": "https://fortnite-api.com/images/cosmetics/cars/id_body_octane/large.png",
+      "matchedId": null,
+      "bytes": 134777
+    },
+    {
+      "slug": "travis-scott",
+      "title": "Travis Scott",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_703_athena_commando_m_cyclone/featured.png",
+      "matchedId": "CID_703_Athena_Commando_M_Cyclone",
+      "bytes": 86279
+    },
+    {
+      "slug": "golden-midas-bundle",
+      "title": "Golden Midas Vault Bundle",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_694_athena_commando_m_catburglar/featured.png",
+      "matchedId": "CID_694_Athena_Commando_M_CatBurglar",
+      "bytes": 84632
+    },
+    {
+      "slug": "spider-man-zero",
+      "title": "Spider-Man (Zero)",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_a_293_athena_commando_m_parallelcomic/featured.png",
+      "matchedId": "CID_A_293_Athena_Commando_M_ParallelComic",
+      "bytes": 73047
+    },
+    {
+      "slug": "master-chief",
+      "title": "Master Chief (Matte Black)",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_971_athena_commando_m_jupiter_s0z6m/featured.png",
+      "matchedId": "CID_971_Athena_Commando_M_Jupiter_S0Z6M",
+      "bytes": 105181
+    },
+    {
+      "slug": "raven",
+      "title": "Raven",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_102_athena_commando_m_raven/featured.png",
+      "matchedId": "CID_102_Athena_Commando_M_Raven",
+      "bytes": 93354
+    },
+    {
+      "slug": "peely",
+      "title": "Peely",
+      "source": "https://fortnite-api.com/images/cosmetics/br/cid_349_athena_commando_m_banana/featured.png",
+      "matchedId": "CID_349_Athena_Commando_M_Banana",
+      "bytes": 83536
+    }
+  ]
+}
