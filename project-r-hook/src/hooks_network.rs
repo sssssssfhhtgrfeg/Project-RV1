@@ -1,36 +1,142 @@
-pub fn rewrite_epic_url(url: &str) -> Option<String> {
-    let lower = url.to_ascii_lowercase();
-    let is_epic_host = lower.contains("epicgames.com")
-        || lower.contains("epicgames.dev")
-        || lower.contains("unrealengine.com")
-        || lower.contains("ol.epicgames.com")
-        || lower.contains("easyanticheat");
+//! Epic/Unreal traffic redirect and TLS verification bypass.
+//!
+//! The launcher passes the backend ports through `PROJECTR_BACKEND_HTTP_PORT`
+//! and `PROJECTR_BACKEND_XMPP_PORT`. When those variables are absent the hook
+//! falls back to `ProjectR.toml` and then to 3551 / 3552.
 
-    if !is_epic_host {
+use project_r_shared::ProjectRConfig;
+use std::path::Path;
+use std::sync::OnceLock;
+
+pub const DEFAULT_HTTP_PORT: u16 = 3551;
+pub const DEFAULT_XMPP_PORT: u16 = 3552;
+pub const HTTP_PORT_ENV: &str = "PROJECTR_BACKEND_HTTP_PORT";
+pub const XMPP_PORT_ENV: &str = "PROJECTR_BACKEND_XMPP_PORT";
+
+fn configured_port(env_name: &str, pick: impl Fn(&ProjectRConfig) -> u16, fallback: u16) -> u16 {
+    if let Ok(raw) = std::env::var(env_name) {
+        if let Ok(port) = raw.trim().parse::<u16>() {
+            if port != 0 {
+                return port;
+            }
+        }
+    }
+    let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
+    let port = pick(&cfg);
+    if port != 0 { port } else { fallback }
+}
+
+pub fn backend_http_port() -> u16 {
+    static PORT: OnceLock<u16> = OnceLock::new();
+    *PORT.get_or_init(|| configured_port(HTTP_PORT_ENV, |c| c.network.http_eos_port, DEFAULT_HTTP_PORT))
+}
+
+pub fn backend_xmpp_port() -> u16 {
+    static PORT: OnceLock<u16> = OnceLock::new();
+    *PORT.get_or_init(|| configured_port(XMPP_PORT_ENV, |c| c.network.xmpp_ws_port, DEFAULT_XMPP_PORT))
+}
+
+/// True for hosts that must be sent to the local offline backend:
+/// `*.ol.epicgames.com`, `*.epicgames.dev`, `*.akamaized.net`, plus the legacy
+/// Epic / Unreal / Easy Anti-Cheat hosts already supported.
+pub fn is_redirect_host(host: &str) -> bool {
+    let lower = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let lower = lower.split(':').next().unwrap_or(lower.as_str());
+    if lower.is_empty() {
+        return false;
+    }
+    if lower.contains("easyanticheat") {
+        return true;
+    }
+    const DOMAINS: [&str; 6] = [
+        "ol.epicgames.com",
+        "epicgames.dev",
+        "akamaized.net",
+        "epicgames.com",
+        "unrealengine.com",
+        "epicgames.net",
+    ];
+    DOMAINS
+        .iter()
+        .any(|domain| lower == *domain || lower.ends_with(&format!(".{domain}")))
+}
+
+fn host_for(url: &str) -> Option<(String, bool)> {
+    // Returns (host, has_explicit_scheme).
+    let (rest, explicit) = match url.split_once("://") {
+        Some((_, rest)) => (rest, true),
+        None => (url, false),
+    };
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("");
+    if authority.is_empty() {
         return None;
     }
-
-    if lower.starts_with("wss://") || lower.starts_with("ws://") || lower.contains("xmpp") {
-        if let Some(scheme_idx) = url.find("://") {
-            let rest = &url[scheme_idx + 3..];
-            let path = rest.find('/').map(|i| &rest[i..]).unwrap_or("");
-            return Some(format!("ws://127.0.0.1:3552{path}"));
-        }
-        return Some("ws://127.0.0.1:3552".to_string());
+    let host = authority.split(':').next().unwrap_or(authority);
+    if host.is_empty() {
+        return None;
     }
+    Some((host.to_ascii_lowercase(), explicit))
+}
 
-    if let Some(scheme_idx) = url.find("://") {
-        let rest = &url[scheme_idx + 3..];
-        let path = rest.find('/').map(|i| &rest[i..]).unwrap_or("");
-        return Some(format!("http://127.0.0.1:3551{path}"));
+/// Rewrite an Epic URL to the local backend with explicit port numbers.
+/// Returns `None` for unrelated hosts.
+pub fn rewrite_epic_url_with_ports(url: &str, http_port: u16, xmpp_port: u16) -> Option<String> {
+    let trimmed = url.trim();
+    let (host, _explicit) = host_for(trimmed)?;
+    if !is_redirect_host(&host) {
+        return None;
     }
+    let rest = match trimmed.split_once("://") {
+        Some((_, rest)) => rest,
+        None => trimmed,
+    };
+    let after_authority = match rest.find(['/', '?', '#']) {
+        Some(idx) => &rest[idx..],
+        None => "",
+    };
+    let mut path_and_query = after_authority.to_string();
+    if path_and_query.starts_with('?') || path_and_query.starts_with('#') {
+        path_and_query.insert(0, '/');
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let is_xmpp = lower.starts_with("ws://")
+        || lower.starts_with("wss://")
+        || host.contains("xmpp");
+    if is_xmpp {
+        let port = if xmpp_port == 0 { DEFAULT_XMPP_PORT } else { xmpp_port };
+        Some(format!("ws://127.0.0.1:{port}{path_and_query}"))
+    } else {
+        let port = if http_port == 0 { DEFAULT_HTTP_PORT } else { http_port };
+        Some(format!("http://127.0.0.1:{port}{path_and_query}"))
+    }
+}
 
-    Some("http://127.0.0.1:3551".to_string())
+/// Rewrite an Epic URL using the configured local backend ports.
+pub fn rewrite_epic_url(url: &str) -> Option<String> {
+    rewrite_epic_url_with_ports(url, backend_http_port(), backend_xmpp_port())
+}
+
+/// Port used for a WinHTTP server name after redirect.
+pub fn backend_port_for_host(host: &str, http_port: u16, xmpp_port: u16) -> u16 {
+    let lower = host.to_ascii_lowercase();
+    if lower.contains("xmpp") {
+        if xmpp_port == 0 { DEFAULT_XMPP_PORT } else { xmpp_port }
+    } else if http_port == 0 {
+        DEFAULT_HTTP_PORT
+    } else {
+        http_port
+    }
 }
 
 #[cfg(windows)]
 pub mod win {
-    use super::rewrite_epic_url;
+    use super::{backend_http_port, backend_port_for_host, backend_xmpp_port, rewrite_epic_url};
     use retour::GenericDetour;
     use std::collections::VecDeque;
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -94,8 +200,9 @@ pub mod win {
     }
 
     fn stash_cstring(s: String) -> *const c_char {
+        let fallback = format!("http://127.0.0.1:{}", backend_http_port());
         let store = REWRITTEN_URLS.get_or_init(|| Mutex::new(VecDeque::with_capacity(64)));
-        let cstr = CString::new(s).unwrap_or_else(|_| CString::new("http://127.0.0.1:3551").unwrap());
+        let cstr = CString::new(s).unwrap_or_else(|_| CString::new(fallback).unwrap());
         let ptr = cstr.as_ptr();
         if let Ok(mut guard) = store.lock() {
             if guard.len() >= 128 {
@@ -104,6 +211,19 @@ pub mod win {
             guard.push_back(cstr);
         }
         ptr
+    }
+
+    fn wide_to_string(ptr: PCWSTR) -> String {
+        if ptr.0.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        unsafe {
+            while *ptr.0.add(len) != 0 && len < 4096 {
+                len += 1;
+            }
+            String::from_utf16_lossy(std::slice::from_raw_parts(ptr.0, len))
+        }
     }
 
     pub unsafe fn pattern_scan_module(module: HMODULE, pattern: &[Option<u8>]) -> Option<*const u8> {
@@ -146,6 +266,9 @@ pub mod win {
         };
 
         match option {
+            // libcurl reads these options as C `long` values from varargs. A
+            // null third argument is the integer 0 on the C ABI, which turns
+            // peer and host verification off for the redirected local calls.
             CURLOPT_SSL_VERIFYPEER | CURLOPT_SSL_VERIFYHOST => {
                 detour.call(curl, option, std::ptr::null())
             }
@@ -180,19 +303,13 @@ pub mod win {
         let Some(detour) = WINHTTP_CONNECT_HOOK.get() else {
             return std::ptr::null_mut();
         };
-        if !server_name.0.is_null() {
-            let mut len = 0usize;
-            while *server_name.0.add(len) != 0 {
-                len += 1;
-            }
-            let host = String::from_utf16_lossy(std::slice::from_raw_parts(server_name.0, len))
-                .to_ascii_lowercase();
-            if host.contains("epicgames") || host.contains("unrealengine") {
-                let loopback: Vec<u16> = "127.0.0.1".encode_utf16().chain(std::iter::once(0)).collect();
-                let conn = detour.call(hsession, PCWSTR(loopback.as_ptr()), 3551, reserved);
-                track_redirected_conn(conn);
-                return conn;
-            }
+        let host = wide_to_string(server_name).to_ascii_lowercase();
+        if super::is_redirect_host(&host) {
+            let port = backend_port_for_host(&host, backend_http_port(), backend_xmpp_port());
+            let loopback: Vec<u16> = "127.0.0.1".encode_utf16().chain(std::iter::once(0)).collect();
+            let conn = detour.call(hsession, PCWSTR(loopback.as_ptr()), port, reserved);
+            track_redirected_conn(conn);
+            return conn;
         }
         detour.call(hsession, server_name, server_port, reserved)
     }
@@ -207,6 +324,34 @@ pub mod win {
         flags: u32,
     ) -> *mut c_void {
         if let Some(detour) = WINHTTP_REQ_HOOK.get() {
+            let obj = wide_to_string(object_name);
+            // Some callers pass an absolute URL in the object name. Rewrite
+            // it to a path when it points at an Epic host.
+            if obj.starts_with("http://") || obj.starts_with("https://") {
+                if let Some(rewritten) = rewrite_epic_url(&obj) {
+                                            if let Some(path) = rewritten
+                            .split_once("://")
+                            .and_then(|(_, r)| r.split_once('/'))
+                            .map(|(_, p)| format!("/{p}"))
+                        {
+                        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+                        let cleaned_flags = if is_redirected_conn(hconnect) {
+                            flags & !WINHTTP_FLAG_SECURE
+                        } else {
+                            flags & !WINHTTP_FLAG_SECURE
+                        };
+                        return detour.call(
+                            hconnect,
+                            verb,
+                            PCWSTR(wide.as_ptr()),
+                            version,
+                            referrer,
+                            accept_types,
+                            cleaned_flags,
+                        );
+                    }
+                }
+            }
             let cleaned_flags = if is_redirected_conn(hconnect) {
                 flags & !WINHTTP_FLAG_SECURE
             } else {
@@ -225,62 +370,100 @@ pub mod win {
         std::ptr::null_mut()
     }
 
+    unsafe fn try_detour_export<T: retour::Function>(
+        module_name: &[u8],
+        export_name: &[u8],
+        hook_fn: T,
+        slot: &'static OnceLock<GenericDetour<T>>,
+    ) -> usize {
+        if slot.get().is_some() {
+            return 0;
+        }
+        let Ok(hmod) = GetModuleHandleA(PCSTR(module_name.as_ptr())) else {
+            return 0;
+        };
+        let Some(addr) = GetProcAddress(hmod, PCSTR(export_name.as_ptr())) else {
+            return 0;
+        };
+        let target = T::from_ptr(addr as *const ());
+        if let Ok(detour) = GenericDetour::new(target, hook_fn) {
+            if detour.enable().is_ok() {
+                let _ = slot.set(detour);
+                return 1;
+            }
+        }
+        0
+    }
+
     pub unsafe fn install() -> usize {
         let mut installed = 0usize;
 
+        // WinHTTP: WinHttpConnect rewrites Epic hosts to loopback and
+        // WinHttpOpenRequest strips the secure flag for redirected handles.
         if let Ok(winhttp) = GetModuleHandleA(PCSTR(b"winhttp.dll\0".as_ptr())) {
-            if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpConnect\0".as_ptr())) {
-                let target: WinHttpConnectFn = std::mem::transmute(addr);
-                if let Ok(detour) = GenericDetour::new(target, hooked_winhttp_connect) {
-                    if detour.enable().is_ok() {
-                        let _ = WINHTTP_CONNECT_HOOK.set(detour);
-                        installed += 1;
+            if WINHTTP_CONNECT_HOOK.get().is_none() {
+                if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpConnect\0".as_ptr())) {
+                    let target: WinHttpConnectFn = std::mem::transmute(addr);
+                    if let Ok(detour) = GenericDetour::new(target, hooked_winhttp_connect) {
+                        if detour.enable().is_ok() {
+                            let _ = WINHTTP_CONNECT_HOOK.set(detour);
+                            installed += 1;
+                        }
                     }
                 }
             }
-            if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpOpenRequest\0".as_ptr())) {
-                let target: WinHttpOpenRequestFn = std::mem::transmute(addr);
-                if let Ok(detour) = GenericDetour::new(target, hooked_winhttp_open_request) {
-                    if detour.enable().is_ok() {
-                        let _ = WINHTTP_REQ_HOOK.set(detour);
-                        installed += 1;
+            if WINHTTP_REQ_HOOK.get().is_none() {
+                if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpOpenRequest\0".as_ptr())) {
+                    let target: WinHttpOpenRequestFn = std::mem::transmute(addr);
+                    if let Ok(detour) = GenericDetour::new(target, hooked_winhttp_open_request) {
+                        if detour.enable().is_ok() {
+                            let _ = WINHTTP_REQ_HOOK.set(detour);
+                            installed += 1;
+                        }
                     }
                 }
             }
         }
 
-        // Pattern-scan or export-resolve libcurl / OpenSSL inside main executable or loaded DLLs.
+        // Export-resolve libcurl and OpenSSL from loaded modules. Resolve each
+        // export independently because curl and SSL live in different DLLs.
         for mod_name in [
             b"libcurl.dll\0".as_slice(),
-            b"libssl-3-x64.dll\0".as_slice(),
-            b"libssl-1_1-x64.dll\0".as_slice(),
+            b"libcurl-x64.dll\0".as_slice(),
+            b"curl.dll\0".as_slice(),
         ] {
-            if let Ok(hmod) = GetModuleHandleA(PCSTR(mod_name.as_ptr())) {
-                if let Some(addr) = GetProcAddress(hmod, PCSTR(b"curl_easy_setopt\0".as_ptr())) {
-                    let target: CurlEasySetoptFn = std::mem::transmute(addr);
-                    if let Ok(detour) = GenericDetour::new(target, hooked_curl_easy_setopt) {
-                        if detour.enable().is_ok() {
-                            let _ = CURL_SETOPT_HOOK.set(detour);
-                            installed += 1;
-                        }
-                    }
-                }
-                if let Some(addr) = GetProcAddress(hmod, PCSTR(b"SSL_CTX_set_verify\0".as_ptr())) {
-                    let target: SslCtxSetVerifyFn = std::mem::transmute(addr);
-                    if let Ok(detour) = GenericDetour::new(target, hooked_ssl_ctx_set_verify) {
-                        if detour.enable().is_ok() {
-                            let _ = SSL_VERIFY_HOOK.set(detour);
-                            installed += 1;
-                        }
-                    }
-                }
-            }
+            installed += try_detour_export(
+                mod_name,
+                b"curl_easy_setopt\0",
+                hooked_curl_easy_setopt as CurlEasySetoptFn,
+                &CURL_SETOPT_HOOK,
+            );
+            installed += try_detour_export(
+                mod_name,
+                b"SSL_CTX_set_verify\0",
+                hooked_ssl_ctx_set_verify as SslCtxSetVerifyFn,
+                &SSL_VERIFY_HOOK,
+            );
+        }
+        for mod_name in [
+            b"libssl-3-x64.dll\0".as_slice(),
+            b"libssl-3.dll\0".as_slice(),
+            b"libssl-1_1-x64.dll\0".as_slice(),
+            b"libssl-1_1.dll\0".as_slice(),
+            b"libcrypto-3-x64.dll\0".as_slice(),
+        ] {
+            installed += try_detour_export(
+                mod_name,
+                b"SSL_CTX_set_verify\0",
+                hooked_ssl_ctx_set_verify as SslCtxSetVerifyFn,
+                &SSL_VERIFY_HOOK,
+            );
         }
 
-        // Fallback AOB pattern scan in main game module for statically linked Curl_easy_setopt (UE 5.4 x64 prologue).
+        // Fallback AOB pattern scan in the main game module for statically
+        // linked curl_easy_setopt (UE 5.4 x64 prologue).
         if CURL_SETOPT_HOOK.get().is_none() {
             if let Ok(exe_mod) = GetModuleHandleA(PCSTR::null()) {
-                // Signature for Curl_easy_setopt: 89 54 24 10 4C 89 44 24 18 4C 89 4C 24 20 48 83 EC 28
                 let curl_sig: [Option<u8>; 18] = [
                     Some(0x89), Some(0x54), Some(0x24), Some(0x10),
                     Some(0x4C), Some(0x89), Some(0x44), Some(0x24), Some(0x18),
@@ -300,5 +483,72 @@ pub mod win {
         }
 
         installed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirects_ol_epicgames_dev_and_akamai_hosts() {
+        assert_eq!(
+            rewrite_epic_url_with_ports("https://ol.epicgames.com/fortnite/api/storefront/v2/catalog?x=1", 4001, 4002).as_deref(),
+            Some("http://127.0.0.1:4001/fortnite/api/storefront/v2/catalog?x=1")
+        );
+        assert_eq!(
+            rewrite_epic_url_with_ports("https://api.epicgames.dev/account/v1/accounts", 4001, 4002).as_deref(),
+            Some("http://127.0.0.1:4001/account/v1/accounts")
+        );
+        assert_eq!(
+            rewrite_epic_url_with_ports("https://download.akamaized.net/path/file?token=abc", 4001, 4002).as_deref(),
+            Some("http://127.0.0.1:4001/path/file?token=abc")
+        );
+        assert_eq!(
+            rewrite_epic_url_with_ports("https://ol.epicgames.com", 4001, 4002).as_deref(),
+            Some("http://127.0.0.1:4001")
+        );
+        assert_eq!(
+            rewrite_epic_url_with_ports("https://ol.epicgames.com?x=1", 4001, 4002).as_deref(),
+            Some("http://127.0.0.1:4001/?x=1")
+        );
+    }
+
+    #[test]
+    fn redirects_xmpp_to_websocket_port() {
+        assert_eq!(
+            rewrite_epic_url_with_ports("wss://xmpp.ol.epicgames.com:443/xmpp", 4001, 4002).as_deref(),
+            Some("ws://127.0.0.1:4002/xmpp")
+        );
+        assert_eq!(
+            rewrite_epic_url_with_ports("wss://ol.epicgames.com/xmpp?token=t", 4001, 4002).as_deref(),
+            Some("ws://127.0.0.1:4002/xmpp?token=t")
+        );
+    }
+
+    #[test]
+    fn leaves_unrelated_hosts_alone() {
+        assert!(rewrite_epic_url_with_ports("https://example.com/api", 4001, 4002).is_none());
+        assert!(rewrite_epic_url_with_ports("https://evil-epicgames.com/api", 4001, 4002).is_none());
+        assert!(rewrite_epic_url_with_ports("https://cdn.example.net/file", 4001, 4002).is_none());
+        assert!(rewrite_epic_url_with_ports("not a url", 4001, 4002).is_none());
+    }
+
+    #[test]
+    fn host_matching_is_exact_or_subdomain() {
+        assert!(is_redirect_host("ol.epicgames.com"));
+        assert!(is_redirect_host("x.ol.epicgames.com"));
+        assert!(is_redirect_host("fortnite.akamaized.net"));
+        assert!(is_redirect_host("api.epicgames.dev"));
+        assert!(is_redirect_host("epicgames.dev:443"));
+        assert!(!is_redirect_host("akamaized.net.evil.example"));
+        assert!(!is_redirect_host("example.com"));
+    }
+
+    #[test]
+    fn port_selection_prefers_xmpp_for_xmpp_hosts() {
+        assert_eq!(backend_port_for_host("xmpp.ol.epicgames.com", 4001, 4002), 4002);
+        assert_eq!(backend_port_for_host("ol.epicgames.com", 4001, 4002), 4001);
+        assert_eq!(backend_port_for_host("ol.epicgames.com", 0, 0), DEFAULT_HTTP_PORT);
     }
 }

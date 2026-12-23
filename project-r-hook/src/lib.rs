@@ -1,12 +1,11 @@
 pub mod hooks_bypass;
+pub mod hooks_console;
 pub mod hooks_isolation;
 pub mod hooks_network;
 pub mod shield_guard;
 pub mod trainer;
 
-use project_r_shared::ProjectRConfig;
 use std::ffi::{c_char, CStr, CString};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
@@ -17,8 +16,8 @@ static TRAINER_JSON: OnceLock<std::sync::Mutex<CString>> = OnceLock::new();
 
 fn resolve_target_url() -> &'static CString {
     TARGET_URL.get_or_init(|| {
-        let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
-        CString::new(format!("http://{}", cfg.http_addr())).expect("valid target URL")
+        let port = hooks_network::backend_http_port();
+        CString::new(format!("http://127.0.0.1:{port}")).expect("valid target URL")
     })
 }
 
@@ -38,6 +37,7 @@ pub extern "C" fn ProjectR_Hook_Init() -> bool {
         count += shield_guard::win::install();
         ACTIVE_HOOK_COUNT.store(count, Ordering::SeqCst);
         trainer::win::spawn_hotkey_watcher();
+        hooks_console::win::start_console_bridge();
     }
 
     true
@@ -48,7 +48,10 @@ pub extern "C" fn ProjectR_Hook_Shutdown() {
     INITIALIZED.store(false, Ordering::SeqCst);
     ACTIVE_HOOK_COUNT.store(0, Ordering::SeqCst);
     #[cfg(windows)]
-    trainer::win::stop_hotkey_watcher();
+    {
+        trainer::win::stop_hotkey_watcher();
+        hooks_console::win::stop_console_bridge();
+    }
 }
 
 #[no_mangle]

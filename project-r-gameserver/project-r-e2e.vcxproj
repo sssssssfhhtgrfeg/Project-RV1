@@ -102,6 +102,8 @@
     <ClInclude Include="events.h" />
     <ClInclude Include="crash_handler.h" />
     <ClInclude Include="e2e_test.h" />
+    <ClInclude Include="auto_update_manifest.h" />
+    <ClInclude Include="sandbox.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="e2e_main.cpp" />
@@ -122,6 +124,8 @@
     <ClCompile Include="hardware_scaler.cpp" />
     <ClCompile Include="events.cpp" />
     <ClCompile Include="crash_handler.cpp" />
+    <ClCompile Include="auto_update_manifest.cpp" />
+    <ClCompile Include="sandbox.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

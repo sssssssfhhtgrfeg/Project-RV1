@@ -15,6 +15,7 @@
 #include "metaverse.h"
 #include "npcs.h"
 #include "playlist_registry.h"
+#include "sandbox.h"
 #include "stw.h"
 #include "ue_helpers.h"
 
@@ -912,6 +913,23 @@ bool GameServerNet::OnHostCommand(uint32_t player_id, const std::string& command
         }
         SendMessage(copy, NetMessageType::Control, "Given\n" + argument);
         return true;
+    }
+    // Sandbox commands (giveweapon, listassets, modweapon, spawnbot, spawnboss,
+    // hirenpc, spawnsidekick, givewingsuit, toggleglide, spawnrebootvan,
+    // spawnvehicle, giveselfrevive, god, infammo, instantreload, setgravity,
+    // timescale, skiptostorm, botsfreeze, ping, cheatscript) route through
+    // GameModeManager::ApplyHostCommand -> Sandbox::Execute.
+    if (gm.ApplyHostCommand(cmd, argument)) {
+        const std::string reply = "HostCommand\n" + cmd + "\n" + argument + "\n" +
+                                  Sandbox::Instance().LastMessage();
+        Broadcast(NetMessageType::Control, reply, player_id);
+        SendMessage(copy, NetMessageType::Control, reply);
+        return true;
+    }
+    if (Sandbox::Instance().IsCommand(cmd)) {
+        const std::string reply = "Error\n" + Sandbox::Instance().LastMessage();
+        SendMessage(copy, NetMessageType::Control, reply);
+        return false;
     }
     SendMessage(copy, NetMessageType::Control, "Error\nUnknown host command: " + command);
     return false;

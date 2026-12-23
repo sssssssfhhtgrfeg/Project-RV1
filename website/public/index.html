@@ -3,26 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#07070c" />
-    <title>Project R — Offline Fortnite Preservation Suite (OT1 – v44.10)</title>
+    <meta name="theme-color" content="#0c0e12" />
+    <title>Project R — Offline Fortnite preservation suite</title>
     <meta
       name="description"
-      content="Project R is an offline, loopback-only preservation suite for Fortnite builds OT1 through v44.10: Rust backend, launcher, locker and V-Bucks vault, 24h Item Shop, and a 20-command Discord bot. Local portal, web installer, and guides for PC, Mac, Linux, workstations, consoles, and mobile."
+      content="Project R is a local, offline preservation suite for Fortnite builds OT1 through v44.10. Rust backend, launcher, hook, game server, locker, item shop, and Discord bot."
     />
-    <meta property="og:title" content="Project R — Offline Preservation Suite (OT1 – v44.10)" />
+    <meta property="og:title" content="Project R — Offline Fortnite preservation suite" />
     <meta
       property="og:description"
-      content="Play and preserve Fortnite builds offline on your own hardware. Local-only backend, launcher, vault, locker images, and a 20-command Discord bot."
+      content="Run local Fortnite builds offline. Auto-index new build files, edit your locker, and test gameplay with a local game server."
     />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -34,469 +28,450 @@
           <span class="brand-mark" aria-hidden="true">R</span>
           <span>Project R <small>OT1 – v44.10</small></span>
         </a>
-        <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="nav-links" aria-label="Open menu">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <path d="M4 7h16M4 12h16M4 17h16" />
-          </svg>
+        <button
+          class="nav-toggle"
+          type="button"
+          data-nav-toggle
+          aria-expanded="false"
+          aria-controls="nav-links"
+          aria-label="Open menu"
+        >
+          <span></span><span></span><span></span>
         </button>
         <nav class="nav-links" id="nav-links" data-nav-links aria-label="Main">
           <a href="#features">Features</a>
+          <a href="#launcher">Launcher</a>
+          <a href="#todo">Things to do</a>
+          <a href="#console">Console</a>
+          <a href="#ingame">In-game</a>
           <a href="#commands">Commands</a>
-          <a href="#hardware">Hardware</a>
+          <a href="#sandbox">Sandbox</a>
           <a href="#setup">Setup</a>
           <a href="#limits">Limits</a>
-          <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord</a>
           <a class="nav-cta" href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         </nav>
       </div>
     </header>
 
     <main id="main">
-      <!-- Hero -->
       <section class="hero" id="top">
         <div class="wrap hero-grid">
           <div>
-            <span class="pill"><span class="dot" aria-hidden="true"></span> Offline preservation suite · loopback only</span>
-            <h1>Your Fortnite history.<br /><span class="grad">Offline. On your terms.</span></h1>
-            <p class="hero-lead">
-              Project R keeps old Fortnite builds alive on hardware you already own. One local backend, one launcher, one
-              vault, and a Discord bot with 20 slash commands. No public servers. No live services. No game files bundled.
+            <p class="kicker">Local and offline by default</p>
+            <h1>Keep old Fortnite builds playable on your own machine.</h1>
+            <p class="lead">
+              Project R is a free, non-commercial preservation suite. It runs a local backend, a new launcher with a
+              Start Here guide and console bridge, a hook, a game server, and a web portal. You supply your own legally
+              obtained game files.
             </p>
-            <div class="hero-actions">
-              <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" />
-                </svg>
-                Download releases
-              </a>
-              <a class="btn btn-ghost" href="#commands">Explore the 20 commands</a>
-              <a class="btn btn-ghost" href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Join our Discord ↗</a>
+            <div class="actions">
+              <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Download releases</a>
+              <a class="btn" href="#todo">Things to do</a>
+              <a class="btn" href="#setup">Setup steps</a>
+              <a class="btn btn-quiet" href="http://127.0.0.1:3000" target="_blank" rel="noopener noreferrer">Open local portal</a>
             </div>
-            <p class="hero-note">Free, open source, non-commercial. You supply a legally obtained Fortnite build. Questions? <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Join the Project R Discord server ↗</a></p>
-
-            <div class="hero-stats" aria-label="Project highlights">
-              <div class="stat"><strong>OT1 – v44.10</strong><span>Build range</span></div>
-              <div class="stat"><strong>20 commands</strong><span>TypeScript + Rust bot</span></div>
-              <div class="stat"><strong>15 profiles</strong><span>PC, console, mobile</span></div>
-              <div class="stat"><strong>127.0.0.1</strong><span>Default bind address</span></div>
-            </div>
+            <p class="note">
+              The portal and backend bind to <code>127.0.0.1</code>. No game files are hosted here.
+            </p>
           </div>
-
-          <div class="hero-visual" aria-hidden="true">
-            <div class="window">
-              <div class="window-bar">
-                <span class="window-dots"><i></i><i></i><i></i></span>
-                <span>#project-r · Project R Bot</span>
-              </div>
-              <div class="window-body">
-                <div class="chat-line">
-                  <span class="avatar">R</span>
-                  <div class="embed green">
-                    <h3>Session Queued to Launch</h3>
-                    <p>
-                      <strong>Season:</strong> <code>v44.10</code> · <strong>Playlist:</strong>
-                      <code>Playlist_DefaultSolo</code> · <strong>Bot Fill:</strong> <code>99</code>
-                    </p>
-                    <p><strong>Target Device:</strong> <code>windows_desktop</code> · <strong>LAN Host:</strong> <code>127.0.0.1</code></p>
-                    <div class="embed-actions"><span class="fake-btn">Open Web Portal ↗</span></div>
-                    <div class="embed-footer">Project R • /help lists all 20 commands</div>
-                  </div>
-                </div>
-                <div class="chat-line">
-                  <span class="avatar">R</span>
-                  <div class="embed">
-                    <h3>Cosmetic Search: "peely"</h3>
-                    <p>
-                      <strong>Peely</strong> — Outfits • Legendary • S8<br />
-                      <code>AthenaCharacter:CID_..._Peely</code>
-                    </p>
-                    <div class="embed-actions"><span class="fake-btn">Open Web Portal ↗</span></div>
-                    <div class="embed-footer">Project R • /help lists all 20 commands</div>
-                  </div>
-                </div>
-                <div class="chat-input"><b>/play</b> playlist:Playlist_DefaultSolo bots:99</div>
-              </div>
-            </div>
-            <div class="terminal">
-              <div><span class="c">$</span> <span class="k">npm run dev</span> <span class="c"># local web portal</span></div>
-              <div><span class="ok">✓</span> Backend online on <span class="k">127.0.0.1:3551</span></div>
-              <div><span class="ok">✓</span> Bot gateway standby · <span class="k">20</span> commands registered</div>
-              <div><span class="ok">✓</span> Portal ready at <span class="k">http://127.0.0.1:3000</span></div>
-            </div>
+          <div class="summary-box" aria-label="Project facts">
+            <div class="summary-row"><span>Build range</span><strong>OT1 – v44.10</strong></div>
+            <div class="summary-row"><span>Backend</span><strong>Rust · Axum · loopback</strong></div>
+            <div class="summary-row"><span>Game server</span><strong>C++ · runtime reflection</strong></div>
+            <div class="summary-row"><span>Launcher</span><strong>Start Here · Play · Console</strong></div>
+            <div class="summary-row"><span>Console bridge</span><strong>Backend queue · hook poll</strong></div>
+            <div class="summary-row"><span>Portal</span><strong>React · 7 tabs · local API</strong></div>
+            <div class="summary-row"><span>Auto-update index</span><strong>JSON manifest + SQLite</strong></div>
+            <div class="summary-row"><span>Discord bot</span><strong>20 slash commands</strong></div>
           </div>
         </div>
       </section>
 
-      <!-- Features -->
       <section class="section" id="features">
         <div class="wrap">
-          <div class="section-head" data-reveal>
-            <p class="kicker">The suite</p>
-            <h2>Everything you need, in one local stack</h2>
-            <p class="lead">
-              The Rust workspace and a React web portal work together on your machine. Start a session, edit your locker,
-              or drive everything from Discord while the game is closed.
-            </p>
+          <div class="section-head">
+            <p class="kicker">What is included</p>
+            <h2>One local stack, clear parts</h2>
           </div>
-
-          <div class="feature-grid">
-            <article class="card" data-reveal>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="4" width="18" height="6" rx="2" />
-                  <rect x="3" y="14" width="18" height="6" rx="2" />
-                  <path d="M7 7h.01M7 17h.01" />
-                </svg>
-              </span>
+          <div class="grid-3">
+            <article class="card">
               <h3>Offline backend</h3>
-              <p>A local EOS and XMPP stack with profile, matchmaking, and vault services. It answers your client on loopback and never calls a live game service.</p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M5 4l14 8-14 8V4z" />
-                </svg>
-              </span>
-              <h3>Launcher &amp; build prep</h3>
-              <p>Pick your Fortnite folder, and the launcher clones the shipping executable, then writes isolated settings to a separate data folder.</p>
+              <p>Answers game status, content pages, cloud storage, storefront, profiles, and matchmaking on loopback.</p>
               <ul>
-                <li>Per-device <code>GameUserSettings.ini</code> and <code>DefaultEngine.ini</code></li>
-                <li>One-click offline session start and stop</li>
-                <li>Target device switch from desktop or Discord</li>
+                <li>Light switch and waiting room bypasses</li>
+                <li>Version checks always return no update</li>
+                <li>Local matchmaking points to 127.0.0.1:7777</li>
+                <li>Dynamic 0 V-Bucks storefront from the latest build</li>
               </ul>
             </article>
-
-            <article class="card" data-reveal>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 3l8 4v6c0 4.4-3.4 7.4-8 8-4.6-.6-8-3.6-8-8V7l8-4z" />
-                  <path d="M9 12l2 2 4-4" />
-                </svg>
-              </span>
-              <h3>Locker, vault &amp; stats</h3>
-              <p>Manage your offline profile from the web portal or from Discord. Your changes stay in a local vault file on your machine.</p>
+            <article class="card">
+              <h3>Auto-update pipeline</h3>
+              <p>Scans new Fortnite build files and AES key files before launch. It writes a versioned manifest and SQLite index.</p>
               <ul>
-                <li>Cosmetics, V-Bucks, career stats, Battle Pass level</li>
-                <li>Search, grant, revoke, and equip loadout slots</li>
-                <li>Locker image export without opening the game</li>
+                <li>Cosmetics, passes, storefront, weapons, bots, vehicles, sidekicks, abilities</li>
+                <li>Launcher pre-launch sync</li>
+                <li>Backend watcher rescans on file changes</li>
+                <li>Game server reads the same manifest</li>
               </ul>
             </article>
-
-            <article class="card" data-reveal>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 5h16v11H8l-4 3V5z" />
-                  <path d="M8 9h8M8 12h5" />
-                </svg>
-              </span>
-              <h3>Discord bot · 20 commands</h3>
-              <p>The same command set runs in the TypeScript portal gateway and in Rust <code>ProjectR-Bot</code>. Every reply has an <strong>Open Web Portal</strong> button, and errors are visible only to you.</p>
+            <article class="card">
+              <h3>Launcher and hook</h3>
+              <p>Starts the local session, injects the hook, and redirects Epic and Akamai traffic to the local backend.</p>
+              <ul>
+                <li>WinHTTP, libcurl, and OpenSSL hooks</li>
+                <li>HTTP redirect to 127.0.0.1 with SSL checks disabled</li>
+                <li>Pak and IoStore signature check patches</li>
+                <li>Isolated save folder with <code>-saveddirsuffix=ProjectR</code></li>
+              </ul>
             </article>
-
-            <article class="card" data-reveal>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 7h16l-1.5 12h-13L4 7z" />
-                  <path d="M9 7V5a3 3 0 0 1 6 0v2" />
-                </svg>
-              </span>
-              <h3>Shop, quests, events &amp; replays</h3>
-              <p>The Item Shop rotates automatically at <code>00:00 UTC</code>, with 4 daily and 5 weekly quests stored in redb. 18 live map events run through <code>!event</code>, and <code>.prdemo</code> replays open in the admin viewer. Save the World missions list from Stonewood to Twine Peaks.</p>
+            <article class="card">
+              <h3>Locker and vault</h3>
+              <p>Edit your offline profile from the web portal without launching the game.</p>
+              <ul>
+                <li>Search and merge local cosmetics</li>
+                <li>Grant, revoke, and equip loadout slots</li>
+                <li>V-Bucks, stats, and Battle Pass level</li>
+                <li>Locker image export</li>
+              </ul>
             </article>
-
-            <article class="card" data-reveal>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z" />
-                  <path d="M12 8v4M12 15.5h.01" />
-                </svg>
-              </span>
-              <h3>Shield, bridge &amp; admin</h3>
-              <p>ProjectR-Shield checks Windows, handheld, Linux/Steam Deck, Apple Silicon via CrossOver, Xbox, PlayStation, iOS, and Android clients. Wine/Proton and CrossOver libraries are whitelisted, and Mac frame spikes are normalized. Console and mobile clients use Heartbeat Mode with signed tokens and server-side gameplay checks, so no Windows module list is needed. A local Root CA and DNS/TLS bridge serve all LAN bundles. The bearer-token <code>/admin</code> dashboard shows servers, players, suspicion scores, replays, bans, grants, and events.</p>
+            <article class="card">
+              <h3>Game server sandbox</h3>
+              <p>Runtime reflection commands for weapons, AI, vehicles, and mechanics. No hardcoded offsets.</p>
+              <ul>
+                <li>Auto-indexed weapon spawner and tuner</li>
+                <li>Bots, bosses, hireable NPCs, sidekicks</li>
+                <li>Wingsuit, Reboot Van, self-revive</li>
+                <li>God mode, gravity, time scale, storm skip</li>
+              </ul>
             </article>
-
-            <article class="card" data-reveal>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="4" y="4" width="16" height="7" rx="2" />
-                  <rect x="4" y="14" width="16" height="6" rx="2" />
-                  <path d="M8 7.5h.01M8 17h.01M12 17h4" />
-                </svg>
-              </span>
-              <h3>Hardware scaling &amp; orchestrator</h3>
-              <p>One headless server process spawns per match on dynamic UDP ports from 7777 upward and is released on <code>!end</code>. Tick rate, replication cull distance, actor budget, and AI/NPC frequency scale down for phones and tablets (iOS, Android), Steam Deck, PS4, Xbox One, and handhelds. A Vectored Exception Handler logs the active UObject/UFunction and posts crash reports, and <code>ProjectR-E2E.exe --e2e-test</code> runs the backend and two clients automatically.</p>
+            <article class="card">
+              <h3>Portal and Discord bot</h3>
+              <p>A local control panel for the vault, shop, auto-update index, and bot setup.</p>
+              <ul>
+                <li>No build step needed to run the portal in dev</li>
+                <li>Cosmetics and auto-update API endpoints</li>
+                <li>20 slash commands with copy buttons</li>
+                <li>Install scripts and config downloads</li>
+              </ul>
             </article>
           </div>
         </div>
       </section>
 
-      <!-- Commands -->
+      <section class="section" id="launcher">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">New launcher</p>
+            <h2>Start Here, Play, and Console</h2>
+            <p class="section-lead">The launcher now opens on a short start page. It explains the new tools and turns the setup steps into buttons.</p>
+          </div>
+          <div class="grid-3">
+            <article class="card">
+              <h3>Start Here</h3>
+              <p>A task list with one-click actions. Open Play, prepare the client, scan build files, start the session, open the portal, or jump to Console.</p>
+              <ul>
+                <li>Links to the local portal, website, and README</li>
+                <li>Short list of what is new</li>
+                <li>Quick buttons for Locker, ShopAI, Backport, Shield, and Account</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Play and Setup</h3>
+              <p>Choose a season from OT1 to v44.10, scan for local builds, pick a device, and start an offline session.</p>
+              <ul>
+                <li>Auto-detect version from the build folder</li>
+                <li>Pre-launch auto-update scan before every session</li>
+                <li>Injects the hook and the game server DLL</li>
+                <li>Isolated save folder with <code>-saveddirsuffix=ProjectR</code></li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Console tab</h3>
+              <p>Type a sandbox or host command, send it, and see recent results. The hook runs it inside the game.</p>
+              <ul>
+                <li>Quick command buttons</li>
+                <li>Hook status and pending count</li>
+                <li>Recent command history with results</li>
+                <li>Same queue as the portal Console tab</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="todo">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Start here</p>
+            <h2>Things to do</h2>
+            <p class="section-lead">Follow these steps in order. The launcher has the same list on its Start Here tab.</p>
+          </div>
+          <ol class="steps">
+            <li><strong>Pick your build folder and season.</strong> Open the launcher and set the folder for your legally obtained Fortnite build.</li>
+            <li><strong>Prepare the client.</strong> Click Prepare &amp; Clone Client for your target device.</li>
+            <li><strong>Scan new build files.</strong> Click Scan in the launcher or portal. The scan writes the manifest and SQLite index. It also runs before every launch.</li>
+            <li><strong>Start the offline session.</strong> Click Play Offline Session. The launcher starts the backend, Discord bot, hook, game server, and client.</li>
+            <li><strong>Open the local portal.</strong> Go to <code>http://127.0.0.1:3000</code> to edit your locker, rotate the shop, check updates, and send console commands.</li>
+            <li><strong>Try a console command.</strong> Open Console, pick a quick command such as <code>god</code> or <code>spawnbot 10</code>, and click Queue command.</li>
+            <li><strong>Explore more.</strong> Use the Locker, ShopAI, Backport, Shield, Account, and Discord bot tabs. The bot has 20 slash commands, including <code>/play</code>.</li>
+          </ol>
+          <div class="grid-3">
+            <article class="card">
+              <h3>More to try</h3>
+              <ul>
+                <li>Grant and equip cosmetics in Locker</li>
+                <li>Rotate the 0 V-Bucks shop</li>
+                <li>Spawn bosses, bots, NPCs, sidekicks, and vehicles</li>
+                <li>Change gravity, time scale, and storm phase</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>New website</h3>
+              <p>This page is the short guide. It covers the launcher, the task list, console bridge examples, sandbox commands, setup, and limits.</p>
+              <ul>
+                <li>No backend or secrets in the site</li>
+                <li>Copy buttons for every command example</li>
+                <li>Works as a static page</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Local portal</h3>
+              <p>The portal has seven tabs: Overview, Locker, Shop, Console, Discord bot, Auto-update, and Downloads.</p>
+              <ul>
+                <li>Overview shows things to do and what is new</li>
+                <li>Console shows hook state and command results</li>
+                <li>Auto-update shows indexed build assets</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="console">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">New bridge</p>
+            <h2>Console command bridge</h2>
+            <p class="section-lead">Queue a command from the portal, the launcher, or a local script. The game hook collects it and calls the game server inside the running game.</p>
+          </div>
+          <div class="grid-2">
+            <article class="card">
+              <h3>How it works</h3>
+              <ol class="steps">
+                <li><strong>Queue.</strong> A tool sends a command to <code>POST /api/projectr/console/command</code> on the local backend.</li>
+                <li><strong>Poll.</strong> <code>ProjectR_Hook.dll</code> polls <code>GET /api/projectr/console/next</code> every 250 ms while the game runs.</li>
+                <li><strong>Run.</strong> The hook calls <code>ProjectR_GS_ApplyHostCommand</code> in <code>ProjectR_GS.dll</code> and posts the result to <code>POST /api/projectr/console/result</code>.</li>
+                <li><strong>Show.</strong> The portal and launcher show pending, done, and failed commands from <code>GET /api/projectr/console/history</code>.</li>
+              </ol>
+              <p class="muted">The backend keeps the last 200 commands in memory. Start a Play session with both DLLs enabled before you send commands.</p>
+            </article>
+            <article class="card">
+              <h3>Queue examples</h3>
+              <div class="code-list">
+                <div class="code-row"><code>spawnboss Boss_Titan</code><button type="button" class="copy-btn" data-copy="spawnboss Boss_Titan">Copy</button></div>
+                <div class="code-row"><code>spawnbot 10</code><button type="button" class="copy-btn" data-copy="spawnbot 10">Copy</button></div>
+                <div class="code-row"><code>giveweapon WID_Assault_Auto_Athena_SR 1</code><button type="button" class="copy-btn" data-copy="giveweapon WID_Assault_Auto_Athena_SR 1">Copy</button></div>
+                <div class="code-row"><code>cheatscript god; infammo; timescale 1.5</code><button type="button" class="copy-btn" data-copy="cheatscript god; infammo; timescale 1.5">Copy</button></div>
+                <div class="code-row"><code>curl -X POST http://127.0.0.1:3551/api/projectr/console/command -H "Content-Type: application/json" -d '{"command":"god","source":"curl"}'</code><button type="button" class="copy-btn" data-copy="curl -X POST http://127.0.0.1:3551/api/projectr/console/command -H &quot;Content-Type: application/json&quot; -d '{&quot;command&quot;:&quot;god&quot;,&quot;source&quot;:&quot;curl&quot;}'"&gt;Copy</button></div>
+              </div>
+              <p class="muted">Use the portal Console tab or the launcher Console tab for a simpler path. Both show the result and the hook state.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="ingame">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">In-game tutorial</p>
+            <h2>When you load into Fortnite</h2>
+            <p class="section-lead">Use this list after the client reaches the lobby. The launcher has started the backend and injected the hook and game server DLLs.</p>
+          </div>
+          <div class="grid-2">
+            <article class="card">
+              <h3>First five minutes</h3>
+              <ol class="steps">
+                <li><strong>Open Console.</strong> Pick the Console tab in the launcher or in the local portal.</li>
+                <li><strong>Check the badge.</strong> "Hook polling" means the hook is connected. "Hook waiting" means start a Play session with both DLLs.</li>
+                <li><strong>Test the bridge.</strong> Send <code>listassets weapons</code>. A done row with "Applied in ProjectR_GS" means the command reached the game server.</li>
+                <li><strong>Start or join a match.</strong> Use your selected playlist or the normal in-game start.</li>
+                <li><strong>Send a cheat.</strong> Try <code>god</code>, <code>infammo</code>, or <code>spawnbot 10</code>. Watch Recent commands for the result.</li>
+              </ol>
+            </article>
+            <article class="card">
+              <h3>Useful commands in a match</h3>
+              <div class="code-list">
+                <div class="code-row"><code>listassets weapons</code><button type="button" class="copy-btn" data-copy="listassets weapons">Copy</button></div>
+                <div class="code-row"><code>god</code> <code>infammo</code> <code>instantreload</code><button type="button" class="copy-btn" data-copy="god">Copy</button></div>
+                <div class="code-row"><code>spawnbot 10</code><button type="button" class="copy-btn" data-copy="spawnbot 10">Copy</button></div>
+                <div class="code-row"><code>spawnboss Boss_Titan</code><button type="button" class="copy-btn" data-copy="spawnboss Boss_Titan">Copy</button></div>
+                <div class="code-row"><code>giveweapon WID_Assault_Auto_Athena_SR 1</code><button type="button" class="copy-btn" data-copy="giveweapon WID_Assault_Auto_Athena_SR 1">Copy</button></div>
+                <div class="code-row"><code>cheatscript god; infammo; timescale 1.5</code><button type="button" class="copy-btn" data-copy="cheatscript god; infammo; timescale 1.5">Copy</button></div>
+              </div>
+              <p class="muted">Edit the locker and shop before launch. Restart the session if you change your profile while the game is open. If a command fails, check the arguments and make sure both DLLs are loaded.</p>
+            </article>
+          </div>
+          <p class="muted">The live in-game call path needs a real Fortnite client with <code>ProjectR_Hook.dll</code> and <code>ProjectR_GS.dll</code>. It was not tested in this build environment.</p>
+        </div>
+      </section>
+
       <section class="section" id="commands">
         <div class="wrap">
-          <div class="section-head" data-reveal>
+          <div class="section-head">
             <p class="kicker">Discord bot</p>
-            <h2>20 slash commands, one bot</h2>
-            <p class="lead">
-              Check the backend, queue a session, search cosmetics, or buy from today's shop without opening the game.
-              Pick a category, then copy any example into your Discord server.
-            </p>
+            <h2>20 slash commands</h2>
+            <p class="section-lead">Filter by group, then copy any example into your Discord client or terminal.</p>
           </div>
+          <div class="command-tools">
+            <div class="tabs" data-command-tabs role="tablist" aria-label="Command groups"></div>
+            <label class="search-box">
+              <span class="sr-only">Search commands</span>
+              <input type="search" placeholder="Search commands" data-command-search />
+            </label>
+          </div>
+          <p class="muted" data-command-count aria-live="polite"></p>
+          <div class="command-grid" data-command-list></div>
+        </div>
+      </section>
 
-          <div data-reveal>
-            <div class="command-toolbar">
-              <div class="tabs" role="tablist" aria-label="Command categories" data-command-tabs></div>
-              <span class="command-count" data-command-count>20 of 20 commands</span>
-            </div>
-            <div class="command-list" data-command-list>
-              <noscript><p class="note">Enable JavaScript to browse and copy the 20 slash commands, or read the full list in the README on GitHub.</p></noscript>
-            </div>
-
-            <div class="bot-notes">
-              <div class="note"><strong>Private replies</strong>/search answers privately and can take a few seconds on first use while the cosmetic index builds. Error replies are ephemeral too.</div>
-              <div class="note"><strong>One command set, two bots</strong>The TypeScript portal gateway and Rust <code>ProjectR-Bot</code> expose the same 20 commands. Set <code>PROJECTR_PORTAL_URL</code> for the portal button on the Rust bot.</div>
-              <div class="note"><strong>Honest labels</strong>"Bot Fill" is a placeholder bot count (0 – 99). It does not run real Creative or NPC AI.</div>
-              <div class="note"><strong>Bot offline?</strong>Set <code>DISCORD_BOT_TOKEN</code> and restart the bot or portal. Fixed: two descriptions were over Discord's 100-character limit, so command sync failed. The log now prints <code>Registered 20 Discord slash commands.</code> <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Get help on Discord ↗</a></div>
-            </div>
+      <section class="section" id="sandbox">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Game server</p>
+            <h2>Sandbox commands</h2>
+            <p class="section-lead">Send these through the console bridge, host command channel, or a cheat script while the game is running.</p>
+          </div>
+          <div class="grid-2">
+            <article class="card">
+              <h3>Weapons and assets</h3>
+              <div class="code-list">
+                <div class="code-row"><code>giveweapon &lt;AssetNameOrPath&gt; [Count]</code><button type="button" class="copy-btn" data-copy="giveweapon &lt;AssetNameOrPath&gt; [Count]">Copy</button></div>
+                <div class="code-row"><code>listassets &lt;Category&gt; [Filter]</code><button type="button" class="copy-btn" data-copy="listassets &lt;Category&gt; [Filter]">Copy</button></div>
+                <div class="code-row"><code>modweapon &lt;FireRateMult&gt; &lt;DamageMult&gt; &lt;NoRecoil 0|1&gt; &lt;NoSpread 0|1&gt;</code><button type="button" class="copy-btn" data-copy="modweapon &lt;FireRateMult&gt; &lt;DamageMult&gt; &lt;NoRecoil 0|1&gt; &lt;NoSpread 0|1&gt;">Copy</button></div>
+                <div class="code-row"><code>spawnvehicle &lt;VehicleName&gt;</code><button type="button" class="copy-btn" data-copy="spawnvehicle &lt;VehicleName&gt;">Copy</button></div>
+                <div class="code-row"><code>spawnsidekick [SidekickId]</code><button type="button" class="copy-btn" data-copy="spawnsidekick [SidekickId]">Copy</button></div>
+              </div>
+            </article>
+            <article class="card">
+              <h3>AI and mechanics</h3>
+              <div class="code-list">
+                <div class="code-row"><code>spawnbot [Count]</code><button type="button" class="copy-btn" data-copy="spawnbot [Count]">Copy</button></div>
+                <div class="code-row"><code>spawnboss &lt;BossNameOrPath&gt;</code><button type="button" class="copy-btn" data-copy="spawnboss &lt;BossNameOrPath&gt;">Copy</button></div>
+                <div class="code-row"><code>hirenpc [Archetype]</code><button type="button" class="copy-btn" data-copy="hirenpc [Archetype]">Copy</button></div>
+                <div class="code-row"><code>spawnrebootvan</code><button type="button" class="copy-btn" data-copy="spawnrebootvan">Copy</button></div>
+                <div class="code-row"><code>god</code> <code>infammo</code> <code>instantreload</code><button type="button" class="copy-btn" data-copy="god">Copy</button></div>
+                <div class="code-row"><code>givewingsuit</code> <code>toggleglide</code> <code>giveselfrevive</code><button type="button" class="copy-btn" data-copy="giveselfrevive">Copy</button></div>
+                <div class="code-row"><code>setgravity &lt;scale&gt;</code> <code>timescale &lt;value&gt;</code> <code>skiptostorm &lt;phase&gt;</code> <code>botsfreeze &lt;0|1&gt;</code><button type="button" class="copy-btn" data-copy="setgravity 0.5">Copy</button></div>
+              </div>
+            </article>
           </div>
         </div>
       </section>
 
-      <!-- Hardware -->
       <section class="section" id="hardware">
         <div class="wrap">
-          <div class="section-head" data-reveal>
-            <p class="kicker">Compatibility</p>
-            <h2>Built for the screens you already own</h2>
-            <p class="lead">
-              From a Windows desktop to a phone in your pocket, or a Samsung Chromebook. Tags show how each target runs and
-              how much of the path is verified.
-            </p>
+          <div class="section-head">
+            <p class="kicker">Platforms</p>
+            <h2>Hosts and client targets</h2>
           </div>
-
-          <div class="hw-grid">
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Windows Desktop</h3><span class="hw-tag native">Native</span></div><p>x64 with DX11 and DX12 profiles. The main path for the launcher, backend, and bot.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Gaming Laptops</h3><span class="hw-tag native">Native</span></div><p>144Hz – 240Hz DX12 profiles with VSync off and uncapped pacing.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Workstation Desktop</h3><span class="hw-tag native">Native</span></div><p>Xeon, Threadripper, Core i9, or Ryzen 9 with RTX or Radeon Pro. 4K DX12 profile, 240 FPS limit.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Workstation Laptop</h3><span class="hw-tag native">Native</span></div><p>Mobile workstations at 2560×1600 DX12 with a 165 FPS limit.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Windows Handhelds</h3><span class="hw-tag native">Native</span></div><p>ROG Ally, Ally X, Legion Go, and MSI Claw. Handheld DX11 performance profile.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Linux Desktop</h3><span class="hw-tag native">Native</span></div><p>Native Linux backend, launcher, and bot. The Win64 client runs through Proton or Wine.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Steam Deck</h3><span class="hw-tag native">Native</span></div><p>SteamOS and Bazzite. 1280×720 60 FPS DX11 profile with VR-friendly pacing.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Mac</h3><span class="hw-tag guide">Mixed</span></div><p>Apple Silicon and Intel. Native Mac builds up to v13.40, or Win64 builds through CrossOver, Whisky, or GPTK.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Chromebook</h3><span class="hw-tag guide">Guide</span></div><p>ChromeOS Linux (Crostini) or Android. Use the portal and bot without launching the game.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Xbox Dev Mode</h3><span class="hw-tag guide">Guide</span></div><p>Xbox Series X|S, Xbox One X|S, and Xbox One through UWP/GDK developer mode.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>PS4 (Jailbroken)</h3><span class="hw-tag guide">Guide</span></div><p>PS4, Slim, and Pro with GoldHEN fPKG. Needs the private-LAN bridge.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>PS5 (Jailbroken)</h3><span class="hw-tag guide">Guide</span></div><p>PS5, Slim, and Pro with etaHEN, kstuff, and Itemzflow loose folder installs.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Nintendo Switch</h3><span class="hw-tag guide">Homebrew</span></div><p>Switch, Lite, and OLED with Atmosphere. A Switch 2 profile is ready for future homebrew.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>iOS (iPhone &amp; iPad)</h3><span class="hw-tag bridge">LAN bridge</span></div><p>All supported builds (OT1 – v44.10). Patched IPA with OTA manifest or USB sideload, plus a Wi-Fi proxy and root CA. Bundle: <code>ProjectR-iOS-iPhone-iPad.zip</code>.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Android (Phone, Tablet &amp; Chromebook)</h3><span class="hw-tag bridge">LAN bridge</span></div><p>All supported builds (OT1 – v44.10). Patched APK with its own signing key, over Wi-Fi or a private Tailscale network. Bundle: <code>ProjectR-Android-APK.zip</code>.</p></article>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>Target</th><th>Host</th><th>Notes</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Windows PC, laptop, handheld</td><td>Windows</td><td>Full bundle with launcher, backend, hook, game server, and installer.</td></tr>
+                <tr><td>Linux desktop, Steam Deck</td><td>Linux</td><td>Run the backend natively and the Win64 client through Proton or Wine.</td></tr>
+                <tr><td>Mac (Apple Silicon or Intel)</td><td>macOS</td><td>Native Mac builds up to v13.40, or Win64 builds through CrossOver or GPTK.</td></tr>
+                <tr><td>Xbox Dev Mode, PS4, PS5, Switch</td><td>PC or Mac on private LAN</td><td>Enable the private-LAN bridge and follow the bundle guide.</td></tr>
+                <tr><td>iOS and Android</td><td>PC or Mac on private LAN</td><td>Use the patch scripts, your own signing key, and the private-LAN bridge.</td></tr>
+              </tbody>
+            </table>
           </div>
+          <p class="muted">Only loopback or private LAN addresses are supported. Never expose Project R ports to the public internet.</p>
         </div>
       </section>
 
-      <!-- Setup -->
       <section class="section" id="setup">
         <div class="wrap">
-          <div class="section-head" data-reveal>
+          <div class="section-head">
             <p class="kicker">Quick start</p>
-            <h2>From download to offline session in four steps</h2>
-            <p class="lead">You bring a locally stored Fortnite build that you are allowed to preserve. Project R does not ship or download game files.</p>
+            <h2>Four steps</h2>
           </div>
-
           <ol class="steps">
-            <li class="step" data-reveal>
-              <span class="step-num">1</span>
-              <h3>Get the files</h3>
-              <p>Download your platform bundle from GitHub Releases, or build all seven yourself: <code>build_release.ps1 -LanIp &lt;LAN IP&gt;</code> on Windows, <code>PROJECTR_LAN_IP=&lt;LAN IP&gt; bash build_release.sh</code> on Linux or macOS.</p>
-            </li>
-            <li class="step" data-reveal>
-              <span class="step-num">2</span>
-              <h3>Install for your host</h3>
-              <p>Windows: extract and run <code>Install-ProjectR.bat</code> (or <code>Launch-ProjectR.bat</code>). Linux / Steam Deck: <code>./install-projectr.sh</code>. Mac: <code>./Install-ProjectR.command</code>. Full steps are in the README.</p>
-            </li>
-            <li class="step" data-reveal>
-              <span class="step-num">3</span>
-              <h3>Pick your build folder and prepare</h3>
-              <p>Open Project R, select your local Fortnite build folder, choose a target device, then click <strong>Prepare &amp; Clone Client</strong>. This writes isolated settings in a separate data folder.</p>
-            </li>
-            <li class="step" data-reveal>
-              <span class="step-num">4</span>
-              <h3>Play and manage</h3>
-              <p>Click <strong>Play Offline Session</strong> in the launcher, or run <code>npm run dev</code> for the portal on <code>http://127.0.0.1:3000</code>. Consoles and phones use the LAN bridge bundle and guide.</p>
-            </li>
+            <li><strong>Get the files.</strong> Download a bundle from GitHub Releases, or build it with <code>build_release.ps1</code> on Windows or <code>build_release.sh</code> on Linux/macOS.</li>
+            <li><strong>Pick your build folder.</strong> Open the launcher Start Here tab, choose your legally obtained Fortnite build folder, and select a target device.</li>
+            <li><strong>Prepare and scan.</strong> Click Prepare and Clone Client. The launcher scans new build files and writes the auto-update manifest before the game starts.</li>
+            <li><strong>Play offline and use the console.</strong> Click Play Offline Session. Open Console in the launcher or portal to queue a command. Stop the session when you finish.</li>
           </ol>
-
-          <div class="download-row" data-reveal>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Windows</b> ProjectR-Windows-PC-Handheld.zip</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Linux / Steam Deck</b> ProjectR-Linux-SteamDeck.tar.gz</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Mac</b> ProjectR-Mac-AppleSilicon.zip</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>iOS</b> ProjectR-iOS-iPhone-iPad.zip</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Android</b> ProjectR-Android-APK.zip</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Xbox</b> ProjectR-Xbox-DevMode.zip</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>PS4 / PS5</b> ProjectR-PS4-PS5-JB.zip</a>
+          <div class="actions">
+            <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+            <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
+            <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/BUILD-WINDOWS.md" target="_blank" rel="noopener noreferrer">Windows build guide</a>
+            <a class="btn btn-quiet" href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord ↗</a>
           </div>
-          <p class="dl-note" data-reveal>No prebuilt files in Releases yet? Run the build scripts: they always create all seven bundles in <code>dist/</code>. A Windows bundle built on Linux has no <code>.exe</code> or <code>.dll</code> files; run <code>build_release.ps1</code> on Windows for those.</p>
         </div>
       </section>
 
-      <!-- Honest limits -->
       <section class="section" id="limits">
         <div class="wrap">
-          <div class="section-head" data-reveal>
-            <p class="kicker">No hype</p>
-            <h2>What Project R is, and what it is not</h2>
-            <p class="lead">You should know exactly what to expect before you download. These limits are part of the design, not a bug list.</p>
+          <div class="section-head">
+            <p class="kicker">Limits</p>
+            <h2>What this project does not claim</h2>
           </div>
-
-          <div class="limits-grid">
-            <article class="limits-card real" data-reveal>
-              <h3>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>
-                What is real today
-              </h3>
-              <ul>
-                <li><strong>Local offline stack:</strong> backend, launcher, bot, hook, shield crate, and shared crates build and run on loopback.</li>
-                <li><strong>Real vault edits:</strong> stats, V-Bucks, cosmetics, loadout, shop purchases, and Save the World missions save to your local vault.</li>
-                <li><strong>Multiplayer layer:</strong> XMPP WebSocket, friends and Party V2, custom matches with host commands, and a shared UDP game-server protocol with platform ids on Hello.</li>
-                <li><strong>20 Discord commands</strong> with the same behavior in the TypeScript and Rust bots.</li>
-                <li><strong>Seven release bundles</strong> in <code>dist/</code> for Windows PC/handheld, Linux/Steam Deck, Apple Silicon Mac, Xbox Dev Mode, jailbroken PS4/PS5, iOS, and Android.</li>
-                <li><strong>Your data stays home:</strong> the portal, backend, and admin API listen on <code>127.0.0.1</code>; the console bridge stays off until enabled for a private LAN.</li>
-              </ul>
+          <div class="grid-2">
+            <article class="card">
+              <h3>Real game checks</h3>
+              <p>
+                The Rust crates, portal build, and C++ game-server targets are checked by local builds and tests.
+                Real Fortnite client behavior, DLL injection, reflection calls, and signature patches were not tested in a live game client.
+                Test them with the build you supply.
+              </p>
             </article>
-
-            <article class="limits-card not" data-reveal>
-              <h3>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5M12 16.5h.01M10.3 4.2 2.8 17.5A1.8 1.8 0 0 0 4.4 20h15.2a1.8 1.8 0 0 0 1.6-2.5L13.7 4.2a2 2 0 0 0-3.4 0z" /></svg>
-                What it is not
-              </h3>
-              <ul>
-                <li><strong>No game files:</strong> no Fortnite binaries, assets, or leaked code are hosted here.</li>
-                <li><strong>Best-effort game server:</strong> bots, bosses, 30 service NPCs, hireable followers, STW husk waves, and Creative devices are reflection modules in <code>ProjectR_GS.dll</code>. They pass stub compilation and offline smoke tests, but they are not validated inside a real Fortnite process.</li>
-                <li><strong>No separate client DLL:</strong> Windows redirection uses the existing <code>ProjectR_Hook.dll</code> plus the LAN DNS/TLS bridge. Console, iOS, and Android bundles carry a Root CA, configuration, patch scripts, and guides. They include no game files or signed apps and are not tested installers.</li>
-                <li><strong>No live services:</strong> nothing here connects to or disrupts commercial servers or anti-cheat.</li>
-                <li><strong>No zero-crash promise:</strong> Windows binaries were not built with MSVC in this environment, and full cross-play was not verified on real console hardware. Test each build yourself.</li>
-              </ul>
+            <article class="card">
+              <h3>Pak scanning</h3>
+              <p>
+                The auto-update scanner reads file names and embedded asset strings. It does not decrypt encrypted pak files.
+                When an AES key is needed, provide the key file with your build.
+              </p>
             </article>
-          </div>
-        </div>
-      </section>
-
-      <!-- FAQ -->
-      <section class="section" id="faq">
-        <div class="wrap">
-          <div class="section-head" data-reveal>
-            <p class="kicker">Questions</p>
-            <h2>Short answers</h2>
-          </div>
-          <div class="faq" data-reveal>
-            <details>
-              <summary>Can I use the portal or Discord bot on my iPhone or Chromebook?</summary>
+            <article class="card">
+              <h3>No game files or live services</h3>
               <p>
-                Yes. The React portal, Rust backend, and TypeScript bot run on Node.js in ChromeOS Linux or on any home computer.
-                Open the portal on <code>127.0.0.1:3000</code> or use the Discord bot from the Discord app. Do not expose the portal
-                or backend ports to the public internet. The game client itself needs a supported local build on supported hardware.
+                This repository does not host game binaries, assets, or keys. It does not connect to live game services or bypass live anti-cheat.
+                Use it only with files you are allowed to preserve.
               </p>
-            </details>
-            <details>
-              <summary>Do iOS and Android work with all builds?</summary>
+            </article>
+            <article class="card">
+              <h3>Console bridge</h3>
               <p>
-                Yes. The launcher, config export, bundle builder, bridge plans, and Shield accept iOS and Android for every supported build
-                from <code>OT1</code> through <code>v44.10</code>. Patch the <code>.ipa</code> or <code>.apk</code> with the bundled script and your build
-                version, sign it yourself, and connect over the private LAN bridge. No signed app or game file is included, and neither target
-                was tested on a real phone or tablet here.
+                The queue, hook poll, and result flow are tested on loopback with automated checks. Running a command inside a real Fortnite client
+                needs the real game, the hook, and the game server DLL loaded together. That live path was not tested in this build environment.
               </p>
-            </details>
-            <details>
-              <summary>Where do I get Fortnite builds?</summary>
+            </article>
+            <article class="card">
+              <h3>Independent project</h3>
               <p>
-                Project R does not provide them. You must supply a legally obtained, locally stored build that you are authorized to
-                preserve and use. See the download and tutorial sections in the README for per-device steps.
+                Project R is not affiliated with, endorsed by, or sponsored by Epic Games or any console vendor.
+                It is non-commercial and intended for educational research and offline preservation.
               </p>
-            </details>
-            <details>
-              <summary>Is the 24h Item Shop connected to Epic's live shop?</summary>
-              <p>
-                No. The shop is a local <code>ProjectR-ShopAI</code> rotation stored in your vault. Purchases use offline V-Bucks and
-                never touch a live account or payment system.
-              </p>
-            </details>
-            <details>
-              <summary>Does ProjectR-Shield flag Wine, Proton, or CrossOver players?</summary>
-              <p>
-                No. The shield config lists Wine/Proton libraries (<code>winegstreamer</code>, <code>dxvk</code>, <code>vkd3d-proton</code>,
-                <code>gamescope</code>) and CrossOver/GPTK libraries (<code>libMoltenVK</code>, <code>D3DMetal</code>,
-                <code>wine64-preloader</code>) as exemptions, and clamps Rosetta/CrossOver frame spikes before movement checks run.
-                Blocked tools such as debuggers and injectors still score 200 and trigger a ban. These rules are unit-tested and pass
-                live backend smoke checks; they were not tested on real consoles or a real CrossOver install.
-              </p>
-            </details>
-            <details>
-              <summary>How do I add the bot to my Discord server?</summary>
-              <p>
-                Create a Discord application, set the redirect URI to <code>http://127.0.0.1:3000/auth/callback</code>, add the client
-                ID and guild ID to <code>ProjectR.toml</code>, set <code>DISCORD_BOT_TOKEN</code>, and start the portal or
-                <code>ProjectR-Bot</code>. Commands sync once globally, and duplicate server overrides are cleared. If commands do not show up:
-                set the token, restart the bot, look for <code>Registered 20 Discord slash commands.</code> in the log, and allow up to an hour for
-                global commands to appear. The old over-long <code>/platform</code> descriptions that made Discord reject the sync are fixed.
-              </p>
-            </details>
-            <details>
-              <summary>Is there a Discord community?</summary>
-              <p>
-                Yes. Join the Project R Discord server at <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">discord.gg/EU5dTS8aTf</a>
-                for setup help, bot logs, and build tips. You can also run the bot with the 20 commands in your own server.
-              </p>
-            </details>
-          </div>
-        </div>
-      </section>
-
-      <!-- CTA -->
-      <section class="section">
-        <div class="wrap">
-          <div class="cta-band" data-reveal>
-            <div>
-              <h2>Keep your favorite seasons alive.</h2>
-              <p>Read the setup guide, grab a release, and run your own offline slice of Fortnite history. Bring your own legally obtained build.</p>
-            </div>
-            <div class="hero-actions">
-              <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">Open the repository ↗</a>
-              <a class="btn btn-ghost" href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Join our Discord ↗</a>
-              <a class="btn btn-ghost" href="https://github.com/sssssssfhhtgrfeg/Project-RV1#readme" target="_blank" rel="noopener noreferrer">Read the README</a>
-            </div>
+            </article>
           </div>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <div class="wrap">
-        <div class="footer-grid">
-          <div class="footer-brand">
-            <a class="brand" href="#top">
-              <span class="brand-mark" aria-hidden="true">R</span>
-              <span>Project R</span>
-            </a>
-            <p>An independent, fan-made, non-commercial preservation project for educational research and offline local play.</p>
-          </div>
-          <nav class="footer-links" aria-label="Footer">
-            <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord</a>
-            <a href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">Website</a>
-            <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub</a>
-            <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases</a>
-            <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
-            <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/DISCLAIMER.md" target="_blank" rel="noopener noreferrer">Disclaimer</a>
-            <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
-            <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/.github/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
-          </nav>
-        </div>
-        <div class="footer-legal">
-          <span>© <span data-year>2026</span> Project R contributors. Not affiliated with, endorsed by, or sponsored by Epic Games or any console vendor.</span>
-          <span>No game files, binaries, or proprietary assets are hosted on this site. This site is static and holds no accounts, no cookies, and no trackers.</span>
-        </div>
+      <div class="wrap footer-row">
+        <span>© <span data-year>2026</span> Project R contributors.</span>
+        <span>
+          <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub</a>
+          ·
+          <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord</a>
+        </span>
       </div>
     </footer>
 
-    <script src="/app.js" defer></script>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>

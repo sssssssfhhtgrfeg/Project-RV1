@@ -36,6 +36,9 @@ struct BotSpawnRequest {
     BotTier Tier = BotTier::Combat;
     std::string DisplayName;
     double MaxHealth = 100.0;
+    // Optional auto-updated manifest selections applied at spawn time.
+    std::string CosmeticId;
+    std::string WeaponId;
 };
 
 struct BotState {
@@ -56,6 +59,8 @@ struct BotState {
     ProjectR::UE::UObject* Controller = nullptr;
     ProjectR::UE::UObject* Pawn = nullptr;
     std::vector<std::string> DropItems;
+    std::string CosmeticId;
+    std::string WeaponId;
     std::string MedallionId;
     std::string BoonId;
     std::string SpriteId;

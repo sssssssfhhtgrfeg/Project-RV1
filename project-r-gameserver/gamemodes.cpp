@@ -11,6 +11,7 @@
 #include "npcs.h"
 #include "playlist_registry.h"
 #include "rewards.h"
+#include "sandbox.h"
 #include "stw.h"
 #include "version_pack.h"
 
@@ -731,6 +732,11 @@ void GameModeManager::ResetMatchRuntime() {
     g_runtime.StormMaxPhases = phases;
 }
 
+void GameModeManager::SetTimeScale(double scale) {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    g_runtime.TimeScale = std::clamp(scale, 0.1, 5.0);
+}
+
 uint32_t GameModeManager::TickRate() const {
     const double effective = HardwareScaler::Instance().EffectiveTickRate(static_cast<double>(g_tick_rate.load()));
     return static_cast<uint32_t>(std::max(20.0, static_cast<double>(std::lround(effective))));
@@ -758,6 +764,7 @@ void GameModeManager::StartMatch() {
         g_runtime.InventoryGoldBars = g_rules.StartingGoldBars;
         for (const auto& weapon : g_rules.StartingWeapons) g_runtime.GrantedWeapons.push_back(weapon);
     }
+    Sandbox::Instance().ResetForMatch();
     BotManager::Instance().SpawnBotsForMatch();
     NpcManager::Instance().ResetForMatch();
     if (ProjectR::UE::ReflectionResolver::Instance().IsInitialized()) {
@@ -796,6 +803,11 @@ void GameModeManager::EndMatch() {
 bool GameModeManager::ApplyHostCommand(const std::string& command, const std::string& argument) {
     std::string cmd = Lower(command);
     if (!cmd.empty() && cmd[0] == '!') cmd.erase(0, 1);
+    // Sandbox commands (giveweapon/listassets/modweapon/spawnbot/spawnboss/
+    // hirenpc/spawnsidekick/givewingsuit/toggleglide/spawnrebootvan/spawnvehicle/
+    // giveselfrevive/god/infammo/instantreload/setgravity/timescale/skiptostorm/
+    // botsfreeze/ping/cheatscript) are handled by the reflection sandbox first.
+    if (Sandbox::Instance().Execute(command, argument)) return true;
     if (cmd == "start") {
         StartMatch();
         return true;
@@ -943,11 +955,17 @@ void GameModeManager::TickOnce(double delta_seconds) {
 
     SetServerCrashContext("GameModeManager", "TickOnce");
 
+    const MatchRuntime runtime_snapshot = Runtime();
+    const double time_scale = std::clamp(runtime_snapshot.TimeScale, 0.1, 5.0);
+    const double sim_dt = delta_seconds * time_scale;
+    const bool bots_frozen = Sandbox::Instance().BotsFrozen();
+
     // Order matters: gameplay hooks before bots so bots see fresh positions.
-    GameServerNet::Instance().Tick(delta_seconds);
-    EventsManager::Instance().Tick(delta_seconds);
-    GameplayModern::Instance().Tick(delta_seconds);
-    TickRules(delta_seconds);
+    GameServerNet::Instance().Tick(sim_dt);
+    EventsManager::Instance().Tick(sim_dt);
+    GameplayModern::Instance().Tick(sim_dt);
+    Sandbox::Instance().Tick(sim_dt);
+    TickRules(sim_dt);
 
     // Bot, NPC and reward cadence follow the hardware scaler profile so
     // Steam Deck / PS4 / Xbox One sessions stay above 60 FPS budgets.
@@ -958,23 +976,28 @@ void GameModeManager::TickOnce(double delta_seconds) {
     {
         const PerformanceSettings perf = HardwareScaler::Instance().Current();
         std::lock_guard<std::mutex> lock(cadence_mtx);
-        bot_accum += delta_seconds;
-        npc_accum += delta_seconds;
+        if (bots_frozen) {
+            // botsfreeze 1: pause bot AI ticks and movement completely.
+            bot_accum = 0.0;
+        } else {
+            bot_accum += sim_dt;
+        }
+        npc_accum += sim_dt;
         const double bot_step = 1.0 / std::max(1.0, perf.AiUpdateHz);
         const double npc_step = 1.0 / std::max(1.0, perf.NpcUpdateHz);
-        if (bot_accum >= bot_step) {
-            const double step = bot_accum;
+        if (!bots_frozen && bot_accum >= bot_step) {
+            const double step = std::min(bot_accum, 0.5);
             bot_accum = 0.0;
             BotManager::Instance().TickBots(step);
         }
         if (npc_accum >= npc_step) {
-            const double step = npc_accum;
+            const double step = std::min(npc_accum, 0.5);
             npc_accum = 0.0;
             NpcManager::Instance().Tick(step);
         }
         const auto mode = CurrentMode();
         if (mode == GamePlaylistMode::Creative || mode == GamePlaylistMode::PartyRoyale) {
-            reward_accum += delta_seconds;
+            reward_accum += sim_dt;
             if (reward_accum >= 900.0) {
                 reward_accum = 0.0;
                 MatchRewardPayload reward;
@@ -986,9 +1009,9 @@ void GameModeManager::TickOnce(double delta_seconds) {
             reward_accum = 0.0;
         }
     }
-    StwManager::Instance().Tick(delta_seconds);
-    CreativeManager::Instance().Tick(delta_seconds);
-    MetaverseManager::Instance().Tick(delta_seconds);
+    StwManager::Instance().Tick(sim_dt);
+    CreativeManager::Instance().Tick(sim_dt);
+    MetaverseManager::Instance().Tick(sim_dt);
     ClearServerCrashContext();
 }
 

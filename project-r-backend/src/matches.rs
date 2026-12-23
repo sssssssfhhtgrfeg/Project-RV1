@@ -716,6 +716,80 @@ pub async fn leave_match(
 }
 
 // ---------------------------------------------------------------------------
+/// Broadcast an XMPP `Play` stanza so the offline client joins 127.0.0.1:7777
+/// immediately with zero queue delay.
+pub fn broadcast_play(
+    state: &AppState,
+    account_id: &str,
+    session_id: &str,
+    playlist_id: &str,
+    server_address: &str,
+    server_port: u16,
+) {
+    let payload = json!({
+        "accountId": account_id,
+        "sessionId": session_id,
+        "playlistId": playlist_id,
+        "serverAddress": server_address,
+        "serverPort": server_port,
+        "queueTime": 0,
+        "matchmaking": "offline",
+    });
+    let stanza = build_xmpp_notification("Play", account_id, payload);
+    let _ = state.xmpp_tx.send(stanza);
+}
+
+fn offline_session_id(account_id: &str) -> String {
+    let clean: String = account_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if clean.is_empty() {
+        "projectr_local_7777".to_string()
+    } else {
+        format!("projectr_{clean}_7777")
+    }
+}
+
+/// `GET /fortnite/api/matchmaking/session/findPlayer/:account_id`
+/// Immediately returns a local session on 127.0.0.1:7777 and emits XMPP Play.
+pub async fn matchmaking_find_player(
+    Path(account_id): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let host = effective_advertised_host(&state);
+    let port = state.config.network.gameserver_udp_port;
+    let playlist_id = state
+        .remote_launcher
+        .read()
+        .ok()
+        .map(|l| l.playlist_id.clone())
+        .unwrap_or_else(|| "Playlist_DefaultSolo".to_string());
+    let session_id = offline_session_id(&account_id);
+    broadcast_play(&state, &account_id, &session_id, &playlist_id, &host, port);
+    Json(json!({
+        "id": session_id,
+        "sessionId": session_id,
+        "accountId": account_id,
+        "ownerId": account_id,
+        "serverAddress": host,
+        "serverPort": port,
+        "playlistId": playlist_id,
+        "region": "LOCAL",
+        "queueTime": 0,
+        "estimatedWaitSec": 0,
+        "joinable": true,
+        "started": false,
+        "attributes": {
+            "REGION_s": "LOCAL",
+            "SUBDOMAIN_s": "projectr-offline",
+            "PLAYLIST_s": playlist_id,
+            "SERVERADDR_s": host,
+            "SERVERPORT_s": port.to_string()
+        }
+    }))
+}
+
 // Matchmaking ticket and session (replaces the old static stubs)
 // ---------------------------------------------------------------------------
 
@@ -828,6 +902,15 @@ pub async fn matchmaking_ticket(
         "version": 2,
         "accountId": account_id,
     });
+    let session_port = match_info
+        .as_ref()
+        .map(|m| m.udp_port)
+        .unwrap_or(state.config.network.gameserver_udp_port);
+    let session_id = match_info
+        .as_ref()
+        .map(|m| m.session_id.clone())
+        .unwrap_or_else(|| offline_session_id(&account_id));
+    broadcast_play(&state, &account_id, &session_id, &effective_playlist, &host, session_port);
     let encoded = base64_encode(payload_json.to_string().as_bytes());
     (
         StatusCode::OK,
@@ -840,7 +923,11 @@ pub async fn matchmaking_ticket(
             "playlistId": effective_playlist,
             "customKey": match_info.as_ref().map(|m| m.key.clone()),
             "matchId": match_info.as_ref().map(|m| m.match_id.clone()),
-            "sessionId": match_info.as_ref().map(|m| m.session_id.clone()),
+            "sessionId": session_id,
+            "serverAddress": host,
+            "serverPort": session_port,
+            "queueTime": 0,
+            "estimatedWaitSec": 0,
             "rules": rules,
             "expiresInSeconds": 300,
         })),
@@ -895,8 +982,12 @@ pub async fn matchmaking_session_info(
         .map(|d| d.family)
         .unwrap_or_else(|| "battle_royale".to_string());
     let game_mode = if family == "stw" { "FORTSTW" } else { "FORTATHENA" };
+    let session_id_out = matched.as_ref().map(|m| m.session_id.clone()).unwrap_or_else(|| session_id.clone());
+    let play_account = owner.clone();
+    broadcast_play(&state, &play_account, &session_id_out, &playlist_id, &host, port);
     Json(json!({
-        "id": matched.as_ref().map(|m| m.session_id.clone()).unwrap_or(session_id),
+        "id": session_id_out,
+        "sessionId": matched.as_ref().map(|m| m.session_id.clone()).unwrap_or(session_id),
         "matchId": matched.as_ref().map(|m| m.match_id.clone()),
         "customKey": custom_key,
         "ownerId": owner,

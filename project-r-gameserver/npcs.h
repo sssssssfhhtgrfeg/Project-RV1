@@ -101,6 +101,9 @@ public:
     bool AddGoldBars(ProjectR::UE::UObject* player_controller, int amount, int* out_balance = nullptr);
 
     // Hireable followers.
+    // Sandbox helper: spawns a friendly follower next to the player already
+    // contracted to the player's squad (no Gold Bars required).
+    uint64_t SpawnHiredFollower(ProjectR::UE::UObject* player_controller, const std::string& archetype = "");
     bool TryHire(ProjectR::UE::UObject* player_controller, uint64_t npc_actor_id);
     bool DismissFollower(ProjectR::UE::UObject* player_controller);
     bool IssueSquadPing(ProjectR::UE::UObject* player_controller, const std::string& command);
