@@ -10,13 +10,16 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include "auto_update_manifest.h"
 #include "events.h"
 #include "gamemodes.h"
 #include "gameserver_net.h"
 #include "hardware_scaler.h"
 #include "playlist_registry.h"
+#include "sandbox.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -477,6 +480,110 @@ E2EResult RunE2ETest(const E2EOptions& options) {
                                      std::string(registry_has_default ? "yes" : "no"));
         }
         manager.SetBuildVersion(previous_version);
+    }
+
+    // ---- 4c. Auto-update manifest + sandbox command parsing ------------------
+    {
+        auto& manager = GameModeManager::Instance();
+        const std::string sample_manifest = R"({
+          "schema": 1,
+          "updatedAt": "2026-01-01T00:00:00Z",
+          "buildVersion": "45.00",
+          "cosmetics": [
+            {"id":"CID_Sandbox_Hero","name":"CID_Sandbox_Hero","kind":"AthenaCharacter","templateId":"AthenaCharacter:CID_Sandbox_Hero","path":"/Game/Athena/Items/Cosmetics/Characters/CID_Sandbox_Hero.CID_Sandbox_Hero","source":"test"},
+            {"id":"BID_Sandbox_Back","name":"BID_Sandbox_Back","kind":"AthenaBackpack","templateId":"AthenaBackpack:BID_Sandbox_Back","path":"","source":"test"}
+          ],
+          "passes": [{"id":"AthenaSeasonItemDefinition_S45","name":"AthenaSeasonItemDefinition_S45","kind":"AthenaSeasonItemDefinition","source":"test"}],
+          "storefront": [{"id":"Offer_Sandbox_Bundle","name":"Offer_Sandbox_Bundle","kind":"FortCatalogOffer","source":"test"}],
+          "gameplay": {
+            "weapons": [
+              {"id":"WID_Sandbox_Rifle","name":"WID_Sandbox_Rifle","kind":"FortWeaponRangedItemDefinition","templateId":"AthenaWeapon:WID_Sandbox_Rifle","path":"/Game/Weapons/WID_Sandbox_Rifle.WID_Sandbox_Rifle","source":"test"},
+              {"id":"WID_Sandbox_Shotgun","name":"WID_Sandbox_Shotgun","kind":"FortWeaponRangedItemDefinition","source":"test"}
+            ],
+            "bots": [{"id":"Bot_Sandbox","name":"Bot_Sandbox","kind":"FortAthenaAIBotCustomizationData","source":"test"}],
+            "bosses": [{"id":"Boss_Sandbox","name":"Boss_Sandbox","kind":"FortAthenaAIBotCustomizationData","source":"test"}],
+            "vehicles": [{"id":"Vehicle_Sandbox","name":"Vehicle_Sandbox","kind":"FortAthenaVehicle","source":"test"}],
+            "sidekicks": [{"id":"Sidekick_Sandbox","name":"Sidekick_Sandbox","kind":"FortSidekick","source":"test"}],
+            "abilities": [{"id":"Athena_Wingsuit","name":"Athena_Wingsuit","kind":"FortGameplayAbility","source":"test"}]
+          },
+          "counts": {"cosmetics":2,"passes":1,"storefront":1,"weapons":2,"bots":1,"bosses":1,"vehicles":1,"sidekicks":1,"abilities":1,"total":11}
+        })";
+        AutoUpdateManifest parsed;
+        const bool parsed_ok = AutoUpdateManifestStore::ParseManifestJson(sample_manifest, parsed);
+        auto& manifest_store = AutoUpdateManifestStore::Instance();
+        const bool loaded = parsed_ok && manifest_store.ReloadFromJson(sample_manifest, "e2e");
+        AutoAsset weapon_hit;
+        const bool weapon_found = loaded && manifest_store.FindAsset(AutoAssetCategory::Weapons, "WID_Sandbox_Rifle", weapon_hit);
+        if (parsed_ok && parsed.BuildVersion == "45.00" && parsed.Count(AutoAssetCategory::Cosmetics) == 2 &&
+            parsed.Count(AutoAssetCategory::Passes) == 1 && parsed.Count(AutoAssetCategory::Storefront) == 1 &&
+            parsed.Count(AutoAssetCategory::Weapons) == 2 && parsed.Count(AutoAssetCategory::Sidekicks) == 1 &&
+            parsed.TotalCount() == 11 && loaded && weapon_found &&
+            weapon_hit.TemplateId == "AthenaWeapon:WID_Sandbox_Rifle") {
+            pass("sandbox-manifest", "parsed build 45.00 manifest: 11 indexed assets, weapon lookup by id/template OK");
+        } else {
+            fail("sandbox-manifest", "parse/load/lookup failed");
+        }
+
+        auto& sandbox = Sandbox::Instance();
+        WeaponModSettings mods;
+        std::string mod_error;
+        const bool mods_ok = Sandbox::ParseWeaponModArgs("1.5 2.5 1 0", mods, mod_error) &&
+                             mods.FireRateMult == 1.5 && mods.DamageMult == 2.5 && mods.NoRecoil && !mods.NoSpread &&
+                             !Sandbox::ParseWeaponModArgs("bad args", mods, mod_error);
+        const bool list_ok = sandbox.Execute("listassets", "weapons WID_Sandbox");
+        const std::vector<std::string> listed = sandbox.LastAssets();
+        const bool list_match = list_ok && listed.size() == 2 &&
+                                std::find(listed.begin(), listed.end(), "WID_Sandbox_Rifle") != listed.end() &&
+                                std::find(listed.begin(), listed.end(), "WID_Sandbox_Shotgun") != listed.end();
+        const bool not_in_game_give = !sandbox.Execute("giveweapon", "WID_Sandbox_Rifle 2") &&
+                                      sandbox.LastMessage().find("not in-game") != std::string::npos;
+        const bool not_in_game_mod = !sandbox.Execute("modweapon", "1.5 2.5 1 0") &&
+                                     sandbox.LastMessage().find("not in-game") != std::string::npos;
+        const bool invalid_category = !sandbox.Execute("listassets", "not_a_category");
+        const bool helpers_ok = mods_ok && list_match && not_in_game_give && not_in_game_mod && invalid_category &&
+                                !sandbox.Execute("modweapon", "bad args");
+        if (helpers_ok) {
+            pass("sandbox-commands", "manifest listassets (2 filtered weapons), modweapon parser, safe not-in-game failures");
+        } else {
+            fail("sandbox-commands", std::string("mods=") + (mods_ok ? "yes" : "no") +
+                                         " list=" + (list_match ? "yes" : "no") +
+                                         " give_fail=" + (not_in_game_give ? "yes" : "no") +
+                                         " mod_fail=" + (not_in_game_mod ? "yes" : "no") +
+                                         " msg='" + sandbox.LastMessage() + "'");
+        }
+
+        const bool god_on = sandbox.Execute("god", "1") && sandbox.IsGodMode();
+        const bool god_off = sandbox.Execute("god", "0") && !sandbox.IsGodMode();
+        const bool inf_on = sandbox.Execute("infammo", "1") && sandbox.InfiniteAmmo();
+        const bool inf_off = sandbox.Execute("infammo", "0") && !sandbox.InfiniteAmmo();
+        const bool instant_on = sandbox.Execute("instantreload", "1") && sandbox.InstantReload();
+        const bool instant_off = sandbox.Execute("instantreload", "0") && !sandbox.InstantReload();
+        const bool gravity_ok = sandbox.Execute("setgravity", "0.35") &&
+                                std::fabs(manager.Runtime().GravityScale - 0.35) < 0.0001;
+        const bool timescale_ok = sandbox.Execute("timescale", "2.0") &&
+                                  std::fabs(manager.Runtime().TimeScale - 2.0) < 0.0001;
+        const bool storm_ok = sandbox.Execute("skiptostorm", "5") && manager.Runtime().StormPhase == 5;
+        const bool freeze_on = sandbox.Execute("botsfreeze", "1") && sandbox.BotsFrozen();
+        const bool freeze_off = sandbox.ExecuteLine("!cheatscript timescale 1.0; botsfreeze 0; setgravity 1.0") &&
+                                !sandbox.BotsFrozen() && std::fabs(manager.Runtime().TimeScale - 1.0) < 0.0001 &&
+                                std::fabs(manager.Runtime().GravityScale - 1.0) < 0.0001;
+        const bool toggles_ok = god_on && god_off && inf_on && inf_off && instant_on && instant_off &&
+                                gravity_ok && timescale_ok && storm_ok && freeze_on && freeze_off;
+        if (toggles_ok) {
+            pass("sandbox-toggles", "god/infammo/instantreload/setgravity/timescale/skiptostorm/botsfreeze + cheatscript line");
+        } else {
+            fail("sandbox-toggles", std::string("god=") + (god_on && god_off ? "ok" : "bad") +
+                                        " ammo=" + (inf_on && inf_off ? "ok" : "bad") +
+                                        " reload=" + (instant_on && instant_off ? "ok" : "bad") +
+                                        " gravity=" + (gravity_ok ? "ok" : "bad") +
+                                        " timescale=" + (timescale_ok ? "ok" : "bad") +
+                                        " storm=" + (storm_ok ? "ok" : "bad") +
+                                        " freeze=" + (freeze_on && freeze_off ? "ok" : "bad"));
+        }
+        // Restore test state so later steps start from defaults.
+        sandbox.ResetForMatch();
+        manager.ResetMatchRuntime();
+        manifest_store.Clear();
     }
 
     // ---- 5. Match connection: server + 2 clients -----------------------------

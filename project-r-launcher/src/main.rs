@@ -1,3 +1,4 @@
+mod auto_sync;
 mod builds;
 mod http_client;
 mod setup;
@@ -359,6 +360,23 @@ impl eframe::App for ProjectRLauncherApp {
                             Err(err) => self.status_log = err,
                         }
                     }
+                });
+
+                ui.horizontal(|ui| {
+                    if ui.button("Scan New Build Files (Auto-Update Index)").clicked() {
+                        let exe_dir = env::current_exe()
+                            .ok()
+                            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                            .unwrap_or_else(|| PathBuf::from("."));
+                        let report = auto_sync::prelaunch_sync(
+                            Some(Path::new(&self.build_folder)),
+                            &self.target_version,
+                            &self.config,
+                            &exe_dir,
+                        );
+                        self.status_log = report.summary();
+                    }
+                    ui.label("Runs automatically before every launch.");
                 });
 
                 ui.add_space(6.0);
@@ -836,9 +854,115 @@ impl Drop for ProjectRLauncherApp {
     }
 }
 
+fn cli_arg_value(args: &[String], flag: &str) -> Option<String> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == flag {
+            if let Some(value) = iter.next() {
+                if !value.starts_with("--") {
+                    return Some(value.clone());
+                }
+            }
+            return None;
+        }
+        if let Some(rest) = arg.strip_prefix(&format!("{flag}=")) {
+            return Some(rest.to_string());
+        }
+    }
+    None
+}
+
+fn resolve_scan_target(args: &[String], cfg: &ProjectRConfig) -> (Option<PathBuf>, String) {
+    let explicit_folder = cli_arg_value(args, "--build-folder")
+        .or_else(|| env::var("PROJECTR_FORTNITE_DIR").ok().filter(|v| !v.trim().is_empty()))
+        .map(PathBuf::from);
+    let detected = scan_build_folders(&[]);
+    let build_folder = explicit_folder.or_else(|| {
+        let preferred = detected
+            .iter()
+            .find(|b| b.version == cfg.project.build_version)
+            .or_else(|| detected.first());
+        preferred.map(|b| b.path.clone())
+    });
+    let build_version = cli_arg_value(args, "--build-version")
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            build_folder
+                .as_ref()
+                .and_then(|folder| detect_version_from_folder(folder))
+        })
+        .or_else(|| {
+            build_folder.as_ref().and_then(|folder| {
+                detected
+                    .iter()
+                    .find(|b| &b.path == folder)
+                    .map(|b| b.version.clone())
+            })
+        })
+        .unwrap_or_else(|| cfg.project.build_version.clone());
+    (build_folder, build_version)
+}
+
+fn run_scan_fortnite_cli(args: &[String], cfg: &ProjectRConfig) -> i32 {
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    // Accept an optional positional folder after --scan-fortnite, plus
+    // --build-folder / --build-version / --database-dir / --data-dir pairs.
+    let mut scan_args: Vec<String> = Vec::new();
+    let mut i = 1usize;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--scan-fortnite" {
+            if let Some(next) = args.get(i + 1) {
+                if !next.starts_with("--") {
+                    scan_args.push("--build-folder".to_string());
+                    scan_args.push(next.clone());
+                    i += 2;
+                    continue;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "--build-folder" | "--build-version" | "--database-dir" | "--data-dir"
+        ) {
+            scan_args.push(arg.clone());
+            if let Some(value) = args.get(i + 1) {
+                scan_args.push(value.clone());
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let (folder, version) = resolve_scan_target(&scan_args, cfg);
+    println!("Project R Fortnite auto-update scan");
+    println!(
+        "  Build folder: {}",
+        folder
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "(auto-detected folders)".to_string())
+    );
+    println!("  Build version: {version}");
+    let report = auto_sync::prelaunch_sync(folder.as_deref(), &version, cfg, &exe_dir);
+    println!("  {}", report.summary());
+    if report.ok {
+        0
+    } else {
+        1
+    }
+}
+
 fn run_auto_update_cli(args: &[String]) -> i32 {
     let manifest_url = updater::manifest_url_from_env();
     let skip_packs = args.iter().any(|a| a == "--no-packs");
+    let skip_auto_scan = args.iter().any(|a| a == "--no-auto-scan");
+    let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
     let mut launcher_ok = true;
     println!("Project R auto-update");
     println!("  Launcher manifest: {manifest_url}");
@@ -898,7 +1022,16 @@ fn run_auto_update_cli(args: &[String]) -> i32 {
             }
         }
     }
-    if launcher_ok && (packs_skipped || packs_ok) {
+    let mut scan_ok = true;
+    if skip_auto_scan {
+        println!("  Auto-update scan: skipped (--no-auto-scan)");
+    } else {
+        let (folder, version) = resolve_scan_target(args, &cfg);
+        let report = auto_sync::prelaunch_sync(folder.as_deref(), &version, &cfg, &dest);
+        scan_ok = report.ok;
+        println!("  {}", report.summary());
+    }
+    if launcher_ok && (packs_skipped || packs_ok) && scan_ok {
         0
     } else {
         1
@@ -908,8 +1041,15 @@ fn run_auto_update_cli(args: &[String]) -> i32 {
 fn main() {
     let args: Vec<String> = env::args().collect();
     let is_auto_update = args.iter().any(|a| a == "--auto-update");
+    let is_scan = args.iter().any(|a| a == "--scan-fortnite");
     let is_e2e = args.iter().any(|a| a == "--e2e-test");
     let is_mock_verify = args.iter().any(|a| a == "--mock-verify");
+
+    if is_scan {
+        let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
+        let code = run_scan_fortnite_cli(&args, &cfg);
+        std::process::exit(code);
+    }
 
     if is_auto_update {
         let code = run_auto_update_cli(&args);

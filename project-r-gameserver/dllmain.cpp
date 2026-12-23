@@ -1,5 +1,6 @@
 #include "ue5_reflection.hpp"
 
+#include "auto_update_manifest.h"
 #include "crash_handler.h"
 #include "e2e_test.h"
 #include "events.h"
@@ -45,6 +46,8 @@ void ConfigureFromEnvironment() {
     }
     // Hardware-adaptive profile: PROJECTR_PERF_PROFILE / TICK_RATE / CULL_DISTANCE / AI_HZ.
     ProjectR::Server::HardwareScaler::Instance().ConfigureFromEnvironment();
+    // Auto-updated manifest: data/auto_update_manifest.json or ProjectR_Data mirror.
+    ProjectR::Server::AutoUpdateManifestStore::Instance().Reload();
 }
 
 } // namespace
@@ -116,6 +119,7 @@ __declspec(dllexport) int ProjectR_GS_RescanUniverse() {
     // the Rust backend. Returns the number of playlists after the merge.
     auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
     resolver.Rescan();
+    ProjectR::Server::AutoUpdateManifestStore::Instance().Reload();
     auto& registry = ProjectR::Server::PlaylistRegistry::Instance();
     registry.Scan(resolver);
     registry.ScanConfiguredBuildDirectory();
@@ -197,6 +201,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls(hModule);
         ProjectR::Server::VersionPackStore::Instance().SetBaseDir(ModuleDirectory(hModule));
+        ProjectR::Server::AutoUpdateManifestStore::Instance().SetBaseDir(ModuleDirectory(hModule));
         ProjectR_GS_Init(7777, 60);
         break;
     case DLL_PROCESS_DETACH:

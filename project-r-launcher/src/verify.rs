@@ -134,6 +134,34 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         }
         println!("[OK] Backend /health passed");
 
+        // Offline downtime bypass endpoints.
+        let lightswitch = http_request(
+            &http_addr,
+            "GET",
+            "/lightswitch/api/service/bulk/status",
+            None,
+        )?;
+        if lightswitch.status != 200
+            || !lightswitch.body.contains("Project R Offline Ready")
+            || !lightswitch
+                .body
+                .contains("a7f138b2e51945ffbfdacc1af0541053")
+        {
+            return Err(format!(
+                "Lightswitch offline status failed: HTTP {} {}",
+                lightswitch.status, lightswitch.body
+            ));
+        }
+        let waitingroom = http_request(&http_addr, "GET", "/waitingroom/api/waitingroom", None)?;
+        if waitingroom.status != 204 || !waitingroom.body.trim().is_empty() {
+            return Err(format!(
+                "Waiting room must be 204 empty, got HTTP {} with {} bytes",
+                waitingroom.status,
+                waitingroom.body.len()
+            ));
+        }
+        println!("[OK] Offline Lightswitch + Waiting Room bypass verified");
+
         // Verify 100% Unlock All Athena profile
         let athena = http_request(
             &http_addr,
@@ -293,7 +321,7 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
             "/fortnite/api/game/v2/matchmakingservice/ticket/player/ProjectR_OfflineUser",
             None,
         )?;
-        if ticket.status != 200 || !ticket.body.contains("127.0.0.1:3552") {
+        if ticket.status != 200 || !ticket.body.contains("127.0.0.1") {
             return Err("Matchmaking ticket endpoint failed".to_string());
         }
         println!("[OK] Multi-season support (OT1 - v44.10) & legacy/current boot endpoints verified");

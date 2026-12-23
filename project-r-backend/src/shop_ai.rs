@@ -1,4 +1,5 @@
 use chrono::{Duration, Utc};
+use project_r_shared::auto_update::{AutoAsset, AutoUpdateManifest};
 use project_r_shared::{
     AccountVault, MatchRewardBreakdown, MatchRewardMode, MatchRewardRequest, MatchRewardResponse,
     McpItem, ProjectRConfig, PurchaseCatalogRequest, PurchaseHistoryEntry, RefundMtxRequest,
@@ -154,7 +155,7 @@ pub fn execute_purchase(
     let offer = find_offer(catalog, &req.offer_id)
         .ok_or_else(|| format!("Offer not found in ShopAI catalog: {}", req.offer_id))?;
 
-    if req.expected_total_price != offer.price_vbucks {
+    if req.expected_total_price >= 0 && req.expected_total_price != offer.price_vbucks {
         return Err(format!(
             "Price mismatch for {}: expected {}, actual {}",
             offer.offer_id, req.expected_total_price, offer.price_vbucks
@@ -264,6 +265,366 @@ pub fn execute_refund(
     Ok(result_entry)
 }
 
+
+fn slug(value: &str) -> String {
+    let mut out = String::new();
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').chars().take(64).collect()
+}
+
+fn template_for_cosmetic(asset: &AutoAsset) -> String {
+    if let Some(t) = asset.template_id.as_ref().filter(|t| !t.trim().is_empty()) {
+        return t.trim().to_string();
+    }
+    let kind = asset.kind.trim();
+    let prefix = match kind {
+        "AthenaCharacter" | "AthenaBackpack" | "AthenaPickaxe" | "AthenaDance"
+        | "AthenaItemWrap" | "AthenaGlider" | "AthenaSkyDiveContrail" | "CosmeticShoes"
+        | "SparksSong" | "CosmeticCompanion" => kind,
+        _ => {
+            let upper = asset.id.to_ascii_uppercase();
+            if upper.starts_with("CID_") {
+                "AthenaCharacter"
+            } else if upper.starts_with("BID_") {
+                "AthenaBackpack"
+            } else if upper.starts_with("PICKAXE_") {
+                "AthenaPickaxe"
+            } else if upper.starts_with("EID_") {
+                "AthenaDance"
+            } else if upper.starts_with("WRAP_") {
+                "AthenaItemWrap"
+            } else if upper.starts_with("GLIDER_") {
+                "AthenaGlider"
+            } else if upper.starts_with("CONTRail_") || upper.starts_with("CONTRAIL_") {
+                "AthenaSkyDiveContrail"
+            } else if upper.starts_with("SHOES_") {
+                "CosmeticShoes"
+            } else if upper.starts_with("SPARKSSONG_") || upper.starts_with("MUSICPACK_") {
+                "AthenaMusicPack"
+            } else if upper.starts_with("COMPANION_") || upper.starts_with("SIDEKICK_") {
+                "CosmeticCompanion"
+            } else {
+                "AthenaCharacter"
+            }
+        }
+    };
+    format!("{prefix}:{}", asset.id)
+}
+
+/// Build a free offline storefront rotation from the newest auto-update manifest
+/// (combined with the built-in preseeded catalog so the shop is never empty).
+pub fn generate_manifest_shop(
+    config: &ProjectRConfig,
+    _vault: &AccountVault,
+    manifest: &AutoUpdateManifest,
+) -> ShopAiCatalog {
+    let now = Utc::now();
+    let price = config.offline_shop.effective_price();
+    let daily_cap = config.offline_shop.daily_offers.max(1);
+    let weekly_cap = config.offline_shop.weekly_offers.max(1);
+    let seasonal_cap = config.offline_shop.seasonal_offers.max(1);
+    let build = if manifest.build_version.trim().is_empty() {
+        config.project.build_version.as_str()
+    } else {
+        manifest.build_version.trim()
+    };
+
+    // Newest discovered cosmetics first, then built-in catalog entries.
+    let mut cosmetics: Vec<(String, String)> = Vec::new();
+    let mut seen_templates = std::collections::BTreeSet::new();
+    for asset in &manifest.cosmetics {
+        let template = template_for_cosmetic(asset);
+        if seen_templates.insert(template.clone()) {
+            cosmetics.push((template, asset.name.clone()));
+        }
+    }
+    for seed in crate::catalog::preseeded_cosmetic_catalog() {
+        if seen_templates.insert(seed.template_id.to_string()) {
+            let name = seed
+                .template_id
+                .split_once(':')
+                .map(|(_, id)| id.to_string())
+                .unwrap_or_else(|| seed.template_id.to_string());
+            cosmetics.push((seed.template_id.to_string(), name));
+        }
+    }
+
+    let make_entry = |section: &str, offer_suffix: &str, title: &str, description: &str, template_ids: Vec<String>, bundle: bool| -> ShopAiEntry {
+        let entry_slug = slug(offer_suffix);
+        ShopAiEntry {
+            offer_id: format!("ProjectR_{section}_{entry_slug}"),
+            dev_name: format!("ProjectR_{section}_{entry_slug}"),
+            title: title.to_string(),
+            description: description.to_string(),
+            category: section.to_string(),
+            template_ids,
+            price_vbucks: price,
+            ai_affinity_score: 1.0,
+            bundle,
+            lego_compatible: true,
+        }
+    };
+
+    let mut daily: Vec<ShopAiEntry> = Vec::new();
+    let mut weekly: Vec<ShopAiEntry> = Vec::new();
+    let mut seasonal: Vec<ShopAiEntry> = Vec::new();
+    let mut cursor = 0usize;
+
+    for _ in 0..daily_cap {
+        if let Some((template, name)) = cosmetics.get(cursor) {
+            daily.push(make_entry(
+                "Daily",
+                template,
+                name,
+                &format!("Offline daily offer from build {build}"),
+                vec![template.clone()],
+                false,
+            ));
+            cursor += 1;
+        } else {
+            break;
+        }
+    }
+
+    for asset in &manifest.storefront {
+        if weekly.len() >= weekly_cap {
+            break;
+        }
+        let mut templates: Vec<String> = Vec::new();
+        if let Some(t) = asset.template_id.as_ref().filter(|t| !t.trim().is_empty()) {
+            templates.push(t.trim().to_string());
+        } else {
+            // Bundle up to three upcoming cosmetics under this storefront entry.
+            for _ in 0..3 {
+                if let Some((template, _)) = cosmetics.get(cursor) {
+                    templates.push(template.clone());
+                    cursor += 1;
+                }
+            }
+        }
+        weekly.push(make_entry(
+            "Weekly",
+            &asset.id,
+            &asset.name,
+            &format!("Offline storefront bundle from build {build}"),
+            templates,
+            true,
+        ));
+    }
+    while weekly.len() < weekly_cap {
+        if let Some((template, name)) = cosmetics.get(cursor) {
+            weekly.push(make_entry(
+                "Weekly",
+                template,
+                name,
+                &format!("Offline weekly offer from build {build}"),
+                vec![template.clone()],
+                false,
+            ));
+            cursor += 1;
+        } else {
+            break;
+        }
+    }
+
+    for asset in &manifest.passes {
+        if seasonal.len() >= seasonal_cap {
+            break;
+        }
+        let template = asset
+            .template_id
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| format!("AthenaSeason:{}", asset.id));
+        seasonal.push(make_entry(
+            "Seasonal",
+            &asset.id,
+            &asset.name,
+            &format!("Offline seasonal pass offer from build {build}"),
+            vec![template],
+            false,
+        ));
+    }
+    while seasonal.len() < seasonal_cap {
+        if let Some((template, name)) = cosmetics.get(cursor) {
+            seasonal.push(make_entry(
+                "Seasonal",
+                template,
+                name,
+                &format!("Offline seasonal offer from build {build}"),
+                vec![template.clone()],
+                false,
+            ));
+            cursor += 1;
+        } else {
+            break;
+        }
+    }
+
+    // Keep the shop non-empty even for an empty source tree.
+    if daily.is_empty() && weekly.is_empty() && seasonal.is_empty() {
+        daily.push(make_entry(
+            "Daily",
+            "ProjectR_Starter_Outfit",
+            "Project R Starter Outfit",
+            "Offline fallback offer",
+            vec!["AthenaCharacter:CID_001_Athena_Commando_F_Default".to_string()],
+            false,
+        ));
+    }
+
+    ShopAiCatalog {
+        rotation_id: format!("projectr_offline_{}_manifest", slug(build)),
+        generated_at: now,
+        expires_at: now + Duration::hours(24),
+        curator_summary: format!("Offline storefront for build {build} ({} offers)", daily.len() + weekly.len() + seasonal.len()),
+        featured: weekly,
+        daily,
+        curated_bundles: seasonal,
+    }
+}
+
+fn storefront_offer_json(entry: &ShopAiEntry, tab: &str, priority: usize) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = entry
+        .template_ids
+        .iter()
+        .map(|template| {
+            let item_id = template
+                .split_once(':')
+                .map(|(_, id)| id.to_string())
+                .unwrap_or_else(|| template.clone());
+            json!({ "itemType": template, "itemId": item_id, "quantity": 1 })
+        })
+        .collect();
+    json!({
+        "offerId": entry.offer_id,
+        "devName": entry.dev_name,
+        "offerType": "Static",
+        "fulfillmentIds": [],
+        "dailyLimit": -1,
+        "weeklyLimit": -1,
+        "monthlyLimit": 0,
+        "categories": [],
+        "prices": [{
+            "currencyType": "VB",
+            "price": entry.price_vbucks,
+            "saleExpiration": "2099-12-31T23:59:59.999Z"
+        }],
+        "bannerText": entry.title,
+        "tileSize": if entry.bundle { "Size_2_x_1" } else { "Size_1_x_1" },
+        "quantityLimit": 0,
+        "attributes": {
+            "maxQuantity": 1,
+            "tabId": tab,
+            "sectionId": tab,
+            "bundle": entry.bundle,
+            "legoCompatible": entry.lego_compatible,
+            "title": entry.title,
+            "description": entry.description
+        },
+        "meta": {},
+        "metaInfo": [],
+        "displayPriority": priority,
+        "sortPriority": priority,
+        "groupPriority": 0,
+        "items": items,
+        "gifted": false,
+        "refundable": false
+    })
+}
+
+/// Convert the offline shop rotation into Fortnite's `/storefront/v2/catalog` JSON shape.
+pub fn build_storefront_catalog(shop: &ShopAiCatalog, manifest: &AutoUpdateManifest) -> serde_json::Value {
+    let tabs: [(&str, &str, Vec<&ShopAiEntry>); 3] = [
+        (
+            "BRDailyStorefront",
+            "Daily",
+            shop.daily.iter().collect(),
+        ),
+        (
+            "BRWeeklyStorefront",
+            "Weekly",
+            shop.featured.iter().collect(),
+        ),
+        (
+            "SeasonalStorefront",
+            "Seasonal",
+            shop.curated_bundles.iter().collect(),
+        ),
+    ];
+    let storefronts: Vec<serde_json::Value> = tabs
+        .into_iter()
+        .map(|(tab_id, tab_name, entries)| {
+            let offers: Vec<serde_json::Value> = entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| storefront_offer_json(e, tab_id, i))
+                .collect();
+            let group = json!({
+                "catalogGroupName": tab_name,
+                "catalogGroupPriority": 0,
+                "offers": offers.clone()
+            });
+            json!({
+                "name": tab_id,
+                "sectionId": tab_id,
+                "catalogGroups": [group],
+                "catalogEntries": offers.clone(),
+                "offers": offers
+            })
+        })
+        .collect();
+    json!({
+        "refreshIntervalHrs": 24,
+        "dailyPurchaseHrs": 24,
+        "expiration": (Utc::now() + Duration::hours(24)).to_rfc3339(),
+        "storefronts": storefronts,
+        "buildVersion": manifest.build_version,
+        "rotationId": shop.rotation_id,
+        "generatedAt": shop.generated_at,
+    })
+}
+
+/// Extract the pass name and tier number from an offline pass-tier offer id.
+pub fn parse_pass_tier_offer(offer_id: &str) -> Option<(String, u32)> {
+    let lower = offer_id.trim().to_ascii_lowercase();
+    let is_tier_offer = lower.contains("seasontier")
+        || lower.contains("pass_tier")
+        || lower.contains("projectr_pass_")
+        || lower.starts_with("athenaseason:");
+    if !is_tier_offer {
+        return None;
+    }
+    let digits: String = lower
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    let tier: u32 = digits.parse().ok()?;
+    if tier == 0 || tier > 500 {
+        return None;
+    }
+    let pass = if lower.contains("_og_") || lower.contains("ogpass") {
+        "og"
+    } else if lower.contains("_music_") || lower.contains("musicpass") {
+        "music"
+    } else if lower.contains("_lego_") || lower.contains("legopass") {
+        "lego"
+    } else {
+        "battle"
+    };
+    Some((pass.to_string(), tier))
+}
+
 pub fn apply_match_reward(
     config: &ProjectRConfig,
     vault: &mut AccountVault,
@@ -354,5 +715,75 @@ pub fn apply_match_reward(
             stw_vbucks,
             creative_party_vbucks,
         },
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use project_r_shared::ProgressionMode;
+
+    #[test]
+    fn manifest_shop_has_dynamic_zero_price_tabs_and_purchase_works() {
+        let config = ProjectRConfig::default();
+        let mut vault = crate::catalog::build_default_vault(
+            "tester",
+            "Tester",
+            ProgressionMode::UnlockAll,
+            config.economy.starting_vbucks,
+            config.economy.starting_return_tickets,
+        );
+        let mut manifest = AutoUpdateManifest {
+            build_version: "45.00".to_string(),
+            ..Default::default()
+        };
+        manifest.cosmetics.push(AutoAsset {
+            id: "CID_9000_TestHero".to_string(),
+            name: "CID_9000_TestHero".to_string(),
+            kind: "AthenaCharacter".to_string(),
+            template_id: Some("AthenaCharacter:CID_9000_TestHero".to_string()),
+            path: "pakchunk0.pak".to_string(),
+            source: "pak-strings".to_string(),
+        });
+        manifest.passes.push(AutoAsset {
+            id: "AthenaSeasonItemDefinition_45".to_string(),
+            name: "Season 45 Pass".to_string(),
+            kind: "AthenaSeasonItemDefinition".to_string(),
+            template_id: Some("AthenaSeason:Season45".to_string()),
+            path: "pakchunk0.pak".to_string(),
+            source: "pak-strings".to_string(),
+        });
+        let shop = generate_manifest_shop(&config, &vault, &manifest);
+        let catalog = build_storefront_catalog(&shop, &manifest);
+        let storefronts = catalog["storefronts"].as_array().unwrap();
+        assert_eq!(storefronts.len(), 3);
+        let names: Vec<&str> = storefronts.iter().filter_map(|s| s["name"].as_str()).collect();
+        assert!(names.contains(&"BRDailyStorefront"));
+        assert!(names.contains(&"BRWeeklyStorefront"));
+        assert!(names.iter().any(|n| n.to_lowercase().contains("season")));
+        let first_offer = &storefronts[0]["catalogGroups"][0]["offers"][0];
+        assert_eq!(first_offer["prices"][0]["price"], 0);
+        assert_eq!(first_offer["items"][0]["itemType"], "AthenaCharacter:CID_9000_TestHero");
+        let daily_offer = shop.daily[0].clone();
+        assert_eq!(daily_offer.offer_id, first_offer["offerId"].as_str().unwrap());
+        assert_eq!(daily_offer.price_vbucks, 0);
+        let req = PurchaseCatalogRequest {
+            offer_id: daily_offer.offer_id.clone(),
+            currency: "VB".to_string(),
+            expected_total_price: 0,
+            game_context: None,
+        };
+        let receipt = execute_purchase(&mut vault, &shop, &req).unwrap();
+        assert_eq!(receipt.total_mtx_paid, 0);
+        assert!(vault.profiles["athena"].items.contains_key("AthenaCharacter:CID_9000_TestHero"));
+    }
+
+    #[test]
+    fn pass_tier_offer_ids_are_detected() {
+        assert_eq!(parse_pass_tier_offer("SeasonTier_12"), Some(("battle".to_string(), 12)));
+        assert_eq!(parse_pass_tier_offer("AthenaSeason:SeasonTier_OG_5"), Some(("og".to_string(), 5)));
+        assert_eq!(parse_pass_tier_offer("ProjectR_Pass_music_7"), Some(("music".to_string(), 7)));
+        assert_eq!(parse_pass_tier_offer("ProjectR_Daily_cid_123"), None);
     }
 }

@@ -58,13 +58,31 @@ pub fn http_request_with_timeout(
     json_body: Option<&str>,
     connect_timeout: Duration,
 ) -> Result<HttpReply, String> {
+    http_request_with_io_timeout(
+        addr,
+        method,
+        path,
+        json_body,
+        connect_timeout,
+        Duration::from_secs(5),
+    )
+}
+
+pub fn http_request_with_io_timeout(
+    addr: &str,
+    method: &str,
+    path: &str,
+    json_body: Option<&str>,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<HttpReply, String> {
     let mut stream = if let Ok(sock_addr) = addr.parse::<SocketAddr>() {
         TcpStream::connect_timeout(&sock_addr, connect_timeout)
     } else {
         TcpStream::connect(addr)
     }
     .map_err(|e| format!("Failed to connect to {addr}: {e}"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(read_timeout));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
     let body = json_body.unwrap_or("");

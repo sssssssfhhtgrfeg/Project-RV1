@@ -182,6 +182,7 @@ struct PlaylistRules {
 struct MatchRuntime {
     bool Running = false;
     double Elapsed = 0.0;
+    double TimeScale = 1.0;
     double GravityScale = 1.0;
     uint64_t Tick = 0;
 
@@ -232,6 +233,7 @@ public:
     PlaylistRules CurrentRules() const;
     MatchRuntime Runtime() const;
     void ResetMatchRuntime();
+    void SetTimeScale(double scale);
     uint32_t TickRate() const;
     uint64_t TickCount() const;
 

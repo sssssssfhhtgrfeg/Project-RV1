@@ -1,4 +1,5 @@
 use chrono::Utc;
+use project_r_shared::auto_update::AutoUpdateManifest;
 use project_r_shared::{
     AccountVault, LockerV4Loadout, LockerV4SlotEntry, LockerV4Slots, McpItem, McpProfile,
     McpProfileId, ProgressionMode, QuestCategory, QuestProgress, StwMissionNode, VariantSelection,
@@ -307,6 +308,84 @@ pub fn preseeded_quests() -> Vec<QuestProgress> {
             completed: false,
         },
     ]
+}
+
+/// Sync persisted profiles to the active build version and, in UnlockAll mode,
+/// grant any cosmetics discovered by the auto-update manifest.
+pub fn sync_vault_to_build(
+    vault: &mut AccountVault,
+    build_version: &str,
+    manifest: Option<&AutoUpdateManifest>,
+) -> bool {
+    let build = build_version.trim();
+    let season = project_r_shared::season_num_from_version(if build.is_empty() { "44.10" } else { build });
+    let mut changed = false;
+    for profile in vault.profiles.values_mut() {
+        if profile.version != build && !build.is_empty() {
+            profile.version = build.to_string();
+            profile.rvn += 1;
+            profile.command_revision += 1;
+            profile.updated = Utc::now();
+            changed = true;
+        }
+    }
+    if let Some(athena) = vault.profiles.get_mut("athena") {
+        let mut profile_changed = false;
+        if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+            let desired_book_level = vault.battle_pass_level.max(1);
+            let current_season = attrs.get("season_num").and_then(|v| v.as_u64()).unwrap_or(0);
+            if current_season != u64::from(season) {
+                attrs.insert("season_num".to_string(), json!(season));
+                profile_changed = true;
+            }
+            let purchased = attrs.get("book_purchased").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !purchased {
+                attrs.insert("book_purchased".to_string(), json!(true));
+                profile_changed = true;
+            }
+            let current_book_level = attrs.get("book_level").and_then(|v| v.as_u64()).unwrap_or(0);
+            if current_book_level < u64::from(desired_book_level) {
+                attrs.insert("book_level".to_string(), json!(desired_book_level));
+                profile_changed = true;
+            }
+        }
+        if vault.progression_mode == ProgressionMode::UnlockAll {
+            if let Some(manifest) = manifest {
+                for asset in &manifest.cosmetics {
+                    let template = asset.template_id.clone().unwrap_or_else(|| {
+                        let kind = if asset.kind.trim().is_empty() {
+                            "AthenaCharacter"
+                        } else {
+                            asset.kind.trim()
+                        };
+                        format!("{kind}:{}", asset.id)
+                    });
+                    if template.trim().is_empty() || athena.items.contains_key(&template) {
+                        continue;
+                    }
+                    athena.items.insert(
+                        template.clone(),
+                        McpItem {
+                            template_id: template,
+                            attributes: json!({
+                                "item_seen": false,
+                                "purchased_via": "ProjectR-AutoUpdate"
+                            }),
+                            quantity: 1,
+                        },
+                    );
+                    profile_changed = true;
+                }
+            }
+        }
+        if profile_changed {
+            athena.rvn += 1;
+            athena.command_revision += 1;
+            athena.updated = Utc::now();
+            changed = true;
+        }
+    }
+    changed
 }
 
 pub fn build_default_vault(

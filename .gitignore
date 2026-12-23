@@ -92,6 +92,8 @@ Release/
 cache/
 ProjectR_Data/
 *.redb
+data/auto_update_manifest.json
+data/auto_update_index.sqlite*
 *.sqlite
 *.sqlite3
 *.db

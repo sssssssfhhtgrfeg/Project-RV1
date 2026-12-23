@@ -91,6 +91,7 @@ struct PlayerModernState {
     bool AllowDbnoSprint = true;
     bool AllowRollTumble = true;
     bool AllowWingsuit = false;
+    bool SelfReviveDeviceGranted = false;
     bool AllowLedgeJump = true;
     bool AllowSidekicks = true;
     bool OvershieldEnabled = false;
@@ -100,6 +101,8 @@ struct PlayerModernState {
     double SelfReviveProgress = 0.0;
     double SelfReviveSeconds = 10.0;
     double Stamina = 100.0;
+    double Health = 100.0;
+    double MaxHealth = 100.0;
     double Overshield = 0.0;
     double OvershieldMax = 0.0;
     double LastDamageTime = -1000.0;
@@ -136,6 +139,7 @@ public:
     bool RegisterSidekick(const std::string& account, const std::string& sidekick_id);
     bool SpawnSidekickActor(const std::string& account);
     bool UpdateSidekickCosmetic(const std::string& account, const std::string& sidekick_id);
+    bool SetWingsuitAllowed(const std::string& account, bool allowed);
     void OnElimination(const std::string& account, bool was_win = false);
     bool SetStealth(const std::string& account, bool hidden);
     void TickSidekicks(double dt);
@@ -143,6 +147,8 @@ public:
 
     // ----- DBNO & Reboot overhaul -----
     bool ApplyDBNO(const std::string& account, double bleed_out_seconds = 100.0);
+    bool GrantSelfRevive(const std::string& account); // Athena_SelfRevive device + solo DBNO
+    bool IsSelfReviveGranted(const std::string& account) const;
     bool StartSelfRevive(const std::string& account); // WID_SelfRevive, 10s channel
     bool SelfReviveTick(const std::string& account, double dt);
     bool CancelSelfRevive(const std::string& account);
@@ -153,6 +159,9 @@ public:
     bool RevivePlayer(const std::string& account);
     bool TickDBNO(const std::string& account, double dt);
     bool SpawnRebootVan(const FVector& location);
+    // Registers an already-spawned vehicle actor (auto-updated vehicle classes)
+    // with the drivable offline vehicle table.
+    size_t RegisterVehicleActor(const FVector& location, ProjectR::UE::UObject* actor, bool reboot_van = false);
     bool BoardRebootVan(const std::string& account, size_t van_index);
     void ExitRebootVan(const std::string& account);
     bool DriveRebootVan(const std::string& account, double dt, double throttle, double steer);

@@ -29,6 +29,7 @@ import {
   isPrivateLanIpv4,
   isSupportedBuildVersion,
   normalizeDeviceId,
+  prettifyTemplateName,
   revokeVaultItem,
   rotateVaultShop,
   updateVault,
@@ -641,6 +642,7 @@ function isPublicApiPath(req: express.Request): boolean {
   if (req.method === 'GET' && req.path.startsWith('/auth/callback')) return true;
   if (req.path.startsWith('/api/vault')) return true;
   if (req.path.startsWith('/api/locker')) return true;
+  if (req.path.startsWith('/api/cosmetics')) return true;
   if (req.path.startsWith('/api/projectr')) return true;
   return PUBLIC_API_PATHS.has(req.path);
 }
@@ -729,6 +731,329 @@ app.get('/api/bot/commands', (_req, res) => {
   });
 });
 
+// ---------- Auto-update manifest, scan proxy, and cosmetics catalog ----------
+const BACKEND_BASE_URL = (
+  process.env['PROJECTR_BACKEND_URL'] ||
+  `http://127.0.0.1:${process.env['PROJECTR_HTTP_PORT'] || '3551'}`
+).replace(/\/+$/, '');
+
+function autoUpdateManifestPaths(): string[] {
+  return [
+    process.env['PROJECTR_AUTO_UPDATE_MANIFEST'] || '',
+    path.resolve('data', 'auto_update_manifest.json'),
+    path.resolve('ProjectR_Data', 'auto_update_manifest.json'),
+  ].filter(Boolean);
+}
+
+function readLocalAutoUpdateManifest(): Record<string, unknown> | null {
+  for (const file of autoUpdateManifestPaths()) {
+    try {
+      if (fs.existsSync(file)) {
+        return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+      }
+    } catch {
+      // Try the next location.
+    }
+  }
+  return null;
+}
+
+async function fetchBackendJson(
+  pathname: string,
+  init: RequestInit = {},
+  timeoutMs = 4000,
+): Promise<{ ok: boolean; status: number; body: unknown }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(`${BACKEND_BASE_URL}${pathname}`, {
+      ...init,
+      signal: controller.signal,
+      headers: { Accept: 'application/json', ...(init.headers || {}) },
+    });
+    const text = await resp.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = text;
+    }
+    return { ok: resp.ok, status: resp.status, body };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      body: { error: err instanceof Error ? err.message : String(err) },
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/api/projectr/auto-update/status', async (_req, res) => {
+  const backend = await fetchBackendJson('/api/projectr/auto-update/manifest', {}, 2500);
+  const backendManifest =
+    backend.ok && backend.body && typeof backend.body === 'object'
+      ? ((backend.body as Record<string, unknown>)['manifest'] ?? backend.body)
+      : null;
+  const localManifest = backendManifest ? null : readLocalAutoUpdateManifest();
+  res.json({
+    ok: true,
+    backendReachable: backend.ok,
+    backendUrl: BACKEND_BASE_URL,
+    manifestPath: autoUpdateManifestPaths().find((file) => fs.existsSync(file)) || null,
+    source: backendManifest ? 'backend' : localManifest ? 'local' : 'none',
+    manifest: backendManifest || localManifest,
+  });
+});
+
+app.get('/api/projectr/auto-update/manifest', async (_req, res) => {
+  const backend = await fetchBackendJson('/api/projectr/auto-update/manifest', {}, 2500);
+  if (backend.ok && backend.body && typeof backend.body === 'object') {
+    const wrapper = backend.body as Record<string, unknown>;
+    res.json(wrapper['manifest'] ?? wrapper);
+    return;
+  }
+  const local = readLocalAutoUpdateManifest();
+  if (local) {
+    res.json(local);
+    return;
+  }
+  res.status(404).json({ error: 'No auto-update manifest exists yet. Run a scan first.' });
+});
+
+app.post('/api/projectr/auto-update/scan', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const body = (req.body || {}) as Record<string, unknown>;
+  const forward: Record<string, unknown> = {};
+  if (typeof body['build_folder'] === 'string') forward['build_folder'] = body['build_folder'];
+  if (typeof body['build_version'] === 'string') forward['build_version'] = body['build_version'];
+  if (Array.isArray(body['extra_dirs'])) {
+    forward['extra_dirs'] = body['extra_dirs'].filter((v): v is string => typeof v === 'string');
+  }
+  const backend = await fetchBackendJson(
+    '/api/projectr/auto-update/scan',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(forward),
+    },
+    60000,
+  );
+  if (!backend.ok) {
+    res.status(backend.status === 0 ? 503 : backend.status).json({
+      error: 'Backend scan failed. Start ProjectR-Backend first.',
+      detail: backend.body,
+      backendUrl: BACKEND_BASE_URL,
+    });
+    return;
+  }
+  res.json(backend.body);
+});
+
+interface CatalogCosmetic {
+  id: string;
+  templateId: string;
+  name: string;
+  kind: string;
+  category: string;
+  source: string;
+  owned: boolean;
+  rarity?: string;
+  iconUrl?: string | null;
+  path?: string;
+}
+
+let athenaCatalogCache: { mtimeMs: number; items: CatalogCosmetic[] } | null = null;
+let cosmeticMetaCache: { mtimeMs: number; byTemplate: Map<string, { name?: string; rarity?: string; iconUrl?: string | null }> } | null = null;
+
+function readCosmeticMetaMap(): Map<string, { name?: string; rarity?: string; iconUrl?: string | null }> {
+  const file = path.resolve('cache', 'cosmetics', 'metadata_index.json');
+  try {
+    if (!fs.existsSync(file)) return new Map();
+    const stat = fs.statSync(file);
+    if (cosmeticMetaCache && cosmeticMetaCache.mtimeMs === stat.mtimeMs) {
+      return cosmeticMetaCache.byTemplate;
+    }
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      itemsById?: Record<string, { templateId?: string; name?: string; rarity?: string; iconUrl?: string | null }>;
+    };
+    const byTemplate = new Map<string, { name?: string; rarity?: string; iconUrl?: string | null }>();
+    for (const meta of Object.values(parsed.itemsById || {})) {
+      if (meta.templateId) {
+        byTemplate.set(meta.templateId, { name: meta.name, rarity: meta.rarity, iconUrl: meta.iconUrl });
+      }
+    }
+    cosmeticMetaCache = { mtimeMs: stat.mtimeMs, byTemplate };
+    return byTemplate;
+  } catch {
+    return new Map();
+  }
+}
+
+function categoryForKind(kind: string, templateId: string): string {
+  const raw = `${kind} ${templateId}`.toLowerCase();
+  if (raw.includes('athenacharacter') || raw.includes('cid_')) return 'Outfit';
+  if (raw.includes('athenabackpack') || raw.includes('bid_')) return 'Back Bling';
+  if (raw.includes('athenapickaxe') || raw.includes('pickaxe_')) return 'Pickaxe';
+  if (raw.includes('athenaglider') || raw.includes('glider_')) return 'Glider';
+  if (raw.includes('athenadance') || raw.includes('eid_')) return 'Emote';
+  if (raw.includes('athenaitemwrap') || raw.includes('wrap_')) return 'Wrap';
+  if (raw.includes('skydivecontrail') || raw.includes('contrail_')) return 'Contrail';
+  if (raw.includes('cosmeticshoes') || raw.includes('shoes_')) return 'Kicks';
+  if (raw.includes('sparks') || raw.includes('music')) return 'Instrument';
+  if (raw.includes('companion') || raw.includes('sidekick')) return 'Companion';
+  if (raw.includes('vehicle')) return 'Vehicle';
+  if (raw.includes('weapon') || raw.includes('wid_')) return 'Weapon';
+  return 'Other';
+}
+
+function readAthenaCosmetics(): CatalogCosmetic[] {
+  const file = path.resolve('ProjectR_Data', 'athena.json');
+  try {
+    if (!fs.existsSync(file)) return [];
+    const stat = fs.statSync(file);
+    if (athenaCatalogCache && athenaCatalogCache.mtimeMs === stat.mtimeMs) {
+      return athenaCatalogCache.items;
+    }
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      profileChanges?: Array<{ profile?: { items?: Record<string, { templateId?: string }> } }>;
+    };
+    const profile = parsed.profileChanges?.[0]?.profile;
+    const metaByTemplate = readCosmeticMetaMap();
+    const items: CatalogCosmetic[] = [];
+    for (const templateId of Object.keys(profile?.items || {})) {
+      const [kind, id] = templateId.split(':', 2);
+      if (!id) continue;
+      const meta = metaByTemplate.get(templateId);
+      items.push({
+        id,
+        templateId,
+        name: meta?.name || prettifyTemplateName(templateId),
+        kind: kind || 'Item',
+        category: categoryForKind(kind || '', templateId),
+        source: 'athena',
+        owned: true,
+        rarity: meta?.rarity,
+        iconUrl: meta?.iconUrl ?? null,
+      });
+    }
+    athenaCatalogCache = { mtimeMs: stat.mtimeMs, items };
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function buildCosmeticsCatalog(): {
+  items: CatalogCosmetic[];
+  counts: Record<string, number>;
+  sources: Record<string, number>;
+} {
+  const vault = getVault();
+  const ownedTemplates = new Set<string>();
+  if (vault.progressionMode === 'unlock_all') {
+    for (const item of readAthenaCosmetics()) ownedTemplates.add(item.templateId);
+  }
+  for (const item of vault.grantedItems) ownedTemplates.add(item.templateId);
+  const equipped = vault.equipped as unknown as Record<string, string>;
+  for (const value of Object.values(equipped)) {
+    if (typeof value === 'string' && value) ownedTemplates.add(value);
+  }
+
+  const byTemplate = new Map<string, CatalogCosmetic>();
+  const add = (item: CatalogCosmetic) => {
+    const key = item.templateId || item.id;
+    if (!key) return;
+    const existing = byTemplate.get(key);
+    if (existing) {
+      if (item.owned) existing.owned = true;
+      return;
+    }
+    byTemplate.set(key, { ...item, owned: item.owned || ownedTemplates.has(key) });
+  };
+
+  const manifest = readLocalAutoUpdateManifest();
+  const manifestCosmetics = Array.isArray(manifest?.['cosmetics'])
+    ? (manifest['cosmetics'] as Array<Record<string, unknown>>)
+    : [];
+  for (const entry of manifestCosmetics) {
+    const id = String(entry['id'] || entry['name'] || '');
+    if (!id) continue;
+    const kind = String(entry['kind'] || 'Cosmetic');
+    const templateId = String(entry['templateId'] || `${kind}:${id}`);
+    add({
+      id,
+      templateId,
+      name: String(entry['name'] || id),
+      kind,
+      category: categoryForKind(kind, templateId),
+      source: String(entry['source'] || 'auto-update'),
+      owned: false,
+      path: typeof entry['path'] === 'string' ? entry['path'] : undefined,
+    });
+  }
+  for (const item of readAthenaCosmetics()) add(item);
+  for (const item of vault.grantedItems) {
+    add({
+      id: item.templateId.split(':')[1] || item.templateId,
+      templateId: item.templateId,
+      name: item.name,
+      kind: item.templateId.split(':')[0] || 'Item',
+      category: item.category,
+      source: 'vault',
+      owned: true,
+    });
+  }
+
+  const items = Array.from(byTemplate.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const counts: Record<string, number> = { All: items.length };
+  const sources: Record<string, number> = {};
+  for (const item of items) {
+    counts[item.category] = (counts[item.category] || 0) + 1;
+    sources[item.source] = (sources[item.source] || 0) + 1;
+  }
+  return { items, counts, sources };
+}
+
+function serveCosmeticsCatalog(req: express.Request, res: express.Response) {
+  const catalog = buildCosmeticsCatalog();
+  const search = String(req.query['search'] || '').trim().toLowerCase();
+  const category = String(req.query['category'] || '').trim().toLowerCase();
+  const kind = String(req.query['kind'] || '').trim().toLowerCase();
+  const ownedOnly = req.query['owned'] === '1' || req.query['owned'] === 'true';
+  const limitRaw = Number.parseInt(String(req.query['limit'] || '250'), 10);
+  const offsetRaw = Number.parseInt(String(req.query['offset'] || '0'), 10);
+  const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(2000, limitRaw)) : 250;
+  const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+  const filtered = catalog.items.filter((item) => {
+    if (ownedOnly && !item.owned) return false;
+    if (category && category !== 'all' && item.category.toLowerCase() !== category) return false;
+    if (kind && item.kind.toLowerCase() !== kind) return false;
+    if (search) {
+      const hay = `${item.name} ${item.id} ${item.templateId} ${item.source}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+  res.json({
+    ok: true,
+    total: filtered.length,
+    allTotal: catalog.items.length,
+    counts: catalog.counts,
+    sources: catalog.sources,
+    limit,
+    offset,
+    items: filtered.slice(offset, offset + limit),
+  });
+}
+
+app.get('/api/cosmetics', serveCosmeticsCatalog);
+app.get('/api/projectr/cosmetics', serveCosmeticsCatalog);
+
 // Direct allowlisted downloads for one-click installer scripts & pre-configured ProjectR.toml
 const DOWNLOAD_ALLOWLIST: Record<string, { diskPath: string; contentType: string; downloadName: string }> = {
   'Install-ProjectR.bat': {
@@ -776,6 +1101,12 @@ app.get('/api/downloads/:file', (req, res) => {
     return;
   }
   const resolved = path.resolve(entry.diskPath);
+  const root = path.resolve('.');
+  const relative = path.relative(root, resolved);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    res.status(404).json({ error: 'Requested installer file not found.' });
+    return;
+  }
   if (!fs.existsSync(resolved)) {
     res.status(404).json({ error: 'File unavailable on server.' });
     return;

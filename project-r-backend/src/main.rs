@@ -1,5 +1,6 @@
 mod accounts;
 mod admin;
+mod auto_update;
 mod campaign;
 mod catalog;
 mod companion;
@@ -25,15 +26,18 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use db::VaultStore;
+use project_r_shared::auto_update::AutoUpdateManifest;
+use project_r_shared::universe::PassKind;
 use project_r_shared::{
-    generate_device_engine_ini, is_private_lan_ipv4, is_supported_build_version,
+    generate_device_engine_ini, is_private_lan_ipv4,
     season_num_from_version, supported_season_presets, AccountVault, AdminLockerCommand,
     AdminModeToggleRequest, AdminSeasonRequest, LauncherRemoteRequest, LauncherRemoteState,
-    LockerV4Loadout, MatchRewardRequest, McpItem, McpProfileChange, McpProfileId, McpResponse,
+    LockerV4Loadout, MatchRewardRequest, McpItem, McpProfileId,
     ProjectRConfig, PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
     ShieldTelemetryEvent, TargetDevicePlatform, VariantSelection,
 };
-use serde_json::json;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path as StdPath;
 use std::sync::{Arc, RwLock};
@@ -58,6 +62,7 @@ struct AppState {
     orchestrator: Arc<orchestrator::Orchestrator>,
     bridge_active: Arc<std::sync::atomic::AtomicBool>,
     companion: Arc<companion::CompanionRuntime>,
+    auto_update: Arc<RwLock<AutoUpdateManifest>>,
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -174,70 +179,54 @@ fn effective_advertised_host(state: &AppState) -> String {
     "127.0.0.1".to_string()
 }
 
-async fn version_check(
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    let req_ver = query
-        .get("version")
-        .cloned()
-        .unwrap_or_else(|| extract_client_version(&headers, &state));
-    let official = is_supported_build_version(&req_ver);
-    let auto_enabled = project_r_shared::version_packs::auto_packs_enabled();
-    // Seen builds get an exact pack; unseen builds get an auto pack made now.
-    let version_pack = project_r_shared::version_packs::ensure_version_pack(&req_ver).ok();
-    let pack_exact = version_pack.as_ref().map(|p| p.exact).unwrap_or(false);
-    let pack_auto = version_pack.as_ref().map(|p| p.auto_generated).unwrap_or(false);
-    let supported = official || pack_exact;
-    let support_level = if official {
-        "official"
-    } else if pack_auto {
-        "auto"
-    } else if pack_exact {
-        "pack"
-    } else {
-        "none"
-    };
-    Json(json!({
-        "type": if supported { "NO_UPDATE" } else { "UNSUPPORTED_BUILD_VERSION" },
-        "version": req_ver,
-        "minSupportedVersion": "OT1",
-        "maxSupportedVersion": "44.10",
-        "supported": supported,
-        "officialSupported": official,
-        "supportLevel": support_level,
-        "autoPacksEnabled": auto_enabled,
-        "edition": state.config.project.edition,
-        "versionPack": version_pack
-    }))
+/// Version check endpoints always answer 200 with NO_UPDATE so offline clients
+/// never block on patch / downtime checks.
+async fn version_check() -> impl IntoResponse {
+    (StatusCode::OK, Json(json!({ "type": "NO_UPDATE" })))
 }
 
+/// `GET /lightswitch/api/service/bulk/status` and
+/// `GET /lightswitch/api/service/:serviceId/status` — offline downtime bypass.
 async fn lightswitch_status() -> impl IntoResponse {
-    Json(json!([{
-        "serviceInstanceId": "fortnite",
-        "status": "UP",
-        "message": "Project R Offline Preservation (OT1 - v44.10 Current Season)",
-        "maintenanceUri": null,
-        "overrideCatalogIds": ["a7f138b2e51945ffbfdacc1af7ef4121"],
-        "allowedActions": ["PLAY", "DOWNLOAD"],
-        "banned": false
-    }]))
+    (
+        StatusCode::OK,
+        Json(json!({
+            "serviceInstanceId": "fortnite",
+            "status": "UP",
+            "message": "Project R Offline Ready",
+            "maintenanceUri": null,
+            "overrideCatalogIds": ["a7f138b2e51945ffbfdacc1af0541053"],
+            "allowedActions": ["PLAY", "DOWNLOAD"],
+            "banned": false,
+            "launcherInfoDTO": {
+                "appName": "Fortnite",
+                "catalogItemId": "4fe75bbc5a674f4f9b356b5c90567da5",
+                "namespace": "fn"
+            }
+        })),
+    )
 }
 
 async fn oauth_token(State(state): State<Arc<AppState>>) -> axum::response::Response {
     let account_id = "ProjectR_OfflineUser";
+    let oauth_manifest = manifest_snapshot(&state);
+    let oauth_build = auto_update::active_build_version(&state);
     let vault = state
         .store
-        .get_or_create_account(account_id, "ProjectRUser")
+        .mutate_account(account_id, |vault| {
+            catalog::sync_vault_to_build(vault, &oauth_build, Some(&oauth_manifest));
+            Ok(())
+        })
         .unwrap_or_else(|_| {
-            catalog::build_default_vault(
+            let mut vault = catalog::build_default_vault(
                 account_id,
                 "ProjectRUser",
                 state.config.project.progression_mode,
                 state.config.economy.starting_vbucks,
                 state.config.economy.starting_return_tickets,
-            )
+            );
+            catalog::sync_vault_to_build(&mut vault, &oauth_build, Some(&oauth_manifest));
+            vault
         });
 
     let (access_token, expires_at_unix, expires_at) = match issue_access_token(&state) {
@@ -281,18 +270,167 @@ async fn account_info(Path(account_id): Path<String>, State(state): State<Arc<Ap
     }
 }
 
+fn manifest_snapshot(state: &AppState) -> AutoUpdateManifest {
+    state
+        .auto_update
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn build_version_for_display(state: &AppState, manifest: &AutoUpdateManifest) -> String {
+    if manifest.build_version.trim().is_empty() {
+        auto_update::active_build_version(state)
+    } else {
+        manifest.build_version.trim().to_string()
+    }
+}
+
+fn section_offer_ids(entries: &[project_r_shared::ShopAiEntry]) -> Vec<String> {
+    entries.iter().map(|e| e.offer_id.clone()).collect()
+}
+
+fn section_titles(entries: &[project_r_shared::ShopAiEntry]) -> Vec<String> {
+    entries.iter().map(|e| e.title.clone()).collect()
+}
+
+/// `GET /content/api/pages/fortnite-game` — valid JSON with cleared emergency
+/// notice and dynamic shop/news/battle-pass pages from the auto-update manifest.
 async fn content_pages(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let manifest = manifest_snapshot(&state);
+    let build = build_version_for_display(&state, &manifest);
+    let now = Utc::now();
+    let vault = state
+        .store
+        .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")
+        .unwrap_or_else(|_| {
+            catalog::build_default_vault(
+                "ProjectR_OfflineUser",
+                "ProjectRUser",
+                state.config.project.progression_mode,
+                state.config.economy.starting_vbucks,
+                state.config.economy.starting_return_tickets,
+            )
+        });
+    let shop = shop_ai::generate_manifest_shop(&state.config, &vault, &manifest);
+
+    let sections = [
+        ("BRDailyStorefront", "Daily", 1, &shop.daily),
+        ("BRWeeklyStorefront", "Weekly", 2, &shop.featured),
+        ("SeasonalStorefront", "Seasonal", 3, &shop.curated_bundles),
+    ];
+    let section_list: Vec<Value> = sections
+        .iter()
+        .map(|(section_id, section_name, priority, entries)| {
+            let offer_ids = section_offer_ids(entries);
+            json!({
+                "sectionId": section_id,
+                "sectionName": section_name,
+                "landingPriority": priority,
+                "offers": { "offerIds": offer_ids.clone() },
+                "offerIds": offer_ids,
+                "titles": section_titles(entries),
+            })
+        })
+        .collect();
+
+    let cosmetic_count = manifest.counts.get("cosmetics").copied().unwrap_or(manifest.cosmetics.len());
+    let pass_count = manifest.counts.get("passes").copied().unwrap_or(manifest.passes.len());
+    let storefront_count = manifest.counts.get("storefront").copied().unwrap_or(manifest.storefront.len());
+    let total_assets = manifest.counts.get("total").copied().unwrap_or(0);
+
+    let newest_names: Vec<String> = manifest
+        .cosmetics
+        .iter()
+        .take(5)
+        .map(|a| a.id.clone())
+        .collect();
+    let newest_line = if newest_names.is_empty() {
+        "No new cosmetic files indexed yet. The offline catalog is ready.".to_string()
+    } else {
+        format!("Newest indexed cosmetics: {}", newest_names.join(", "))
+    };
+
+    let news_messages = vec![json!({
+        "image": "",
+        "title": format!("Project R Offline Ready - Build {build}"),
+        "body": format!(
+            "Downtime bypass active. {} assets indexed ({} cosmetics, {} pass entries, {} storefront offers) from the latest auto-update manifest.",
+            total_assets, cosmetic_count, pass_count, storefront_count
+        ),
+        "spotlight": true,
+        "hidden": false,
+        "type": "Normal"
+    }), json!({
+        "image": "",
+        "title": "Auto-Update Index",
+        "body": newest_line,
+        "spotlight": false,
+        "hidden": false,
+        "type": "Normal"
+    })];
+
+    let pass_messages: Vec<Value> = {
+        let mut messages = vec![json!({
+            "title": format!("Battle Pass - Build {build}"),
+            "body": format!(
+                "Book unlocked offline. {} seasonal pass definitions indexed; tiers can be claimed offline from the Item Shop or ClaimMfaEnabled.",
+                pass_count
+            ),
+            "hidden": false
+        })];
+        for asset in manifest.passes.iter().take(6) {
+            messages.push(json!({
+                "title": asset.name,
+                "body": format!("Seasonal pass entry {} ({})", asset.id, asset.kind),
+                "hidden": false
+            }));
+        }
+        messages
+    };
+
+    let cleared_emergency = json!({
+        "_title": "emergencynoticev2",
+        "_noIndex": false,
+        "_activeDate": now,
+        "lastModified": now,
+        "_locale": "en-US",
+        "emergencynotices": { "news": [] },
+        "messages": []
+    });
+
     Json(json!({
         "_title": "fortnite-game",
-        "_activeDate": Utc::now(),
+        "_noIndex": false,
+        "_activeDate": now,
+        "lastModified": now,
+        "_locale": "en-US",
+        "emergencynoticev2": cleared_emergency,
+        "emergencynotice": cleared_emergency,
+        "shopSections": {
+            "_title": "shopSections",
+            "_noIndex": false,
+            "_activeDate": now,
+            "lastModified": now,
+            "_locale": "en-US",
+            "sectionList": section_list
+        },
         "battleroyalenews": {
-            "news": {
-                "messages": [{
-                    "title": format!("{} — v{}", state.config.project.name, state.config.project.build_version),
-                    "body": "100% Offline Preservation Mode • Loopback Isolated (127.0.0.1)",
-                    "spotlight": true
-                }]
-            }
+            "_title": "battleroyalenews",
+            "_noIndex": false,
+            "_activeDate": now,
+            "lastModified": now,
+            "_locale": "en-US",
+            "news": { "messages": news_messages }
+        },
+        "battlepassaboutmessages": {
+            "_title": "battlepassaboutmessages",
+            "_noIndex": false,
+            "_activeDate": now,
+            "lastModified": now,
+            "_locale": "en-US",
+            "messages": pass_messages,
+            "news": { "messages": pass_messages }
         },
         "savetheworldnews": {
             "news": {
@@ -306,29 +444,157 @@ async fn content_pages(State(state): State<Arc<AppState>>) -> impl IntoResponse 
     }))
 }
 
-async fn cloudstorage_system() -> impl IntoResponse {
-    Json(json!([]))
+fn sanitize_ini_value(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+        .take(180)
+        .collect()
+}
+
+/// Local hotfix INI with downtime disabled plus auto-generated entries for the
+/// newest seasonal items discovered by the auto-update pipeline.
+fn hotfix_ini_content(state: &AppState, manifest: &AutoUpdateManifest) -> String {
+    let build = build_version_for_display(state, manifest);
+    let season = season_num_from_version(&build);
+    let mut out = String::new();
+    out.push_str("[/Script/FortniteGame.FortOnlineAccount]\n");
+    out.push_str("bEnableDowntime=false\n");
+    out.push_str("[ProjectR.Offline]\n");
+    out.push_str("bEnableDowntime=false\n");
+    out.push_str(&format!("BuildVersion={}\n", sanitize_ini_value(&build)));
+    out.push_str(&format!("SeasonNumber={season}\n"));
+    out.push_str("[/Script/FortniteGame.FortMcpProfileAthena]\n");
+    out.push_str("bBookPurchased=true\n");
+    out.push_str("[ProjectR.Offline.Hotfix]\n");
+    let mut entries = 0usize;
+    for asset in &manifest.passes {
+        if entries >= 64 {
+            break;
+        }
+        let template = asset
+            .template_id
+            .clone()
+            .unwrap_or_else(|| format!("AthenaSeason:{}", asset.id));
+        out.push_str(&format!("+SeasonalItems={}\n", sanitize_ini_value(&template)));
+        entries += 1;
+    }
+    for asset in &manifest.storefront {
+        if entries >= 96 {
+            break;
+        }
+        let template = asset
+            .template_id
+            .clone()
+            .unwrap_or_else(|| format!("FortCatalogOffer:{}", asset.id));
+        out.push_str(&format!("+SeasonalOffers={}\n", sanitize_ini_value(&template)));
+        entries += 1;
+    }
+    for asset in manifest.cosmetics.iter().take(48) {
+        let template = asset
+            .template_id
+            .clone()
+            .unwrap_or_else(|| format!("AthenaCharacter:{}", asset.id));
+        out.push_str(&format!("+SeasonalItems={}\n", sanitize_ini_value(&template)));
+    }
+    out
+}
+
+fn sha256_hex_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hotfix_filename(manifest: &AutoUpdateManifest) -> String {
+    let raw = if manifest.build_version.trim().is_empty() {
+        "current".to_string()
+    } else {
+        manifest.build_version.trim().to_string()
+    };
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    format!("Hotfix-{cleaned}.ini")
+}
+
+fn cloudstorage_file_meta(filename: &str, content: &str) -> Value {
+    let bytes = content.as_bytes();
+    let hash256 = sha256_hex_bytes(bytes);
+    json!({
+        "uniqueFilename": filename,
+        "filename": filename,
+        "hash": hash256.chars().take(40).collect::<String>(),
+        "hash256": hash256,
+        "length": bytes.len(),
+        "contentType": "application/octet-stream",
+        "uploaded": Utc::now().to_rfc3339(),
+        "storageType": "S3",
+        "doNotCache": false,
+        "chash": hash256.chars().take(40).collect::<String>(),
+        "n": filename,
+    })
+}
+
+/// `GET /fortnite/api/cloudstorage/system` — lists DefaultGame.ini and the
+/// auto-generated seasonal hotfix file.
+async fn cloudstorage_system(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let manifest = manifest_snapshot(&state);
+    let default_game = hotfix_ini_content(&state, &manifest);
+    let hotfix_name = hotfix_filename(&manifest);
+    let hotfix = hotfix_ini_content(&state, &manifest);
+    Json(json!([
+        cloudstorage_file_meta("DefaultGame.ini", &default_game),
+        cloudstorage_file_meta(&hotfix_name, &hotfix),
+    ]))
+}
+
+/// `GET /fortnite/api/cloudstorage/system/:file_name` — serves DefaultGame.ini
+/// or the generated hotfix INI as plain text with downtime disabled.
+async fn cloudstorage_system_file(
+    Path(file_name): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let manifest = manifest_snapshot(&state);
+    let hotfix_name = hotfix_filename(&manifest);
+    let lower = file_name.to_ascii_lowercase();
+    let is_default = lower == "defaultgame.ini" || lower == "defaultgame";
+    let is_hotfix = lower == hotfix_name.to_ascii_lowercase()
+        || lower.starts_with("hotfix-")
+        || lower.starts_with("hotfix_");
+    if !is_default && !is_hotfix {
+        return api_error(StatusCode::NOT_FOUND, format!("Cloudstorage file not found: {file_name}"))
+            .into_response();
+    }
+    let body = hotfix_ini_content(&state, &manifest);
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        body,
+    )
+        .into_response()
 }
 
 async fn get_or_refresh_shop(state: &AppState, vault: &AccountVault) -> Result<project_r_shared::ShopAiCatalog, String> {
-    if let Some(existing) = state.store.load_shop_catalog()? {
-        if existing.expires_at > Utc::now() {
-            return Ok(existing);
-        }
-    }
-    let fresh = shop_ai::generate_shop_rotation(&state.config, vault);
-    state.store.save_shop_catalog(&fresh)?;
-    Ok(fresh)
+    let manifest = manifest_snapshot(state);
+    Ok(shop_ai::generate_manifest_shop(&state.config, vault, &manifest))
 }
 
+/// `GET /fortnite/api/storefront/v2/catalog` — dynamic 0 V-Bucks storefront
+/// generated from the latest auto-update manifest.
 async fn storefront_catalog(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let vault = match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
         Ok(v) => v,
-        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     };
     match get_or_refresh_shop(&state, &vault).await {
-        Ok(catalog) => (StatusCode::OK, Json(serde_json::to_value(catalog).unwrap_or_default())),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Ok(shop) => {
+            let manifest = manifest_snapshot(&state);
+            let catalog = shop_ai::build_storefront_catalog(&shop, &manifest);
+            (StatusCode::OK, Json(catalog)).into_response()
+        }
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
 
@@ -337,22 +603,165 @@ async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoRespons
         Ok(v) => v,
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let fresh = shop_ai::generate_shop_rotation(&state.config, &vault);
+    let manifest = manifest_snapshot(&state);
+    let fresh = shop_ai::generate_manifest_shop(&state.config, &vault, &manifest);
     if let Err(e) = state.store.save_shop_catalog(&fresh) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
     (StatusCode::OK, Json(serde_json::to_value(fresh).unwrap_or_default()))
 }
 
+fn parse_equip_payload(payload: &Value) -> Option<(String, String, usize)> {
+    let slot = payload
+        .get("slotName")
+        .or_else(|| payload.get("equipSlot"))
+        .and_then(|v| v.as_str())?
+        .trim();
+    if slot.is_empty() {
+        return None;
+    }
+    let item = payload
+        .get("itemToSlot")
+        .or_else(|| payload.get("equipItem"))
+        .and_then(|v| v.as_str())?
+        .to_string();
+    let index = payload
+        .get("indexWithinSlot")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0) as usize;
+    Some((slot.to_string(), item, index))
+}
+
+fn apply_equip_slot(attrs: &mut serde_json::Map<String, Value>, slot: &str, item: &str, index: usize) {
+    match slot {
+        "Character" => { attrs.insert("favorite_character".to_string(), json!(item)); }
+        "Backpack" => { attrs.insert("favorite_backpack".to_string(), json!(item)); }
+        "Pickaxe" => { attrs.insert("favorite_pickaxe".to_string(), json!(item)); }
+        "Glider" => { attrs.insert("favorite_glider".to_string(), json!(item)); }
+        "SkyDiveContrail" => { attrs.insert("favorite_skydivecontrail".to_string(), json!(item)); }
+        "MusicPack" => { attrs.insert("favorite_musicpack".to_string(), json!(item)); }
+        "LoadingScreen" => { attrs.insert("favorite_loadingscreen".to_string(), json!(item)); }
+        "Kicks" => { attrs.insert("favorite_kicks".to_string(), json!(item)); }
+        "Sidekick" => { attrs.insert("favorite_sidekick".to_string(), json!(item)); }
+        "JamTrack" => { attrs.insert("favorite_jamtrack".to_string(), json!(item)); }
+        "Instrument" => { attrs.insert("favorite_instrument".to_string(), json!(item)); }
+        "Vehicle" => { attrs.insert("favorite_vehicle".to_string(), json!(item)); }
+        "LEGOKit" => { attrs.insert("favorite_legokit".to_string(), json!(item)); }
+        "Dance" => {
+            let arr = attrs.entry("favorite_dance").or_insert_with(|| json!(vec![""; 6]));
+            if let Some(list) = arr.as_array_mut() {
+                while list.len() <= index { list.push(json!("")); }
+                list[index] = json!(item);
+            }
+        }
+        "ItemWrap" => {
+            let arr = attrs.entry("favorite_itemwraps").or_insert_with(|| json!(vec![""; 7]));
+            if let Some(list) = arr.as_array_mut() {
+                while list.len() <= index { list.push(json!("")); }
+                list[index] = json!(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Offline pass tier claim: raises the track, records claimed tiers, grants a
+/// reward from the newest manifest cosmetics (or built-in catalog), updates the
+/// Athena profile `book_level` / `book_purchased` and optionally equips a slot.
+fn claim_offline_pass_tiers(
+    state: &AppState,
+    account_id: &str,
+    kind: PassKind,
+    tiers: &[u32],
+    equip: Option<(String, String, usize)>,
+) -> Result<(AccountVault, Vec<u32>, Vec<String>), String> {
+    let mut progress = passes::load_passes(state, account_id);
+    let mut claimed: Vec<u32> = Vec::new();
+    for &tier in tiers {
+        if passes::offline_claim_tier_on(&mut progress, kind, tier).is_ok() && !claimed.contains(&tier) {
+            claimed.push(tier);
+        }
+    }
+    if claimed.is_empty() {
+        return Err("No valid pass tiers were requested.".to_string());
+    }
+    claimed.sort_unstable();
+    passes::save_passes(state, &progress)?;
+    let track_level = passes::track_level(&progress, kind);
+    let max_tier = claimed.iter().copied().max().unwrap_or(1);
+    let manifest = manifest_snapshot(state);
+    let build = auto_update::active_build_version(state);
+    let season = season_num_from_version(&build);
+
+    let mut pool: Vec<String> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for asset in &manifest.cosmetics {
+        let template = asset.template_id.clone().unwrap_or_else(|| {
+            let kind_name = if asset.kind.trim().is_empty() { "AthenaCharacter" } else { asset.kind.trim() };
+            format!("{kind_name}:{}", asset.id)
+        });
+        if seen.insert(template.clone()) {
+            pool.push(template);
+        }
+    }
+    for seed in catalog::preseeded_cosmetic_catalog() {
+        if seen.insert(seed.template_id.to_string()) {
+            pool.push(seed.template_id.to_string());
+        }
+    }
+
+    let mut granted: Vec<String> = Vec::new();
+    let vault = state.store.mutate_account(account_id, |vault| {
+        catalog::sync_vault_to_build(vault, &build, Some(&manifest));
+        vault.battle_pass_level = vault.battle_pass_level.max(max_tier).min(1000);
+        let desired_book_level = vault.battle_pass_level.max(track_level).max(max_tier);
+        let athena = vault
+            .profiles
+            .get_mut("athena")
+            .ok_or_else(|| "athena profile missing".to_string())?;
+        for tier in &claimed {
+            if pool.is_empty() {
+                break;
+            }
+            let template = &pool[(*tier as usize - 1) % pool.len()];
+            athena.items.entry(template.clone()).or_insert_with(|| McpItem {
+                template_id: template.clone(),
+                attributes: json!({
+                    "item_seen": false,
+                    "purchased_via": "ProjectR-OfflinePass",
+                    "tier": tier
+                }),
+                quantity: 1,
+            });
+            if !granted.iter().any(|g| g == template) {
+                granted.push(template.clone());
+            }
+        }
+        if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+            attrs.insert("book_level".to_string(), json!(desired_book_level));
+            attrs.insert("book_purchased".to_string(), json!(true));
+            attrs.insert("season_num".to_string(), json!(season));
+            attrs.insert("battle_pass_level".to_string(), json!(vault.battle_pass_level));
+            if let Some((slot, item, index)) = equip.as_ref() {
+                apply_equip_slot(attrs, slot, item, *index);
+            }
+        }
+        athena.rvn += 1;
+        athena.command_revision += 1;
+        athena.updated = Utc::now();
+        Ok(())
+    })?;
+    Ok((vault, claimed, granted))
+}
+
 async fn mcp_client_command(
     Path((account_id, operation)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     State(state): State<Arc<AppState>>,
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
-    let client_ver = extract_client_version(&headers, &state);
-    let client_season = season_num_from_version(&client_ver);
     let profile_key = query
         .get("profileId")
         .map(String::as_str)
@@ -369,9 +778,85 @@ async fn mcp_client_command(
 
     match operation.as_str() {
         "PurchaseCatalogEntry" => {
-            let req: PurchaseCatalogRequest = match serde_json::from_value(payload) {
-                Ok(r) => r,
-                Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid purchase payload: {e}")),
+            let offer_id = payload
+                .get("offerId")
+                .or_else(|| payload.get("offer_id"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if offer_id.is_empty() {
+                return api_error(StatusCode::BAD_REQUEST, "Invalid purchase payload: missing offerId");
+            }
+            let expected_price = payload
+                .get("expectedTotalPrice")
+                .or_else(|| payload.get("expected_total_price"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(-1);
+
+            // Offline pass tier offers (e.g. SeasonTier_12, AthenaSeason:SeasonTier_12).
+            if let Some((pass_name, tier)) = shop_ai::parse_pass_tier_offer(offer_id) {
+                if expected_price > 0 {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        format!("Price mismatch for {offer_id}: offline pass tiers are free."),
+                    );
+                }
+                let kind = PassKind::parse(&pass_name).unwrap_or(PassKind::Battle);
+                let equip = parse_equip_payload(&payload);
+                return match claim_offline_pass_tiers(&state, &account_id, kind, &[tier], equip) {
+                    Ok((vault, claimed, granted)) => {
+                        let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                            &account_id,
+                            "PassTierClaimed",
+                        ));
+                        let profile = vault
+                            .profiles
+                            .get(parsed_profile.as_str())
+                            .cloned()
+                            .or_else(|| vault.profiles.values().next().cloned())
+                            .unwrap_or_else(|| vault.profiles["athena"].clone());
+                        (
+                            StatusCode::OK,
+                            Json(json!({
+                                "profileRevision": profile.rvn,
+                                "profileId": profile.profile_id,
+                                "profileChangesBaseRevision": profile.rvn.saturating_sub(1),
+                                "profileChanges": [{ "changeType": "fullProfileUpdate", "profile": profile }],
+                                "profileCommandRevision": profile.command_revision,
+                                "serverTime": Utc::now(),
+                                "notifications": [{
+                                    "type": "CatalogPurchase",
+                                    "receipt": {
+                                        "purchaseId": Uuid::new_v4().to_string(),
+                                        "offerId": offer_id,
+                                        "claimedTiers": claimed,
+                                        "templateIds": granted,
+                                        "totalMtxPaid": 0,
+                                        "pass": kind.as_str(),
+                                        "offline": true
+                                    }
+                                }],
+                                "responseVersion": 1
+                            })),
+                        )
+                    }
+                    Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+                };
+            }
+
+            let req = PurchaseCatalogRequest {
+                offer_id: offer_id.to_string(),
+                currency: payload
+                    .get("currency")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("VB")
+                    .to_string(),
+                expected_total_price: expected_price,
+                game_context: payload
+                    .get("gameContext")
+                    .or_else(|| payload.get("game_context"))
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string),
             };
             let current_vault = match state.store.get_or_create_account(&account_id, "ProjectRUser") {
                 Ok(v) => v,
@@ -381,8 +866,11 @@ async fn mcp_client_command(
                 Ok(c) => c,
                 Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
             };
+            let manifest = manifest_snapshot(&state);
+            let build = auto_update::active_build_version(&state);
             let mut receipt = None;
             let updated = state.store.mutate_account(&account_id, |vault| {
+                catalog::sync_vault_to_build(vault, &build, Some(&manifest));
                 let r = shop_ai::execute_purchase(vault, &catalog, &req)?;
                 receipt = Some(r);
                 Ok(())
@@ -592,38 +1080,106 @@ async fn mcp_client_command(
                 Err(e) => api_error(StatusCode::BAD_REQUEST, e),
             }
         }
+        "ClaimMfaEnabled" => {
+            let mut kind = payload
+                .get("pass")
+                .and_then(|v| v.as_str())
+                .and_then(PassKind::parse)
+                .unwrap_or(PassKind::Battle);
+            let mut tiers: Vec<u32> = payload
+                .get("tier")
+                .and_then(|v| v.as_u64())
+                .map(|t| vec![t as u32])
+                .unwrap_or_default();
+            if let Some(arr) = payload.get("tiers").and_then(|v| v.as_array()) {
+                for t in arr {
+                    if let Some(n) = t.as_u64() {
+                        tiers.push(n as u32);
+                    }
+                }
+            }
+            if let Some(offer) = payload.get("offerId").and_then(|v| v.as_str()) {
+                if let Some((pass_name, tier)) = shop_ai::parse_pass_tier_offer(offer) {
+                    if let Some(parsed_kind) = PassKind::parse(&pass_name) {
+                        kind = parsed_kind;
+                    }
+                    tiers.push(tier);
+                }
+            }
+            if tiers.is_empty() {
+                tiers = (1..=passes::MAX_TIER).collect();
+            }
+            tiers.retain(|t| *t >= 1 && *t <= passes::MAX_TIER);
+            tiers.sort_unstable();
+            tiers.dedup();
+            if tiers.is_empty() {
+                return api_error(StatusCode::BAD_REQUEST, "No valid pass tiers were requested.");
+            }
+            let equip = parse_equip_payload(&payload);
+            match claim_offline_pass_tiers(&state, &account_id, kind, &tiers, equip) {
+                Ok((vault, claimed, granted)) => {
+                    let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                        &account_id,
+                        "ClaimMfaEnabled",
+                    ));
+                    let profile = vault
+                        .profiles
+                        .get(parsed_profile.as_str())
+                        .cloned()
+                        .or_else(|| vault.profiles.values().next().cloned())
+                        .unwrap_or_else(|| vault.profiles["athena"].clone());
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "profileRevision": profile.rvn,
+                            "profileId": profile.profile_id,
+                            "profileChangesBaseRevision": profile.rvn.saturating_sub(1),
+                            "profileChanges": [{ "changeType": "fullProfileUpdate", "profile": profile }],
+                            "profileCommandRevision": profile.command_revision,
+                            "serverTime": Utc::now(),
+                            "notifications": [{
+                                "type": "PassTierClaimed",
+                                "pass": kind.as_str(),
+                                "claimedTiers": claimed,
+                                "templateIds": granted,
+                                "offline": true
+                            }],
+                            "responseVersion": 1
+                        })),
+                    )
+                }
+                Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+            }
+        }
         _ => {
-            let vault = match state.store.get_or_create_account(&account_id, "ProjectRUser") {
+            let build_ver = auto_update::active_build_version(&state);
+            let manifest = manifest_snapshot(&state);
+            let vault = match state.store.mutate_account(&account_id, |vault| {
+                catalog::sync_vault_to_build(vault, &build_ver, Some(&manifest));
+                Ok(())
+            }) {
                 Ok(v) => v,
                 Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
             };
-            let Some(mut profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
+            let Some(profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
                 return api_error(StatusCode::NOT_FOUND, "Profile not found");
             };
-            profile.version = client_ver.clone();
-            if parsed_profile == McpProfileId::Athena {
-                if let Some(attrs) = profile.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
-                    attrs.insert("season_num".to_string(), json!(client_season));
-                }
-            }
-            let resp = McpResponse {
-                profile_revision: profile.rvn,
-                profile_id: profile.profile_id.clone(),
-                profile_changes_base_revision: profile.rvn,
-                profile_changes: vec![McpProfileChange {
-                    change_type: "fullProfileUpdate".to_string(),
-                    item_id: None,
-                    item: None,
-                    name: Some("profile".to_string()),
-                    value: Some(serde_json::to_value(&profile).unwrap_or_default()),
+            let resp = json!({
+                "profileRevision": profile.rvn,
+                "profileId": profile.profile_id,
+                "profileChangesBaseRevision": profile.rvn,
+                "profileChanges": [{
+                    "changeType": "fullProfileUpdate",
+                    "profile": profile,
+                    "name": "profile",
                 }],
-                profile_command_revision: profile.command_revision,
-                server_time: Utc::now(),
-                multi_update: Vec::new(),
-                notifications: Vec::new(),
-                response_version: 1,
-            };
-            (StatusCode::OK, Json(serde_json::to_value(resp).unwrap_or_default()))
+                "profileCommandRevision": profile.command_revision,
+                "serverTime": Utc::now(),
+                "multiUpdate": [],
+                "notifications": [],
+                "responseVersion": 1
+            });
+            (StatusCode::OK, Json(resp))
         }
     }
 }
@@ -1370,17 +1926,14 @@ async fn friends_list_empty() -> impl IntoResponse {
     Json(json!([]))
 }
 
-async fn matchmaking_find_player() -> impl IntoResponse {
-    Json(json!([]))
-}
-
 fn build_http_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/fortnite/api/versioncheck", get(version_check))
         .route("/fortnite/api/v2/versioncheck/:platform", get(version_check))
-        .route("/lightswitch/api/service/Fortnite/status", get(lightswitch_status))
         .route("/lightswitch/api/service/bulk/status", get(lightswitch_status))
+        .route("/lightswitch/api/service/Fortnite/status", get(lightswitch_status))
+        .route("/lightswitch/api/service/:service_id/status", get(lightswitch_status))
         .route("/waitingroom/api/waitingroom", get(stateful::waitingroom_get))
         .route("/datarouter/api/v1/public/data", post(stateful::datarouter_post))
         .route("/datarouter/api/v1/public/data/clients", post(stateful::datarouter_post))
@@ -1413,6 +1966,7 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/content/api/pages/fortnite-game", get(content_pages))
         .route("/fortnite/api/cloudstorage/system", get(cloudstorage_system))
         .route("/fortnite/api/cloudstorage/system/config", get(cloudstorage_system_config))
+        .route("/fortnite/api/cloudstorage/system/:file_name", get(cloudstorage_system_file))
         .route("/fortnite/api/cloudstorage/user/:account_id", get(cloudstorage_user))
         .route("/fortnite/api/storefront/v2/catalog", get(storefront_catalog))
         // Discovery v1/v2/v3-style surfaces, Creative Mode, islands
@@ -1516,7 +2070,7 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/matches/:key/join", post(matches::join_match))
         .route("/api/projectr/matches/:key/leave", post(matches::leave_match))
         // Matchmaking ticket and session
-        .route("/fortnite/api/matchmaking/session/findPlayer/:account_id", get(matchmaking_find_player))
+        .route("/fortnite/api/matchmaking/session/findPlayer/:account_id", get(matches::matchmaking_find_player))
         .route(
             "/fortnite/api/game/v2/matchmakingservice/ticket/player/:account_id",
             get(matches::matchmaking_ticket),
@@ -1612,6 +2166,10 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/accounts/register", post(accounts::post_register))
         .route("/api/projectr/accounts/login", post(accounts::post_login))
         .route("/api/projectr/updates/manifest", get(accounts::get_update_manifest))
+        .route("/api/projectr/auto-update/scan", post(auto_update::post_scan))
+        .route("/api/projectr/auto-update/manifest", get(auto_update::get_manifest))
+        .route("/api/projectr/catalog/cosmetics", get(auto_update::get_cosmetics_catalog))
+        .route("/api/projectr/cosmetics", get(auto_update::get_cosmetics_catalog))
         .route("/downloads/:file", get(accounts::get_download))
         // v2: version packs, stateful services, companion pairing, diagnostics
         .route("/api/projectr/versions", get(stateful::list_versions))
@@ -1722,8 +2280,94 @@ fn spawn_pack_sync_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     })
 }
 
+fn cli_arg_value(args: &[String], flag: &str) -> Option<String> {
+    let prefix = format!("{flag}=");
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == flag {
+            return iter.next().cloned();
+        }
+        if let Some(rest) = arg.strip_prefix(&prefix) {
+            return Some(rest.to_string());
+        }
+    }
+    None
+}
+
+/// `ProjectR-Backend --scan-auto-update [--build-folder <path>] [--build-version <v>]
+/// [--data-dir <dir>] [--database-dir <dir>]`
+/// Used by the launcher pre-launch sync and by operators adding new build files.
+fn run_scan_auto_update_cli(args: &[String]) -> i32 {
+    let config = ProjectRConfig::load_or_default(StdPath::new("ProjectR.toml"));
+    let build_version = cli_arg_value(args, "--build-version")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| config.project.build_version.clone());
+    let database_dir = cli_arg_value(args, "--database-dir")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| config.storage.database_dir.clone());
+    let data_dir = cli_arg_value(args, "--data-dir")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let has_data_dir = data_dir.is_some();
+    let manifest_override = data_dir.as_ref().map(|dir| StdPath::new(dir).join("auto_update_manifest.json"));
+    let mut extra_dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(folder) = cli_arg_value(args, "--build-folder") {
+        let path = std::path::PathBuf::from(folder.trim());
+        if !path.is_dir() {
+            eprintln!("Build folder does not exist: {}", path.display());
+            return 2;
+        }
+        extra_dirs.push(path);
+    }
+    match auto_update::scan_and_persist(
+        &build_version,
+        &extra_dirs,
+        &database_dir,
+        manifest_override.as_deref(),
+    ) {
+        Ok(manifest) => {
+            let manifest_path = manifest_override
+                .unwrap_or_else(project_r_shared::auto_update::canonical_manifest_path);
+            let sqlite_path = if has_data_dir {
+                manifest_path
+                    .parent()
+                    .map(|p| p.join("auto_update_index.sqlite"))
+                    .unwrap_or_else(project_r_shared::auto_update::canonical_sqlite_path)
+            } else {
+                project_r_shared::auto_update::canonical_sqlite_path()
+            };
+            println!(
+                "Auto-update scan complete: build {} | {} assets | {} paks/utocs/ucas scanned | {}",
+                manifest.build_version,
+                manifest.counts.get("total").copied().unwrap_or(0),
+                manifest.files.scanned,
+                manifest
+                    .counts
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!("  Manifest: {}", manifest_path.display());
+            println!("  SQLite:   {}", sqlite_path.display());
+            0
+        }
+        Err(err) => {
+            eprintln!("Auto-update scan failed: {err}");
+            1
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    if cli_args.iter().any(|a| a == "--scan-auto-update") {
+        let code = run_scan_auto_update_cli(&cli_args);
+        std::process::exit(code);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -1752,10 +2396,25 @@ async fn main() {
     let orchestrator = orchestrator::Orchestrator::new(&config);
     let _ = replays::ensure_example_replay(&registry);
 
+    let startup_manifest = auto_update::load_or_scan_startup(
+        &config.project.build_version,
+        &config.storage.database_dir,
+    );
+    let startup_build_version = if !startup_manifest.build_version.trim().is_empty()
+        && project_r_shared::auto_update::is_newer_build_version(
+            startup_manifest.build_version.trim(),
+            &config.project.build_version,
+        )
+    {
+        startup_manifest.build_version.trim().to_string()
+    } else {
+        config.project.build_version.clone()
+    };
+
     let (xmpp_tx, _) = broadcast::channel::<String>(64);
     let initial_launcher_state = LauncherRemoteState {
         pending_action: None,
-        build_version: config.project.build_version.clone(),
+        build_version: startup_build_version.clone(),
         playlist_id: "Playlist_DefaultSolo".to_string(),
         bot_count: 99,
         inject_gameserver: true,
@@ -1764,7 +2423,7 @@ async fn main() {
         updated_at: Utc::now(),
     };
     let state = Arc::new(AppState {
-        active_build_version: Arc::new(RwLock::new(config.project.build_version.clone())),
+        active_build_version: Arc::new(RwLock::new(startup_build_version)),
         remote_launcher: Arc::new(RwLock::new(initial_launcher_state)),
         target_device: Arc::new(RwLock::new(config.platform.target_device)),
         lan_host_ip: Arc::new(RwLock::new(config.platform.lan_host_ip.clone())),
@@ -1778,6 +2437,7 @@ async fn main() {
         orchestrator,
         bridge_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         companion: companion::CompanionRuntime::new(),
+        auto_update: Arc::new(RwLock::new(startup_manifest)),
     });
 
     // Bind guard: loopback and private LAN only. A public address requires the
@@ -1829,6 +2489,15 @@ async fn main() {
     let _shop_task = shop::spawn_scheduler(state.clone());
     let _orchestrator_task = orchestrator::spawn_health_loop(state.clone());
     let _pack_sync_task = spawn_pack_sync_loop(state.clone());
+    let _auto_update_watch_task = auto_update::spawn_watcher(state.clone());
+    if let Ok(manifest) = state.auto_update.read() {
+        if let Some(total) = manifest.counts.get("total") {
+            info!(
+                "[ProjectR-Backend] Auto-update manifest build {} ready ({} assets)",
+                manifest.build_version, total
+            );
+        }
+    }
     shield::maybe_start_bridge(state.clone()).await;
 
     tokio::select! {

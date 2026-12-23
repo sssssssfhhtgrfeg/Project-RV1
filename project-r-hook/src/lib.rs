@@ -4,9 +4,7 @@ pub mod hooks_network;
 pub mod shield_guard;
 pub mod trainer;
 
-use project_r_shared::ProjectRConfig;
 use std::ffi::{c_char, CStr, CString};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
@@ -17,8 +15,8 @@ static TRAINER_JSON: OnceLock<std::sync::Mutex<CString>> = OnceLock::new();
 
 fn resolve_target_url() -> &'static CString {
     TARGET_URL.get_or_init(|| {
-        let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
-        CString::new(format!("http://{}", cfg.http_addr())).expect("valid target URL")
+        let port = hooks_network::backend_http_port();
+        CString::new(format!("http://127.0.0.1:{port}")).expect("valid target URL")
     })
 }
 

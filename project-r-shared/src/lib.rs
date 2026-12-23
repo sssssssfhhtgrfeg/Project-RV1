@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+pub mod auto_update;
 pub mod universe;
 pub mod version_packs;
 
@@ -28,6 +29,8 @@ pub struct ProjectRConfig {
     pub bridge: BridgeSection,
     #[serde(default)]
     pub anticheat: AnticheatSection,
+    #[serde(default)]
+    pub offline_shop: OfflineShopSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -468,6 +471,44 @@ pub struct ShopAiSection {
     pub daily_slots: usize,
     pub featured_slots: usize,
     pub curated_bundle_slots: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfflineShopSection {
+    /// Price every generated offline storefront offer at 0 V-Bucks.
+    #[serde(default = "default_true")]
+    pub zero_prices: bool,
+    /// Price used when `zero_prices = false`. Defaults to 0.
+    #[serde(default)]
+    pub price_vbucks: i64,
+    #[serde(default = "default_daily_offers")]
+    pub daily_offers: usize,
+    #[serde(default = "default_weekly_offers")]
+    pub weekly_offers: usize,
+    #[serde(default = "default_seasonal_offers")]
+    pub seasonal_offers: usize,
+}
+
+fn default_daily_offers() -> usize { 12 }
+fn default_weekly_offers() -> usize { 8 }
+fn default_seasonal_offers() -> usize { 12 }
+
+impl Default for OfflineShopSection {
+    fn default() -> Self {
+        Self {
+            zero_prices: true,
+            price_vbucks: 0,
+            daily_offers: default_daily_offers(),
+            weekly_offers: default_weekly_offers(),
+            seasonal_offers: default_seasonal_offers(),
+        }
+    }
+}
+
+impl OfflineShopSection {
+    pub fn effective_price(&self) -> i64 {
+        if self.zero_prices { 0 } else { self.price_vbucks.max(0) }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1200,6 +1241,7 @@ impl Default for ProjectRConfig {
             orchestrator: OrchestratorSection::default(),
             bridge: BridgeSection::default(),
             anticheat: AnticheatSection::default(),
+            offline_shop: OfflineShopSection::default(),
         }
     }
 }

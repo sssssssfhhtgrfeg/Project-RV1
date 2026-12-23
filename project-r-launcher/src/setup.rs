@@ -420,6 +420,31 @@ pub struct SessionChildren {
     pub client: Option<Child>,
 }
 
+/// Build the client command line for an offline session. The required Epic
+/// offline flags are kept in one place so every launch path uses the same set.
+pub fn build_launch_args(build_version: &str, playlist: PlaylistOption, bot_count: u32, tick_rate: u32) -> Vec<String> {
+    vec![
+        "-AUTH_LOGIN=ProjectRUser@projectr.local".to_string(),
+        "-AUTH_PASSWORD=projectr_offline".to_string(),
+        "-AUTH_TYPE=epic".to_string(),
+        "-epicapp=Fortnite".to_string(),
+        "-epicenv=Prod".to_string(),
+        "-epiclocale=en-us".to_string(),
+        "-epicportal".to_string(),
+        "-noeac".to_string(),
+        "-nobe".to_string(),
+        "-fltoken=none".to_string(),
+        "-skippatchcheck".to_string(),
+        "-nosplash".to_string(),
+        // Isolated save profile shared across Project R sessions.
+        "-saveddirsuffix=ProjectR".to_string(),
+        format!("-projectr-playlist={}", playlist.playlist_id()),
+        format!("-projectr-bots={bot_count}"),
+        format!("-projectr-tickrate={tick_rate}"),
+        format!("-projectr-version={build_version}"),
+    ]
+}
+
 pub fn launch_offline_session(
     build_folder: &Path,
     build_version: &str,
@@ -453,6 +478,11 @@ pub fn launch_offline_session(
         None
     };
 
+    // Index new build files and AES keys before any client starts so the
+    // backend and game server immediately serve the newest seasonal assets.
+    let sync_report = crate::auto_sync::prelaunch_sync(Some(build_folder), build_version, cfg, &exe_dir);
+    let sync_summary = sync_report.summary();
+
     let bot_exe = exe_dir.join(if cfg!(windows) {
         "ProjectR-Bot.exe"
     } else {
@@ -473,12 +503,13 @@ pub fn launch_offline_session(
                 client: None,
             },
             format!(
-                "Host LAN Bridge active for {} at {}:{} (XMPP :{}, GS UDP :{}). Launch your device client now.",
+                "Host LAN Bridge active for {} at {}:{} (XMPP :{}, GS UDP :{}). Launch your device client now. {}",
                 target_device.label(),
                 cfg.advertised_host(),
                 cfg.network.http_eos_port,
                 cfg.network.xmpp_ws_port,
-                cfg.network.gameserver_udp_port
+                cfg.network.gameserver_udp_port,
+                sync_summary
             ),
         ));
     }
@@ -506,30 +537,20 @@ pub fn launch_offline_session(
                 client: None,
             },
             format!(
-                "Backend ({}) & Discord Bot active. Prepare build folder first to launch {}.",
+                "Backend ({}) & Discord Bot active. Prepare build folder first to launch {}. {}",
                 cfg.http_bind_addr(),
-                cloned_win64.display()
+                cloned_win64.display(),
+                sync_summary
             ),
         ));
     };
 
-    let launch_args = [
-        "-AUTH_LOGIN=ProjectRUser@projectr.local".to_string(),
-        "-AUTH_PASSWORD=projectr_offline".to_string(),
-        "-AUTH_TYPE=epic".to_string(),
-        "-epicapp=Fortnite".to_string(),
-        "-epicenv=Prod".to_string(),
-        "-epicportal".to_string(),
-        "-skippatchcheck".to_string(),
-        "-nossl".to_string(),
-        "-NOSSLPINNING".to_string(),
-        // Isolated save profile shared across Project R sessions.
-        "-saveddirsuffix=ProjectR".to_string(),
-        format!("-projectr-playlist={}", playlist.playlist_id()),
-        format!("-projectr-bots={bot_count}"),
-        format!("-projectr-tickrate={}", cfg.network.net_tick_rate),
-        format!("-projectr-version={build_version}"),
-    ];
+    let launch_args = build_launch_args(
+        build_version,
+        playlist,
+        bot_count,
+        cfg.network.net_tick_rate,
+    );
 
     let hook_dll = exe_dir.join(&cfg.launcher.hook_dll);
     let gs_dll = exe_dir.join(&cfg.launcher.gameserver_dll);
@@ -542,6 +563,8 @@ pub fn launch_offline_session(
         if inject_gameserver { Some(&gs_dll) } else { None },
         build_version,
         &saved_suffix,
+        cfg.network.http_eos_port,
+        cfg.network.xmpp_ws_port,
     )?;
 
     Ok((
@@ -551,13 +574,14 @@ pub fn launch_offline_session(
             client: Some(client_child),
         },
         format!(
-            "Launched ProjectRClient (v{}, {}, bots={}, tick={}, DiscordBot={}, saveddirsuffix=ProjectR). {}",
+            "Launched ProjectRClient (v{}, {}, bots={}, tick={}, DiscordBot={}, saveddirsuffix=ProjectR). {} {}",
             build_version,
             playlist.playlist_id(),
             bot_count,
             cfg.network.net_tick_rate,
             if bot_exe.exists() { "on" } else { "missing" },
-            inject_report
+            inject_report,
+            sync_summary
         ),
     ))
 }
@@ -573,12 +597,17 @@ fn spawn_client_with_hook(
     gs_dll: Option<&Path>,
     build_version: &str,
     saved_suffix: &str,
+    backend_http_port: u16,
+    backend_xmpp_port: u16,
 ) -> Result<(Child, String), String> {
     let mut cmd = Command::new(client_exe);
     cmd.args(args);
     cmd.env("PROJECTR_BUILD_VERSION", build_version);
     cmd.env("PROJECTR_SAVED_DIR", saved_suffix);
     cmd.env("PROJECTR_PLAYLIST", playlist_id);
+    cmd.env("PROJECTR_BACKEND_HOST", "127.0.0.1");
+    cmd.env("PROJECTR_BACKEND_HTTP_PORT", backend_http_port.to_string());
+    cmd.env("PROJECTR_BACKEND_XMPP_PORT", backend_xmpp_port.to_string());
     if hook_dll.exists() {
         cmd.env("PROJECTR_HOOK_DLL", hook_dll);
     }
@@ -628,12 +657,17 @@ fn spawn_client_with_hook(
     _gs_dll: Option<&Path>,
     build_version: &str,
     saved_suffix: &str,
+    backend_http_port: u16,
+    backend_xmpp_port: u16,
 ) -> Result<(Child, String), String> {
     let child = Command::new(client_exe)
         .args(args)
         .env("PROJECTR_BUILD_VERSION", build_version)
         .env("PROJECTR_SAVED_DIR", saved_suffix)
         .env("PROJECTR_PLAYLIST", playlist_id)
+        .env("PROJECTR_BACKEND_HOST", "127.0.0.1")
+        .env("PROJECTR_BACKEND_HTTP_PORT", backend_http_port.to_string())
+        .env("PROJECTR_BACKEND_XMPP_PORT", backend_xmpp_port.to_string())
         .spawn()
         .map_err(|e| format!("Failed spawning client: {e}"))?;
     Ok((
@@ -641,6 +675,35 @@ fn spawn_client_with_hook(
         "ProjectR_Hook.dll / ProjectR_GS.dll: injection is Windows-only (skipped on this host)"
             .to_string(),
     ))
+}
+
+#[cfg(test)]
+mod launch_arg_tests {
+    use super::*;
+
+    #[test]
+    fn launch_args_include_required_offline_flags_once() {
+        let args = build_launch_args("44.10", PlaylistOption::BattleRoyale, 99, 60);
+        for required in [
+            "-epicapp=Fortnite",
+            "-epicenv=Prod",
+            "-epiclocale=en-us",
+            "-epicportal",
+            "-noeac",
+            "-nobe",
+            "-fltoken=none",
+            "-skippatchcheck",
+            "-nosplash",
+            "-saveddirsuffix=ProjectR",
+        ] {
+            assert_eq!(args.iter().filter(|a| a.as_str() == required).count(), 1, "missing or duplicate {required}");
+        }
+        assert!(args.iter().any(|a| a == "-projectr-version=44.10"));
+        assert!(args.iter().any(|a| a == "-projectr-playlist=Playlist_DefaultSolo"));
+        assert!(args.iter().any(|a| a == "-projectr-bots=99"));
+        assert!(args.iter().any(|a| a == "-projectr-tickrate=60"));
+        assert!(!args.iter().any(|a| a == "-nossl" || a == "-NOSSLPINNING"));
+    }
 }
 
 #[cfg(windows)]

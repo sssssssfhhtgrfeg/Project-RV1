@@ -349,6 +349,8 @@ uint32_t BotManager::SpawnBot(const BotSpawnRequest& request) {
     if (bot.Tier == BotTier::MiniBoss) bot.MaxHealth = std::max(bot.MaxHealth, 2500.0);
     bot.Health = bot.MaxHealth;
     bot.Alive = true;
+    bot.CosmeticId = request.CosmeticId;
+    bot.WeaponId = request.WeaponId;
     bot.DropItems = DropsForBot(bot.Definition, bot.Tier);
     for (const auto& drop : bot.DropItems) {
         if (drop.rfind("Medallion_", 0) == 0) bot.MedallionId = drop;
@@ -382,12 +384,65 @@ uint32_t BotManager::SpawnBot(const BotSpawnRequest& request) {
             }
             // Apply the discovered customization definition when present.
             ProjectR::UE::UObject* def = r.FindObject(bot.Definition);
+            if (!def) def = r.FindObjectFast(bot.Definition);
             if (def) {
                 std::vector<ProjectR::UE::FunctionArg> args;
                 args.push_back(ProjectR::UE::FunctionArg::Ptr("BotCustomizationData", def));
                 args.push_back(ProjectR::UE::FunctionArg::Ptr("CustomizationData", def));
                 r.CallFunction(bot.Controller, "ApplyBotCustomization", args);
                 r.CallFunction(bot.Controller, "SetCustomizationData", args);
+                r.SetObjectProperty(bot.Controller, "BotCustomizationData", def);
+                if (bot.Pawn) r.SetObjectProperty(bot.Pawn, "BotCustomizationData", def);
+            }
+            // Auto-updated cosmetic outfit selected by the sandbox spawnbot command.
+            if (!bot.CosmeticId.empty()) {
+                ProjectR::UE::UObject* cosmetic = r.FindObject(bot.CosmeticId);
+                if (!cosmetic) cosmetic = r.FindObjectFast(bot.CosmeticId);
+                if (cosmetic) {
+                    r.SetObjectProperty(bot.Controller, "CustomizationData", cosmetic);
+                    if (bot.Pawn) r.SetObjectProperty(bot.Pawn, "CustomizationData", cosmetic);
+                    std::vector<ProjectR::UE::FunctionArg> c_args;
+                    c_args.push_back(ProjectR::UE::FunctionArg::Ptr("CosmeticData", cosmetic));
+                    c_args.push_back(ProjectR::UE::FunctionArg::Ptr("CustomizationData", cosmetic));
+                    c_args.push_back(ProjectR::UE::FunctionArg::Ptr("OutfitData", cosmetic));
+                    r.CallFunction(bot.Controller, "ApplyBotCosmetic", c_args);
+                    r.CallFunction(bot.Controller, "SetCosmeticItem", c_args);
+                    if (bot.Pawn) {
+                        r.CallFunction(bot.Pawn, "ApplyCosmetic", c_args);
+                        r.CallFunction(bot.Pawn, "SetCosmeticItem", c_args);
+                    }
+                }
+            }
+            // Auto-updated weapon: grant to the bot controller and expose on the pawn.
+            if (!bot.WeaponId.empty()) {
+                std::string weapon_lookup = bot.WeaponId;
+                const size_t colon = weapon_lookup.find(':');
+                if (colon != std::string::npos && weapon_lookup.find('/') == std::string::npos) {
+                    weapon_lookup = weapon_lookup.substr(colon + 1);
+                }
+                ProjectR::UE::UObject* weapon = r.FindObject(weapon_lookup);
+                if (!weapon) weapon = r.FindObjectFast(weapon_lookup);
+                ProjectR::UE::GiveItemToController(bot.Controller, bot.WeaponId, 1, 999);
+                if (weapon) {
+                    r.SetObjectProperty(bot.Controller, "CurrentWeapon", weapon);
+                    if (bot.Pawn) r.SetObjectProperty(bot.Pawn, "CurrentWeapon", weapon);
+                    std::vector<ProjectR::UE::FunctionArg> w_args;
+                    w_args.push_back(ProjectR::UE::FunctionArg::Ptr("Weapon", weapon));
+                    w_args.push_back(ProjectR::UE::FunctionArg::Ptr("WeaponDefinition", weapon));
+                    r.CallFunction(bot.Controller, "EquipWeapon", w_args);
+                    if (bot.Pawn) r.CallFunction(bot.Pawn, "EquipWeapon", w_args);
+                }
+            }
+            // Bosses get larger reflected health/shield pools.
+            if (bot.Tier == BotTier::Boss || bot.Tier == BotTier::MiniBoss) {
+                UObject* targets[2] = {bot.Pawn, bot.Controller};
+                for (UObject* target : targets) {
+                    if (!target) continue;
+                    r.SetFloatProperty(target, "MaxHealth", bot.MaxHealth);
+                    r.SetFloatProperty(target, "Health", bot.Health);
+                    r.SetFloatProperty(target, "MaxShield", 1000.0);
+                    r.SetFloatProperty(target, "Shield", 1000.0);
+                }
             }
         }
     }

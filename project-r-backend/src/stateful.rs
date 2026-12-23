@@ -12,7 +12,7 @@ use crate::db::VaultStore;
 use crate::{api_error, AppState};
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -320,28 +320,11 @@ pub fn queue_state_snapshot(state: &AppState) -> QueueState {
     load_queue_state(&state.store).unwrap_or_default()
 }
 
-/// `GET /waitingroom/api/waitingroom` — 204 when the queue is disabled (the
-/// default), otherwise the live queue position.
-pub async fn waitingroom_get(State(state): State<Arc<AppState>>) -> Response {
-    let queue = queue_state_snapshot(&state);
-    if !queue.enabled {
-        return StatusCode::NO_CONTENT.into_response();
-    }
-    let mut response = (
-        StatusCode::OK,
-        Json(json!({
-            "queueId": "projectr-offline",
-            "position": queue.position,
-            "estimatedWaitSec": queue.estimated_wait_seconds,
-            "message": if queue.message.is_empty() { "Project R queue" } else { queue.message.as_str() },
-        })),
-    )
-        .into_response();
-    let retry_after = queue.estimated_wait_seconds.clamp(5, 3600).to_string();
-    if let Ok(value) = HeaderValue::from_str(&retry_after) {
-        response.headers_mut().insert(header::RETRY_AFTER, value);
-    }
-    response
+/// `GET /waitingroom/api/waitingroom` — offline downtime bypass.
+/// Always returns HTTP 204 No Content with an empty body, even when an admin
+/// queue state exists in storage.
+pub async fn waitingroom_get() -> Response {
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `POST /api/projectr/admin/queue` — admin only. Enable/disable the waiting

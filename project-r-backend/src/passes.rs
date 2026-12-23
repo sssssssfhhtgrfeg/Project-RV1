@@ -148,6 +148,33 @@ impl PassProgress {
     }
 }
 
+/// Offline sandbox claim: raises the track level/XP to at least `tier` and
+/// records the tier as claimed. Used by MCP PurchaseCatalogEntry /
+/// ClaimMfaEnabled so tiers can be claimed without grinding XP.
+pub fn offline_claim_tier_on(progress: &mut PassProgress, kind: PassKind, tier: u32) -> Result<(), String> {
+    if tier == 0 || tier > MAX_TIER {
+        return Err(format!("Tier must be between 1 and {MAX_TIER}."));
+    }
+    let track = progress.track_mut(kind);
+    if !track.claimed_tiers.contains(&tier) {
+        track.claimed_tiers.push(tier);
+        track.claimed_tiers.sort_unstable();
+    }
+    let needed_xp = u64::from(tier.saturating_sub(1)) * XP_PER_TIER;
+    if track.xp < needed_xp {
+        track.xp = needed_xp;
+    }
+    track.level = track.level.max(tier).min(MAX_TIER);
+    let track_xp = track.xp;
+    progress.xp_total = progress.xp_total.max(track_xp);
+    progress.updated_at = Utc::now().to_rfc3339();
+    Ok(())
+}
+
+pub fn track_level(progress: &PassProgress, kind: PassKind) -> u32 {
+    progress.track(kind).level
+}
+
 pub fn load_passes(state: &AppState, account_id: &str) -> PassProgress {
     if let Ok(Some(raw)) = state.registry.kv_get(KvTable::Passes, account_id) {
         if let Ok(progress) = serde_json::from_str::<PassProgress>(&raw) {

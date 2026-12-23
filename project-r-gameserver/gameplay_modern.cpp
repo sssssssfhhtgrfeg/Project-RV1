@@ -1,6 +1,7 @@
 #include "gameplay_modern.h"
 
 #include "gamemodes.h"
+#include "sandbox.h"
 #include "ue_helpers.h"
 
 #include <algorithm>
@@ -210,6 +211,44 @@ bool GameplayModern::SpawnSidekickActor(const std::string& account) {
 
 bool GameplayModern::UpdateSidekickCosmetic(const std::string& account, const std::string& sidekick_id) {
     return RegisterSidekick(account, sidekick_id);
+}
+
+bool GameplayModern::SetWingsuitAllowed(const std::string& account, bool allowed) {
+    const std::string owner = account.empty() ? "ProjectR_OfflineUser" : account;
+    std::lock_guard<std::mutex> lock(Mutex_);
+    auto& player = Players_[owner];
+    if (player.AccountId.empty()) player.AccountId = owner;
+    player.AllowWingsuit = allowed;
+    return true;
+}
+
+bool GameplayModern::GrantSelfRevive(const std::string& account) {
+    const std::string owner = account.empty() ? "ProjectR_OfflineUser" : account;
+    ProjectR::UE::UObject* pawn = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        auto& player = Players_[owner];
+        if (player.AccountId.empty()) player.AccountId = owner;
+        player.AllowSelfRevive = true;
+        player.SelfReviveDeviceGranted = true;
+        if (player.MaxHealth <= 0.0) player.MaxHealth = 100.0;
+        if (!player.Dbno) player.Health = player.MaxHealth;
+        pawn = player.Pawn;
+    }
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (pawn && r.IsInitialized()) {
+        r.SetBoolProperty(pawn, "bHasSelfRevive", true);
+        r.SetBoolProperty(pawn, "bSelfReviveAvailable", true);
+        r.SetIntProperty(pawn, "SelfReviveCharges", 1);
+    }
+    return true;
+}
+
+bool GameplayModern::IsSelfReviveGranted(const std::string& account) const {
+    const std::string owner = account.empty() ? "ProjectR_OfflineUser" : account;
+    std::lock_guard<std::mutex> lock(Mutex_);
+    auto it = Players_.find(owner);
+    return it != Players_.end() && it->second.SelfReviveDeviceGranted;
 }
 
 void GameplayModern::OnElimination(const std::string& account, bool was_win) {
@@ -485,10 +524,14 @@ bool GameplayModern::ApplyRollTumble(const std::string& account, double fall_hei
 
 bool GameplayModern::ApplyDamage(const std::string& account, double amount, double overshield_regen_delay) {
     if (amount <= 0.0) return false;
+    if (Sandbox::Instance().IsGodMode()) return true;
+    const std::string owner = account.empty() ? "ProjectR_OfflineUser" : account;
     ProjectR::UE::UObject* pawn = nullptr;
+    bool enter_dbno = false;
+    double bleed_out = 100.0;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
-        auto it = Players_.find(account.empty() ? "ProjectR_OfflineUser" : account);
+        auto it = Players_.find(owner);
         if (it == Players_.end()) return false;
         PlayerModernState& player = it->second;
         player.OvershieldRegenDelay = std::max(0.0, overshield_regen_delay);
@@ -499,6 +542,23 @@ bool GameplayModern::ApplyDamage(const std::string& account, double amount, doub
             amount -= absorbed;
         }
         pawn = player.Pawn;
+        if (amount > 0.0) {
+            if (player.Dbno) {
+                player.BleedOutRemaining = std::max(0.0, player.BleedOutRemaining - amount * 0.05);
+                return true;
+            }
+            if (player.MaxHealth <= 0.0) player.MaxHealth = 100.0;
+            player.Health = std::max(0.0, player.Health - amount);
+            if (player.Health <= 0.0 && player.AllowSelfRevive && player.SelfReviveDeviceGranted) {
+                // Solo players enter DBNO instead of dying instantly so the
+                // granted Self-Revive device can finish its 10s channel.
+                enter_dbno = true;
+                bleed_out = player.BleedOutMax > 0.0 ? player.BleedOutMax : 100.0;
+            }
+        }
+    }
+    if (enter_dbno) {
+        return ApplyDBNO(owner, bleed_out);
     }
     if (amount > 0.0) {
         auto& r = ProjectR::UE::ReflectionResolver::Instance();
@@ -527,6 +587,8 @@ bool GameplayModern::RevivePlayer(const std::string& account) {
         player.SelfReviveProgress = 0.0;
         player.BleedOutRemaining = 0.0;
         player.Stamina = 100.0;
+        if (player.MaxHealth <= 0.0) player.MaxHealth = 100.0;
+        player.Health = player.MaxHealth;
         if (player.OvershieldEnabled) player.Overshield = player.OvershieldMax;
         pawn = player.Pawn;
     }
@@ -586,10 +648,44 @@ bool GameplayModern::SpawnRebootVan(const FVector& location) {
     if (r.IsInitialized()) {
         van.Actor = SpawnFollowerActor("BuildingGameplayActorSpawnMachine", location);
         if (!van.Actor) van.Actor = SpawnFollowerActor("FortAthenaVehicle", location);
+        if (!van.Actor) van.Actor = SpawnFollowerActor("RebootVan", location);
+        if (van.Actor) {
+            r.SetBoolProperty(van.Actor, "bDrivable", true);
+            r.SetBoolProperty(van.Actor, "bRebootVan", true);
+            r.SetBoolProperty(van.Actor, "bInteractionEnabled", true);
+            r.SetBoolProperty(van.Actor, "bEnabled", true);
+            r.CallFunction(van.Actor, "SetRebootVanEnabled", {ProjectR::UE::FunctionArg::Bool("bEnabled", true)});
+            r.CallFunction(van.Actor, "EnableRebootVan");
+            r.CallFunction(van.Actor, "SetCanBeDriven", {ProjectR::UE::FunctionArg::Bool("bCanBeDriven", true)});
+        }
     }
     std::lock_guard<std::mutex> lock(Mutex_);
     RebootVans_.push_back(van);
     return true;
+}
+
+size_t GameplayModern::RegisterVehicleActor(const FVector& location, ProjectR::UE::UObject* actor, bool reboot_van) {
+    RebootVanState van;
+    van.Location = location;
+    van.Actor = actor;
+    van.Drivable = true;
+    van.Health = reboot_van ? 800.0 : 1500.0;
+    van.Seats = 4;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (actor && r.IsInitialized()) {
+        r.SetBoolProperty(actor, "bDrivable", true);
+        r.SetBoolProperty(actor, "bCanBeDriven", true);
+        r.SetBoolProperty(actor, "bInteractionEnabled", true);
+        r.SetBoolProperty(actor, "bRebootVan", reboot_van);
+        if (reboot_van) {
+            r.CallFunction(actor, "SetRebootVanEnabled", {ProjectR::UE::FunctionArg::Bool("bEnabled", true)});
+            r.CallFunction(actor, "EnableRebootVan");
+        }
+        r.CallFunction(actor, "SetCanBeDriven", {ProjectR::UE::FunctionArg::Bool("bCanBeDriven", true)});
+    }
+    std::lock_guard<std::mutex> lock(Mutex_);
+    RebootVans_.push_back(van);
+    return RebootVans_.size() - 1;
 }
 
 bool GameplayModern::BoardRebootVan(const std::string& account, size_t van_index) {

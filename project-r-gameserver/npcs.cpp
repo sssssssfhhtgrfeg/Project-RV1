@@ -1,6 +1,7 @@
 #include "npcs.h"
 
 #include "bots.h"
+#include "gameplay_modern.h"
 #include "playlist_registry.h"
 #include "ue_helpers.h"
 
@@ -230,6 +231,86 @@ uint64_t NpcManager::SpawnServiceNpc(const std::string& def_id, const FVector& l
     npc.Controller = actor; // Tandem characters run their own controller logic.
     Npcs_.push_back(npc);
     return npc.Id;
+}
+
+uint64_t NpcManager::SpawnHiredFollower(ProjectR::UE::UObject* player_controller, const std::string& archetype) {
+    if (!player_controller) return 0;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return 0;
+    ProjectR::UE::UObject* owner_pawn = ProjectR::UE::ControllerPawn(player_controller);
+    FVector owner_loc{};
+    if (owner_pawn) ProjectR::UE::ReadActorLocation(owner_pawn, owner_loc);
+    const std::string account = AccountIdFor(player_controller);
+    const std::string role = archetype.empty() ? "Combat" : archetype;
+
+    ServiceNpcDef def;
+    def.DisplayName = "Hired " + role;
+    def.TandemClass = "FortTandemCharacter";
+    def.Poi = "Squad";
+    def.Service = NpcService::Hire;
+    def.HireAbility = role;
+    def.Era = "Chapter 1 - Chapter 7";
+    def.Items = {"Hire_" + role};
+
+    const FVector spawn_loc(owner_loc.X + 140.0, owner_loc.Y + 120.0, owner_loc.Z);
+    ProjectR::UE::UObject* actor = SpawnNpcActor(def, spawn_loc);
+    if (!actor) return 0;
+
+    int team = 1;
+    int64_t owner_team = 0;
+    if (r.GetIntProperty(player_controller, "TeamIndex", owner_team)) team = static_cast<int>(owner_team);
+
+    uint64_t id = 0;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        // One sandbox follower per player: dismiss the previous contract.
+        for (auto& existing : Npcs_) {
+            if (existing.Hired && existing.OwnerAccount == account) {
+                existing.Hired = false;
+                existing.State = FollowerState::Dismissed;
+                existing.TeamIndex = 0;
+                existing.SquadId = 0;
+            }
+        }
+        SpawnedNpc npc;
+        npc.Id = NextNpcId_++;
+        npc.DefId = "sandbox_hired_" + std::to_string(npc.Id);
+        npc.DisplayName = def.DisplayName;
+        npc.Service = NpcService::Hire;
+        npc.Location = spawn_loc;
+        npc.HomeLocation = spawn_loc;
+        npc.FollowTarget = spawn_loc;
+        npc.HoldLocation = spawn_loc;
+        npc.Actor = actor;
+        npc.Controller = actor;
+        npc.Hired = true;
+        npc.OwnerAccount = account;
+        npc.TeamIndex = team;
+        npc.SquadId = team;
+        npc.State = FollowerState::Following;
+        Defs_.push_back(def);
+        Defs_.back().Id = npc.DefId;
+        id = npc.Id;
+        Npcs_.push_back(std::move(npc));
+    }
+
+    for (ProjectR::UE::UObject* target : {actor}) {
+        if (!target) continue;
+        r.SetIntProperty(target, "TeamIndex", team);
+        r.SetIntProperty(target, "SquadId", team);
+        r.SetBoolProperty(target, "bIsHired", true);
+        std::vector<ProjectR::UE::FunctionArg> args;
+        args.push_back(ProjectR::UE::FunctionArg::Int("TeamIndex", team));
+        args.push_back(ProjectR::UE::FunctionArg::Ptr("Owner", player_controller));
+        args.push_back(ProjectR::UE::FunctionArg::Ptr("HiringController", player_controller));
+        args.push_back(ProjectR::UE::FunctionArg::Ptr("OwnerPawn", owner_pawn));
+        r.CallFunction(target, "SetTeamIndex", args);
+        r.CallFunction(target, "SetSquadId", args);
+        r.CallFunction(target, "OnHired", args);
+        r.CallFunction(target, "ServerRegisterSquadMember", args);
+        r.CallFunction(target, "FollowOwner", args);
+    }
+    return id;
 }
 
 std::vector<uint64_t> NpcManager::SpawnServiceNpcsForPoi(const std::string& poi_name, const FVector& origin) {
@@ -691,6 +772,42 @@ void NpcManager::TickFollower(SpawnedNpc& npc, double delta_seconds) {
         FVector vel{};
         if (r.GetVectorProperty(owner_pawn, "Velocity", vel)) owner_vel = vel;
     }
+    // Combat: pick the closest alive enemy bot and move/fire at it while
+    // following. Holding/moving/reviving orders keep priority.
+    if (r.IsInitialized() && (npc.State == FollowerState::Following || npc.State == FollowerState::Combat)) {
+        const std::vector<BotState> bots = BotManager::Instance().Snapshot();
+        const BotState* nearest = nullptr;
+        double best = 5000.0 * 5000.0;
+        for (const BotState& bot : bots) {
+            if (!bot.Alive || bot.TeamIndex == npc.TeamIndex) continue;
+            const double dist = (bot.Location - npc.Location).SizeSquared();
+            if (dist < best) {
+                best = dist;
+                nearest = &bot;
+            }
+        }
+        ProjectR::UE::UObject* actor = npc.Controller ? npc.Controller : npc.Actor;
+        if (nearest && actor) {
+            const FVector enemy_loc = nearest->Location;
+            std::vector<ProjectR::UE::FunctionArg> focus_args;
+            focus_args.push_back(ProjectR::UE::FunctionArg::Raw("FocusLocation", &enemy_loc, sizeof(FVector)));
+            focus_args.push_back(ProjectR::UE::FunctionArg::Raw("FocalPoint", &enemy_loc, sizeof(FVector)));
+            r.CallFunction(actor, "SetFocalPoint", focus_args);
+            std::vector<ProjectR::UE::FunctionArg> move_args;
+            move_args.push_back(ProjectR::UE::FunctionArg::Raw("Dest", &enemy_loc, sizeof(FVector)));
+            move_args.push_back(ProjectR::UE::FunctionArg::Raw("Destination", &enemy_loc, sizeof(FVector)));
+            move_args.push_back(ProjectR::UE::FunctionArg::Raw("GoalLocation", &enemy_loc, sizeof(FVector)));
+            move_args.push_back(ProjectR::UE::FunctionArg::Float("Speed", 480.0));
+            r.CallFunction(actor, "MoveToLocation", move_args);
+            r.CallFunction(actor, "StartFire", {ProjectR::UE::FunctionArg::Bool("bStartedFire", true)});
+            r.CallFunction(actor, "BeginFire", {ProjectR::UE::FunctionArg::Bool("bStartedFire", true)});
+            npc.FollowTarget = enemy_loc;
+            if (npc.State == FollowerState::Following) npc.State = FollowerState::Combat;
+        } else if (actor) {
+            r.CallFunction(actor, "StopFire");
+            if (npc.State == FollowerState::Combat) npc.State = FollowerState::Following;
+        }
+    }
     RunFollowerAi(npc, delta_seconds, owner_pawn, owner_pc, owner_loc, owner_vel);
 }
 
@@ -711,6 +828,14 @@ void NpcManager::RunFollowerAi(SpawnedNpc& npc, double delta_seconds, ProjectR::
             owner_downed = false;
         }
     }
+    // Fall back to the offline DBNO state when the engine flag is not exposed.
+    if (!owner_downed && owner_controller) {
+        owner_downed = GameplayModern::Instance().GetPlayer(AccountIdFor(owner_controller)).Dbno;
+        if (owner_downed && owner_pawn) {
+            r.SetBoolProperty(owner_pawn, "bIsDBNO", true);
+            r.SetBoolProperty(owner_pawn, "bIsDowned", true);
+        }
+    }
     if (owner_downed && owner_pawn) {
         npc.State = FollowerState::Reviving;
         npc.ReviveProgress += 0.25; // called at 5 Hz
@@ -725,6 +850,9 @@ void NpcManager::RunFollowerAi(SpawnedNpc& npc, double delta_seconds, ProjectR::
             args.push_back(ProjectR::UE::FunctionArg::Ptr("PlayerController", owner_controller));
             r.CallFunction(owner_pawn, "ReviveFromDBNO", args);
             r.CallFunction(owner_controller, "ServerRevivePlayer", args);
+            if (owner_controller) {
+                GameplayModern::Instance().RevivePlayer(AccountIdFor(owner_controller));
+            }
             npc.ReviveProgress = 0.0;
             npc.State = FollowerState::Following;
         }

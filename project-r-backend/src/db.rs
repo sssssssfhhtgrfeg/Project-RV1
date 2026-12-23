@@ -90,13 +90,14 @@ impl VaultStore {
         drop(table);
         drop(read_txn);
 
-        let vault = crate::catalog::build_default_vault(
+        let mut vault = crate::catalog::build_default_vault(
             account_id,
             display_name,
             self.config.project.progression_mode,
             self.config.economy.starting_vbucks,
             self.config.economy.starting_return_tickets,
         );
+        crate::catalog::sync_vault_to_build(&mut vault, &self.config.project.build_version, None);
         self.save_account(&vault)?;
         Ok(vault)
     }
