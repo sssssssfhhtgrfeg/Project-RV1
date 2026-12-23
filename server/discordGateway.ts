@@ -345,8 +345,8 @@ async function runCommandAgainstVault(
         (o) => `• **${o.title}** (${o.section}) — \`${o.priceVbucks} V-Bucks\``,
       );
       return {
-        title: rotate ? 'ProjectR-ShopAI Rotated' : 'ProjectR-ShopAI 24h Item Shop',
-        description: `${lines.join('\n')}\n\n**Your balance:** \`${v.vbucks.toLocaleString()} V-Bucks\`\nBuy with \`/buy item:<title>\` • Rotate with \`/shop rotate:True\` • Full shop in the web **Locker & Stats** tab.`,
+        title: rotate ? 'ProjectR-ShopAI Rotated' : 'ProjectR-ShopAI Daily Item Shop (8 PM)',
+        description: `${lines.join('\n')}\n\n**Your balance:** \`${v.vbucks.toLocaleString()} V-Bucks\`\nBuy with \`/buy item:<title>\` • Rotate with \`/shop rotate:True\` • Full shop with PNG tiles and custom shops in the web **Shop** tab.`,
         color: COLOR_GOLD,
       };
     }
@@ -459,7 +459,7 @@ async function runCommandAgainstVault(
           '• `/season version:<ver>` and `/seasons` — switch or list build versions',
           '',
           '**Shop & Save the World**',
-          '• `/shop [rotate]` — view or rotate the 24h Item Shop',
+          '• `/shop [rotate]` — view or rotate the Item Shop (changes daily at 8 PM)',
           '• `/buy item:<title or offer ID>` — buy a shop offer with offline V-Bucks',
           '• `/stw` — list Save the World missions',
           '',

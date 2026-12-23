@@ -43,6 +43,7 @@
           <a href="#launcher">Launcher</a>
           <a href="#todo">Things to do</a>
           <a href="#console">Console</a>
+          <a href="#shop">Shop</a>
           <a href="#ingame">In-game</a>
           <a href="#commands">Commands</a>
           <a href="#sandbox">Sandbox</a>
@@ -82,6 +83,7 @@
             <div class="summary-row"><span>Console bridge</span><strong>Backend queue · hook poll</strong></div>
             <div class="summary-row"><span>Portal</span><strong>React · 7 tabs · local API</strong></div>
             <div class="summary-row"><span>Auto-update index</span><strong>JSON manifest + SQLite</strong></div>
+            <div class="summary-row"><span>Item shop</span><strong>Daily 8 PM · PNG tiles · custom</strong></div>
             <div class="summary-row"><span>Discord bot</span><strong>20 slash commands</strong></div>
           </div>
         </div>
@@ -102,6 +104,7 @@
                 <li>Version checks always return no update</li>
                 <li>Local matchmaking points to 127.0.0.1:7777</li>
                 <li>Dynamic 0 V-Bucks storefront from the latest build</li>
+                <li>Daily 8 PM shop rotation with PNG tiles and custom shops</li>
               </ul>
             </article>
             <article class="card">
@@ -220,7 +223,7 @@
               <h3>More to try</h3>
               <ul>
                 <li>Grant and equip cosmetics in Locker</li>
-                <li>Rotate the 0 V-Bucks shop</li>
+                <li>Rotate the shop or build a custom shop with PNG tiles</li>
                 <li>Spawn bosses, bots, NPCs, sidekicks, and vehicles</li>
                 <li>Change gravity, time scale, and storm phase</li>
               </ul>
@@ -277,6 +280,56 @@
               <p class="muted">Use the portal Console tab or the launcher Console tab for a simpler path. Both show the result and the hook state.</p>
             </article>
           </div>
+        </div>
+      </section>
+
+      <section class="section" id="shop">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Item shop</p>
+            <h2>PNG tiles, a daily 8 PM rotation, and custom shops</h2>
+            <p class="section-lead">The portal shop and the local game storefront share one idea: each shop slot looks different, the same slot always gives the same shop, and the automatic shop changes at 8:00 PM local time.</p>
+          </div>
+          <div class="shop-gallery" aria-label="Sample shop PNG tiles">
+            <figure class="shop-shot"><img src="/shop/renegade-raider.png" alt="Renegade Raider shop tile" width="640" height="360" loading="lazy" /><figcaption>Renegade Raider · Featured · Epic</figcaption></figure>
+            <figure class="shop-shot"><img src="/shop/star-wand.png" alt="Star Wand shop tile" width="640" height="360" loading="lazy" /><figcaption>Star Wand · Daily · Rare</figcaption></figure>
+            <figure class="shop-shot"><img src="/shop/spider-man-zero.png" alt="Spider-Man Zero shop tile" width="640" height="360" loading="lazy" /><figcaption>Spider-Man (Zero) · Curated Bundles · Marvel</figcaption></figure>
+            <figure class="shop-shot"><img src="/shop/air-jordan-1.png" alt="Air Jordan 1 Kicks shop tile" width="640" height="360" loading="lazy" /><figcaption>Air Jordan 1 High OG (Kicks) · Daily · Epic</figcaption></figure>
+            <figure class="shop-shot"><img src="/shop/octane-classic.png" alt="Octane Classic shop tile" width="640" height="360" loading="lazy" /><figcaption>Octane Classic · Daily · Epic</figcaption></figure>
+            <figure class="shop-shot"><img src="/shop/peely.png" alt="Peely shop tile" width="640" height="360" loading="lazy" /><figcaption>Peely · Curated Bundles · Legendary</figcaption></figure>
+          </div>
+          <div class="grid-3">
+            <article class="card">
+              <h3>Daily at 8 PM</h3>
+              <p>The automatic shop picks 9 offers per slot: 3 Featured, 4 Daily, and 2 Curated Bundles from a 24-offer PNG pool.</p>
+              <ul>
+                <li>Same slot key = same shop, so everyone sees the same offers</li>
+                <li>New slot at 8:00 PM local time = different shop</li>
+                <li>Change the hour with <code>SHOP_ROTATION_HOUR</code> (portal) or <code>[shop_ai] rotation_hour</code> (<code>ProjectR.toml</code>)</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Rotate on demand</h3>
+              <p>Press <strong>Rotate now</strong> in the portal Shop tab or call the rotate route. Each manual rotate increments the slot counter so the result is different from the previous shop.</p>
+              <ul>
+                <li>Portal: <code>POST /api/vault/shop/rotate</code></li>
+                <li>Backend: <code>POST /api/projectr/shop/rotate</code></li>
+                <li>The next 8 PM boundary returns to the automatic daily schedule</li>
+                <li>Manual rotates sync to the game storefront when the backend is running</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Custom shops</h3>
+              <p>Open <strong>Custom shop</strong> in the portal Shop tab. Pick PNG pool offers or add any item template ID with a title, section, and price.</p>
+              <ul>
+                <li>Up to 12 offers per custom shop</li>
+                <li>Pool offers use their static PNG; custom items get a generated PNG tile from <code>/api/shop/tile.png</code></li>
+                <li>Custom mode pauses automatic rotation until you press <strong>Return to automatic</strong></li>
+                <li>Backend routes: <code>POST /api/projectr/shop/custom</code> and <code>POST /api/projectr/shop/auto</code></li>
+              </ul>
+            </article>
+          </div>
+          <p class="muted shop-note">Shop PNGs live in <code>public/shop/</code> and <code>website/public/shop/</code>. Regenerate all 24 tiles with <code>npx tsx scripts/generate-shop-pngs.ts</code>.</p>
         </div>
       </section>
 

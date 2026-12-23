@@ -8,133 +8,344 @@ use project_r_shared::{
 use serde_json::json;
 use uuid::Uuid;
 
-pub fn generate_shop_rotation(config: &ProjectRConfig, vault: &AccountVault) -> ShopAiCatalog {
-    let now = Utc::now();
-    let day_seed = now.format("%Y-%m-%d").to_string();
-    let expires_at = now + Duration::hours(config.shop_ai.rotation_hours as i64);
+struct RotationSeed {
+    slug: &'static str,
+    title: &'static str,
+    description: &'static str,
+    category: &'static str,
+    template_ids: &'static [&'static str],
+    price_vbucks: i64,
+    bundle: bool,
+    lego_compatible: bool,
+    affinity: f32,
+}
 
-    let pool = vec![
-        ShopAiEntry {
-            offer_id: format!("shopai_{day_seed}_doom_bundle"),
-            dev_name: "ProjectR_ShopAI_DoomBundle".to_string(),
-            title: "Latverian Sovereign Bundle".to_string(),
-            description: "AI-curated v31.40 seasonal bundle with LEGO compatibility.".to_string(),
-            category: "CuratedBundle".to_string(),
-            template_ids: vec![
-                "AthenaCharacter:CID_C5S4_Doom_Armor".to_string(),
-                "AthenaItemWrap:Wrap_C5S4_ArcaneForge".to_string(),
-                "AthenaMusicPack:MusicPack_C5S4_AbsoluteDoom".to_string(),
-            ],
-            price_vbucks: 2400,
-            ai_affinity_score: 0.98,
-            bundle: true,
-            lego_compatible: true,
-        },
-        ShopAiEntry {
-            offer_id: format!("shopai_{day_seed}_gwenpool"),
-            dev_name: "ProjectR_ShopAI_Gwenpool".to_string(),
-            title: "Gwenpool Backport Outfit".to_string(),
-            description: "Backported v31.40 outfit with Super Styles & LEGO style.".to_string(),
-            category: "Featured".to_string(),
-            template_ids: vec!["AthenaCharacter:CID_C5S4_Gwenpool_Backport".to_string()],
-            price_vbucks: 1500,
-            ai_affinity_score: 0.95,
-            bundle: false,
-            lego_compatible: true,
-        },
-        ShopAiEntry {
-            offer_id: format!("shopai_{day_seed}_renegade"),
-            dev_name: "ProjectR_ShopAI_Renegade".to_string(),
-            title: "Renegade Raider (Vault Archive)".to_string(),
-            description: "Classic Season 1 Beta preservation pick.".to_string(),
-            category: "Featured".to_string(),
-            template_ids: vec!["AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider".to_string()],
-            price_vbucks: 1200,
-            ai_affinity_score: 0.93,
-            bundle: false,
-            lego_compatible: true,
-        },
-        ShopAiEntry {
-            offer_id: format!("shopai_{day_seed}_raiders_revenge"),
-            dev_name: "ProjectR_ShopAI_Teslacoil".to_string(),
-            title: "Raider's Revenge".to_string(),
-            description: "Classic Beta harvesting tool selected by ProjectR-ShopAI.".to_string(),
-            category: "Daily".to_string(),
-            template_ids: vec!["AthenaPickaxe:Pickaxe_ID_013_Teslacoil".to_string()],
-            price_vbucks: 1500,
-            ai_affinity_score: 0.91,
-            bundle: false,
-            lego_compatible: false,
-        },
-        ShopAiEntry {
-            offer_id: format!("shopai_{day_seed}_floss"),
-            dev_name: "ProjectR_ShopAI_Floss".to_string(),
-            title: "Floss".to_string(),
-            description: "Classic emote matched to your locker profile.".to_string(),
-            category: "Daily".to_string(),
-            template_ids: vec!["AthenaDance:EID_Floss".to_string()],
-            price_vbucks: 500,
-            ai_affinity_score: 0.89,
-            bundle: false,
-            lego_compatible: true,
-        },
-        ShopAiEntry {
-            offer_id: format!("shopai_{day_seed}_octane"),
-            dev_name: "ProjectR_ShopAI_Octane".to_string(),
-            title: "Octane Classic + Gold OEM Wheels".to_string(),
-            description: "Rocket Racing & Battle Royale vehicle bundle.".to_string(),
-            category: "CuratedBundle".to_string(),
-            template_ids: vec![
-                "VehicleCosmetics_Body:CarBody_Octane_Classic".to_string(),
-                "VehicleCosmetics_Wheel:Wheel_OEM_Gold".to_string(),
-            ],
-            price_vbucks: 1800,
-            ai_affinity_score: 0.87,
-            bundle: true,
-            lego_compatible: false,
-        },
-        ShopAiEntry {
-            offer_id: format!("shopai_{day_seed}_jam_track"),
-            dev_name: "ProjectR_ShopAI_JamTrack".to_string(),
-            title: "Project R Anthem (Jam Track)".to_string(),
-            description: "Playable Festival Jam Track & Lobby Mix.".to_string(),
-            category: "Daily".to_string(),
-            template_ids: vec!["SparksSong:JamTrack_ProjectR_Anthem_v31_40".to_string()],
-            price_vbucks: 500,
-            ai_affinity_score: 0.86,
-            bundle: false,
-            lego_compatible: false,
-        },
-    ];
+const ROTATION_POOL: &[RotationSeed] = &[
+    RotationSeed {
+        slug: "renegade_raider",
+        title: "Renegade Raider (Vault Archive)",
+        description: "Classic Season 1 Beta preservation pick.",
+        category: "Featured",
+        template_ids: &["AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider"],
+        price_vbucks: 1200,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.93,
+    },
+    RotationSeed {
+        slug: "aerial_assault_trooper",
+        title: "Aerial Assault Trooper",
+        description: "Original Chapter 1 Season 1 aviator.",
+        category: "Featured",
+        template_ids: &["AthenaCharacter:CID_017_Athena_Commando_M"],
+        price_vbucks: 1200,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.9,
+    },
+    RotationSeed {
+        slug: "black_knight",
+        title: "Black Knight",
+        description: "Season 2 armored defender from the vault archive.",
+        category: "Featured",
+        template_ids: &["AthenaCharacter:CID_035_Athena_Commando_M_BlackKnight"],
+        price_vbucks: 1200,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.92,
+    },
+    RotationSeed {
+        slug: "gwenpool",
+        title: "Gwenpool Backport Outfit",
+        description: "Backported v31.40 outfit with Super Styles & LEGO style.",
+        category: "Featured",
+        template_ids: &["AthenaCharacter:CID_C5S4_Gwenpool_Backport"],
+        price_vbucks: 1500,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.95,
+    },
+    RotationSeed {
+        slug: "dj_yonder",
+        title: "DJ Yonder",
+        description: "Chapter 1 Season 6 llama DJ outfit.",
+        category: "Featured",
+        template_ids: &["AthenaCharacter:CID_199_Athena_Commando_M_DJ"],
+        price_vbucks: 1500,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.88,
+    },
+    RotationSeed {
+        slug: "dire",
+        title: "Dire",
+        description: "Chapter 1 Season 6 werewolf hunter.",
+        category: "Featured",
+        template_ids: &["AthenaCharacter:CID_216_Athena_Commando_M_Wolf"],
+        price_vbucks: 2000,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.91,
+    },
+    RotationSeed {
+        slug: "raiders_revenge",
+        title: "Raider's Revenge",
+        description: "Classic Beta harvesting tool selected by ProjectR-ShopAI.",
+        category: "Daily",
+        template_ids: &["AthenaPickaxe:Pickaxe_ID_013_Teslacoil"],
+        price_vbucks: 1500,
+        bundle: false,
+        lego_compatible: false,
+        affinity: 0.91,
+    },
+    RotationSeed {
+        slug: "star_wand",
+        title: "Star Wand",
+        description: "Fan-favorite competitive harvesting tool.",
+        category: "Daily",
+        template_ids: &["AthenaPickaxe:Pickaxe_ID_178_StarWand"],
+        price_vbucks: 800,
+        bundle: false,
+        lego_compatible: false,
+        affinity: 0.9,
+    },
+    RotationSeed {
+        slug: "reaper_scythe",
+        title: "Reaper Scythe",
+        description: "Chapter 1 spooky harvesting scythe.",
+        category: "Daily",
+        template_ids: &["AthenaPickaxe:HalloweenScythe"],
+        price_vbucks: 800,
+        bundle: false,
+        lego_compatible: false,
+        affinity: 0.89,
+    },
+    RotationSeed {
+        slug: "floss",
+        title: "Floss",
+        description: "Classic emote matched to your locker profile.",
+        category: "Daily",
+        template_ids: &["AthenaDance:EID_Floss"],
+        price_vbucks: 500,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.89,
+    },
+    RotationSeed {
+        slug: "griddy",
+        title: "Griddy",
+        description: "Icon Series traversal emote.",
+        category: "Daily",
+        template_ids: &["AthenaDance:EID_Griddy"],
+        price_vbucks: 500,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.87,
+    },
+    RotationSeed {
+        slug: "orange_justice",
+        title: "Orange Justice",
+        description: "Season 4 Battle Pass dance emote.",
+        category: "Daily",
+        template_ids: &["AthenaDance:EID_OrangeJustice"],
+        price_vbucks: 500,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.86,
+    },
+    RotationSeed {
+        slug: "air_jordan",
+        title: "Air Jordan 1 High OG (Kicks)",
+        description: "Backported v31.40 Kicks compatible across seasons.",
+        category: "Daily",
+        template_ids: &["CosmeticShoes:Shoes_AirJordan1_Chicago"],
+        price_vbucks: 1000,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.88,
+    },
+    RotationSeed {
+        slug: "golden_wrap",
+        title: "Golden Wrap",
+        description: "Polished gold weapon wrap.",
+        category: "Daily",
+        template_ids: &["AthenaItemWrap:Wrap_042_Gold"],
+        price_vbucks: 300,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.84,
+    },
+    RotationSeed {
+        slug: "doom_bundle",
+        title: "Latverian Sovereign Bundle",
+        description: "AI-curated v31.40 seasonal bundle with LEGO compatibility.",
+        category: "CuratedBundle",
+        template_ids: &[
+            "AthenaCharacter:CID_C5S4_Doom_Armor",
+            "AthenaItemWrap:Wrap_C5S4_ArcaneForge",
+            "AthenaMusicPack:MusicPack_C5S4_AbsoluteDoom",
+        ],
+        price_vbucks: 2400,
+        bundle: true,
+        lego_compatible: true,
+        affinity: 0.98,
+    },
+    RotationSeed {
+        slug: "midas_bundle",
+        title: "Golden Midas Vault Bundle",
+        description: "Solid Gold Chapter 2 Season 2 mastermind.",
+        category: "CuratedBundle",
+        template_ids: &["AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold"],
+        price_vbucks: 2000,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.94,
+    },
+    RotationSeed {
+        slug: "webhead",
+        title: "Spider-Man (Zero)",
+        description: "Zero Point Marvel crossover outfit.",
+        category: "CuratedBundle",
+        template_ids: &["AthenaCharacter:CID_A_406_Athena_Commando_M_WebHead"],
+        price_vbucks: 1500,
+        bundle: false,
+        lego_compatible: true,
+        affinity: 0.93,
+    },
+    RotationSeed {
+        slug: "octane",
+        title: "Octane Classic + Gold OEM Wheels",
+        description: "Rocket Racing & Battle Royale vehicle bundle.",
+        category: "CuratedBundle",
+        template_ids: &[
+            "VehicleCosmetics_Body:CarBody_Octane_Classic",
+            "VehicleCosmetics_Wheel:Wheel_OEM_Gold",
+        ],
+        price_vbucks: 1800,
+        bundle: true,
+        lego_compatible: false,
+        affinity: 0.87,
+    },
+];
 
-    let featured: Vec<ShopAiEntry> = pool
-        .iter()
-        .filter(|e| e.category == "Featured")
-        .cloned()
-        .collect();
-    let daily: Vec<ShopAiEntry> = pool
-        .iter()
-        .filter(|e| e.category == "Daily")
-        .cloned()
-        .collect();
-    let curated_bundles: Vec<ShopAiEntry> = pool
-        .iter()
-        .filter(|e| e.category == "CuratedBundle")
-        .cloned()
-        .collect();
+fn fnv1a64(value: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in value.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+struct ShopRng(u64);
+
+impl ShopRng {
+    fn new(seed: &str) -> Self {
+        Self(fnv1a64(seed) | 1)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545F4914F6CDD1D)
+    }
+
+    fn index(&mut self, len: usize) -> usize {
+        if len == 0 {
+            0
+        } else {
+            (self.next_u64() % len as u64) as usize
+        }
+    }
+
+    fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            let j = self.index(i + 1);
+            items.swap(i, j);
+        }
+    }
+}
+
+fn title_case_slug(value: &str) -> String {
+    value
+        .split('_')
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// Deterministic ShopAI rotation for one shop slot and rotation counter.
+/// The same slot and counter always produce the same offers; a new slot or a
+/// manual rotation counter produces a different set.
+pub fn generate_shop_rotation_at(
+    config: &ProjectRConfig,
+    vault: &AccountVault,
+    now: chrono::DateTime<Utc>,
+    slot_key: &str,
+    rotation_index: u64,
+    expires_at: chrono::DateTime<Utc>,
+) -> ShopAiCatalog {
+    let mut rng = ShopRng::new(&format!("projectr-shopai-v2|{slot_key}|{rotation_index}"));
+    let make_entries = |category: &str, count: usize, rng: &mut ShopRng| -> Vec<ShopAiEntry> {
+        let mut picks: Vec<&RotationSeed> = ROTATION_POOL
+            .iter()
+            .filter(|seed| seed.category == category)
+            .collect();
+        rng.shuffle(&mut picks);
+        let take_count = count.min(picks.len());
+        picks
+            .into_iter()
+            .take(take_count)
+            .enumerate()
+            .map(|(i, seed)| ShopAiEntry {
+                offer_id: format!("shopai_{slot_key}_r{rotation_index}_{}_{}", slug(seed.slug), i),
+                dev_name: format!("ProjectR_ShopAI_{}", title_case_slug(seed.slug)),
+                title: seed.title.to_string(),
+                description: seed.description.to_string(),
+                category: category.to_string(),
+                template_ids: seed.template_ids.iter().map(|t| (*t).to_string()).collect(),
+                price_vbucks: seed.price_vbucks,
+                ai_affinity_score: seed.affinity,
+                bundle: seed.bundle,
+                lego_compatible: seed.lego_compatible,
+            })
+            .collect()
+    };
+    let featured_count = config.shop_ai.featured_slots.clamp(1, 3);
+    let daily_count = config.shop_ai.daily_slots.clamp(1, 4);
+    let curated_count = config.shop_ai.curated_bundle_slots.clamp(1, 2);
+    let featured = make_entries("Featured", featured_count, &mut rng);
+    let daily = make_entries("Daily", daily_count, &mut rng);
+    let curated_bundles = make_entries("CuratedBundle", curated_count, &mut rng);
 
     ShopAiCatalog {
-        rotation_id: format!("projectr_shopai_{day_seed}"),
+        rotation_id: format!("shopai_{slot_key}_r{rotation_index}"),
         generated_at: now,
         expires_at,
         curator_summary: format!(
-            "Offline ProjectR-ShopAI rotation for {} (Balance: {} V-Bucks)",
-            vault.display_name, vault.vbucks
+            "Offline ProjectR-ShopAI rotation for slot {slot_key} (counter {rotation_index}) · Balance: {} V-Bucks",
+            vault.vbucks
         ),
         featured,
         daily,
         curated_bundles,
     }
+}
+
+#[allow(dead_code)]
+pub fn generate_shop_rotation(config: &ProjectRConfig, vault: &AccountVault) -> ShopAiCatalog {
+    let now = Utc::now();
+    let slot = crate::shop::shop_slot(now, config.shop_ai.rotation_hour.min(23));
+    generate_shop_rotation_at(config, vault, now, &slot.slot_key, 1, slot.next_rotation_utc)
 }
 
 pub fn find_offer(catalog: &ShopAiCatalog, offer_id: &str) -> Option<ShopAiEntry> {
@@ -319,12 +530,16 @@ fn template_for_cosmetic(asset: &AutoAsset) -> String {
 
 /// Build a free offline storefront rotation from the newest auto-update manifest
 /// (combined with the built-in preseeded catalog so the shop is never empty).
-pub fn generate_manifest_shop(
+/// Deterministic for a shop slot + manual rotation counter, and different for
+/// each new 8 PM slot or manual rotation.
+pub fn generate_manifest_shop_at(
     config: &ProjectRConfig,
     _vault: &AccountVault,
     manifest: &AutoUpdateManifest,
+    now: chrono::DateTime<Utc>,
+    slot: &crate::shop::ShopSlot,
+    manual_nonce: u64,
 ) -> ShopAiCatalog {
-    let now = Utc::now();
     let price = config.offline_shop.effective_price();
     let daily_cap = config.offline_shop.daily_offers.max(1);
     let weekly_cap = config.offline_shop.weekly_offers.max(1);
@@ -334,16 +549,24 @@ pub fn generate_manifest_shop(
     } else {
         manifest.build_version.trim()
     };
+    let slot_key = slot.slot_key.as_str();
+    let mut rng = ShopRng::new(&format!(
+        "projectr-storefront-v2|{slot_key}|{manual_nonce}|{}",
+        slug(build)
+    ));
 
-    // Newest discovered cosmetics first, then built-in catalog entries.
-    let mut cosmetics: Vec<(String, String)> = Vec::new();
+    // Newest discovered cosmetics are always eligible first; both groups are
+    // shuffled by the seeded RNG so every slot shows a different mix.
+    let mut manifest_cosmetics: Vec<(String, String)> = Vec::new();
     let mut seen_templates = std::collections::BTreeSet::new();
     for asset in &manifest.cosmetics {
         let template = template_for_cosmetic(asset);
         if seen_templates.insert(template.clone()) {
-            cosmetics.push((template, asset.name.clone()));
+            manifest_cosmetics.push((template, asset.name.clone()));
         }
     }
+    rng.shuffle(&mut manifest_cosmetics);
+    let mut preseeded_cosmetics: Vec<(String, String)> = Vec::new();
     for seed in crate::catalog::preseeded_cosmetic_catalog() {
         if seen_templates.insert(seed.template_id.to_string()) {
             let name = seed
@@ -351,9 +574,16 @@ pub fn generate_manifest_shop(
                 .split_once(':')
                 .map(|(_, id)| id.to_string())
                 .unwrap_or_else(|| seed.template_id.to_string());
-            cosmetics.push((seed.template_id.to_string(), name));
+            preseeded_cosmetics.push((seed.template_id.to_string(), name));
         }
     }
+    rng.shuffle(&mut preseeded_cosmetics);
+    let mut cosmetics = manifest_cosmetics;
+    cosmetics.extend(preseeded_cosmetics);
+    let mut storefront_assets: Vec<&AutoAsset> = manifest.storefront.iter().collect();
+    rng.shuffle(&mut storefront_assets);
+    let mut pass_assets: Vec<&AutoAsset> = manifest.passes.iter().collect();
+    rng.shuffle(&mut pass_assets);
 
     let make_entry = |section: &str, offer_suffix: &str, title: &str, description: &str, template_ids: Vec<String>, bundle: bool| -> ShopAiEntry {
         let entry_slug = slug(offer_suffix);
@@ -392,7 +622,7 @@ pub fn generate_manifest_shop(
         }
     }
 
-    for asset in &manifest.storefront {
+    for asset in storefront_assets {
         if weekly.len() >= weekly_cap {
             break;
         }
@@ -433,7 +663,7 @@ pub fn generate_manifest_shop(
         }
     }
 
-    for asset in &manifest.passes {
+    for asset in pass_assets {
         if seasonal.len() >= seasonal_cap {
             break;
         }
@@ -479,15 +709,33 @@ pub fn generate_manifest_shop(
         ));
     }
 
+    let nonce_suffix = if manual_nonce > 0 {
+        format!("_m{manual_nonce}")
+    } else {
+        String::new()
+    };
     ShopAiCatalog {
-        rotation_id: format!("projectr_offline_{}_manifest", slug(build)),
+        rotation_id: format!("projectr_offline_{}_{}{}", slug(build), slot_key, nonce_suffix),
         generated_at: now,
-        expires_at: now + Duration::hours(24),
-        curator_summary: format!("Offline storefront for build {build} ({} offers)", daily.len() + weekly.len() + seasonal.len()),
+        expires_at: slot.next_rotation_utc,
+        curator_summary: format!(
+            "Offline storefront for build {build} · slot {slot_key}{nonce_suffix} ({} offers)",
+            daily.len() + weekly.len() + seasonal.len()
+        ),
         featured: weekly,
         daily,
         curated_bundles: seasonal,
     }
+}
+
+pub fn generate_manifest_shop(
+    config: &ProjectRConfig,
+    vault: &AccountVault,
+    manifest: &AutoUpdateManifest,
+) -> ShopAiCatalog {
+    let now = Utc::now();
+    let slot = crate::shop::shop_slot(now, config.shop_ai.rotation_hour.min(23));
+    generate_manifest_shop_at(config, vault, manifest, now, &slot, 0)
 }
 
 fn storefront_offer_json(entry: &ShopAiEntry, tab: &str, priority: usize) -> serde_json::Value {
@@ -583,7 +831,7 @@ pub fn build_storefront_catalog(shop: &ShopAiCatalog, manifest: &AutoUpdateManif
     json!({
         "refreshIntervalHrs": 24,
         "dailyPurchaseHrs": 24,
-        "expiration": (Utc::now() + Duration::hours(24)).to_rfc3339(),
+        "expiration": shop.expires_at.to_rfc3339(),
         "storefronts": storefronts,
         "buildVersion": manifest.build_version,
         "rotationId": shop.rotation_id,
@@ -777,6 +1025,50 @@ mod tests {
         let receipt = execute_purchase(&mut vault, &shop, &req).unwrap();
         assert_eq!(receipt.total_mtx_paid, 0);
         assert!(vault.profiles["athena"].items.contains_key("AthenaCharacter:CID_9000_TestHero"));
+    }
+
+    #[test]
+    fn manifest_shop_changes_per_slot_and_manual_rotation() {
+        let config = ProjectRConfig::default();
+        let vault = crate::catalog::build_default_vault(
+            "tester",
+            "Tester",
+            ProgressionMode::UnlockAll,
+            0,
+            0,
+        );
+        let manifest = AutoUpdateManifest {
+            build_version: "45.00".to_string(),
+            ..Default::default()
+        };
+        let now = Utc::now();
+        let slot_a = crate::shop::shop_slot_with_offset(now, 20, 0);
+        let slot_b = crate::shop::ShopSlot {
+            slot_key: "2099-01-02".to_string(),
+            rotation_hour_local: 20,
+            opens_at_utc: slot_a.opens_at_utc + Duration::days(1),
+            next_rotation_utc: slot_a.next_rotation_utc + Duration::days(1),
+        };
+        let first = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_a, 0);
+        let repeat = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_a, 0);
+        let next_slot = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_b, 0);
+        let manual = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_a, 1);
+        let signature = |shop: &ShopAiCatalog| -> Vec<String> {
+            shop.daily
+                .iter()
+                .chain(shop.featured.iter())
+                .chain(shop.curated_bundles.iter())
+                .flat_map(|entry| entry.template_ids.clone())
+                .collect()
+        };
+        assert_eq!(signature(&first), signature(&repeat));
+        assert!(first.rotation_id.contains(&slot_a.slot_key));
+        assert!(first.rotation_id != manual.rotation_id);
+        assert!(manual.rotation_id.ends_with("_m1"));
+        assert_ne!(signature(&first), signature(&next_slot));
+        assert_ne!(signature(&first), signature(&manual));
+        assert_eq!(first.expires_at, slot_a.next_rotation_utc);
+        assert_eq!(manual.expires_at, slot_a.next_rotation_utc);
     }
 
     #[test]

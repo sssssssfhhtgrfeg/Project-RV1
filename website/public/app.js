@@ -14,7 +14,7 @@ const COMMANDS = [
   { name: 'revoke', group: 'Locker', desc: 'Remove a granted cosmetic template ID from your locker.', usage: '/revoke template_id:AthenaCharacter:CID_029_Athena_Commando_F_Halloween' },
   { name: 'loadout', group: 'Locker', desc: 'View equipped items, or equip a cosmetic in a slot.', usage: '/loadout slot:outfit template_id:AthenaCharacter:CID_703_Athena_Commando_M_Cyclone' },
   { name: 'peely', group: 'Locker', desc: 'Set Solid Gold Peely or Scratched 8-Ball completion percent.', usage: '/peely skin:peely percent:100' },
-  { name: 'shop', group: 'Shop', desc: "View or rotate today's 24h shop rotation.", usage: '/shop rotate:True' },
+  { name: 'shop', group: 'Shop', desc: "View or rotate today's shop (changes daily at 8 PM).", usage: '/shop rotate:True' },
   { name: 'buy', group: 'Shop', desc: 'Buy an offer from the current shop with offline V-Bucks.', usage: '/buy item:Star Wand' },
   { name: 'stw', group: 'Shop', desc: 'List playable Save the World missions from Stonewood to Twine Peaks.', usage: '/stw' },
   { name: 'shield', group: 'Diagnostics', desc: 'Check loopback isolation status and port bindings.', usage: '/shield' },

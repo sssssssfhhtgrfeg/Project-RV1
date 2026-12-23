@@ -367,6 +367,40 @@ h2 {
   color: var(--text);
 }
 
+.shop-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.shop-shot {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.shop-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: #0f1217;
+}
+
+.shop-shot figcaption {
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--line-soft);
+}
+
+.shop-note {
+  margin: 14px 0 0;
+}
+
 .command-tools {
   display: flex;
   align-items: center;
@@ -625,7 +659,8 @@ h2 {
     grid-template-columns: minmax(0, 1fr);
     gap: 26px;
   }
-  .grid-3 {
+  .grid-3,
+  .shop-gallery {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -661,6 +696,7 @@ h2 {
   }
   .grid-2,
   .grid-3,
+  .shop-gallery,
   .command-grid {
     grid-template-columns: minmax(0, 1fr);
   }

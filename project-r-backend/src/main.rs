@@ -37,6 +37,7 @@ use project_r_shared::{
     ProjectRConfig, PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
     ShieldTelemetryEvent, TargetDevicePlatform, VariantSelection,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -314,7 +315,10 @@ async fn content_pages(State(state): State<Arc<AppState>>) -> impl IntoResponse 
                 state.config.economy.starting_return_tickets,
             )
         });
-    let shop = shop_ai::generate_manifest_shop(&state.config, &vault, &manifest);
+    let shop = match get_or_refresh_shop(&state, &vault).await {
+        Ok(shop) => shop,
+        Err(_) => shop_ai::generate_manifest_shop(&state.config, &vault, &manifest),
+    };
 
     let sections = [
         ("BRDailyStorefront", "Daily", 1, &shop.daily),
@@ -578,13 +582,51 @@ async fn cloudstorage_system_file(
         .into_response()
 }
 
-async fn get_or_refresh_shop(state: &AppState, vault: &AccountVault) -> Result<project_r_shared::ShopAiCatalog, String> {
+const STOREFRONT_CATALOG_KEY: &str = "storefront_catalog";
+const STOREFRONT_CUSTOM_NAME_KEY: &str = "storefront_custom_name";
+
+fn load_saved_storefront_shop(state: &AppState) -> Option<project_r_shared::ShopAiCatalog> {
+    state
+        .store
+        .state_get(STOREFRONT_CATALOG_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_value::<project_r_shared::ShopAiCatalog>(value).ok())
+}
+
+fn save_storefront_shop(
+    state: &AppState,
+    shop: &project_r_shared::ShopAiCatalog,
+) -> Result<(), String> {
+    let value = serde_json::to_value(shop)
+        .map_err(|e| format!("Failed to serialize storefront catalog: {e}"))?;
+    state.store.state_put(STOREFRONT_CATALOG_KEY, &value)
+}
+
+async fn get_or_refresh_shop(
+    state: &AppState,
+    vault: &AccountVault,
+) -> Result<project_r_shared::ShopAiCatalog, String> {
+    let now = Utc::now();
+    let hour = state.config.shop_ai.rotation_hour.min(23);
+    let slot = shop::shop_slot(now, hour);
+    if let Some(saved) = load_saved_storefront_shop(state) {
+        if saved.rotation_id.starts_with("custom_") {
+            return Ok(saved);
+        }
+        if saved.rotation_id.contains(&slot.slot_key) && saved.expires_at > now {
+            return Ok(saved);
+        }
+    }
     let manifest = manifest_snapshot(state);
-    Ok(shop_ai::generate_manifest_shop(&state.config, vault, &manifest))
+    let nonce = shop::manifest_manual_nonce(state, &slot.slot_key);
+    let fresh = shop_ai::generate_manifest_shop_at(&state.config, vault, &manifest, now, &slot, nonce);
+    save_storefront_shop(state, &fresh)?;
+    Ok(fresh)
 }
 
 /// `GET /fortnite/api/storefront/v2/catalog` — dynamic 0 V-Bucks storefront
-/// generated from the latest auto-update manifest.
+/// generated from the latest auto-update manifest or the active custom shop.
 async fn storefront_catalog(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let vault = match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
         Ok(v) => v,
@@ -600,17 +642,216 @@ async fn storefront_catalog(State(state): State<Arc<AppState>>) -> impl IntoResp
     }
 }
 
+/// `POST /api/projectr/shop/rotate` — manual rotate. Each call increments the
+/// slot's manual counter so the shop is different from the previous one.
 async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let vault = match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
         Ok(v) => v,
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let manifest = manifest_snapshot(&state);
-    let fresh = shop_ai::generate_manifest_shop(&state.config, &vault, &manifest);
-    if let Err(e) = state.store.save_shop_catalog(&fresh) {
+    let now = Utc::now();
+    let slot = shop::shop_slot(now, state.config.shop_ai.rotation_hour.min(23));
+    let nonce = match shop::bump_manifest_manual_nonce(&state, &slot.slot_key) {
+        Ok(nonce) => nonce,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let fresh = shop_ai::generate_manifest_shop_at(&state.config, &vault, &manifest, now, &slot, nonce);
+    if let Err(e) = save_storefront_shop(&state, &fresh) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    let _ = state.store.state_delete(STOREFRONT_CUSTOM_NAME_KEY);
+    if let Err(e) = shop::rotate_shop(&state, now, true) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
     (StatusCode::OK, Json(serde_json::to_value(fresh).unwrap_or_default()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CustomStorefrontOfferRequest {
+    #[serde(default)]
+    template_id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    section: String,
+    #[serde(default)]
+    price_vbucks: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CustomStorefrontRequest {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    offers: Vec<CustomStorefrontOfferRequest>,
+}
+
+fn is_valid_custom_template_id(value: &str) -> bool {
+    let Some((prefix, item)) = value.split_once(':') else {
+        return false;
+    };
+    !prefix.is_empty()
+        && !item.is_empty()
+        && value.len() <= 180
+        && prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && item.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+fn custom_offer_slug(value: &str) -> String {
+    let mapped: String = value
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    mapped.trim_matches('_').chars().take(48).collect()
+}
+
+fn default_custom_title(template_id: &str) -> String {
+    let raw = template_id.split_once(':').map(|(_, id)| id).unwrap_or(template_id);
+    let title = raw.replace('_', " ");
+    title.trim().chars().take(60).collect()
+}
+
+/// `POST /api/projectr/shop/custom` — save a custom storefront catalog.
+/// The custom shop stays active until `/api/projectr/shop/auto` or a manual rotate.
+async fn set_custom_shop(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CustomStorefrontRequest>,
+) -> impl IntoResponse {
+    if req.offers.is_empty() || req.offers.len() > 12 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "A custom shop needs between 1 and 12 offers.",
+        )
+        .into_response();
+    }
+    let name = req.name.trim();
+    let name = if name.is_empty() { "Custom Shop" } else { name };
+    if name.chars().count() > 60 {
+        return api_error(StatusCode::BAD_REQUEST, "Shop name must be 60 characters or fewer.")
+            .into_response();
+    }
+    let now = Utc::now();
+    let stamp = now.timestamp_millis();
+    let mut daily: Vec<project_r_shared::ShopAiEntry> = Vec::new();
+    let mut featured: Vec<project_r_shared::ShopAiEntry> = Vec::new();
+    let mut curated_bundles: Vec<project_r_shared::ShopAiEntry> = Vec::new();
+    for (index, offer) in req.offers.into_iter().enumerate() {
+        let template_id = offer.template_id.trim();
+        if !is_valid_custom_template_id(template_id) {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Invalid template ID: {}",
+                    template_id.chars().take(48).collect::<String>()
+                ),
+            )
+            .into_response();
+        }
+        let title_trimmed = offer.title.trim();
+        let title = if title_trimmed.is_empty() {
+            default_custom_title(template_id)
+        } else {
+            title_trimmed.chars().take(60).collect()
+        };
+        let description_trimmed = offer.description.trim();
+        let description = if description_trimmed.is_empty() {
+            "Custom shop offer.".to_string()
+        } else {
+            description_trimmed.chars().take(180).collect()
+        };
+        let section = offer.section.trim();
+        let (category, bucket): (&str, &mut Vec<project_r_shared::ShopAiEntry>) = match section {
+            "Daily" | "BRDailyStorefront" => ("Daily", &mut daily),
+            "Curated Bundles" | "CuratedBundle" | "Seasonal" => {
+                ("CuratedBundle", &mut curated_bundles)
+            }
+            _ => ("Featured", &mut featured),
+        };
+        let entry_slug = custom_offer_slug(&title);
+        let fallback_slug = if entry_slug.is_empty() {
+            "offer".to_string()
+        } else {
+            entry_slug
+        };
+        let offer_id = format!("ProjectR_Custom_{stamp}_{index}_{fallback_slug}");
+        bucket.push(project_r_shared::ShopAiEntry {
+            offer_id: offer_id.clone(),
+            dev_name: offer_id,
+            title,
+            description,
+            category: category.to_string(),
+            template_ids: vec![template_id.to_string()],
+            price_vbucks: offer.price_vbucks.clamp(0, 1_000_000),
+            ai_affinity_score: 1.0,
+            bundle: false,
+            lego_compatible: true,
+        });
+    }
+    let total = daily.len() + featured.len() + curated_bundles.len();
+    let catalog = project_r_shared::ShopAiCatalog {
+        rotation_id: format!("custom_storefront_{stamp}"),
+        generated_at: now,
+        expires_at: now + chrono::Duration::days(3650),
+        curator_summary: format!("Custom shop: {name} ({total} offers)"),
+        featured,
+        daily,
+        curated_bundles,
+    };
+    if let Err(e) = save_storefront_shop(&state, &catalog) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    let _ = state
+        .store
+        .state_put(STOREFRONT_CUSTOM_NAME_KEY, &json!(name));
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "mode": "custom",
+            "customName": name,
+            "catalog": catalog,
+            "status": shop::status(&state),
+        })),
+    )
+        .into_response()
+}
+
+/// `POST /api/projectr/shop/auto` — leave custom mode and restore the automatic
+/// shop rotation for the current slot and build.
+async fn reset_custom_shop(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    if let Err(e) = state.store.state_delete(STOREFRONT_CATALOG_KEY) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    let _ = state.store.state_delete(STOREFRONT_CUSTOM_NAME_KEY);
+    if let Err(e) = shop::reset_manifest_manual_nonce(&state) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    let vault = match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
+        Ok(v) => v,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let manifest = manifest_snapshot(&state);
+    let now = Utc::now();
+    let slot = shop::shop_slot(now, state.config.shop_ai.rotation_hour.min(23));
+    let catalog = shop_ai::generate_manifest_shop_at(&state.config, &vault, &manifest, now, &slot, 0);
+    if let Err(e) = save_storefront_shop(&state, &catalog) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "mode": "auto",
+            "catalog": catalog,
+            "status": shop::status(&state),
+        })),
+    )
+        .into_response()
 }
 
 fn parse_equip_payload(payload: &Value) -> Option<(String, String, usize)> {
@@ -2103,6 +2344,8 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/projectr/stw/campaign/:account_id/expedition", post(campaign::post_expedition))
         .route("/api/projectr/shop/rotate", post(rotate_shop_now))
+        .route("/api/projectr/shop/custom", post(set_custom_shop))
+        .route("/api/projectr/shop/auto", post(reset_custom_shop))
         .route(
             "/fortnite/api/game/v2/profile/:account_id/client/:operation",
             post(mcp_client_command),
@@ -2205,6 +2448,8 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/admin/mode", post(admin_toggle_progression))
         .route("/api/projectr/admin/vault", get(admin_vault_snapshot))
         .route("/api/projectr/shop/rotate", post(rotate_shop_now))
+        .route("/api/projectr/shop/custom", post(set_custom_shop))
+        .route("/api/projectr/shop/auto", post(reset_custom_shop))
         .route("/api/projectr/match/reward", post(match_reward))
         .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
         .route("/api/projectr/shield/status", get(shield_status))

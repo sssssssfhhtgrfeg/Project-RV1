@@ -1,5 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  SHOP_POOL,
+  hashSeed,
+  seededRandom,
+  seededShuffle,
+  shopImagePath,
+  shopPoolOfferByTemplate,
+  shopSectionForCategory,
+  type ShopCategory,
+  type ShopPoolOffer,
+  type ShopRarity,
+  type ShopSection,
+} from './shopCatalog.ts';
 
 export interface LockerItem {
   templateId: string;
@@ -25,11 +38,13 @@ export interface ShopCatalogOffer {
   offerId: string;
   title: string;
   description: string;
-  section: 'Featured' | 'Daily' | 'Curated Bundles';
+  section: ShopSection;
   templateId: string;
   category: LockerItem['category'];
   rarity: LockerItem['rarity'];
   priceVbucks: number;
+  imageUrl: string;
+  poolId?: string;
 }
 
 export interface StwMission {
@@ -73,6 +88,10 @@ export interface PortalVaultState {
   grantedItems: LockerItem[];
   shopRotationId: string;
   shopRotatedAt: string;
+  shopMode: 'auto' | 'custom';
+  shopSlotKey: string;
+  shopCustomName: string | null;
+  shopManualCounter: number;
   shopOffers: ShopCatalogOffer[];
 }
 
@@ -242,136 +261,230 @@ const STARTER_LOCKER_ITEMS: LockerItem[] = [
   },
 ];
 
-const SHOP_POOL: Omit<ShopCatalogOffer, 'offerId'>[] = [
-  {
-    title: 'Renegade Raider',
-    description: 'Season 1 Raider outfit preserved for offline play.',
-    section: 'Featured',
-    templateId: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider',
-    category: 'Outfit',
-    rarity: 'Epic',
-    priceVbucks: 1200,
-  },
-  {
-    title: 'Aerial Assault Trooper',
-    description: 'Original Chapter 1 Season 1 aviator.',
-    section: 'Featured',
-    templateId: 'AthenaCharacter:CID_017_Athena_Commando_M',
-    category: 'Outfit',
-    rarity: 'Rare',
-    priceVbucks: 1200,
-  },
-  {
-    title: 'Skull Trooper (Purple Glow)',
-    description: 'OG Fortnitemares reactive classic.',
-    section: 'Featured',
-    templateId: 'AthenaCharacter:CID_030_Athena_Commando_M_Halloween',
-    category: 'Outfit',
-    rarity: 'Epic',
-    priceVbucks: 1500,
-  },
-  {
-    title: 'Ghoul Trooper (Pink Style)',
-    description: 'Classic Season 1 Fortnitemares survivor.',
-    section: 'Featured',
-    templateId: 'AthenaCharacter:CID_029_Athena_Commando_F_Halloween',
-    category: 'Outfit',
-    rarity: 'Epic',
-    priceVbucks: 1500,
-  },
-  {
-    title: 'Travis Scott',
-    description: 'Astronomical live event Icon Series outfit.',
-    section: 'Curated Bundles',
-    templateId: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone',
-    category: 'Outfit',
-    rarity: 'Icon',
-    priceVbucks: 1500,
-  },
-  {
-    title: 'Golden Midas Vault Bundle',
-    description: 'Solid Gold Chapter 2 Season 2 mastermind.',
-    section: 'Curated Bundles',
-    templateId: 'AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold',
-    category: 'Outfit',
-    rarity: 'Legendary',
-    priceVbucks: 2000,
-  },
-  {
-    title: 'Spider-Man (Zero)',
-    description: 'Zero Point Marvel crossover outfit.',
-    section: 'Curated Bundles',
-    templateId: 'AthenaCharacter:CID_A_406_Athena_Commando_M_WebHead',
-    category: 'Outfit',
-    rarity: 'Marvel',
-    priceVbucks: 1500,
-  },
-  {
-    title: 'Master Chief (Matte Black)',
-    description: 'Gaming Legends UNSC Spartan.',
-    section: 'Curated Bundles',
-    templateId: 'AthenaCharacter:CID_971_Athena_Commando_M_Jupiter',
-    category: 'Outfit',
-    rarity: 'Gaming',
-    priceVbucks: 1500,
-  },
-  {
-    title: 'Star Wand',
-    description: 'Fan-favorite competitive harvesting tool.',
-    section: 'Daily',
-    templateId: 'AthenaPickaxe:Pickaxe_ID_178_StarWand',
-    category: 'Pickaxe',
-    rarity: 'Rare',
-    priceVbucks: 800,
-  },
-  {
-    title: 'Reaper Scythe',
-    description: 'Chapter 1 spooky harvesting scythe.',
-    section: 'Daily',
-    templateId: 'AthenaPickaxe:HalloweenScythe',
-    category: 'Pickaxe',
-    rarity: 'Rare',
-    priceVbucks: 800,
-  },
-  {
-    title: 'Griddy',
-    description: 'Icon Series traversal emote.',
-    section: 'Daily',
-    templateId: 'AthenaDance:EID_Griddy',
-    category: 'Emote',
-    rarity: 'Icon',
-    priceVbucks: 500,
-  },
-  {
-    title: 'Air Jordan 1 High OG (Kicks)',
-    description: 'Backported v31.40 Kicks compatible across seasons.',
-    section: 'Daily',
-    templateId: 'CosmeticShoes:Shoes_AirJordan1_Chicago',
-    category: 'Kicks',
-    rarity: 'Epic',
-    priceVbucks: 1000,
-  },
-];
+export { SHOP_POOL };
+export type { ShopPoolOffer };
 
-function buildShopRotation(seedOffset = 0): {
-  shopRotationId: string;
-  shopRotatedAt: string;
-  shopOffers: ShopCatalogOffer[];
-} {
-  const dayIndex = Math.floor(Date.now() / (24 * 60 * 60 * 1000)) + seedOffset;
-  const offers: ShopCatalogOffer[] = [];
-  for (let i = 0; i < 8; i++) {
-    const item = SHOP_POOL[(dayIndex + i * 3) % SHOP_POOL.length];
-    offers.push({
-      ...item,
-      offerId: `offer_${dayIndex}_${i}`,
-    });
+export const SHOP_ROTATION_HOUR_DEFAULT = 20;
+const MAX_CUSTOM_SHOP_OFFERS = 12;
+const VALID_SHOP_SECTIONS: ShopSection[] = ['Featured', 'Daily', 'Curated Bundles'];
+const VALID_RARITIES: ShopRarity[] = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Icon', 'Marvel', 'Gaming'];
+const TEMPLATE_ID_PATTERN = /^[A-Za-z0-9_]+:[A-Za-z0-9_.-]+$/;
+
+/** Local hour (0-23) when the automatic shop rotates. Defaults to 20:00 (8 PM). */
+export function getShopRotationHour(): number {
+  const raw = process.env['SHOP_ROTATION_HOUR'];
+  if (raw === undefined || raw.trim() === '') return SHOP_ROTATION_HOUR_DEFAULT;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 23) return SHOP_ROTATION_HOUR_DEFAULT;
+  return parsed;
+}
+
+export interface ShopSlot {
+  slotKey: string;
+  rotationHourLocal: number;
+  opensAt: string;
+  nextRotationAt: string;
+  secondsUntilRotation: number;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** Automatic shop slot: the shop opens at `rotationHour` local time and stays until the next day. */
+export function getShopSlot(now = new Date(), rotationHour = getShopRotationHour()): ShopSlot {
+  const hour = Number.isInteger(rotationHour) ? Math.min(23, Math.max(0, rotationHour)) : SHOP_ROTATION_HOUR_DEFAULT;
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const day = now.getDate();
+  const todayBoundary = new Date(year, month, day, hour, 0, 0, 0);
+  let opensAt: Date;
+  let nextRotationAt: Date;
+  if (now.getTime() >= todayBoundary.getTime()) {
+    opensAt = todayBoundary;
+    nextRotationAt = new Date(year, month, day + 1, hour, 0, 0, 0);
+  } else {
+    opensAt = new Date(year, month, day - 1, hour, 0, 0, 0);
+    nextRotationAt = todayBoundary;
   }
+  const slotKey = `${opensAt.getFullYear()}-${pad2(opensAt.getMonth() + 1)}-${pad2(opensAt.getDate())}`;
   return {
-    shopRotationId: `rot_${dayIndex}_${Date.now().toString(36)}`,
-    shopRotatedAt: new Date().toISOString(),
-    shopOffers: offers,
+    slotKey,
+    rotationHourLocal: hour,
+    opensAt: opensAt.toISOString(),
+    nextRotationAt: nextRotationAt.toISOString(),
+    secondsUntilRotation: Math.max(0, Math.floor((nextRotationAt.getTime() - now.getTime()) / 1000)),
   };
+}
+
+function dynamicShopTileUrl(offer: {
+  title: string;
+  section: string;
+  rarity: string;
+  category: string;
+  priceVbucks: number;
+  templateId: string;
+}): string {
+  const params = new URLSearchParams({
+    title: offer.title,
+    section: offer.section,
+    rarity: offer.rarity,
+    category: offer.category,
+    price: String(offer.priceVbucks),
+    template: offer.templateId,
+  });
+  return `/api/shop/tile.png?${params.toString()}`;
+}
+
+function poolOfferToCatalog(pool: ShopPoolOffer, offerId: string): ShopCatalogOffer {
+  return {
+    offerId,
+    poolId: pool.slug,
+    title: pool.title,
+    description: pool.description,
+    section: pool.section,
+    templateId: pool.templateId,
+    category: pool.category,
+    rarity: pool.rarity,
+    priceVbucks: pool.priceVbucks,
+    imageUrl: shopImagePath(pool.slug),
+  };
+}
+
+/** Deterministic rotation: same slot + counter always gives the same 9 offers. */
+export function buildAutoShopOffers(slotKey: string, counter: number): ShopCatalogOffer[] {
+  const seed = hashSeed(`projectr-shop-v1|${slotKey}|${counter}`);
+  const random = seededRandom(seed);
+  const plan: Array<[ShopSection, number]> = [
+    ['Featured', 3],
+    ['Daily', 4],
+    ['Curated Bundles', 2],
+  ];
+  const offers: ShopCatalogOffer[] = [];
+  for (const [section, count] of plan) {
+    const picks = seededShuffle(SHOP_POOL.filter((offer) => offer.section === section), random).slice(0, count);
+    for (const pool of picks) {
+      offers.push(poolOfferToCatalog(pool, `auto_${slotKey}_${counter}_${offers.length}_${pool.slug}`));
+    }
+  }
+  return offers;
+}
+
+function applyAutoShopSlot(vault: PortalVaultState, slot: ShopSlot, counter: number): void {
+  vault.shopMode = 'auto';
+  vault.shopCustomName = null;
+  vault.shopSlotKey = slot.slotKey;
+  vault.shopManualCounter = counter;
+  vault.shopOffers = buildAutoShopOffers(slot.slotKey, counter);
+  vault.shopRotationId = `rot_${slot.slotKey}_${counter}`;
+  vault.shopRotatedAt = new Date().toISOString();
+}
+
+function buildDefaultShopState(): Pick<PortalVaultState, 'shopRotationId' | 'shopRotatedAt' | 'shopMode' | 'shopSlotKey' | 'shopCustomName' | 'shopManualCounter' | 'shopOffers'> {
+  const slot = getShopSlot();
+  return {
+    shopRotationId: `rot_${slot.slotKey}_0`,
+    shopRotatedAt: new Date().toISOString(),
+    shopMode: 'auto',
+    shopSlotKey: slot.slotKey,
+    shopCustomName: null,
+    shopManualCounter: 0,
+    shopOffers: buildAutoShopOffers(slot.slotKey, 0),
+  };
+}
+
+function offerWithImage(offer: ShopCatalogOffer): ShopCatalogOffer {
+  if (offer.imageUrl) return offer;
+  const pool = shopPoolOfferByTemplate(offer.templateId);
+  return {
+    ...offer,
+    imageUrl: pool ? shopImagePath(pool.slug) : dynamicShopTileUrl(offer),
+  };
+}
+
+/** Rotate at the 8 PM boundary, and repair legacy vaults that lack shop metadata. */
+function normalizeShopState(vault: PortalVaultState): boolean {
+  let changed = false;
+  if (vault.shopMode !== 'custom' && vault.shopMode !== 'auto') {
+    vault.shopMode = 'auto';
+    changed = true;
+  }
+  if (!Array.isArray(vault.shopOffers)) {
+    vault.shopOffers = [];
+    changed = true;
+  }
+  if (typeof vault.shopCustomName === 'undefined') {
+    vault.shopCustomName = null;
+    changed = true;
+  }
+  if (vault.shopMode === 'custom' && vault.shopOffers.length > 0) {
+    // Custom shops stay active until the server clears them or the user returns to automatic rotation.
+  } else {
+    const slot = getShopSlot();
+    const counter = Number.isInteger(vault.shopManualCounter) && vault.shopManualCounter >= 0 ? vault.shopManualCounter : 0;
+    if (vault.shopSlotKey !== slot.slotKey || vault.shopOffers.length === 0) {
+      applyAutoShopSlot(vault, slot, 0);
+      changed = true;
+    } else if (vault.shopManualCounter !== counter) {
+      vault.shopManualCounter = counter;
+      changed = true;
+    }
+  }
+  vault.shopOffers = vault.shopOffers.map((offer) => {
+    const next = offerWithImage(offer);
+    if (next !== offer) changed = true;
+    return next;
+  });
+  if (!vault.shopRotationId) {
+    vault.shopRotationId = vault.shopMode === 'custom' ? `custom_${Date.now().toString(36)}` : `rot_${vault.shopSlotKey}_${vault.shopManualCounter}`;
+    changed = true;
+  }
+  if (!vault.shopRotatedAt) {
+    vault.shopRotatedAt = new Date().toISOString();
+    changed = true;
+  }
+  return changed;
+}
+
+export interface ShopSchedule {
+  mode: 'auto' | 'custom';
+  rotationId: string;
+  customName: string | null;
+  rotationHourLocal: number;
+  slotKey: string;
+  opensAt: string;
+  nextRotationAt: string;
+  nextRotationLabel: string;
+  secondsUntilRotation: number;
+  offerCount: number;
+  poolSize: number;
+}
+
+export function getShopSchedule(vault: PortalVaultState = getVault()): ShopSchedule {
+  const slot = getShopSlot();
+  return {
+    mode: vault.shopMode,
+    rotationId: vault.shopRotationId,
+    customName: vault.shopCustomName,
+    rotationHourLocal: slot.rotationHourLocal,
+    slotKey: slot.slotKey,
+    opensAt: slot.opensAt,
+    nextRotationAt: slot.nextRotationAt,
+    nextRotationLabel: new Date(slot.nextRotationAt).toLocaleString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }),
+    secondsUntilRotation: slot.secondsUntilRotation,
+    offerCount: vault.shopOffers.length,
+    poolSize: SHOP_POOL.length,
+  };
+}
+
+export function getShopPoolOffers(): Array<ShopPoolOffer & { imageUrl: string }> {
+  return SHOP_POOL.map((offer) => ({ ...offer, imageUrl: shopImagePath(offer.slug) }));
 }
 
 export function inferCategoryFromTemplateId(templateId: string): LockerItem['category'] {
@@ -488,7 +601,6 @@ export function applyUnlockAllMax(draft: PortalVaultState): void {
 }
 
 function createDefaultVault(): PortalVaultState {
-  const shop = buildShopRotation(0);
   return {
     accountId: 'ProjectR_Offline_Account',
     displayName: 'ProjectRPlayer',
@@ -528,12 +640,11 @@ function createDefaultVault(): PortalVaultState {
       vehicle: 'VehicleCosmetics_Body:CarBody_Octane_Classic',
     },
     grantedItems: [...STARTER_LOCKER_ITEMS],
-    ...shop,
+    ...buildDefaultShopState(),
   };
 }
 
 let vaultCache: PortalVaultState | null = null;
-let shopRotationCounter = 1;
 
 function persistVault(vault: PortalVaultState): PortalVaultState {
   vault.updatedAt = new Date().toISOString();
@@ -547,13 +658,19 @@ function persistVault(vault: PortalVaultState): PortalVaultState {
   return vault;
 }
 
+function ensureShopLoaded(vault: PortalVaultState): PortalVaultState {
+  if (normalizeShopState(vault)) persistVault(vault);
+  return vault;
+}
+
 export function getVault(): PortalVaultState {
-  if (vaultCache) return vaultCache;
+  if (vaultCache) return ensureShopLoaded(vaultCache);
   try {
     if (fs.existsSync(VAULT_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8')) as Partial<PortalVaultState>;
       const def = createDefaultVault();
-      vaultCache = {
+      const legacyShopState = !parsed.shopMode || !parsed.shopSlotKey;
+      const merged: PortalVaultState = {
         ...def,
         ...parsed,
         stats: { ...def.stats, ...(parsed.stats || {}) },
@@ -561,11 +678,15 @@ export function getVault(): PortalVaultState {
         grantedItems: Array.isArray(parsed.grantedItems) && parsed.grantedItems.length > 0
           ? parsed.grantedItems
           : def.grantedItems,
-        shopOffers: Array.isArray(parsed.shopOffers) && parsed.shopOffers.length > 0
-          ? parsed.shopOffers
-          : def.shopOffers,
+        shopOffers: Array.isArray(parsed.shopOffers) ? parsed.shopOffers : def.shopOffers,
       };
-      return vaultCache;
+      vaultCache = merged;
+      if (legacyShopState) {
+        // Old vaults used a 24-hour in-memory counter. Move them to the 8 PM slot shop.
+        applyAutoShopSlot(merged, getShopSlot(), 0);
+        return persistVault(merged);
+      }
+      return ensureShopLoaded(merged);
     }
   } catch {
     // Fallback to clean defaults
@@ -626,12 +747,187 @@ export function equipVaultItem(
 }
 
 export function rotateVaultShop(actor = 'Web Portal'): PortalVaultState {
-  shopRotationCounter += 1;
-  const nextShop = buildShopRotation(shopRotationCounter);
+  const current = getVault();
+  const slot = getShopSlot();
+  let counter = current.shopMode === 'auto' && Number.isInteger(current.shopManualCounter) && current.shopManualCounter >= 0
+    ? current.shopManualCounter
+    : 0;
+  let offers = buildAutoShopOffers(slot.slotKey, counter);
+  if (current.shopMode === 'auto') {
+    const previousSignature = current.shopOffers.map((offer) => offer.templateId).join('|');
+    let guard = 0;
+    while (offers.map((offer) => offer.templateId).join('|') === previousSignature && guard < 32) {
+      counter += 1;
+      offers = buildAutoShopOffers(slot.slotKey, counter);
+      guard += 1;
+    }
+    if (guard === 32) {
+      // Pool exhausted (should not happen): consume the next counter anyway.
+      counter += 1;
+      offers = buildAutoShopOffers(slot.slotKey, counter);
+    }
+  }
   return updateVault((v) => {
-    v.shopRotationId = nextShop.shopRotationId;
-    v.shopRotatedAt = nextShop.shopRotatedAt;
-    v.shopOffers = nextShop.shopOffers;
+    v.shopMode = 'auto';
+    v.shopCustomName = null;
+    v.shopSlotKey = slot.slotKey;
+    v.shopManualCounter = counter;
+    v.shopRotationId = `rot_${slot.slotKey}_${counter}`;
+    v.shopRotatedAt = new Date().toISOString();
+    v.shopOffers = offers;
+  }, actor);
+}
+
+export interface CustomShopItemInput {
+  templateId: string;
+  title?: string;
+  section?: string;
+  priceVbucks?: number;
+  description?: string;
+  category?: string;
+  rarity?: string;
+}
+
+export interface SaveCustomShopInput {
+  name?: string;
+  templateIds?: string[];
+  customItems?: CustomShopItemInput[];
+}
+
+function offerSlug(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return slug || 'offer';
+}
+
+function buildCustomOffer(
+  input: CustomShopItemInput,
+  offerId: string,
+): { offer?: ShopCatalogOffer; error?: string } {
+  const templateId = typeof input.templateId === 'string' ? input.templateId.trim() : '';
+  if (!templateId || templateId.length > 180 || !TEMPLATE_ID_PATTERN.test(templateId)) {
+    return { error: 'Invalid template ID. Use a value like AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider.' };
+  }
+  const pool = shopPoolOfferByTemplate(templateId);
+  const titleOverride = typeof input.title === 'string' ? input.title.trim().slice(0, 60) : '';
+  const descriptionOverride = typeof input.description === 'string' ? input.description.trim().slice(0, 180) : '';
+  const sectionOverride = typeof input.section === 'string' && VALID_SHOP_SECTIONS.includes(input.section.trim() as ShopSection)
+    ? (input.section.trim() as ShopSection)
+    : null;
+  const priceOverride = typeof input.priceVbucks === 'number' && Number.isFinite(input.priceVbucks)
+    ? Math.max(0, Math.min(1_000_000, Math.trunc(input.priceVbucks)))
+    : null;
+
+  if (pool) {
+    const title = titleOverride || pool.title;
+    const description = descriptionOverride || pool.description;
+    const section = sectionOverride || pool.section;
+    const priceVbucks = priceOverride ?? pool.priceVbucks;
+    const imageUrl = title === pool.title && section === pool.section && priceVbucks === pool.priceVbucks
+      ? shopImagePath(pool.slug)
+      : dynamicShopTileUrl({ title, section, rarity: pool.rarity, category: pool.category, priceVbucks, templateId });
+    return {
+      offer: {
+        offerId,
+        poolId: pool.slug,
+        title,
+        description,
+        section,
+        templateId: pool.templateId,
+        category: pool.category,
+        rarity: pool.rarity,
+        priceVbucks,
+        imageUrl,
+      },
+    };
+  }
+
+  const category = (inferCategoryFromTemplateId(templateId) || 'Other') as ShopCategory;
+  const rarity = typeof input.rarity === 'string' && VALID_RARITIES.includes(input.rarity as ShopRarity)
+    ? (input.rarity as ShopRarity)
+    : 'Epic';
+  const section = sectionOverride || shopSectionForCategory(category);
+  const title = titleOverride || prettifyTemplateName(templateId).slice(0, 60) || templateId.slice(0, 60);
+  const description = descriptionOverride || 'Custom shop offer.';
+  const priceVbucks = priceOverride ?? 0;
+  return {
+    offer: {
+      offerId,
+      title,
+      description,
+      section,
+      templateId,
+      category,
+      rarity,
+      priceVbucks,
+      imageUrl: dynamicShopTileUrl({ title, section, rarity, category, priceVbucks, templateId }),
+    },
+  };
+}
+
+export function saveCustomShop(
+  input: SaveCustomShopInput,
+  actor = 'Web Portal',
+): { ok: boolean; error?: string; vault: PortalVaultState } {
+  const current = getVault();
+  const name = (typeof input.name === 'string' ? input.name.trim().slice(0, 60) : '') || 'Custom Shop';
+  const rawEntries: CustomShopItemInput[] = [];
+  if (Array.isArray(input.templateIds)) {
+    for (const templateId of input.templateIds) {
+      if (typeof templateId === 'string') rawEntries.push({ templateId });
+    }
+  }
+  if (Array.isArray(input.customItems)) {
+    for (const item of input.customItems) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) rawEntries.push(item);
+    }
+  }
+  if (rawEntries.length === 0) {
+    return { ok: false, error: 'Add at least one item to the custom shop.', vault: current };
+  }
+  const seen = new Set<string>();
+  const entries: CustomShopItemInput[] = [];
+  for (const entry of rawEntries) {
+    const key = typeof entry.templateId === 'string' ? entry.templateId.trim().toLowerCase() : '';
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    entries.push(entry);
+  }
+  if (entries.length === 0) {
+    return { ok: false, error: 'Add at least one item to the custom shop.', vault: current };
+  }
+  if (entries.length > MAX_CUSTOM_SHOP_OFFERS) {
+    return { ok: false, error: `A custom shop can have up to ${MAX_CUSTOM_SHOP_OFFERS} offers.`, vault: current };
+  }
+  const stamp = Date.now().toString(36);
+  const offers: ShopCatalogOffer[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const slug = shopPoolOfferByTemplate(entry.templateId.trim())?.slug || offerSlug(entry.title || entry.templateId);
+    const result = buildCustomOffer(entry, `custom_${stamp}_${i}_${slug}`);
+    if (result.error || !result.offer) {
+      return { ok: false, error: result.error || 'Could not build custom offer.', vault: current };
+    }
+    offers.push(result.offer);
+  }
+  const vault = updateVault((v) => {
+    v.shopMode = 'custom';
+    v.shopCustomName = name;
+    v.shopRotationId = `custom_${stamp}`;
+    v.shopRotatedAt = new Date().toISOString();
+    v.shopOffers = offers;
+  }, actor);
+  return { ok: true, vault };
+}
+
+/** Leave custom mode and restore the automatic rotation for the current slot. */
+export function clearCustomShop(actor = 'Web Portal'): PortalVaultState {
+  const slot = getShopSlot();
+  return updateVault((v) => {
+    applyAutoShopSlot(v, slot, 0);
   }, actor);
 }
 

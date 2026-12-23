@@ -113,12 +113,55 @@ The backend serves these local routes:
 | `GET /content/api/pages/fortnite-game` | Valid JSON. `emergencynoticev2` is cleared. Shop, news, and Battle Pass blocks come from the latest manifest. |
 | `GET /fortnite/api/cloudstorage/system` | System file list with `DefaultGame.ini` and a build hotfix file |
 | `GET /fortnite/api/cloudstorage/system/DefaultGame.ini` | Local hotfix with `bEnableDowntime=false` and seasonal entries |
-| `GET /fortnite/api/storefront/v2/catalog` | `BRDailyStorefront`, `BRWeeklyStorefront`, and `SeasonalStorefront` offers built from the manifest, priced at 0 V-Bucks by default |
+| `GET /fortnite/api/storefront/v2/catalog` | `BRDailyStorefront`, `BRWeeklyStorefront`, and `SeasonalStorefront` offers built from the manifest or the active custom shop, priced at 0 V-Bucks by default |
 | `GET /fortnite/api/matchmaking/session/findPlayer/:accountId` | Local session at `127.0.0.1:7777` with no queue delay |
 | `GET /fortnite/api/game/v2/matchmakingservice/ticket/player/:accountId` | Ticket plus local session and an XMPP `Play` broadcast |
 | `GET /fortnite/api/matchmaking/session/:sessionId` | Local session at `127.0.0.1:7777` and an XMPP `Play` broadcast |
 
 The Athena profile syncs `season_num`, `book_purchased: true`, and `book_level` to the active build. Offline shop purchases and pass-tier purchases work through `PurchaseCatalogEntry`. `ClaimMfaEnabled` claims tiers offline and can equip a slot. Optional `[offline_shop]` settings in `ProjectR.toml` control the zero-price mode and slot counts.
+
+## Item shop rotation and PNG tiles
+
+The item shop has 24 curated offers with PNG tiles. The PNGs are committed in `public/shop/` (portal) and `website/public/shop/` (site).
+
+**Automatic rotation (8 PM local by default)**
+
+- The shop day starts at **20:00 local time**. The hour is configurable:
+  - Portal: `SHOP_ROTATION_HOUR=20` (0-23, default `20`). Example: `SHOP_ROTATION_HOUR=20 npm run dev`.
+  - Backend: `[shop_ai] rotation_hour = 20` in `ProjectR.toml` (default `20`; older configs without the key use 20).
+- **Same slot = same shop.** The portal seeds each slot key (`YYYY-MM-DD` of the 8 PM open) and the backend seeds each slot key plus build version, so the same time slot always generates the same offers.
+- **Different slot = different shop.** The 8 PM boundary picks a new mix. The portal auto shop shows 9 offers: 3 Featured, 4 Daily, and 2 Curated Bundles. The in-game storefront mixes offers from the latest auto-update manifest with the preseeded catalog.
+- **Manual rotate.** Click **Rotate now** in the portal or call `POST /api/projectr/shop/rotate`. Each manual rotate increments the slot's counter/nonce, so the new shop differs from the previous one. The scheduler returns to the normal slot at the next 8 PM boundary.
+- The portal status card shows the current slot, next rotation time, rotation ID, and mode. `GET /api/vault/shop/status` and `GET /api/projectr/shop/rotation/status` return schedule data.
+
+**Custom shops**
+
+1. Open the portal **Shop** tab and click **Custom shop**.
+2. Pick offers from the PNG pool and/or add an item template ID with a title, section, and price. A custom shop can hold up to 12 offers. **Use current shop** loads the active offers into the builder for editing.
+3. Click **Save custom shop**. The shop switches to custom mode and pauses automatic rotation.
+4. Click **Return to automatic** to clear custom mode and restore the automatic shop for the current slot, or **Rotate now** to leave custom mode with a fresh manual rotation.
+
+Custom pool offers keep their static PNG. Custom template items get a generated PNG from `GET /api/shop/tile.png?title=...&section=...&rarity=...&category=...&price=...`. The portal renders these with the `sharp` dependency and the bundled Hack font (`assets/fonts/Hack-Regular.ttf`, MIT license). Custom save, rotate, and auto-reset actions sync to the backend when it is running. If the backend is offline, the portal says the in-game storefront was not updated.
+
+**Shop routes**
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/vault` | Vault plus `shopSchedule` and `shopPool`. |
+| `GET /api/vault/shop/status`, `GET /api/vault/shop/pool` | Current schedule and mode, or the 24 pool offers with PNG URLs. |
+| `POST /api/vault/shop/rotate`, `POST /api/vault/shop/auto` | Manual rotation or return to automatic mode. |
+| `POST /api/vault/shop/custom` | Save a custom shop. Body: `name`, optional `templateIds`, optional `customItems` (`templateId`, `title`, `section`, `priceVbucks`, `description`, `category`, `rarity`). |
+| `GET /api/shop/tile.png` | Dynamic PNG tile for custom offers. |
+| `POST /api/projectr/shop/rotate` | Backend manual rotate: new manifest storefront catalog and ShopAI catalog. |
+| `POST /api/projectr/shop/custom` | Backend custom storefront. Body: `name`, `offers` (`templateId`, `title`, `description`, `section`, `priceVbucks`). |
+| `POST /api/projectr/shop/auto` | Backend return to the automatic storefront. |
+| `GET /api/projectr/shop/rotation/status` | Backend mode (`auto` or `custom`), slot, next rotation, and offer counts. |
+
+**PNG assets**
+
+- `scripts/generate-shop-pngs.ts` renders every pool offer to a 640×360 PNG tile and writes it to `public/shop/` and `website/public/shop/`.
+- Regenerate after editing `server/shopCatalog.ts`: `npx tsx scripts/generate-shop-pngs.ts`.
+- Tiles show the offer title, section, category, rarity, and price.
 
 ## C++ game server sandbox
 
@@ -206,7 +249,7 @@ Launcher CLI helpers:
 
 ## Portal, site, and APIs
 
-Run the portal in dev mode with `npm run dev` (`http://127.0.0.1:3000`). It has seven tabs: Overview, Locker, Shop, Console, Discord bot, Auto-update, and Downloads. Overview has **Things to do** and **What is new** cards. Console shows the hook state, a command form, quick commands, and recent results.
+Run the portal in dev mode with `npm run dev` (`http://127.0.0.1:3000`). It has seven tabs: Overview, Locker, Shop, Console, Discord bot, Auto-update, and Downloads. Overview has **Things to do** and **What is new** cards. Console shows the hook state, a command form, quick commands, and recent results. The Shop tab shows PNG offer tiles, the 8 PM schedule, **Rotate now**, and the **Custom shop** builder with a pool picker and an item template form.
 
 The portal server adds these local APIs:
 
@@ -215,9 +258,10 @@ The portal server adds these local APIs:
 - `GET /api/projectr/auto-update/manifest`: latest manifest from the backend or local file.
 - `POST /api/projectr/auto-update/scan`: proxy to the backend scan.
 - `GET /api/projectr/console/history` and `POST /api/projectr/console/command`: proxies to the backend console bridge queue.
-- Existing vault and locker routes: `/api/vault`, `/api/vault/athena`, `/api/vault/grant`, `/api/vault/equip`, `/api/vault/shop/*`, `/api/locker/*`, and download routes.
+- Shop routes: `GET /api/vault` now includes `shopSchedule` and `shopPool`; `GET /api/vault/shop/status`, `GET /api/vault/shop/pool`, `POST /api/vault/shop/rotate`, `POST /api/vault/shop/custom`, `POST /api/vault/shop/auto`, and `GET /api/shop/tile.png`. See [Item shop rotation and PNG tiles](#item-shop-rotation-and-png-tiles).
+- Existing vault and locker routes: `/api/vault`, `/api/vault/athena`, `/api/vault/grant`, `/api/vault/equip`, `/api/locker/*`, and download routes.
 
-The static site is in [`website/`](website/README.md). It has no backend and holds no secrets. The page describes the new launcher, a **Things to do** list, the console command bridge with queue examples, sandbox commands, setup steps, and limits.
+The static site is in [`website/`](website/README.md). It has no backend and holds no secrets. The page describes the new launcher, a **Things to do** list, the console command bridge with queue examples, the **Item shop** section with PNG samples, sandbox commands, setup steps, and limits.
 
 ## Build and test
 
@@ -227,7 +271,8 @@ cargo check --workspace
 cargo test -p project-r-shared -p project-r-backend
 cargo test -p project-r-launcher -p project-r-hook
 
-# Portal: type check and production build
+# Portal: regenerate shop PNG tiles, type check, and production build
+npx tsx scripts/generate-shop-pngs.ts
 npm run lint
 npm run build
 
@@ -263,6 +308,7 @@ PROJECTR_LAN_IP=127.0.0.1 bash build_release.sh
 | `project-r-bot/`, `project-r-discord/` | Rust Discord bot and shared bot types |
 | `project-r-shield/`, `project-r-backporter/` | Shield checks and optional backport helper |
 | `src/`, `server.ts`, `website/` | React portal, local portal server, static site |
+| `public/shop/`, `website/public/shop/`, `scripts/generate-shop-pngs.ts` | Shop PNG tiles and their generator |
 | `installers/`, `build_release.*`, `.github/workflows/` | Installers, release bundles, CI |
 
 Older release notes are in [`release-notes/`](release-notes/). Release packaging details are in [`BUILD-WINDOWS.md`](BUILD-WINDOWS.md) and the workflows under `.github/workflows/`.

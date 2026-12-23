@@ -465,9 +465,16 @@ pub struct EconomySection {
     pub reward_per_creative_15m: i64,
 }
 
+fn default_shop_rotation_hour() -> u32 {
+    20
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShopAiSection {
     pub rotation_hours: u64,
+    /// Local hour (0-23) when the automatic shop rotates. Default 20 = 8 PM.
+    #[serde(default = "default_shop_rotation_hour")]
+    pub rotation_hour: u32,
     pub daily_slots: usize,
     pub featured_slots: usize,
     pub curated_bundle_slots: usize,
@@ -1225,6 +1232,7 @@ impl Default for ProjectRConfig {
             },
             shop_ai: ShopAiSection {
                 rotation_hours: 24,
+                rotation_hour: default_shop_rotation_hour(),
                 daily_slots: 12,
                 featured_slots: 8,
                 curated_bundle_slots: 4,

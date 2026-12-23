@@ -23,7 +23,11 @@ import {
   STW_MISSIONS,
   applyUnlockAllMax,
   buyVaultShopOffer,
+  clearCustomShop,
   equipVaultItem,
+  getShopPoolOffers,
+  getShopRotationHour,
+  getShopSchedule,
   getVault,
   grantVaultItem,
   isPrivateLanIpv4,
@@ -32,9 +36,12 @@ import {
   prettifyTemplateName,
   revokeVaultItem,
   rotateVaultShop,
+  saveCustomShop,
   updateVault,
+  type CustomShopItemInput,
   type EquippedLoadout,
 } from './server/vaultStore.ts';
+import { renderShopTilePng } from './server/shopImage.ts';
 import {
   buildVaultAthenaProfile,
   getCosmeticCacheStats,
@@ -345,14 +352,14 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
   },
   {
     name: 'shop',
-    description: "View today's 24h ProjectR-ShopAI rotation, force a refresh, or buy with /buy",
+    description: "View today's ProjectR-ShopAI rotation (changes daily at 8 PM), force a refresh, or buy with /buy",
     type: 1,
     category: 'Shop & STW',
     example: '/shop rotate:True',
     options: [
       {
         name: 'rotate',
-        description: 'Force a new 24h AI Item Shop rotation',
+        description: 'Force a new AI Item Shop rotation',
         type: 5,
         required: false,
       },
@@ -552,7 +559,7 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
   },
   {
     name: 'buy',
-    description: 'Buy an item from the current 24h Item Shop using your offline V-Bucks',
+    description: 'Buy an item from the current Item Shop using your offline V-Bucks',
     type: 1,
     category: 'Shop & STW',
     example: '/buy item:Star Wand',
@@ -644,6 +651,7 @@ function isPublicApiPath(req: express.Request): boolean {
   if (req.path.startsWith('/api/locker')) return true;
   if (req.path.startsWith('/api/cosmetics')) return true;
   if (req.path.startsWith('/api/projectr')) return true;
+  if (req.method === 'GET' && req.path === '/api/shop/tile.png') return true;
   return PUBLIC_API_PATHS.has(req.path);
 }
 
@@ -1270,12 +1278,70 @@ app.use('/ios', express.static(IOS_DIST_DIR, { index: false, dotfiles: 'deny' })
 
 // Persistent Cloud/Portal Locker & Stats API (works without launching the game)
 app.get('/api/vault', (_req, res) => {
+  const vault = getVault();
   res.json({
-    vault: getVault(),
+    vault,
     stwMissions: STW_MISSIONS,
     gatewayStatus: getBotGatewayStatus(),
     cacheStats: getCosmeticCacheStats(),
+    shopSchedule: getShopSchedule(vault),
+    shopPool: getShopPoolOffers(),
   });
+});
+
+async function syncBackendShop(
+  kind: 'rotate' | 'auto' | 'custom',
+  payload?: Record<string, unknown>,
+): Promise<boolean> {
+  const pathname = kind === 'rotate'
+    ? '/api/projectr/shop/rotate'
+    : kind === 'auto'
+      ? '/api/projectr/shop/auto'
+      : '/api/projectr/shop/custom';
+  const backend = await fetchBackendJson(
+    pathname,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload ?? {}),
+    },
+    2500,
+  );
+  return backend.ok;
+}
+
+app.get('/api/vault/shop/status', (_req, res) => {
+  res.json({ ok: true, ...getShopSchedule(), rotationHourLocal: getShopRotationHour() });
+});
+
+app.get('/api/vault/shop/pool', (_req, res) => {
+  res.json({ ok: true, pool: getShopPoolOffers(), rotationHourLocal: getShopRotationHour() });
+});
+
+app.get('/api/shop/tile.png', async (req, res) => {
+  const query = req.query as Record<string, unknown>;
+  const read = (key: string, fallback: string): string => {
+    const value = query[key];
+    return typeof value === 'string' ? value : fallback;
+  };
+  const title = read('title', 'Shop Offer').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 64) || 'Shop Offer';
+  const rawSection = read('section', 'Featured').trim();
+  const section = ['Featured', 'Daily', 'Curated Bundles', 'Weekly', 'Seasonal'].includes(rawSection) ? rawSection : 'Featured';
+  const rawRarity = read('rarity', 'Epic').trim();
+  const rarity = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Icon', 'Marvel', 'Gaming'].includes(rawRarity) ? rawRarity : 'Epic';
+  const rawCategory = read('category', 'Other').trim();
+  const category = ['Outfit', 'Back Bling', 'Pickaxe', 'Glider', 'Emote', 'Wrap', 'Kicks', 'Vehicle', 'Instrument', 'Other'].includes(rawCategory) ? rawCategory : 'Other';
+  const parsedPrice = Number.parseInt(read('price', '0'), 10);
+  const priceVbucks = Number.isFinite(parsedPrice) ? Math.min(1_000_000, Math.max(0, parsedPrice)) : 0;
+  try {
+    const png = await renderShopTilePng({ title, section, rarity, category, priceVbucks });
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(png);
+  } catch {
+    res.status(500).json({ error: 'Could not render shop tile.' });
+  }
 });
 
 app.post('/api/vault/mode', (req, res) => {
@@ -1691,7 +1757,7 @@ app.post('/api/vault/stats', (req, res) => {
   res.json({ ok: true, vault });
 });
 
-app.post('/api/vault/shop/rotate', (req, res) => {
+app.post('/api/vault/shop/rotate', async (req, res) => {
   if (!isAllowedRequestOrigin(req.headers.origin)) {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
@@ -1701,7 +1767,104 @@ app.post('/api/vault/shop/rotate', (req, res) => {
     return;
   }
   const vault = rotateVaultShop('Web Portal');
-  res.json({ ok: true, vault });
+  const backendSynced = await syncBackendShop('rotate');
+  res.json({ ok: true, vault, shopSchedule: getShopSchedule(vault), backendSynced });
+});
+
+app.post('/api/vault/shop/auto', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  if (req.body !== undefined && !hasExactJsonKeys(req.body, [])) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  const vault = clearCustomShop('Web Portal');
+  const backendSynced = await syncBackendShop('auto');
+  res.json({ ok: true, vault, shopSchedule: getShopSchedule(vault), backendSynced });
+});
+
+app.post('/api/vault/shop/custom', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const body = req.body as Record<string, unknown> | undefined;
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      !hasExactJsonKeys(body, ['name', 'templateIds', 'customItems'])) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  if (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 60)) {
+    res.status(400).json({ error: 'Shop name must be 60 characters or fewer.' });
+    return;
+  }
+  const templateIds: string[] = [];
+  if (body.templateIds !== undefined) {
+    if (!Array.isArray(body.templateIds) || body.templateIds.length > 12 ||
+        body.templateIds.some((id) => typeof id !== 'string' || id.length > 180)) {
+      res.status(400).json({ error: 'templateIds must be up to 12 template ID strings.' });
+      return;
+    }
+    templateIds.push(...(body.templateIds as string[]));
+  }
+  const customItems: CustomShopItemInput[] = [];
+  if (body.customItems !== undefined) {
+    if (!Array.isArray(body.customItems) || body.customItems.length > 12) {
+      res.status(400).json({ error: 'customItems must be up to 12 item objects.' });
+      return;
+    }
+    for (const raw of body.customItems) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        res.status(400).json({ error: 'Invalid custom item.' });
+        return;
+      }
+      const item = raw as Record<string, unknown>;
+      if (!hasExactJsonKeys(item, ['templateId', 'title', 'section', 'priceVbucks', 'description', 'category', 'rarity']) ||
+          typeof item.templateId !== 'string' || item.templateId.length > 180 ||
+          (item.title !== undefined && (typeof item.title !== 'string' || item.title.length > 60)) ||
+          (item.description !== undefined && (typeof item.description !== 'string' || item.description.length > 180)) ||
+          (item.section !== undefined && typeof item.section !== 'string') ||
+          (item.category !== undefined && typeof item.category !== 'string') ||
+          (item.rarity !== undefined && typeof item.rarity !== 'string') ||
+          (item.priceVbucks !== undefined && (typeof item.priceVbucks !== 'number' || !Number.isFinite(item.priceVbucks) || item.priceVbucks < 0 || item.priceVbucks > 1_000_000))) {
+        res.status(400).json({ error: 'Invalid custom item.' });
+        return;
+      }
+      customItems.push({
+        templateId: item.templateId,
+        ...(typeof item.title === 'string' ? { title: item.title } : {}),
+        ...(typeof item.description === 'string' ? { description: item.description } : {}),
+        ...(typeof item.section === 'string' ? { section: item.section } : {}),
+        ...(typeof item.category === 'string' ? { category: item.category } : {}),
+        ...(typeof item.rarity === 'string' ? { rarity: item.rarity } : {}),
+        ...(typeof item.priceVbucks === 'number' ? { priceVbucks: item.priceVbucks } : {}),
+      });
+    }
+  }
+  if (templateIds.length + customItems.length === 0 || templateIds.length + customItems.length > 24) {
+    res.status(400).json({ error: 'Add between 1 and 12 items to the custom shop.' });
+    return;
+  }
+  const result = saveCustomShop({ name: body.name as string | undefined, templateIds, customItems }, 'Web Portal');
+  if (!result.ok) {
+    res.status(400).json({ error: result.error || 'Could not save custom shop.' });
+    return;
+  }
+  const backendSynced = await syncBackendShop('custom', {
+    name: result.vault.shopCustomName || 'Custom Shop',
+    offers: result.vault.shopOffers.map((offer) => ({
+      templateId: offer.templateId,
+      title: offer.title,
+      description: offer.description,
+      section: offer.section,
+      priceVbucks: offer.priceVbucks,
+      category: offer.category,
+      rarity: offer.rarity,
+    })),
+  });
+  res.json({ ok: true, vault: result.vault, shopSchedule: getShopSchedule(result.vault), backendSynced });
 });
 
 app.post('/api/vault/shop/buy', (req, res) => {
