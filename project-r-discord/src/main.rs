@@ -1,3 +1,5 @@
+#![recursion_limit = "1024"]
+
 mod locker_image;
 
 use futures_util::{SinkExt, StreamExt};
@@ -406,9 +408,64 @@ fn slash_command_definitions() -> Value {
             }]
         },
         {
-            "name": "stw",
-            "description": "List playable Save the World missions (Stonewood through Twine Peaks PL 145)",
+            "name": "offline",
+            "description": "Switch this account to Offline Unlock-All mode (no HMAC rewards)",
             "type": 1
+        },
+        {
+            "name": "online",
+            "description": "Switch this account to Online Progression mode with signed match rewards",
+            "type": 1
+        },
+        {
+            "name": "multiplayer",
+            "description": "Show the separate multiplayer edition details or queue a multiplayer session",
+            "type": 1,
+            "options": [
+                {
+                    "name": "action",
+                    "description": "Show status or queue/stop the game session",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "Status", "value": "status" },
+                        { "name": "Queue Session", "value": "queue" },
+                        { "name": "Stop Session", "value": "stop" }
+                    ]
+                },
+                {
+                    "name": "playlist",
+                    "description": "Optional playlist ID for the queued multiplayer session",
+                    "type": 3,
+                    "required": false
+                }
+            ]
+        },
+        {
+            "name": "stw",
+            "description": "Save the World: list missions, show campaign profile, or claim a venture level",
+            "type": 1,
+            "options": [
+                {
+                    "name": "action",
+                    "description": "Save the World action (default: missions)",
+                    "type": 3,
+                    "required": false,
+                    "choices": [
+                        { "name": "Missions", "value": "missions" },
+                        { "name": "Campaign Profile", "value": "profile" },
+                        { "name": "Claim Venture Level", "value": "claim_venture" }
+                    ]
+                },
+                {
+                    "name": "level",
+                    "description": "Venture level to claim (1 - 100), used with Claim Venture Level",
+                    "type": 4,
+                    "required": false,
+                    "min_value": 1,
+                    "max_value": 100
+                }
+            ]
         },
         {
             "name": "shield",
@@ -882,6 +939,31 @@ async fn post_news_to_discord(
     Ok(format!("Posted news embed to <#{channel}> (message `{msg_id}`)."))
 }
 
+fn admin_token() -> Option<String> {
+    ["PROJECTR_ADMIN_API_KEY", "PROJECTR_ADMIN_TOKEN"]
+        .iter()
+        .find_map(|key| {
+            std::env::var(key)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+}
+
+fn admin_http_client(client: &Client) -> Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(token) = admin_token() {
+        if let Ok(value) = format!("Bearer {token}").parse() {
+            headers.insert(reqwest::header::AUTHORIZATION, value);
+        }
+    }
+    Client::builder()
+        .default_headers(headers)
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap_or_else(|_| client.clone())
+}
+
 async fn execute_slash_command(
     client: &Client,
     cfg: &ProjectRConfig,
@@ -891,6 +973,7 @@ async fn execute_slash_command(
 ) -> (String, String, u32) {
     let http_base = format!("http://{}", cfg.http_addr());
     let admin_base = format!("http://{}", cfg.admin_addr());
+    let admin_http = admin_http_client(client);
     let actor = format!("Discord (@{invoker})");
     const COLOR_GOLD: u32 = 0xF59E0B;
     const COLOR_GREEN: u32 = 0x16A34A;
@@ -899,11 +982,11 @@ async fn execute_slash_command(
     match command_name {
         "status" => {
             let health = client.get(format!("{http_base}/health")).send().await;
-            let vault = client
+            let vault = admin_http
                 .get(format!("{admin_base}/api/projectr/admin/vault"))
                 .send()
                 .await;
-            let launcher = client
+            let launcher = admin_http
                 .get(format!("{admin_base}/api/projectr/launcher/remote"))
                 .send()
                 .await;
@@ -1016,7 +1099,7 @@ async fn execute_slash_command(
             v["buildVersion"] = json!(version);
             save_portal_vault(&mut v, &actor);
 
-            match client
+            match admin_http
                 .post(format!("{admin_base}/api/projectr/admin/season"))
                 .json(&json!({ "build_version": version }))
                 .send()
@@ -1090,10 +1173,15 @@ async fn execute_slash_command(
 • `/platform device:<id> [host_ip]` — switch target hardware and get `DefaultEngine.ini`
 • `/season version:<ver>` and `/seasons` — switch or list build versions
 
+**Modes & Multiplayer**
+• `/offline` — switch to Offline Unlock-All mode
+• `/online` — switch to Online Progression mode (HMAC match rewards)
+• `/multiplayer [action] [playlist]` — multiplayer edition status or queue a session
+
 **Shop & Save the World**
 • `/shop [rotate]` — view or rotate the Item Shop (changes daily at 8 PM)
 • `/buy item:<title or offer ID>` — buy a shop offer with offline V-Bucks
-• `/stw` — list Save the World missions
+• `/stw [action] [level]` — list missions, show campaign profile, or claim a venture level
 
 **Diagnostics & News**
 • `/shield` — loopback isolation status
@@ -1152,7 +1240,7 @@ async fn execute_slash_command(
                 "build_version": ver_opt,
                 "requested_by": invoker
             });
-            let queued_live = match client
+            let queued_live = match admin_http
                 .post(format!("{admin_base}/api/projectr/launcher/remote"))
                 .json(&payload)
                 .send()
@@ -1604,7 +1692,7 @@ async fn execute_slash_command(
         "launcher" => {
             let action = opt_str(options, "action").unwrap_or("status");
             if action == "status" {
-                match client
+                match admin_http
                     .get(format!("{admin_base}/api/projectr/launcher/remote"))
                     .send()
                     .await
@@ -1680,7 +1768,7 @@ async fn execute_slash_command(
                 "build_version": ver_opt,
                 "requested_by": invoker
             });
-            match client
+            match admin_http
                 .post(format!("{admin_base}/api/projectr/launcher/remote"))
                 .json(&payload)
                 .send()
@@ -1722,7 +1810,7 @@ async fn execute_slash_command(
             v["progressionMode"] = json!(mode);
             save_portal_vault(&mut v, &actor);
 
-            match client
+            match admin_http
                 .post(format!("{admin_base}/api/projectr/admin/mode"))
                 .json(&json!({ "progression_mode": mode }))
                 .send()
@@ -1778,7 +1866,7 @@ async fn execute_slash_command(
                 save_portal_vault(&mut v, &actor);
             }
 
-            match client
+            match admin_http
                 .post(format!("{admin_base}/api/projectr/admin/locker/grant"))
                 .json(&json!({ "template_id": tid }))
                 .send()
@@ -1802,7 +1890,7 @@ async fn execute_slash_command(
             v["vbucks"] = json!(amount);
             save_portal_vault(&mut v, &actor);
 
-            match client
+            match admin_http
                 .post(format!("{admin_base}/api/projectr/admin/locker/set_vbucks"))
                 .json(&json!({ "amount": amount }))
                 .send()
@@ -1845,7 +1933,7 @@ async fn execute_slash_command(
             }
             save_portal_vault(&mut v, &actor);
 
-            match client
+            match admin_http
                 .post(format!(
                     "{admin_base}/api/projectr/admin/locker/progressive_level"
                 ))
@@ -1934,11 +2022,209 @@ async fn execute_slash_command(
                 }
             }
         }
-        "stw" => match client
-            .get(format!("{http_base}/api/projectr/stw/missions"))
-            .send()
-            .await
-        {
+        "offline" => {
+            let mut v = load_or_init_portal_vault(cfg);
+            v["progressionMode"] = json!("unlock_all");
+            save_portal_vault(&mut v, &actor);
+            match admin_http
+                .post(format!("{admin_base}/api/projectr/admin/mode"))
+                .json(&json!({ "progression_mode": "unlock_all", "account_id": "ProjectR_OfflineUser" }))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => {
+                    let body: Value = r.json().await.unwrap_or_default();
+                    (
+                        "Offline Mode Active".to_string(),
+                        format!(
+                            "**Locker Mode:** `unlock_all`\n**Athena Items:** `{}`\n**V-Bucks:** use `/vbucks` to edit. Match rewards do not need HMAC signatures in offline mode. Switch back with `/online`.",
+                            body["athenaItemCount"].as_u64().unwrap_or(0)
+                        ),
+                        COLOR_GREEN,
+                    )
+                }
+                Ok(r) if r.status() == reqwest::StatusCode::BAD_REQUEST => {
+                    let body: Value = r.json().await.unwrap_or_default();
+                    (
+                        "Offline Mode Rejected".to_string(),
+                        format!(
+                            "{}",
+                            body["error"].as_str().unwrap_or("This backend edition only allows progression mode.")
+                        ),
+                        COLOR_RED,
+                    )
+                }
+                _ => (
+                    "Offline Mode Saved (Standby)".to_string(),
+                    "Backend is offline. Saved `unlock_all` to the local portal vault; start the backend and run `/offline` again.".to_string(),
+                    COLOR_GOLD,
+                ),
+            }
+        }
+        "online" => {
+            let mut v = load_or_init_portal_vault(cfg);
+            v["progressionMode"] = json!("progression");
+            save_portal_vault(&mut v, &actor);
+            match admin_http
+                .post(format!("{admin_base}/api/projectr/admin/mode"))
+                .json(&json!({ "progression_mode": "progression", "account_id": "ProjectR_OfflineUser" }))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => {
+                    let body: Value = r.json().await.unwrap_or_default();
+                    let vault = admin_http
+                        .get(format!("{admin_base}/api/projectr/admin/vault"))
+                        .send()
+                        .await
+                        .ok()
+                        .and_then(|resp| if resp.status().is_success() { Some(resp) } else { None });
+                    let vault_json: Value = match vault {
+                        Some(resp) => resp.json().await.unwrap_or_default(),
+                        None => Value::Null,
+                    };
+                    (
+                        "Online Progression Mode Active".to_string(),
+                        format!(
+                            "**Locker Mode:** `progression`\n**V-Bucks:** `{}` | **Battle Pass Level:** `{}`\n**Athena Items:** `{}`\nOnline rewards commit only through HMAC-signed `POST /api/projectr/match/reward`. Switch to Unlock-All with `/offline`.",
+                            vault_json["vbucks"].as_i64().unwrap_or(0),
+                            vault_json["battle_pass_level"].as_u64().unwrap_or(1),
+                            body["athenaItemCount"].as_u64().unwrap_or(0)
+                        ),
+                        COLOR_GREEN,
+                    )
+                }
+                _ => (
+                    "Online Mode Saved (Standby)".to_string(),
+                    "Backend is offline. Saved `progression` to the local portal vault; start the backend and run `/online` again.".to_string(),
+                    COLOR_GOLD,
+                ),
+            }
+        }
+        "multiplayer" => {
+            let action = opt_str(options, "action").unwrap_or("status");
+            let site = "https://project-r-multiplayer-42pxnu.freebuff.site";
+            let edition = if cfg.project.is_multiplayer() { "multiplayer" } else { "offline" };
+            if action == "queue" || action == "stop" {
+                let launcher_action = if action == "stop" { "stop" } else { "launch" };
+                let payload = json!({
+                    "action": launcher_action,
+                    "playlist_id": opt_str(options, "playlist"),
+                    "requested_by": invoker
+                });
+                return match admin_http
+                    .post(format!("{admin_base}/api/projectr/launcher/remote"))
+                    .json(&payload)
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status().is_success() => {
+                        let s: Value = r.json().await.unwrap_or_default();
+                        (
+                            format!("Multiplayer Session: {launcher_action}"),
+                            format!(
+                                "**Edition:** `{edition}`\n**Playlist:** `{}`\n**Launcher Action:** `{}`\n**Site:** {site}\nUse a separate account and data folder for multiplayer. Offline saves never sync.",
+                                s["playlist_id"].as_str().unwrap_or("Playlist_DefaultSolo"),
+                                s["pending_action"].as_str().unwrap_or(launcher_action)
+                            ),
+                            COLOR_GREEN,
+                        )
+                    }
+                    _ => (
+                        "Multiplayer Launcher Unavailable".to_string(),
+                        format!(
+                            "Could not queue `{launcher_action}` on the launcher API. Start `ProjectR-Backend` and `ProjectR-Launcher` first.\n**Multiplayer site:** {site}"
+                        ),
+                        COLOR_RED,
+                    ),
+                };
+            }
+            let warning = if cfg.project.is_multiplayer() {
+                "This bot is already running against the multiplayer edition."
+            } else {
+                "This bot is using the offline edition config. Start the separate multiplayer edition with `PROJECTR_EDITION=multiplayer` (own data folder and ports)."
+            };
+            (
+                "Project R Multiplayer Edition".to_string(),
+                format!(
+                    "**Current Edition:** `{edition}`\n**Site:** {site}\n**Ports:** portal `3100` • backend `3651` • XMPP `3652` • admin `3653` • UDP `7778`\n**Chat/Party:** XMPP `ws://127.0.0.1:3652`\n**Isolation:** progression only; offline saves never sync.\n{warning}\nQueue with `/multiplayer action:queue playlist:<id>`."
+                ),
+                COLOR_GOLD,
+            )
+        }
+        "stw" => {
+            let stw_action = opt_str(options, "action").unwrap_or("missions");
+            if stw_action == "profile" {
+                return match admin_http
+                    .get(format!("{admin_base}/api/projectr/stw/campaign/ProjectR_OfflineUser"))
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status().is_success() => {
+                        let s: Value = r.json().await.unwrap_or_default();
+                        let profile = &s["profile"];
+                        (
+                            "Save the World — Campaign Profile".to_string(),
+                            format!(
+                                "**Power Level:** `{}` | **Research Level:** `{}`\n**Ventures Level:** `{}`\n**Heroes:** `{}` | **Schematics:** `{}` | **Missions Played:** `{}`\n**Commander Level:** `{}`",
+                                s["fortStats"]["powerLevel"].as_u64().or_else(|| profile["power_level"].as_u64()).unwrap_or(1),
+                                s["fortStats"]["researchLevel"].as_u64().or_else(|| profile["research_level"].as_u64()).unwrap_or(1),
+                                s["venturesLevel"].as_u64().unwrap_or(0),
+                                profile["heroes"].as_array().map(|a| a.len()).unwrap_or(0),
+                                profile["schematics"].as_array().map(|a| a.len()).unwrap_or(0),
+                                profile["mission_history"].as_array().map(|a| a.len()).unwrap_or(0),
+                                profile["commander_level"].as_u64().unwrap_or(1)
+                            ),
+                            COLOR_GOLD,
+                        )
+                    }
+                    _ => (
+                        "STW Campaign Unavailable".to_string(),
+                        "Start `ProjectR-Backend` and retry `/stw action:profile`.".to_string(),
+                        COLOR_RED,
+                    ),
+                };
+            }
+            if stw_action == "claim_venture" {
+                let level = opt_i64(options, "level").unwrap_or(1).clamp(1, 100) as u32;
+                return match admin_http
+                    .post(format!("{admin_base}/api/projectr/stw/campaign/ProjectR_OfflineUser/ventures/claim"))
+                    .json(&json!({ "level": level }))
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status().is_success() => {
+                        let s: Value = r.json().await.unwrap_or_default();
+                        (
+                            format!("Venture Level {level} Claimed"),
+                            format!(
+                                "**Reward:** `{}`\n**Venture XP:** `{}`",
+                                s["reward"].as_str().or_else(|| s["reward"]["item"].as_str()).unwrap_or("Venture reward granted"),
+                                s["ventures"]["xp"].as_u64().unwrap_or(0)
+                            ),
+                            COLOR_GREEN,
+                        )
+                    }
+                    Ok(r) if r.status() == reqwest::StatusCode::BAD_REQUEST => {
+                        let s: Value = r.json().await.unwrap_or_default();
+                        (
+                            "Venture Claim Rejected".to_string(),
+                            s["error"].as_str().unwrap_or("Venture level is already claimed or locked.").to_string(),
+                            COLOR_RED,
+                        )
+                    }
+                    _ => (
+                        "Venture Claim Failed".to_string(),
+                        "Start `ProjectR-Backend` and retry.".to_string(),
+                        COLOR_RED,
+                    ),
+                };
+            }
+            match client
+                .get(format!("{http_base}/api/projectr/stw/missions"))
+                .send()
+                .await
+            {
             Ok(r) if r.status().is_success() => {
                 let s: Value = r.json().await.unwrap_or_default();
                 let pl = s["powerLevel"].as_u64().unwrap_or(145);
@@ -1966,8 +2252,9 @@ async fn execute_slash_command(
                     COLOR_GOLD,
                 )
             }
+            }
         },
-        "shield" => match client
+        "shield" => match admin_http
             .get(format!("{admin_base}/api/projectr/shield/status"))
             .send()
             .await
@@ -2031,7 +2318,7 @@ async fn execute_slash_command(
                 "lan_host_ip": effective_ip,
                 "requested_by": invoker
             });
-            let _ = client
+            let _ = admin_http
                 .post(format!("{admin_base}/api/projectr/launcher/remote"))
                 .json(&payload)
                 .send()
@@ -2161,7 +2448,7 @@ async fn run_discord_gateway_loop(
     shared: Arc<Mutex<BotRuntimeState>>,
 ) {
     let client = Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(45))
         .build()
         .unwrap_or_else(|_| Client::new());
 
@@ -2312,14 +2599,27 @@ async fn run_discord_gateway_loop(
                                 let cb_url = format!(
                                     "{DISCORD_API_BASE}/interactions/{id}/{token_str}/callback"
                                 );
+                                let patch_url = format!(
+                                    "{DISCORD_API_BASE}/webhooks/{app_id}/{token_str}/messages/@original"
+                                );
+
+                                // Discord requires an initial response within 3 seconds.
+                                // Defer every command first, then edit the original
+                                // response after the backend or renderer finishes.
+                                let deferred = rest_client
+                                    .post(&cb_url)
+                                    .json(&json!({ "type": 5, "data": { "flags": 64 } }))
+                                    .send()
+                                    .await
+                                    .map(|r| r.status().is_success())
+                                    .unwrap_or(false);
+                                if !deferred {
+                                    eprintln!(
+                                        "[ProjectR-Bot] Deferred callback failed for /{cmd_name}; the follow-up edit may fail."
+                                    );
+                                }
 
                                 if cmd_name == "locker" && opt_str(&options, "mode").is_none() {
-                                    let _ = rest_client
-                                        .post(&cb_url)
-                                        .json(&json!({ "type": 5 }))
-                                        .send()
-                                        .await;
-
                                     let index = locker_image::load_or_fetch_metadata_index(&rest_client).await;
                                     let source = opt_str(&options, "source").unwrap_or("account");
                                     let target = opt_str(&options, "target").unwrap_or("");
@@ -2510,34 +2810,6 @@ async fn run_discord_gateway_loop(
                                     return;
                                 }
 
-                                if cmd_name == "search" {
-                                    let _ = rest_client
-                                        .post(&cb_url)
-                                        .json(&json!({ "type": 5, "data": { "flags": 64 } }))
-                                        .send()
-                                        .await;
-                                    let (title, desc, color) = execute_slash_command(
-                                        &rest_client,
-                                        &cfg_clone,
-                                        cmd_name,
-                                        &options,
-                                        invoker,
-                                    )
-                                    .await;
-                                    let patch_url = format!(
-                                        "{DISCORD_API_BASE}/webhooks/{app_id}/{token_str}/messages/@original"
-                                    );
-                                    let _ = rest_client
-                                        .patch(&patch_url)
-                                        .json(&json!({
-                                            "embeds": [build_embed(title, desc, color)],
-                                            "components": portal_components()
-                                        }))
-                                        .send()
-                                        .await;
-                                    return;
-                                }
-
                                 let (title, desc, color) = execute_slash_command(
                                     &rest_client,
                                     &cfg_clone,
@@ -2547,19 +2819,15 @@ async fn run_discord_gateway_loop(
                                 )
                                 .await;
 
-                                let mut data = json!({
+                                // The deferred callback already set flags=64 (ephemeral),
+                                // so the follow-up edit is private to the invoker.
+                                let data = json!({
                                     "embeds": [build_embed(title, desc, color)],
                                     "components": portal_components()
                                 });
-                                if color == COLOR_RED {
-                                    data["flags"] = json!(64);
-                                }
                                 let _ = rest_client
-                                    .post(&cb_url)
-                                    .json(&json!({
-                                        "type": 4,
-                                        "data": data
-                                    }))
+                                    .patch(&patch_url)
+                                    .json(&data)
                                     .send()
                                     .await;
                             });
@@ -2724,7 +2992,7 @@ mod tests {
     fn slash_command_definitions_match_discord_limits() {
         let cmds = slash_command_definitions();
         let arr = cmds.as_array().expect("command array");
-        assert_eq!(arr.len(), 21, "expected 21 slash commands");
+        assert_eq!(arr.len(), 24, "expected 24 slash commands");
         let mut names = std::collections::HashSet::new();
         for c in arr {
             let name = c["name"].as_str().expect("command name");

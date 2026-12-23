@@ -7,6 +7,8 @@ use project_r_shared::{
 use serde_json::json;
 use std::collections::BTreeMap;
 
+pub mod packs;
+
 pub struct CatalogEntrySeed {
     pub template_id: &'static str,
     pub variants: Vec<(&'static str, &'static str, Vec<&'static str>)>,
@@ -685,6 +687,7 @@ pub fn build_default_vault(
         },
         stw_power_level: 145,
         stw_twine_peaks_unlocked: true,
+        claimed_special_packs: BTreeMap::new(),
         profiles,
         locker_v4_loadouts,
         active_locker_v4_id: default_loadout_id,

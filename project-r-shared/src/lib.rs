@@ -1675,6 +1675,11 @@ pub struct AccountVault {
     pub scratched_8ball_percent: u8,
     pub stw_power_level: u32,
     pub stw_twine_peaks_unlocked: bool,
+    /// One-time special pack claims (pack_id -> claimed_at UTC). Persisted in
+    /// the same redb account record as the profile so a claim and its rewards
+    /// commit in one transaction.
+    #[serde(default)]
+    pub claimed_special_packs: BTreeMap<String, DateTime<Utc>>,
     pub profiles: BTreeMap<String, McpProfile>,
     pub locker_v4_loadouts: BTreeMap<String, LockerV4Loadout>,
     pub active_locker_v4_id: String,

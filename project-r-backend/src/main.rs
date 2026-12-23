@@ -711,13 +711,86 @@ async fn get_or_refresh_shop(
     Ok(fresh)
 }
 
+fn is_chapter1_build_version(version: &str) -> bool {
+    let clean = version.trim().trim_start_matches(['v', 'V']).to_ascii_lowercase();
+    if clean.starts_with("ot") {
+        return true;
+    }
+    let major: Option<u32> = clean
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok();
+    matches!(major, Some(1..=10))
+}
+
+fn append_special_pack_entries(catalog: &mut Value, section_id: &str) {
+    let entries = crate::catalog::packs::build_storefront_catalog_entries(false);
+    if entries.is_empty() {
+        return;
+    }
+    let Some(storefronts) = catalog.get_mut("storefronts").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if let Some(tab) = storefronts.iter_mut().find(|tab| {
+        tab.get("sectionId").and_then(Value::as_str) == Some(section_id)
+            || tab.get("name").and_then(Value::as_str) == Some(section_id)
+    }) {
+        for field in ["catalogEntries", "offers"] {
+            match tab.get_mut(field).and_then(Value::as_array_mut) {
+                Some(list) => list.extend(entries.clone()),
+                None => {
+                    if let Some(obj) = tab.as_object_mut() {
+                        obj.insert(field.to_string(), json!(entries));
+                    }
+                }
+            }
+        }
+        if let Some(group_offers) = tab
+            .get_mut("catalogGroups")
+            .and_then(Value::as_array_mut)
+            .and_then(|groups| groups.first_mut())
+            .and_then(|group| group.get_mut("offers"))
+            .and_then(Value::as_array_mut)
+        {
+            group_offers.extend(entries);
+        }
+    } else {
+        let offers = entries.clone();
+        storefronts.push(json!({
+            "name": section_id,
+            "sectionId": section_id,
+            "catalogGroups": [{
+                "catalogGroupName": "Special Offers",
+                "catalogGroupPriority": 0,
+                "offers": offers.clone(),
+            }],
+            "catalogEntries": entries,
+            "offers": offers,
+        }));
+    }
+}
+
 /// `GET /fortnite/api/storefront/v2/catalog` — dynamic 0 V-Bucks storefront
-/// generated from the latest auto-update manifest or the active custom shop.
-async fn storefront_catalog(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+/// generated from the latest auto-update manifest or the active custom shop,
+/// plus active seasonal special packs in `SpecialOffers` (or
+/// `BRSpecialFeatured` on Chapter 1 clients).
+async fn storefront_catalog(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     match get_or_refresh_shop(&state).await {
         Ok(shop) => {
             let manifest = manifest_snapshot(&state);
-            let catalog = shop_ai::build_storefront_catalog(&shop, &manifest);
+            let mut catalog = shop_ai::build_storefront_catalog(&shop, &manifest);
+            let client_version = extract_client_version(&headers, &state);
+            let section = if is_chapter1_build_version(&client_version) {
+                crate::catalog::packs::CHAPTER1_SPECIAL_SECTION
+            } else {
+                crate::catalog::packs::SPECIAL_OFFERS_SECTION
+            };
+            append_special_pack_entries(&mut catalog, section);
             (StatusCode::OK, Json(catalog)).into_response()
         }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
@@ -1410,6 +1483,110 @@ async fn mcp_client_command(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(-1);
 
+            // Persistent seasonal special packs (First-Time Join, Christmas,
+            // New Year's). Lookup uses force_all=true as specified; one-time
+            // claims are enforced per account inside the redb vault.
+            if let Some(pack) = crate::catalog::packs::find_active_pack(offer_id) {
+                if expected_price >= 0 && expected_price != pack.vbucks_price {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        format!(
+                            "Price mismatch for {}: expected {}, actual {}",
+                            offer_id, expected_price, pack.vbucks_price
+                        ),
+                    );
+                }
+                let pack_for_claim = pack.clone();
+                let build_ver = auto_update::active_build_version(&state);
+                let manifest = manifest_snapshot(&state);
+                let updated = state.store.mutate_account(&account_id, |vault| {
+                    catalog::sync_vault_to_build(vault, &build_ver, Some(manifest.as_ref()));
+                    if catalog::packs::is_pack_claimed(vault, &pack_for_claim.pack_id) {
+                        return Err(format!(
+                            "Special pack {} was already claimed on this account.",
+                            pack_for_claim.offer_id
+                        ));
+                    }
+                    if pack_for_claim.vbucks_price > 0 && vault.vbucks < pack_for_claim.vbucks_price {
+                        return Err(format!(
+                            "Insufficient V-Bucks: have {}, need {}.",
+                            vault.vbucks, pack_for_claim.vbucks_price
+                        ));
+                    }
+                    if !catalog::packs::claim_special_pack(vault, &account_id, &pack_for_claim) {
+                        return Err(format!(
+                            "Could not claim special pack {}.",
+                            pack_for_claim.offer_id
+                        ));
+                    }
+                    Ok(())
+                });
+                return match updated {
+                    Ok(vault) => {
+                        let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                            &account_id,
+                            "SpecialPack_Claimed",
+                        ));
+                        let now = Utc::now();
+                        let template_ids: Vec<String> = pack_for_claim
+                            .rewards
+                            .iter()
+                            .map(|reward| reward.template_id.clone())
+                            .collect();
+                        let mut multi_update = Vec::new();
+                        if let Some(common_core) = vault.profiles.get("common_core") {
+                            multi_update.push(catalog::packs::profile_multi_update(common_core, now));
+                        }
+                        if let Some(athena) = vault.profiles.get("athena") {
+                            multi_update.push(catalog::packs::profile_multi_update(athena, now));
+                        }
+                        let primary = vault
+                            .profiles
+                            .get(parsed_profile.as_str())
+                            .cloned()
+                            .or_else(|| vault.profiles.get("athena").cloned())
+                            .unwrap_or_else(|| vault.profiles["athena"].clone());
+                        let purchase_id = Uuid::new_v4().to_string();
+                        let receipt = json!({
+                            "purchaseId": purchase_id,
+                            "offerId": pack_for_claim.offer_id,
+                            "packId": pack_for_claim.pack_id,
+                            "templateIds": template_ids.clone(),
+                            "totalMtxPaid": pack_for_claim.vbucks_price,
+                            "vbucksBonus": pack_for_claim.vbucks_bonus,
+                            "newVbucksBalance": vault.vbucks,
+                            "claimedAt": now.to_rfc3339(),
+                            "specialPack": true,
+                        });
+                        let notifications = vec![
+                            json!({ "type": "CatalogPurchase", "receipt": receipt }),
+                            json!({
+                                "type": "GiftBoxGranted",
+                                "giftBox": catalog::packs::GIFT_BOX_TEMPLATE,
+                                "packId": pack_for_claim.pack_id,
+                                "templateIds": template_ids,
+                                "vbucksBonus": pack_for_claim.vbucks_bonus,
+                            }),
+                        ];
+                        (
+                            StatusCode::OK,
+                            Json(json!({
+                                "profileRevision": primary.rvn,
+                                "profileId": primary.profile_id,
+                                "profileChangesBaseRevision": primary.rvn.saturating_sub(1),
+                                "profileChanges": [{ "changeType": "fullProfileUpdate", "profile": primary }],
+                                "profileCommandRevision": primary.command_revision,
+                                "serverTime": now,
+                                "multiUpdate": multi_update,
+                                "notifications": notifications,
+                                "responseVersion": 1,
+                            })),
+                        )
+                    }
+                    Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+                };
+            }
+
             // Offline pass tier offers (e.g. SeasonTier_12, AthenaSeason:SeasonTier_12).
             if let Some((pass_name, tier)) = shop_ai::parse_pass_tier_offer(offer_id) {
                 if expected_price > 0 {
@@ -1905,18 +2082,44 @@ async fn mcp_client_command(
         _ => {
             let build_ver = auto_update::active_build_version(&state);
             let manifest = manifest_snapshot(&state);
+            let login_operation = matches!(
+                operation.as_str(),
+                "QueryProfile" | "ClientQuestLogin" | "QueryProfileBatch"
+            );
+            let mut first_join_granted = false;
             let vault = match state.store.mutate_account_changed(&account_id, |vault| {
-                Ok(catalog::sync_vault_to_build(vault, &build_ver, Some(manifest.as_ref())))
+                let mut changed = catalog::sync_vault_to_build(vault, &build_ver, Some(manifest.as_ref()));
+                if login_operation && catalog::packs::ensure_first_time_join_pack(vault) {
+                    first_join_granted = true;
+                    changed = true;
+                }
+                Ok(changed)
             }) {
                 Ok(v) => v,
                 Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
             };
+            if first_join_granted {
+                let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                    &account_id,
+                    "FirstTimeJoinPack_Granted",
+                ));
+            }
             let Some(mut profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
                 return api_error(StatusCode::NOT_FOUND, "Profile not found");
             };
             // Hide categories this client cannot load. The saved vault keeps
             // every equipped item (for example Kicks equipped on v44.10).
             project_r_shared::eras::filter_profile_for_version(&mut profile, &era);
+            let notifications = if first_join_granted {
+                vec![json!({
+                    "type": "GiftBoxGranted",
+                    "giftBox": catalog::packs::GIFT_BOX_TEMPLATE,
+                    "packId": catalog::packs::FIRST_TIME_JOIN_PACK_ID,
+                    "vbucksBonus": 1000,
+                })]
+            } else {
+                Vec::new()
+            };
             let resp = json!({
                 "profileRevision": profile.rvn,
                 "profileId": profile.profile_id,
@@ -1929,7 +2132,7 @@ async fn mcp_client_command(
                 "profileCommandRevision": profile.command_revision,
                 "serverTime": Utc::now(),
                 "multiUpdate": [],
-                "notifications": [],
+                "notifications": notifications,
                 "responseVersion": 1
             });
             (StatusCode::OK, Json(resp))

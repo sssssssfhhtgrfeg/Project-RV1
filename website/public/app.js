@@ -165,9 +165,33 @@ function openGuideFromHash() {
   if (guide) guide.scrollIntoView({ block: 'start' });
 }
 
+function initSeasonalTheme(now = new Date()) {
+  // Switch to the New Year theme when January 2027 starts (UTC).
+  const newYearStart = Date.UTC(2027, 0, 1, 0, 0, 0);
+  if (now.getTime() < newYearStart) return false;
+  document.body.classList.add('newyear-theme');
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  if (themeColor) themeColor.setAttribute('content', '#0b1026');
+  const holidayStrip = document.querySelector('[data-holiday-strip]');
+  const newYearStrip = document.querySelector('[data-newyear-strip]');
+  if (holidayStrip) holidayStrip.hidden = true;
+  if (newYearStrip) newYearStrip.hidden = false;
+  const holidaySection = document.getElementById('holiday');
+  const newYearSection = document.getElementById('newyear');
+  if (holidaySection) holidaySection.hidden = true;
+  if (newYearSection) newYearSection.hidden = false;
+  const seasonLink = document.querySelector('[data-season-link]');
+  if (seasonLink) {
+    seasonLink.textContent = '🎆 New Year 2027';
+    seasonLink.setAttribute('href', '#newyear');
+  }
+  return true;
+}
+
 const year = document.querySelector('[data-year]');
 if (year) year.textContent = String(new Date().getFullYear());
 
+initSeasonalTheme();
 initNav();
 initCopyButtons();
 initCommands();

@@ -28,10 +28,11 @@
 - **Era-aware locker gating** — `config/eras.toml` + `project-r-shared/src/eras.rs`. `v12.41` only serializes legacy categories; Kicks (`AthenaShoe`/`CosmeticShoes`) start at `>= 32.10`; `Sparks*` and `VehicleCosmetics*` start at `>= 28.00`; `v44.10+` is open-ended. Invalid MCP equip requests return `400`. Hot-reload with `POST /api/projectr/admin/reload-config`.
 - **Universal hardware auto-tuning** — `project-r-shared/src/hardware.rs` probes CPU cores/NUMA/AVX, GPU vendor/VRAM (consumer + RTX PRO/Radeon PRO), RAM, and NVMe/SATA/HDD, then picks low / standard / high / workstation budgets and CVars. Try `ProjectR-Launcher.exe --hardware-report` or `GET /api/system/hardware`.
 - **Real shop art** — all 24 tiles in `public/shop/` and `website/public/shop/` now use real fetched Fortnite cosmetic artwork via `node scripts/fetch-shop-pngs.mjs` (sources in `public/shop/sources.json`).
-- **Discord `/news`** — previews or posts the holiday / 12.41 teaser to `DISCORD_NEWS_CHANNEL_ID` (now 21 slash commands).
+- **Discord `/news`** — previews or posts the holiday / 12.41 teaser to `DISCORD_NEWS_CHANNEL_ID` (now 24 slash commands).
 - **MSVC + .NET + DirectX packaging** — Windows CI builds Release|x64 with MSVC, publishes the Backport Studio helper as a self-contained .NET single-file exe, ships `Install-ProjectR-Prereqs.ps1`, and Linux/macOS runners no longer rebuild Windows bundles.
 - **Cloud gaming PCs** — Shadow PC, Stim.io, AirGPU, Paperspace, and other Windows cloud VMs use the VM preset. Aliases `cloud_pc`, `shadow`, `stim`, `stim.io`, `airgpu`, `paperspace` map to `virtual_machine`; see [packaging/cloud/CLOUD-GAMING-PCS.md](packaging/cloud/CLOUD-GAMING-PCS.md). Not live-tested on a cloud subscription.
 - **Unlock All styles and sprites** — the cosmetic catalog is now based on the full Fortnite-API `/v2/cosmetics` dataset merged with Fortnite.GG `/api/items.json` + `/api/bundles.json`. It indexes 20,835 items (20,259 released; 576 unreleased) across Outfits 3,127, Back Blings 2,813, Pickaxes 2,441, Gliders 772, Emotes 2,231, Wraps 1,261, Kicks 431, Instruments 377, Jam Tracks 800, Vehicles 1,968 and Extras 4,614. Styles include 4,394 Fortnite-API variant entries plus 2,573 LEGO and 1,748 Fall Guys channels on matching outfits; 19,986 items map to a Fortnite.GG id for sprite fallback (`https://fortnite.gg/img/items/{ggId}/icon.png`). The portal sync button warms released sprite PNGs, `POST /api/vault/style` adds/removes/activates/resets styles, and releases ship `ProjectR-Released-Sprites.zip` (16,717 PNGs from the previous pack; rebuild with `node scripts/build-sprite-pack.mjs` to include the new catalog).
+- **Seasonal special packs + New Year site** — `catalog/packs.rs` adds the free First-Time Join Pack (auto-granted on `QueryProfile`/`ClientQuestLogin`, 1,000 V-Bucks), Christmas/Winterfest Pack (Dec 1–30 UTC, 1,200 V-Bucks, 600 back) and New Year's Pack (Dec 28–Jan 7 UTC, 1,500 V-Bucks, 1,500 back). Packs render in `SpecialOffers` (`BRSpecialFeatured` on Chapter 1), grant a `GiftBox:GB_MakeGood` reward box, and store one-time claims atomically in the existing redb vault record. The site switches to the New Year theme on Jan 1, 2027 UTC. Live verification steps: [docs/LIVE-INJECTION-XMPP-MCP-CHECKLIST.md](docs/LIVE-INJECTION-XMPP-MCP-CHECKLIST.md).
 - **Admin security + progression split** — all `/api/admin/*`, `/admin/api/*`, shield status/telemetry, diagnostics and FortForge partner routes require an admin API key (`PROJECTR_ADMIN_API_KEY`) or a short-lived HS256 admin JWT from `POST /api/admin/session`. Offline overrides (`offline_profile` in redb) and online profiles (`online_profile`) are now separate stores; online progression only changes through the HMAC-SHA256 signed `POST /api/projectr/match/reward` (`x-projectr-signature`, secret `PROJECTR_REWARD_HMAC_SECRET`).
 - **FortForge launcher tab + API proxy** — the launcher now has a **FortForge** tab that searches the public read-only catalog (`https://fortforge.co.uk/api/v1/builds`) across PC/UEFN, Xbox, PS4, PS5, Switch, iOS, Android and macOS, sets the target version, and imports partner rich metadata, AES keys (`aes_keys.json`), mappings and a synthesized version pack when `FORTFORGE_API_KEY` is set. The backend proxies public `/api/projectr/fortforge/*` and exposes admin-only partner routes. No keys are embedded.
 - **Creative 1v1 creator + mnemonic links** — new portal **1v1 Creator** tab and backend endpoints generate 12-digit `XXXX-XXXX-XXXX` island codes, persist them, look up saved islands, and serve `/links/api/fn/mnemonic/:mnemonic/related`.
@@ -70,7 +71,7 @@ flowchart LR
     B --> E["📜 eras.toml<br/>EraCapabilities"]
     B --> X["💬 XMPP 3552<br/>presence · parties"]
     P["🖥️ Portal + site<br/>React/Vite"] --> B
-    D["🤖 ProjectR-Bot<br/>21 slash commands"] --> B
+    D["🤖 ProjectR-Bot<br/>24 slash commands"] --> B
     S["🛡️ ProjectR-Shield<br/>anti-cheat signals"] --> B
     H --> GS
     style B fill:#0f6b43,color:#fff7dd
@@ -99,7 +100,7 @@ flowchart LR
 | 🖥️ Portal & site | React portal (typecheck/build pass), 1v1 Creator tab, Fortnite-API + Fortnite.GG cosmetic catalog, holiday site with teaser and FortForge | New 1v1 tab and site visuals not manually reviewed in this environment |
 | 🧱 FortForge | Launcher FortForge tab (public catalog, version pick), backend public proxy, admin partner import (`FORTFORGE_API_KEY`) | Partner endpoints and AES/mapping imports need your own FortForge partner key; live import not tested here |
 | 🛡️ Shield | Signal-only anti-cheat for every OS, hardware, VM, console/mobile heartbeat | Never blocks platform/hardware; no live enforce test |
-| 🤖 Discord bot | 21 slash commands incl. `/news` channel posting | Needs `DISCORD_BOT_TOKEN` (+ `DISCORD_NEWS_CHANNEL_ID` for news) |
+| 🤖 Discord bot | 24 slash commands incl. `/news` channel posting | Needs `DISCORD_BOT_TOKEN` (+ `DISCORD_NEWS_CHANNEL_ID` for news) |
 
 <details>
 <summary>🛠️ Under the hood — builds, tests, and CI</summary>
