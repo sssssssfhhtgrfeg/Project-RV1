@@ -12,6 +12,8 @@ ship**. No Rust or C++ change is needed while the new build only changes data
   presets and **override** the built-in packs with the same version.
 - `_template.json` — starting point for a new build. Files whose name starts
   with `_` are ignored by the loader.
+- `index.json` — list of packs in this folder for auto-sync clients. Written by
+  `ProjectR-Shield export-version-packs`. The loader ignores it.
 - `README.md` — this file.
 
 ## Pack fields
@@ -34,7 +36,51 @@ ship**. No Rust or C++ change is needed while the new build only changes data
 | `offlineArgs` | Launch arguments added by the iOS/Android patch scripts. |
 | `notes` | Free text (for example "untested on real hardware"). |
 
-## Add a new season
+## Auto packs (new seasons with no manual work)
+
+If a build has no exact pack, Project R makes one when it first sees the build:
+a versioncheck, `GET /api/projectr/versions/<version>`, an admin season change
+or a launcher remote build change. The auto pack takes `engineLabel`,
+`ueGeneration`, the feature switches and the default playlist from the next
+lower preset. It is saved to `ProjectR_Data/version-packs/<version>.json`
+(`PROJECTR_AUTO_PACKS_DIR` changes that folder), so the curated
+`version-packs/` folder stays clean.
+
+- New builds such as `45.00`, `52.30` or `OT12` are accepted while auto packs
+  are on (default). Set `PROJECTR_AUTO_PACKS=0` to return to the strict
+  `OT1 – 44.10` range.
+- `/fortnite/api/versioncheck` adds `supportLevel` (`official`, `auto`, `pack`
+  or `none`) and `officialSupported`.
+- The label says `auto pack (not tested)` and the notes say the pack was not
+  tested on real hardware. Add a reviewed pack in `version-packs/` to replace
+  it after testing on a real client.
+- Make one pack by hand: `ProjectR-Shield auto-pack 45.00 [--dir DIR]`.
+- Auto packs are data only. They cannot fix a changed protocol or new client
+  checks.
+
+## Pack feed sync (new reviewed packs without a new release)
+
+`ProjectR-Shield export-version-packs version-packs` writes `index.json` next
+to the pack files. Push that folder to the repository and clients can pull new
+packs from it:
+
+- **Backend (automatic):** at startup and every 6 hours the backend downloads
+  `index.json` and every new pack from the feed. Existing files are never
+  overwritten. The last result is stored as `packSyncLast` (overview and
+diagnostics). `PROJECTR_PACK_SYNC=0` turns this off. `PROJECTR_PACK_SYNC_URL`
+sets another feed URL; the default is
+  `https://raw.githubusercontent.com/sssssssfhhtgrfeg/Project-RV1/main/version-packs`.
+- **Manual:** `ProjectR-Shield sync-packs [--url URL] [--dir DIR]`, or
+  `POST /api/projectr/versions/sync` with an admin bearer token and an optional
+  body `{"url": "https://.../version-packs"}`.
+- **Launcher:** `ProjectR-Launcher --auto-update` checks the update manifest,
+  downloads and SHA-256-verifies a newer launcher, stages it (replaces and
+  restarts on Windows), and syncs packs. `--no-packs` skips the pack sync.
+  `PROJECTR_UPDATE_MANIFEST_URL` overrides the manifest URL.
+- Feed sync uses the `curl` command (included with Windows 10+, Linux and
+  macOS).
+
+## Add a new season by hand
 
 1. Copy `_template.json` to `<version>.json` (for example `45.00.json`).
 2. Fill in `version`, `seasonNum`, `label`, `engineLabel`, `ueGeneration`,
@@ -53,14 +99,22 @@ ship**. No Rust or C++ change is needed while the new build only changes data
 
 ## How packs are chosen
 
-1. An exact version match in this folder wins.
-2. An exact version match in the built-in packs comes next.
-3. If no exact pack exists, the nearest lower pack is used and marked
+1. An exact version match in this folder (or `PROJECTR_VERSION_PACKS_DIR`) wins.
+2. An exact version match in `ProjectR_Data/version-packs/` (auto packs and
+   synced packs) comes next.
+3. An exact version match in the built-in packs comes next.
+4. If no exact pack exists and auto packs are enabled, a pack is made and
+   saved to `ProjectR_Data/version-packs/`.
+5. If auto packs are off, the nearest lower pack is used and marked
    `fallback: true` (`exact: false`). Example: `43.10` resolves to `40.00`.
-4. A build outside `OT1 – 44.10` is marked `supported: false`.
+6. With auto packs off, a build outside `OT1 – 44.10` is marked
+   `supported: false`. With auto packs on, a valid unseen build is accepted as
+   an auto pack (`supportLevel: "auto"`).
 
-Set `PROJECTR_VERSION_PACKS_DIR` to load packs from another folder. The loader
-also finds `version-packs/` next to the working directory automatically.
+Set `PROJECTR_VERSION_PACKS_DIR` to load curated packs from another folder.
+The loader also finds `version-packs/` next to the working directory
+automatically. `PROJECTR_AUTO_PACKS_DIR` sets the auto/synced pack folder
+(default `ProjectR_Data/version-packs`).
 
 ## Limits (be honest)
 
@@ -68,8 +122,11 @@ A pack cannot fix a new protocol, a changed encryption scheme or new client
 checks. A new season can still need code changes and real-device testing.
 Packs remove the data work; they do not remove verification.
 
-## Regenerate the built-in pack files
+## Regenerate the built-in pack files and the index
 
 ```bash
 ProjectR-Shield export-version-packs version-packs
 ```
+
+This writes the 24 built-in packs plus `index.json`. Run it again after you
+add or edit a curated pack so feed clients can see it.

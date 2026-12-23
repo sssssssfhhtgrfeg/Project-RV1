@@ -77,9 +77,9 @@ pub async fn admin_overview(
     let companion_devices = companion::list_registered_devices(&state.store)
         .map(|d| d.len())
         .unwrap_or(0);
-    let packs_dir = version_packs::default_version_packs_dir();
     let active_version = stateful::active_version(&state);
-    let version_pack = version_packs::resolve_version_pack(packs_dir.as_deref(), &active_version).ok();
+    let version_pack = version_packs::ensure_version_pack(&active_version).ok();
+    let pack_sync_last = state.store.state_get("pack_sync_last").ok().flatten();
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "shield": {
@@ -102,6 +102,7 @@ pub async fn admin_overview(
         "companionDevices": companion_devices,
         "queue": stateful::queue_state_snapshot(&state),
         "versionPack": version_pack,
+        "packSyncLast": pack_sync_last,
         "bridge": {
             "enabled": state.config.bridge.enabled || state.bridge_active.load(std::sync::atomic::Ordering::Relaxed),
             "lanIp": state.config.bridge.lan_ip,
@@ -426,18 +427,27 @@ pub async fn admin_diagnostics(
         "companionDevices": companion_devices,
         "versionPacks": {
             "packsDir": catalog["packsDir"],
+            "autoPacksDir": catalog["autoPacksDir"],
+            "autoPacksEnabled": catalog["autoPacksEnabled"],
             "directoryPackCount": catalog["directoryPackCount"],
+            "autoPackCount": catalog["autoPackCount"],
             "builtinPackCount": catalog["builtinPackCount"],
             "totalPackCount": catalog["totalPackCount"],
             "errors": catalog["errors"],
+            "autoErrors": catalog["autoErrors"],
             "resolved": catalog["resolved"],
         },
+        "packSyncLast": state.store.state_get("pack_sync_last").ok().flatten(),
         "environment": {
             "PROJECTR_ADMIN_TOKEN": env_set("PROJECTR_ADMIN_TOKEN"),
             "PROJECTR_SHIELD_SECRET": env_set("PROJECTR_SHIELD_SECRET"),
             "DISCORD_BOT_TOKEN": env_set("DISCORD_BOT_TOKEN"),
             "PROJECTR_ALLOW_PUBLIC_BIND": env_set("PROJECTR_ALLOW_PUBLIC_BIND"),
             "PROJECTR_VERSION_PACKS_DIR": env_set("PROJECTR_VERSION_PACKS_DIR"),
+            "PROJECTR_AUTO_PACKS": env_set("PROJECTR_AUTO_PACKS"),
+            "PROJECTR_AUTO_PACKS_DIR": env_set("PROJECTR_AUTO_PACKS_DIR"),
+            "PROJECTR_PACK_SYNC": env_set("PROJECTR_PACK_SYNC"),
+            "PROJECTR_PACK_SYNC_URL": env_set("PROJECTR_PACK_SYNC_URL"),
         },
         "notes": [
             "This file has no tokens, secrets or passwords.",

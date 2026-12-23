@@ -168,7 +168,7 @@ jobs:
             "Install-ProjectR.bat", "Launch-ProjectR.bat",
             "ProjectR.toml", "projectr_anticheat.toml", "ProjectR_RootCA.crt", "connection-plan.json",
             "WINDOWS-NOTES.md", "README-BUNDLE.txt",
-            "version-packs/README.md", "version-packs/44.10.json"
+            "version-packs/README.md", "version-packs/44.10.json", "version-packs/index.json"
           )
           $missing = @()
           foreach ($f in $required) {

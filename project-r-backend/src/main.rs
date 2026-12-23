@@ -62,10 +62,9 @@ struct AppState {
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
     if let Some(hdr) = headers.get("x-projectr-build").and_then(|v| v.to_str().ok()) {
-        if is_supported_build_version(hdr) {
+        if project_r_shared::accept_build_version(hdr.trim()) {
             return hdr.trim().to_string();
         }
-
     }
     if let Some(ua) = headers.get("user-agent").and_then(|v| v.to_str().ok()) {
         if let Some(idx) = ua.find("Release-") {
@@ -74,7 +73,7 @@ fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
                 .chars()
                 .take_while(|c| c.is_ascii_digit() || *c == '.')
                 .collect();
-            if !ver.is_empty() && is_supported_build_version(&ver) {
+            if !ver.is_empty() && project_r_shared::accept_build_version(&ver) {
                 return ver;
             }
         }
@@ -184,14 +183,31 @@ async fn version_check(
         .get("version")
         .cloned()
         .unwrap_or_else(|| extract_client_version(&headers, &state));
-    let supported = is_supported_build_version(&req_ver);
-    let version_pack = project_r_shared::version_packs::resolve_version_pack_from_env(&req_ver).ok();
+    let official = is_supported_build_version(&req_ver);
+    let auto_enabled = project_r_shared::version_packs::auto_packs_enabled();
+    // Seen builds get an exact pack; unseen builds get an auto pack made now.
+    let version_pack = project_r_shared::version_packs::ensure_version_pack(&req_ver).ok();
+    let pack_exact = version_pack.as_ref().map(|p| p.exact).unwrap_or(false);
+    let pack_auto = version_pack.as_ref().map(|p| p.auto_generated).unwrap_or(false);
+    let supported = official || pack_exact;
+    let support_level = if official {
+        "official"
+    } else if pack_auto {
+        "auto"
+    } else if pack_exact {
+        "pack"
+    } else {
+        "none"
+    };
     Json(json!({
         "type": if supported { "NO_UPDATE" } else { "UNSUPPORTED_BUILD_VERSION" },
         "version": req_ver,
         "minSupportedVersion": "OT1",
         "maxSupportedVersion": "44.10",
         "supported": supported,
+        "officialSupported": official,
+        "supportLevel": support_level,
+        "autoPacksEnabled": auto_enabled,
         "edition": state.config.project.edition,
         "versionPack": version_pack
     }))
@@ -1086,12 +1102,17 @@ async fn admin_set_season(
     State(state): State<Arc<AppState>>,
     Json(req): Json<AdminSeasonRequest>,
 ) -> impl IntoResponse {
-    if !is_supported_build_version(&req.build_version) {
+    if !project_r_shared::accept_build_version(&req.build_version) {
         return api_error(
             StatusCode::BAD_REQUEST,
-            format!("Build version '{}' is outside supported range (OT1 - v44.10).", req.build_version),
+            format!(
+                "Build version '{}' is not valid. Use OT1 - v44.10, or a build like 45.00 (auto packs enabled).",
+                req.build_version
+            ),
         );
     }
+    // New seasons work on first use: make or load the pack for this build.
+    let pack = project_r_shared::version_packs::ensure_version_pack(&req.build_version).ok();
     if let Ok(mut guard) = state.active_build_version.write() {
         *guard = req.build_version.clone();
     }
@@ -1118,7 +1139,8 @@ async fn admin_set_season(
         Json(json!({
             "ok": true,
             "activeVersion": req.build_version,
-            "seasonNum": season_num
+            "seasonNum": season_num,
+            "versionPack": pack
         })),
     )
 }
@@ -1135,12 +1157,13 @@ async fn post_launcher_remote(
     Json(req): Json<LauncherRemoteRequest>,
 ) -> impl IntoResponse {
     if let Some(ref ver) = req.build_version {
-        if !is_supported_build_version(ver) {
+        if !project_r_shared::accept_build_version(ver) {
             return api_error(
                 StatusCode::BAD_REQUEST,
-                format!("Build version '{ver}' is outside supported range (OT1 - v44.10)."),
+                format!("Build version '{ver}' is not valid. Use OT1 - v44.10, or a build like 45.00 (auto packs enabled)."),
             );
         }
+        let _ = project_r_shared::version_packs::ensure_version_pack(ver);
         if let Ok(mut ver_guard) = state.active_build_version.write() {
             *ver_guard = ver.clone();
         }
@@ -1591,6 +1614,7 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/updates/manifest", get(accounts::get_update_manifest))
         // v2: version packs, stateful services, companion pairing, diagnostics
         .route("/api/projectr/versions", get(stateful::list_versions))
+        .route("/api/projectr/versions/sync", post(stateful::sync_version_packs))
         .route("/api/projectr/versions/:version", get(stateful::get_version_pack))
         .route("/api/projectr/datarouter/events", get(stateful::list_datarouter_events))
         .route("/api/projectr/admin/queue", post(stateful::admin_set_queue))
@@ -1638,6 +1662,63 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .merge(extra_routes())
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+/// Background pack sync: pulls the version-pack feed at startup and every 6
+/// hours, so new season packs appear without a restart. Offline errors are
+/// non-fatal and logged at debug level.
+fn spawn_pack_sync_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if !project_r_shared::version_packs::pack_sync_enabled() {
+            info!("[ProjectR-Backend] Pack auto-sync is off (PROJECTR_PACK_SYNC)");
+            return;
+        }
+        loop {
+            let url = project_r_shared::version_packs::default_pack_feed_url();
+            let target = project_r_shared::version_packs::default_version_packs_dir()
+                .unwrap_or_else(project_r_shared::version_packs::auto_packs_dir);
+            let url_for_job = url.clone();
+            let target_for_job = target.clone();
+            let joined = tokio::task::spawn_blocking(move || {
+                project_r_shared::version_packs::sync_packs_from_feed_url(&url_for_job, &target_for_job)
+            })
+            .await;
+            let value = match joined {
+                Ok(Ok(report)) => {
+                    if !report.added.is_empty() {
+                        info!(
+                            "[ProjectR-Backend] Pack auto-sync added {}: {}",
+                            report.added.len(),
+                            report.added.join(", ")
+                        );
+                    }
+                    json!({
+                        "at": chrono::Utc::now().to_rfc3339(),
+                        "ok": true,
+                        "url": url,
+                        "report": report,
+                    })
+                }
+                Ok(Err(err)) => {
+                    tracing::debug!("[ProjectR-Backend] Pack auto-sync skipped: {err}");
+                    json!({
+                        "at": chrono::Utc::now().to_rfc3339(),
+                        "ok": false,
+                        "url": url,
+                        "error": err,
+                    })
+                }
+                Err(join_err) => json!({
+                    "at": chrono::Utc::now().to_rfc3339(),
+                    "ok": false,
+                    "url": url,
+                    "error": join_err.to_string(),
+                }),
+            };
+            let _ = state.store.state_put("pack_sync_last", &value);
+            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+        }
+    })
 }
 
 #[tokio::main]
@@ -1746,6 +1827,7 @@ async fn main() {
 
     let _shop_task = shop::spawn_scheduler(state.clone());
     let _orchestrator_task = orchestrator::spawn_health_loop(state.clone());
+    let _pack_sync_task = spawn_pack_sync_loop(state.clone());
     shield::maybe_start_bridge(state.clone()).await;
 
     tokio::select! {

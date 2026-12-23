@@ -836,10 +836,85 @@ impl Drop for ProjectRLauncherApp {
     }
 }
 
+fn run_auto_update_cli(args: &[String]) -> i32 {
+    let manifest_url = updater::manifest_url_from_env();
+    let skip_packs = args.iter().any(|a| a == "--no-packs");
+    let mut launcher_ok = true;
+    println!("Project R auto-update");
+    println!("  Launcher manifest: {manifest_url}");
+    let dest = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    match updater::auto_update_launcher(&manifest_url, env!("CARGO_PKG_VERSION"), &dest) {
+        Ok(report) => {
+            println!("  Launcher: {}", report.message);
+            if report.update_available {
+                println!(
+                    "  Version: {} (current {})",
+                    report.latest_version,
+                    env!("CARGO_PKG_VERSION")
+                );
+            }
+        }
+        Err(err) => {
+            launcher_ok = false;
+            println!("  Launcher: update check skipped ({err})");
+            if env::var(updater::MANIFEST_URL_ENV)
+                .ok()
+                .map(|v| v.trim().is_empty())
+                .unwrap_or(true)
+            {
+                println!(
+                    "  Hint: start ProjectR-Backend first, or set {} to a manifest URL.",
+                    updater::MANIFEST_URL_ENV
+                );
+            }
+        }
+    }
+    let mut packs_ok = true;
+    let mut packs_skipped = false;
+    if skip_packs {
+        packs_skipped = true;
+        println!("  Packs: skipped (--no-packs)");
+    } else if !project_r_shared::version_packs::pack_sync_enabled() {
+        packs_skipped = true;
+        println!("  Packs: skipped (PROJECTR_PACK_SYNC=0)");
+    } else {
+        let url = project_r_shared::version_packs::default_pack_feed_url();
+        let target = project_r_shared::version_packs::default_version_packs_dir()
+            .unwrap_or_else(project_r_shared::version_packs::auto_packs_dir);
+        match project_r_shared::version_packs::sync_packs_from_feed_url(&url, &target) {
+            Ok(report) => {
+                if report.added.is_empty() {
+                    println!("  Packs: up to date ({} in feed)", report.feed_pack_count);
+                } else {
+                    println!("  Packs: added {}", report.added.join(", "));
+                }
+            }
+            Err(err) => {
+                packs_ok = false;
+                println!("  Packs: sync skipped ({err})");
+            }
+        }
+    }
+    if launcher_ok && (packs_skipped || packs_ok) {
+        0
+    } else {
+        1
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    let is_auto_update = args.iter().any(|a| a == "--auto-update");
     let is_e2e = args.iter().any(|a| a == "--e2e-test");
     let is_mock_verify = args.iter().any(|a| a == "--mock-verify");
+
+    if is_auto_update {
+        let code = run_auto_update_cli(&args);
+        std::process::exit(code);
+    }
 
     if is_e2e || is_mock_verify {
         if let Err(err) = verify::run_standalone_verification(is_mock_verify) {
@@ -852,7 +927,7 @@ fn main() {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([960.0, 640.0])
-            .with_title("Project R Launcher — OT1 to Current Season (v44.10)"),
+            .with_title("Project R Launcher — OT1 to Current Season (v44.10 + auto packs)"),
         ..Default::default()
     };
 

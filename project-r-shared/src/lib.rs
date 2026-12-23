@@ -148,7 +148,17 @@ pub fn detect_ue_generation(version: &str) -> UeGeneration {
 
 pub fn season_num_from_version(version: &str) -> u32 {
     let (major, _) = parse_major_minor(version);
-    major.clamp(0, 44)
+    major.min(999)
+}
+
+/// True when the backend should accept this build version.
+/// Official range `OT1 – 44.10` always passes. Newer builds pass when they are
+/// valid version strings and auto packs are enabled (`PROJECTR_AUTO_PACKS`).
+pub fn accept_build_version(version: &str) -> bool {
+    if is_supported_build_version(version) {
+        return true;
+    }
+    version_packs::auto_packs_enabled() && version_packs::auto_pack_version(version).is_some()
 }
 
 pub fn saved_dir_suffix_for_version(version: &str) -> String {
