@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Project R Companion</title>
+<link rel="manifest" href="/companion/manifest.webmanifest">
+<link rel="icon" href="/companion/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/companion/icon.svg">
+<style>
+  :root { --bg:#0b1020; --panel:#121a33; --panel2:#182342; --line:#263459; --text:#e8eeff; --muted:#93a4cc; --accent:#5b8cff; --good:#34d399; --warn:#fbbf24; --bad:#f87171; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:rgba(11,16,32,.94); backdrop-filter:blur(8px); z-index:5; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:.2px; }
+  .brand img { width:28px; height:28px; }
+  .badge { font-size:12px; padding:3px 9px; border-radius:999px; background:var(--panel2); color:var(--muted); border:1px solid var(--line); }
+  .badge.ok { color:var(--good); border-color:rgba(52,211,153,.4); }
+  .badge.bad { color:var(--bad); border-color:rgba(248,113,113,.4); }
+  main { max-width:760px; margin:0 auto; padding:16px 14px 90px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:14px 16px; margin-bottom:12px; }
+  .card h2 { margin:0 0 8px; font-size:15px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.6px; }
+  .big { font-size:28px; font-weight:700; }
+  .muted { color:var(--muted); }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .stat { background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:20px; font-weight:700; margin-top:2px; word-break:break-word; }
+  label { display:block; font-size:13px; color:var(--muted); margin:0 0 6px; }
+  input { width:100%; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--panel2); color:var(--text); font-size:17px; }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  button { border:0; border-radius:12px; padding:12px 16px; font-size:15px; font-weight:600; cursor:pointer; background:var(--panel2); color:var(--text); border:1px solid var(--line); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--bad); }
+  button:active { transform:translateY(1px); }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row > * { flex:1; }
+  .stack > * + * { margin-top:10px; }
+  nav.tabs { position:fixed; bottom:0; left:0; right:0; display:flex; background:rgba(11,16,32,.96); border-top:1px solid var(--line); padding:6px 6px calc(6px + env(safe-area-inset-bottom)); backdrop-filter:blur(8px); z-index:6; }
+  nav.tabs button { flex:1; background:none; border:0; padding:8px 4px; color:var(--muted); font-size:12px; display:flex; flex-direction:column; align-items:center; gap:3px; }
+  nav.tabs button .ico { font-size:19px; line-height:1; }
+  nav.tabs button.active { color:var(--text); }
+  section.tab { display:none; }
+  section.tab.active { display:block; }
+  .list { list-style:none; margin:0; padding:0; }
+  .list li { display:flex; justify-content:space-between; gap:10px; padding:9px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .list li:last-child { border-bottom:0; }
+  .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:999px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); margin:0 6px 6px 0; }
+  .err { color:var(--bad); font-size:14px; min-height:18px; }
+  .ok-t { color:var(--good); }
+  .warn-t { color:var(--warn); }
+  .hide { display:none !important; }
+  .code-input { text-transform:uppercase; letter-spacing:.35em; font-size:26px; text-align:center; font-weight:700; }
+  .center { text-align:center; }
+  .foot { margin-top:14px; font-size:12px; color:var(--muted); text-align:center; }
+  a { color:#9db8ff; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/companion/icon.svg" alt="">Project R <span class="muted" style="font-weight:400">Companion</span></div>
+  <span id="connBadge" class="badge">Not paired</span>
+</header>
+
+<main>
+  <!-- Pairing -->
+  <div id="pairView">
+    <div class="card">
+      <h2>Pair this device</h2>
+      <p class="muted" style="margin-top:0">On the PC, open the Admin dashboard, go to <b>Companion</b>, and press <b>Pair a phone</b>. Then type the 6-character code here.</p>
+      <div class="stack">
+        <div>
+          <label for="pairCode">Pairing code</label>
+          <input id="pairCode" class="code-input" inputmode="latin" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="8" placeholder="ABC234">
+        </div>
+        <div>
+          <label for="deviceName">Device name</label>
+          <input id="deviceName" maxlength="48" placeholder="iPhone / Samsung Chromebook">
+        </div>
+        <div class="err" id="pairErr"></div>
+        <button id="btnPair" class="primary" style="width:100%">Pair and open</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>What this app shows</h2>
+      <ul class="list">
+        <li><span>Server status and active build</span><span class="muted">Home</span></li>
+        <li><span>Online players and party count</span><span class="muted">Party</span></li>
+        <li><span>Playlists and launch details</span><span class="muted">Map</span></li>
+        <li><span>Live events, Item Shop rotation</span><span class="muted">Events</span></li>
+        <li><span>Inventory and V-Bucks summary</span><span class="muted">Home</span></li>
+      </ul>
+      <p class="muted" style="margin-bottom:0;font-size:13px">The companion is read-only. It works on your local network only. Codes expire after 5 minutes and can be used once.</p>
+    </div>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="appView" class="hide">
+    <section id="tab-home" class="tab active">
+      <div class="card">
+        <h2>Server</h2>
+        <div class="row" style="align-items:flex-start">
+          <div><div class="big" id="homeVersion">—</div><div class="muted" id="homeRange"></div></div>
+          <div style="text-align:right"><span id="homeLan" class="badge">—</span></div>
+        </div>
+        <div class="grid" style="margin-top:12px">
+          <div class="stat"><div class="k">Active version pack</div><div class="v" id="homePack" style="font-size:15px">—</div></div>
+          <div class="stat"><div class="k">Target device</div><div class="v" id="homeTarget" style="font-size:15px">—</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Account</h2>
+        <div class="grid3">
+          <div class="stat"><div class="k">V-Bucks</div><div class="v" id="homeVbucks">—</div></div>
+          <div class="stat"><div class="k">Pass level</div><div class="v" id="homeLevel">—</div></div>
+          <div class="stat"><div class="k">Profiles</div><div class="v" id="homeProfiles">—</div></div>
+        </div>
+        <ul class="list" id="profileList" style="margin-top:10px"></ul>
+      </div>
+      <div class="card">
+        <h2>Server URL</h2>
+        <div class="muted" id="homeUrl" style="word-break:break-all">—</div>
+        <div class="muted" style="font-size:12px;margin-top:6px">Last updated <span id="homeTime">—</span></div>
+      </div>
+    </section>
+
+    <section id="tab-party" class="tab">
+      <div class="card">
+        <h2>Party</h2>
+        <div class="grid">
+          <div class="stat"><div class="k">Online players</div><div class="v" id="partyOnline">0</div></div>
+          <div class="stat"><div class="k">Parties</div><div class="v" id="partyCount">0</div></div>
+          <div class="stat"><div class="k">Custom matches</div><div class="v" id="partyMatches">0</div></div>
+          <div class="stat"><div class="k">Game servers</div><div class="v" id="partyServers">0</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Players</h2>
+        <div id="playersBox" class="muted">No heartbeats yet.</div>
+      </div>
+    </section>
+
+    <section id="tab-map" class="tab">
+      <div class="card">
+        <h2>Active version pack</h2>
+        <div id="packBox" class="muted">Loading…</div>
+      </div>
+      <div class="card">
+        <h2>Game servers</h2>
+        <div id="serversBox" class="muted">No managed servers.</div>
+      </div>
+    </section>
+
+    <section id="tab-events" class="tab">
+      <div class="card">
+        <h2>Live events</h2>
+        <div id="eventsBox" class="muted">Loading…</div>
+      </div>
+      <div class="card">
+        <h2>Item Shop</h2>
+        <div id="shopBox" class="muted">Loading…</div>
+      </div>
+    </section>
+
+    <section id="tab-more" class="tab">
+      <div class="card">
+        <h2>This device</h2>
+        <div class="muted" id="deviceInfo">—</div>
+      </div>
+      <div class="card stack">
+        <button id="btnRefresh" class="primary">Refresh now</button>
+        <button id="btnDisconnect" class="danger">Disconnect this device</button>
+      </div>
+      <p class="foot">Read-only LAN companion · Device tokens expire after 30 days. Revoke a device from the Admin dashboard.</p>
+    </section>
+  </div>
+</main>
+
+<nav class="tabs hide" id="tabs">
+  <button data-tab="home" class="active"><span class="ico">◉</span>Home</button>
+  <button data-tab="party"><span class="ico">☺</span>Party</button>
+  <button data-tab="map"><span class="ico">▦</span>Map</button>
+  <button data-tab="events"><span class="ico">✦</span>Events</button>
+  <button data-tab="more"><span class="ico">⋯</span>More</button>
+</nav>
+
+<script>
+(function () {
+  "use strict";
+  var LS = "projectr_companion_v1";
+  var state = null;
+  var $ = function (id) { return document.getElementById(id); };
+  var ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+  function esc(v) { return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) { return ESC[c]; }); }
+  function saved() { try { return JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) { return null; } }
+  function save(v) { try { localStorage.setItem(LS, JSON.stringify(v)); } catch (e) {} }
+  function forget() { try { localStorage.removeItem(LS); } catch (e) {} }
+  function badge(text, cls) { var b = $("connBadge"); b.textContent = text; b.className = "badge" + (cls ? " " + cls : ""); }
+
+  function showPair(msg) {
+    state = null;
+    $("pairView").classList.remove("hide");
+    $("appView").classList.add("hide");
+    $("tabs").classList.add("hide");
+    $("pairErr").textContent = msg || "";
+    badge("Not paired", "bad");
+  }
+  function showApp() {
+    $("pairView").classList.add("hide");
+    $("appView").classList.remove("hide");
+    $("tabs").classList.remove("hide");
+  }
+
+  function connect(token, deviceName) {
+    save({ token: token, deviceName: deviceName || "Companion" });
+    showApp();
+    refresh();
+  }
+
+  function pair() {
+    var code = ($("pairCode").value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    var name = ($("deviceName").value || "").trim() || "Companion";
+    if (code.length !== 6) { $("pairErr").textContent = "Enter the 6-character code from the PC."; return; }
+    $("pairErr").textContent = "";
+    $("btnPair").disabled = true;
+    $("btnPair").textContent = "Pairing…";
+    fetch("/companion/api/pair/claim", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code, deviceName: name })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (!res.ok) { throw new Error(res.j.error || "Pairing failed."); }
+        $("pairCode").value = "";
+        connect(res.j.token, res.j.deviceName);
+      })
+      .catch(function (e) { $("pairErr").textContent = e.message || "Pairing failed."; })
+      .finally(function () { $("btnPair").disabled = false; $("btnPair").textContent = "Pair and open"; });
+  }
+
+  function refresh() {
+    var s = saved();
+    if (!s || !s.token) { showPair(""); return; }
+    showApp();
+    fetch("/companion/api/state", { headers: { "Authorization": "Bearer " + s.token } })
+      .then(function (r) {
+        if (r.status === 401) { forget(); showPair("This device was revoked or the token expired. Pair again on the PC."); return null; }
+        return r.json().then(function (j) { if (!r.ok) { throw new Error(j.error || "Request failed"); } return j; });
+      })
+      .then(function (j) { if (j) { state = j; render(j); } })
+      .catch(function (e) { badge("Offline", "bad"); });
+  }
+
+  function render(j) {
+    var srv = j.server || {}, inv = j.inventory || {}, pack = j.versionPack || null;
+    badge("Connected", "ok");
+    $("homeVersion").textContent = "v" + (srv.activeVersion || "?");
+    $("homeRange").textContent = "Supported builds: " + (srv.supportedRange || "OT1 - 44.10");
+    $("homeLan").textContent = srv.lanReady ? "LAN ready" : "Loopback only";
+    $("homeLan").className = "badge " + (srv.lanReady ? "ok" : "bad");
+    $("homePack").textContent = pack ? (pack.pack.version + (pack.exact ? "" : " (nearest)")) : "none";
+    $("homeTarget").textContent = srv.targetDevice || "—";
+    $("homeVbucks").textContent = inv.vbucks == null ? "—" : Number(inv.vbucks).toLocaleString();
+    $("homeLevel").textContent = inv.battlePassLevel == null ? "—" : inv.battlePassLevel;
+    $("homeProfiles").textContent = (inv.profiles || []).length;
+    $("homeUrl").textContent = srv.lanUrl || "—";
+    $("homeTime").textContent = new Date(j.time || Date.now()).toLocaleTimeString();
+
+    var plist = (inv.profiles || []).map(function (p) {
+      return "<li><span>" + esc(p.profile) + "</span><span class=\"muted\">" + esc(p.items) + " items · " + esc(p.version || "") + "</span></li>";
+    }).join("");
+    $("profileList").innerHTML = plist || "<li class=\"muted\">No profile items yet.</li>";
+
+    var players = j.players || [];
+    $("partyOnline").textContent = players.length;
+    $("partyCount").textContent = j.partyCount || 0;
+    $("partyMatches").textContent = j.matchCount || 0;
+    var servers = j.servers || {};
+    var serverList = servers.servers || servers.instances || (Array.isArray(servers) ? servers : []);
+    $("partyServers").textContent = serverList.length;
+    $("playersBox").innerHTML = players.length ? "<ul class=\"list\">" + players.map(function (p) {
+      var name = p.account_id || p.accountId || "player";
+      var st = p.allowed === false ? "<span class=\"warn-t\">flagged</span>" : "<span class=\"ok-t\">ok</span>";
+      return "<li><span>" + esc(name) + "</span><span class=\"muted\">" + esc(p.platform || "") + " · " + st + "</span></li>";
+    }).join("") + "</ul>" : "No heartbeats yet.";
+
+    if (pack) {
+      var p = pack.pack, f = p.features || {};
+      var pills = (p.playlists || []).map(function (pl) { return "<span class=\"pill\">" + esc(pl) + "</span>"; }).join("");
+      var feats = Object.keys(f).filter(function (k) { return f[k]; }).map(function (k) { return "<span class=\"pill\">" + esc(k) + "</span>"; }).join("");
+      $("packBox").innerHTML =
+        "<div><b>" + esc(p.version) + "</b> · " + esc(p.label || "") + "</div>" +
+        "<div class=\"muted\" style=\"margin:6px 0 10px\">" + esc(p.engineLabel || "") + " · season " + esc(p.seasonNum) + " · source: " + esc(pack.source) +
+        (pack.exact ? "" : " · fallback to nearest pack") + "</div>" +
+        "<div style=\"margin-bottom:6px\">" + pills + "</div><div>" + feats + "</div>";
+    } else {
+      $("packBox").textContent = "No version pack resolved.";
+    }
+    $("serversBox").innerHTML = serverList.length ? "<ul class=\"list\">" + serverList.map(function (s) {
+      var key = s.key || s.id || s.name || "server";
+      var status = s.status || s.state || (s.alive ? "alive" : "unknown");
+      return "<li><span>" + esc(key) + "</span><span class=\"muted\">" + esc(status) + " · " + esc(s.playlist || s.playlist_id || "") + "</span></li>";
+    }).join("") + "</ul>" : "No managed servers.";
+
+    var ev = j.events || {};
+    var active = ev.active || [];
+    var catalog = ev.catalog || [];
+    $("eventsBox").innerHTML = (active.length ? "<div style=\"margin-bottom:8px\"><span class=\"badge ok\">Active</span> " + active.map(function (a) {
+      return "<span class=\"pill\">" + esc(a.name || a.eventId || a.event_id || "") + "</span>";
+    }).join("") + "</div>" : "<div class=\"muted\" style=\"margin-bottom:8px\">No active event.</div>") +
+      (catalog.length ? "<div class=\"muted\">" + catalog.length + " events in catalog: " + catalog.slice(0, 12).map(function (e) { return esc(e.name || e.id); }).join(", ") + (catalog.length > 12 ? "…" : "") + "</div>" : "");
+    var shop = j.shop || {};
+    $("shopBox").innerHTML = "<ul class=\"list\">" +
+      "<li><span>Rotation</span><span class=\"muted\">" + esc(shop.rotationId || shop.rotation_id || "—") + "</span></li>" +
+      "<li><span>Next rotation (UTC)</span><span class=\"muted\">" + esc(shop.nextRotationUtc || shop.next_rotation_utc || "—") + "</span></li>" +
+      "<li><span>Accounts seeded</span><span class=\"muted\">" + esc(shop.accountsSeeded == null ? "—" : shop.accountsSeeded) + "</span></li></ul>";
+
+    var s = saved() || {};
+    $("deviceInfo").textContent = "Device: " + (s.deviceName || "Companion") + " · token stored on this device only";
+  }
+
+  document.querySelectorAll("nav.tabs button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("nav.tabs button").forEach(function (x) { x.classList.remove("active"); });
+      document.querySelectorAll("section.tab").forEach(function (x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      var el = $("tab-" + b.getAttribute("data-tab"));
+      if (el) { el.classList.add("active"); }
+    });
+  });
+  $("btnPair").addEventListener("click", pair);
+  $("pairCode").addEventListener("keydown", function (e) { if (e.key === "Enter") { pair(); } });
+  $("deviceName").addEventListener("keydown", function (e) { if (e.key === "Enter") { pair(); } });
+  $("btnRefresh").addEventListener("click", refresh);
+  $("btnDisconnect").addEventListener("click", function () { forget(); showPair(""); });
+
+  // Prefill from QR link: /companion?pair=ABC234
+  try {
+    var q = new URLSearchParams(location.search);
+    var pre = q.get("pair");
+    if (pre) { $("pairCode").value = pre.toUpperCase(); history.replaceState(null, "", "/companion"); }
+    var ua = navigator.userAgent || "";
+    $("deviceName").value = /iPhone|iPad/.test(ua) ? "iPhone" : (/Android/.test(ua) ? "Android device" : (/CrOS/.test(ua) ? "Chromebook" : "Companion"));
+  } catch (e) {}
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/companion/sw.js", { scope: "/companion" }).catch(function () {});
+  }
+  var s = saved();
+  if (s && s.token) { connect(s.token, s.deviceName); } else { showPair(""); }
+  setInterval(function () { if (saved() && $("appView").classList.contains("active") === false && !$("appView").classList.contains("hide")) { refresh(); } }, 15000);
+})();
+</script>
+</body>
+</html>

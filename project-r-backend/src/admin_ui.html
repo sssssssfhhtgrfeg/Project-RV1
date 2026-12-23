@@ -42,6 +42,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
   <span id="version" class="badge"></span>
   <span class="spacer"></span>
   <span id="conn" class="badge">Offline</span>
+  <button id="btnDiag" title="Download a JSON bundle with config, counts, crash groups and version pack state (no secrets)">Download diagnostics</button>
   <button id="btnRefresh">Refresh</button>
   <button id="btnLogout" class="danger">Sign out</button>
 </header>
@@ -66,6 +67,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
     <button data-tab="grants">V-Bucks &amp; Cosmetics</button>
     <button data-tab="events">Live Events</button>
     <button data-tab="shop">Shop &amp; Quests</button>
+    <button data-tab="companion">Companion</button>
   </nav>
   <main>
     <section id="tab-overview" class="active">
@@ -73,6 +75,21 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
       <div class="grid2">
         <div class="panel"><h2>Active custom matches</h2><div id="matchesBox" class="muted">Loading…</div></div>
         <div class="panel"><h2>Recent crash reports</h2><div id="crashBox" class="muted">No crashes reported.</div></div>
+      </div>
+      <div class="grid2" style="margin-top:14px">
+        <div class="panel"><h2>Crash groups (by signature)</h2><div id="crashGroupsBox" class="muted">No crash groups.</div></div>
+        <div class="panel">
+          <h2>Waiting room queue</h2>
+          <div class="row">
+            <label style="display:flex;align-items:center;gap:6px;margin:0"><input id="queueEnabled" type="checkbox" style="width:auto"> Enabled</label>
+            <div><label>Position</label><input id="queuePos" type="number" min="0" value="1" style="width:80px"></div>
+            <div><label>Wait (seconds)</label><input id="queueWait" type="number" min="0" value="180" style="width:100px"></div>
+            <div><label>Message</label><input id="queueMsg" placeholder="Project R queue" style="width:200px"></div>
+            <button id="btnQueue" class="primary" style="align-self:flex-end">Apply queue</button>
+          </div>
+          <div id="queueBox" class="muted"></div>
+          <div class="muted" style="font-size:12px;margin-top:6px">When disabled, <span class="mono">/waitingroom/api/waitingroom</span> returns 204 (no queue). When enabled, clients get the position, wait time and a <span class="mono">Retry-After</span> header.</div>
+        </div>
       </div>
     </section>
     <section id="tab-servers">
@@ -154,6 +171,21 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
         <div id="eventButtons" class="events"></div>
       </div>
     </section>
+    <section id="tab-companion">
+      <div class="grid2">
+        <div class="panel">
+          <h2>Pair a phone or Chromebook</h2>
+          <p class="muted" style="margin-top:0">Open the Companion web app on the phone or Chromebook (same Wi-Fi/LAN) and enter the 6-character code, or scan the QR code. Codes live 5 minutes and can be used once. Device tokens live 30 days.</p>
+          <div class="row"><button id="btnPairStart" class="primary">Pair a phone</button></div>
+          <div id="pairBox" class="muted">No active pairing code.</div>
+        </div>
+        <div class="panel">
+          <h2>Paired devices</h2>
+          <div id="devicesBox" class="muted">Loading…</div>
+          <div class="muted" style="font-size:12px;margin-top:8px">The companion app is read-only: server status, players, events, shop, inventory. It never shows your admin token.</div>
+        </div>
+      </div>
+    </section>
     <section id="tab-shop">
       <div class="panel">
         <h2>Item Shop rotation (00:00 UTC) &amp; quests</h2>
@@ -209,6 +241,7 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === 'tab-' + S.tab));
   if (S.tab === 'replays') loadReplays();
   if (S.tab === 'shop') loadQuests();
+  if (S.tab === 'companion') loadCompanion();
   render();
 });
 // ---- Data polling ----
@@ -227,7 +260,9 @@ function render() {
     ['Bans', s.bans.length, 'persisted in redb'],
     ['Shop rotation', d.shop.rotationCount || 0, 'next in ' + Math.round((d.shop.secondsUntilRotation || 0) / 60) + ' min'],
     ['Replays', d.replays.count, '.prdemo library'],
-    ['Crashes', d.crashes, 'game server reports']
+    ['Crashes', d.crashes, (d.crashGroupCount || 0) + ' group(s)'],
+    ['Version pack', d.versionPack ? d.versionPack.pack.version : 'none', d.versionPack ? (d.versionPack.source + (d.versionPack.exact ? ', exact' : ', nearest')) : 'no pack resolved'],
+    ['Companion devices', d.companionDevices ?? 0, 'paired phones / Chromebooks']
   ].map(c => '<div class="card"><div class="k">' + esc(c[0]) + '</div><div class="v">' + esc(c[1]) + '</div><div class="muted" style="font-size:12px">' + esc(c[2]) + '</div></div>').join('');
   // Matches
   $('matchesBox').innerHTML = d.matches.length ? '<table><tr><th>Key</th><th>Playlist</th><th>Players</th><th>State</th><th>Event</th><th>UDP</th></tr>' + d.matches.map(m =>
@@ -254,6 +289,14 @@ function render() {
   // Shop
   const sh = d.shop;
   $('shopBox').innerHTML = 'Rotation <span class="mono">' + esc(sh.rotationId || '—') + '</span> · last ' + esc(sh.lastRotationUtc || 'never') + ' · next <span class="mono">' + esc(sh.nextRotationUtc) + '</span> (' + Math.round((sh.secondsUntilRotation || 0) / 60) + ' min) · ' + esc(sh.offerCount) + ' offers · ' + esc(sh.dailyQuests) + ' daily / ' + esc(sh.weeklyQuests) + ' weekly quests';
+  // Crash groups
+  const groups = d.crashGroups || [];
+  $('crashGroupsBox').innerHTML = groups.length ? '<table><tr><th>Signature</th><th>Count</th><th>Versions</th><th>Last seen</th></tr>' + groups.map(g =>
+    '<tr><td class="mono" style="max-width:360px;word-break:break-all">' + esc(g.signature) + '</td><td>' + esc(g.count) + '</td><td>' + (g.versions || []).map(v => '<span class="tag">' + esc(v) + '</span>').join('') + '</td><td class="muted">' + esc(g.lastSeen || '—') + '</td></tr>').join('') + '</table>' : 'No crash groups yet.';
+  // Waiting room queue
+  const q = d.queue || { enabled: false, position: 0, estimatedWaitSeconds: 0, message: '' };
+  $('queueEnabled').checked = !!q.enabled; $('queuePos').value = q.position || 0; $('queueWait').value = q.estimatedWaitSeconds || 0; $('queueMsg').value = q.message || '';
+  $('queueBox').innerHTML = q.enabled ? '<span class="badge warn">Queue enabled</span> position ' + esc(q.position) + ' · wait ' + esc(q.estimatedWaitSeconds) + 's · ' + esc(q.message || 'Project R queue') : '<span class="badge">Queue disabled</span> waiting room returns 204';
   // Crashes
   const crashes = (S.crashes || []);
   $('crashBox').innerHTML = crashes.length ? crashes.slice(0, 5).map(c => '<div style="margin-bottom:8px"><span class="badge bad">' + esc(c.reason || c.exceptionCode || 'crash') + '</span> <span class="mono">' + esc(c.object || c.objectPath || '') + ' ' + esc(c.function || c.functionName || '') + '</span><div class="muted mono" style="white-space:pre-wrap;font-size:11px">' + esc((c.stack || []).join(' ') || '') + '</div></div>').join('') : 'No crash reports.';
@@ -328,6 +371,45 @@ $('btnPlay').onclick = () => {
   if (S.playing) S.timer = setInterval(() => { const n = (S.replay.frames || []).length; if (S.frame >= n - 1) { S.playing = false; $('btnPlay').textContent = 'Play'; clearInterval(S.timer); return; } S.frame++; $('seek').value = S.frame; drawReplay(); }, 90);
 };
 async function loadCrashes() { try { const r = await api('/api/projectr/shield/crashes'); S.crashes = r.crashes || []; if (S.data) render(); } catch {} }
+// ---- Companion, queue, diagnostics ----
+async function loadCompanion() {
+  try {
+    const r = await api('/admin/api/companion/devices'); const devs = r.devices || [];
+    $('devicesBox').innerHTML = devs.length ? '<table><tr><th>Name</th><th>ID</th><th>Paired</th><th>Expires</th><th>Last seen</th><th></th></tr>' + devs.map(dv =>
+      '<tr><td>' + esc(dv.name) + '</td><td class="mono">' + esc(dv.id) + '</td><td class="muted">' + esc(dv.createdAt) + '</td><td class="muted">' + esc(dv.expiresAt) + '</td><td class="muted">' + esc(dv.lastSeenAt || 'never') + '</td><td><button class="danger" onclick="revokeDevice(\'' + esc(dv.id) + '\')">Revoke</button></td></tr>').join('') + '</table>' : 'No paired devices yet.';
+  } catch (e) { $('devicesBox').textContent = e.message; }
+}
+window.revokeDevice = async (id) => { if (!confirm('Revoke companion device ' + id + '?')) return; try { await api('/admin/api/companion/devices/' + encodeURIComponent(id), { method: 'DELETE' }); toast('Device revoked'); await loadCompanion(); await refresh(); } catch (e) { toast(e.message, true); } };
+$('btnPairStart').onclick = async () => {
+  try {
+    const r = await api('/admin/api/companion/pair/start', { method: 'POST', body: JSON.stringify({ deviceName: '' }) });
+    $('pairBox').innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center"><div>' +
+      '<div class="muted">Pairing code</div><div class="mono" style="font-size:34px;letter-spacing:8px;font-weight:700">' + esc(r.code) + '</div>' +
+      '<div class="muted" style="margin-top:6px">Open: <span class="mono">' + esc(r.baseUrl) + '</span></div>' +
+      '<div class="muted">Direct link: <span class="mono" style="word-break:break-all">' + esc(r.pairUrl) + '</span></div>' +
+      '<div class="badge ' + (r.lanReady ? 'ok' : 'warn') + '" style="margin-top:6px">' + (r.lanReady ? 'LAN ready' : 'Loopback only') + '</div>' +
+      '<div class="muted" style="margin-top:6px;max-width:360px">' + esc(r.note) + '</div>' +
+      '<div class="muted" style="margin-top:4px">Expires ' + esc(new Date(r.expiresAt).toLocaleTimeString()) + '</div></div>' +
+      '<div class="qrbox" style="background:#fff;padding:8px;border-radius:8px;width:196px;height:196px">' + (r.qrSvg || '') + '</div></div>';
+    const svg = $('pairBox').querySelector('svg'); if (svg) { svg.setAttribute('width', '180'); svg.setAttribute('height', '180'); }
+    toast('Pairing code created (valid 5 min)');
+  } catch (e) { toast(e.message, true); }
+};
+$('btnQueue').onclick = async () => {
+  try {
+    const body = { enabled: $('queueEnabled').checked, position: parseInt($('queuePos').value || '0', 10) || 0, estimatedWaitSeconds: parseInt($('queueWait').value || '0', 10) || 0, message: $('queueMsg').value.trim() };
+    const r = await api('/api/projectr/admin/queue', { method: 'POST', body: JSON.stringify(body) });
+    toast(r.queue.enabled ? 'Queue enabled at position ' + r.queue.position : 'Queue disabled'); await refresh();
+  } catch (e) { toast(e.message, true); }
+};
+$('btnDiag').onclick = async () => {
+  try {
+    const res = await fetch('/admin/api/diagnostics', { headers: { 'Authorization': 'Bearer ' + S.token } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'projectr-diagnostics.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('Diagnostics downloaded');
+  } catch (e) { toast(e.message, true); }
+};
 // ---- Boot ----
 (async function boot() {
   if (!S.token) return;

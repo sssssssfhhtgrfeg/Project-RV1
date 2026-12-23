@@ -72,6 +72,9 @@ jobs:
       - name: Build Rust workspace (release)
         run: cargo build --release --workspace
 
+      - name: Run Rust unit tests
+        run: cargo test -p project-r-shared -p project-r-shield -p project-r-discord -p project-r-backend
+
       - name: Build Backport Studio helper (.NET, optional)
         continue-on-error: true
         run: |
@@ -82,7 +85,18 @@ jobs:
           }
 
       - name: Build ProjectR_GS.dll and ProjectR-E2E.exe (MSVC)
-        run: msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+        run: msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal "/flp:logfile=msvc-build.log;verbosity=normal;encoding=utf-8"
+
+      - name: Show MSVC build errors in the job summary
+        if: failure()
+        run: |
+          if (Test-Path msvc-build.log) {
+            $hits = Select-String -Path msvc-build.log -Pattern 'error C[0-9]+|error LNK[0-9]+|fatal error|MSB[0-9]+' | Select-Object -First 40
+            if (-not $hits) { $hits = Get-Content msvc-build.log -Tail 40 }
+            $hits | ForEach-Object { $_.Line } | ForEach-Object { Write-Host $_; Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $_ }
+          } else {
+            Write-Host "msvc-build.log was not created."
+          }
 
       - name: Check ProjectR_GS.dll exports
         run: |
@@ -98,6 +112,7 @@ jobs:
 
       - name: Run E2E test (offline)
         id: e2e_offline
+        if: always()
         continue-on-error: true
         run: |
           $exe = "project-r-gameserver\x64\Release\ProjectR-E2E.exe"
@@ -117,6 +132,7 @@ jobs:
 
       - name: Run E2E test (online with ProjectR-Backend.exe)
         id: e2e_online
+        if: always()
         continue-on-error: true
         run: |
           $exe = "project-r-gameserver\x64\Release\ProjectR-E2E.exe"
@@ -151,7 +167,8 @@ jobs:
             "ProjectR_Hook.dll", "ProjectR_GS.dll",
             "Install-ProjectR.bat", "Launch-ProjectR.bat",
             "ProjectR.toml", "projectr_anticheat.toml", "ProjectR_RootCA.crt", "connection-plan.json",
-            "WINDOWS-NOTES.md", "README-BUNDLE.txt"
+            "WINDOWS-NOTES.md", "README-BUNDLE.txt",
+            "version-packs/README.md", "version-packs/44.10.json"
           )
           $missing = @()
           foreach ($f in $required) {
@@ -197,6 +214,15 @@ jobs:
           name: e2e-test-result
           path: e2e-result.txt
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows build logs artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-logs
+          path: msvc-build.log
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Fail job if E2E tests failed

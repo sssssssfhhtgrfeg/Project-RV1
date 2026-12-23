@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 pub mod universe;
+pub mod version_packs;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectRConfig {
@@ -854,6 +855,37 @@ pub fn is_private_lan_ipv4(ip: &str) -> bool {
     let octets = addr.octets();
     let is_tailscale = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
     addr.is_loopback() || addr.is_private() || is_tailscale
+}
+
+/// Decide the bind host for the HTTP and XMPP listeners.
+///
+/// Loopback and private LAN addresses are accepted. A public address is refused
+/// unless the operator explicitly sets `PROJECTR_ALLOW_PUBLIC_BIND=1`.
+pub fn guarded_bind_host(requested: &str, allow_public: bool) -> Result<String, String> {
+    let trimmed = requested.trim();
+    if trimmed.is_empty() {
+        return Ok("127.0.0.1".to_string());
+    }
+    let Ok(addr) = trimmed.parse::<std::net::IpAddr>() else {
+        return Err(format!("bind host '{trimmed}' is not an IP address"));
+    };
+    if addr.is_loopback() || is_private_lan_ipv4(trimmed) {
+        return Ok(trimmed.to_string());
+    }
+    if allow_public {
+        return Ok(trimmed.to_string());
+    }
+    Err(format!(
+        "refusing to bind to public address {trimmed}; set PROJECTR_ALLOW_PUBLIC_BIND=1 to allow it"
+    ))
+}
+
+/// True only when `PROJECTR_ALLOW_PUBLIC_BIND` is set to a clear yes value.
+pub fn env_allow_public_bind() -> bool {
+    matches!(
+        std::env::var("PROJECTR_ALLOW_PUBLIC_BIND").ok().as_deref(),
+        Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("YES")
+    )
 }
 
 pub fn generate_device_engine_ini(host_ip: &str, http_port: u16, xmpp_port: u16) -> String {
@@ -1773,5 +1805,18 @@ mod tests {
         assert!(TargetDevicePlatform::parse("ps4_pro").unwrap().requires_lan_bridge());
         assert!(TargetDevicePlatform::parse("switch_oled").unwrap().requires_lan_bridge());
         assert!(!TargetDevicePlatform::parse("workstation").unwrap().requires_lan_bridge());
+    }
+
+    #[test]
+    fn bind_guard_allows_private_addresses_and_refuses_public_ones() {
+        use super::guarded_bind_host;
+        assert_eq!(guarded_bind_host("127.0.0.1", false).unwrap(), "127.0.0.1");
+        assert_eq!(guarded_bind_host("192.168.1.50", false).unwrap(), "192.168.1.50");
+        assert_eq!(guarded_bind_host("100.64.0.9", false).unwrap(), "100.64.0.9");
+        assert_eq!(guarded_bind_host("", false).unwrap(), "127.0.0.1");
+        assert!(guarded_bind_host("8.8.8.8", false).is_err());
+        assert!(guarded_bind_host("203.0.113.9", false).is_err());
+        assert_eq!(guarded_bind_host("203.0.113.9", true).unwrap(), "203.0.113.9");
+        assert!(guarded_bind_host("not-an-ip", true).is_err());
     }
 }

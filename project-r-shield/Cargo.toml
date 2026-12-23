@@ -13,6 +13,7 @@ name = "ProjectR-Shield"
 path = "src/main.rs"
 
 [dependencies]
+project-r-shared = { path = "../project-r-shared" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "version": "OT10",
+  "seasonNum": 0,
+  "label": "Online Test 10 (OT10 — Alpha)",
+  "engineLabel": "UE 4.12",
+  "ueGeneration": "ue4_legacy",
+  "defaultPlaylist": "Playlist_Campaign_TwinePeaks",
+  "playlists": [
+    "Playlist_Campaign_TwinePeaks",
+    "Playlist_DefaultDuo",
+    "Playlist_DefaultSquad"
+  ],
+  "features": {
+    "locker_v4": false,
+    "iostore": false,
+    "creative_v2": false,
+    "mobile_bridge": true,
+    "shop_ai": true
+  },
+  "offlineArgs": "-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=OT10",
+  "notes": ""
+}

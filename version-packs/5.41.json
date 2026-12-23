@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "version": "5.41",
+  "seasonNum": 5,
+  "label": "Chapter 1 Season 5 (v5.41)",
+  "engineLabel": "UE 4.20",
+  "ueGeneration": "ue4_legacy",
+  "defaultPlaylist": "Playlist_DefaultSolo",
+  "playlists": [
+    "Playlist_DefaultSolo",
+    "Playlist_DefaultDuo",
+    "Playlist_DefaultSquad"
+  ],
+  "features": {
+    "locker_v4": false,
+    "iostore": false,
+    "creative_v2": false,
+    "mobile_bridge": true,
+    "shop_ai": true
+  },
+  "offlineArgs": "-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=5.41",
+  "notes": ""
+}
