@@ -25,6 +25,9 @@
 #    WINDOWS_CERT_PFX_PATH) and WINDOWS_CERT_PASSWORD. Binaries are signed with
 #    installers\sign-windows.ps1 before they are copied into the bundles;
 #    without a certificate signing is skipped with a log line.
+#  - Windows installer: when Inno Setup 6 (ISCC.exe) is installed, the script
+#    builds ProjectR-Setup-Windows-x64.exe in the repository root from the
+#    bundle contents. Without ISCC.exe it logs a skip line and keeps the zip.
 
 param(
     [string]$LanIp = $(if ($env:PROJECTR_LAN_IP) { $env:PROJECTR_LAN_IP } else { "127.0.0.1" }),
@@ -374,6 +377,45 @@ if (-not $instCrlf.EndsWith("`r`n")) { $instCrlf += "`r`n" }
 Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/windows/WINDOWS-NOTES.md") -Destination (Join-Path $Win "WINDOWS-NOTES.md")
 Write-BundleReadme $Win "Windows PC & Handheld (x86_64)" "windows_pc_handheld" ($winBins -join "`r`n") "- Easiest setup: extract this zip, then double-click Install-ProjectR.bat (installs to %LOCALAPPDATA%\Programs\Project R and creates Desktop + Start Menu shortcuts) or Launch-ProjectR.bat (runs in place).`r`n- Launch-ProjectR.bat checks for ProjectR-Backend.exe, starts it in the background, waits, then starts ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.`r`n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).`r`n- If an .exe or .dll is listed as NOT INCLUDED above, build it on Windows with build_release.ps1 (Rust + MSBuild) or copy it into release_bin\ and run the script again.`r`n- See WINDOWS-NOTES.md."
 New-ZipBundle "ProjectR-Windows-PC-Handheld" "ProjectR-Windows-PC-Handheld.zip"
+
+# 3b. Optional Inno Setup installer (ProjectR-Setup-Windows-x64.exe).
+function Find-Iscc {
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { return $cmd.Source }
+    foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+        if (-not $base) { continue }
+        foreach ($rel in @("Inno Setup 6\ISCC.exe", "Programs\Inno Setup 6\ISCC.exe")) {
+            $candidate = Join-Path $base $rel
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        }
+    }
+    return $null
+}
+
+$iscc = Find-Iscc
+$setupIss = Join-Path $Root "installers/ProjectR-Setup.iss"
+if ($iscc -and (Test-Path -LiteralPath $setupIss -PathType Leaf)) {
+    Write-Log "Building Windows installer with Inno Setup: $iscc"
+    $releasePkg = Join-Path $Root "release_pkg"
+    if (Test-Path -LiteralPath $releasePkg) { Remove-Item -LiteralPath $releasePkg -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $releasePkg | Out-Null
+    Copy-Item -Path (Join-Path $Win "*") -Destination $releasePkg -Recurse -Force
+    $setupExe = Join-Path $Root "ProjectR-Setup-Windows-x64.exe"
+    if (Test-Path -LiteralPath $setupExe) { Remove-Item -LiteralPath $setupExe -Force }
+    & $iscc $setupIss
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setupExe -PathType Leaf)) {
+        throw "[build_release] ERROR: Inno Setup failed to build ProjectR-Setup-Windows-x64.exe."
+    }
+    Write-Log "Built ProjectR-Setup-Windows-x64.exe"
+    if (($env:WINDOWS_CERT_PFX_BASE64 -or $env:WINDOWS_CERT_PFX_PATH) -and (Test-Path -LiteralPath $signScript)) {
+        Write-Log "Signing Windows installer (WINDOWS_CERT_PFX_* is set)..."
+        & $signScript -Files @($setupExe)
+        if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: Windows installer signing failed." }
+    }
+    Remove-Item -LiteralPath $releasePkg -Recurse -Force -ErrorAction SilentlyContinue
+} else {
+    Write-Log "Inno Setup 6 (ISCC.exe) not found; skipping ProjectR-Setup-Windows-x64.exe (zip bundle is ready)."
+}
 
 # ---------------------------------------------------------------------------
 # 4. Linux & Steam Deck bundle

@@ -313,14 +313,19 @@ otherwise. Stop and fix on the first failure.
   `*.obj`, `target/`, and `dist/`. MSVC output will not be tracked.
   `Cargo.lock` is tracked now. Never commit certificates (`.pfx`, `.p12`),
   signing passwords, the Root CA private key, or `.pdb` files.
-- **GitHub Release publishing:** pushing a tag that starts with `v` (for
-  example `git tag v2.2.0 && git push origin v2.2.0`) runs
-  `windows-build.yml` and `bundles-linux-macos.yml`. Their `release` jobs use
-  the built-in `GITHUB_TOKEN` (`contents: write`) to create or update the
-  GitHub Release and upload `ProjectR-Windows-PC-Handheld.zip`,
-  `ProjectR-Linux-SteamDeck.tar.gz` and `ProjectR-Mac-AppleSilicon.zip`. No tag
-  has been pushed and no release asset exists yet; the first tagged run will
-  show whether it works.
+- **GitHub Release publishing:** pushing a tag that matches `v*`, `V*` or
+  `[0-9]*` (for example `git tag v2.3.0 && git push origin v2.3.0`, or a tag
+  like `V4`) runs `windows-build.yml` and `bundles-linux-macos.yml`. The
+  lowercase-only `v*` filter is gone, so `V4` tags also trigger the tag
+  workflows. Their `release` jobs use the built-in `GITHUB_TOKEN`
+  (`contents: write`) to create or update the GitHub Release and upload all
+  seven bundles plus `ProjectR-Setup-Windows-x64.exe` and the individual
+  Windows files (`ProjectR-Launcher.exe`, `ProjectR-Backend.exe`,
+  `ProjectR-Bot.exe`, `ProjectR-Shield.exe`, `ProjectR-E2E.exe`,
+  `ProjectR_Hook.dll`, `ProjectR_GS.dll`, and `project-r-backporter.exe` when
+  built). To publish to a tag that already exists without moving it, run each
+  workflow from `main` with the `release_tag` input set to that tag name (for
+  example `V4`).
 - **Windows code signing (optional):** add repository secrets
   `WINDOWS_CERT_PFX_BASE64` (base64 of your `.pfx`) and
   `WINDOWS_CERT_PASSWORD`. `build_release.ps1` then calls
@@ -329,11 +334,13 @@ otherwise. Stop and fix on the first failure.
   (SHA-256, timestamp `http://timestamp.digicert.com`). Local builds can use
   `WINDOWS_CERT_PFX_PATH` + `WINDOWS_CERT_PASSWORD` instead. Without these
   secrets the build stays unsigned and prints a skip line.
-- **Installer signing (optional):** after building the Inno Setup installer
-  (`ISCC.exe installers\ProjectR-Setup.iss`), run:
-  `powershell -File installers\sign-windows.ps1 -Files ProjectR-Setup-Windows-x64.exe`.
-  `build_release.ps1` does not run ISCC. No certificate is included in this
-  repository, so signing was not tested here.
+- **Installer build and signing (optional):** when Inno Setup 6 (`ISCC.exe`)
+  is installed, `build_release.ps1` runs `installers\ProjectR-Setup.iss` and
+  builds `ProjectR-Setup-Windows-x64.exe` in the repository root. It signs the
+  installer with `installers\sign-windows.ps1` when the Windows certificate
+  secrets are set. Without `ISCC.exe` it logs a skip line and keeps the zip.
+  CI installs Inno Setup 6 and fails if the installer is missing. No
+  certificate is included in this repository, so signing was not tested here.
 - **macOS signing (optional):** `build_release.sh` on macOS calls
   `installers/sign-macos-bundle.sh` for `dist/ProjectR-Mac-AppleSilicon.zip`
   when `PROJECTR_MACOS_SIGN_IDENTITY` is set. Secrets for the macOS workflow:

@@ -2,8 +2,13 @@ name: Linux and macOS Bundles
 
 on:
   push:
-    tags: [ "v*" ]
+    tags: [ "v*", "V*", "[0-9]*" ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing tag to publish release assets to (for example V4). Leave empty to build only."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -39,11 +44,16 @@ jobs:
       - name: Build all seven bundles (build_release.sh)
         run: bash build_release.sh
 
-      - name: Upload Linux bundle
+      - name: Upload Linux and utility bundles
         uses: actions/upload-artifact@v4
         with:
           name: ProjectR-Linux-SteamDeck
-          path: dist/ProjectR-Linux-SteamDeck.tar.gz
+          path: |
+            dist/ProjectR-Linux-SteamDeck.tar.gz
+            dist/ProjectR-Xbox-DevMode.zip
+            dist/ProjectR-PS4-PS5-JB.zip
+            dist/ProjectR-iOS-iPhone-iPad.zip
+            dist/ProjectR-Android-APK.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -80,12 +90,14 @@ jobs:
   release:
     name: Publish GitHub Release (tag)
     needs: [ bundles-linux, bundles-macos ]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
     steps:
-      - name: Download Linux bundle artifact
+      - name: Download Linux and utility bundle artifacts
         uses: actions/download-artifact@v4
         with:
           name: ProjectR-Linux-SteamDeck
@@ -102,9 +114,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="$GITHUB_REF_NAME"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --title "Project R $tag" --generate-notes
+          tag="$RELEASE_TAG"
+          if [ -z "$tag" ]; then
+            echo "::error::No release tag was selected. Set the release_tag workflow input."
+            exit 1
           fi
-          gh release upload "$tag" release-assets/ProjectR-Linux-SteamDeck.tar.gz release-assets/ProjectR-Mac-AppleSilicon.zip --clobber
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            if ! gh release create "$tag" --verify-tag --title "Project R $tag" --generate-notes; then
+              gh release view "$tag" >/dev/null 2>&1 || { echo "::error::Could not create or find release $tag."; exit 1; }
+            fi
+          fi
+          files=(
+            release-assets/ProjectR-Linux-SteamDeck.tar.gz
+            release-assets/ProjectR-Mac-AppleSilicon.zip
+            release-assets/ProjectR-Xbox-DevMode.zip
+            release-assets/ProjectR-PS4-PS5-JB.zip
+            release-assets/ProjectR-iOS-iPhone-iPad.zip
+            release-assets/ProjectR-Android-APK.zip
+          )
+          missing=0
+          for f in "${files[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing release asset $f"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          gh release upload "$tag" "${files[@]}" --clobber
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"

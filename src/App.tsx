@@ -269,13 +269,13 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Windows Desktop (x64)',
     family: 'Windows & Laptops',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Windows-x64.zip',
+    artifact: 'ProjectR-Windows-PC-Handheld.zip',
     notes: [
       'Direct local DX12 / Nanite / Lumen (UE5) or DX11/DX12 (UE4) playback on 127.0.0.1.',
       'Injects ProjectR_Hook.dll + ProjectR_GS.dll side-by-side with isolated Saved_ProjectR_* saves.',
     ],
     tutorialSteps: [
-      'Download ProjectR-Windows-x64.zip from GitHub Actions and extract everything into C:\\ProjectR\\.',
+      'Download ProjectR-Windows-PC-Handheld.zip from GitHub Releases and extract everything into C:\\ProjectR\\.',
       'Keep any archived Fortnite build (OT1 – v44.10) containing FortniteClient-Win64-Shipping.exe.',
       'Right-click ProjectR-Launcher.exe -> Run as Administrator, browse to your Fortnite folder, and click Auto-Detect Version.',
       'Click Prepare & Clone Client once, pick your Playlist and Bot Fill (0–99), and click Play Offline Session.',
@@ -288,14 +288,14 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Gaming Laptop (144Hz–240Hz DX12)',
     family: 'Windows & Laptops',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Windows-x64.zip',
+    artifact: 'ProjectR-Windows-PC-Handheld.zip',
     notes: [
       'Pre-tuned 1080p Borderless 144Hz+ DX12 profile with VSync disabled for low-latency laptop panels.',
       'Supports full Locker V4, ShopAI, STW PL 145, and 0–99 Bot Fill.',
     ],
     tutorialSteps: [
       'Plug in AC power, switch your laptop to Performance/Turbo mode, and enable Discrete GPU / MUX if supported.',
-      'Extract ProjectR-Windows-x64.zip to C:\\ProjectR\\ and run ProjectR-Launcher.exe as Administrator.',
+      'Extract ProjectR-Windows-PC-Handheld.zip to C:\\ProjectR\\ and run ProjectR-Launcher.exe as Administrator.',
       'Select Gaming Laptop (144Hz–240Hz DX12) in Play & Setup and click Prepare & Clone Client.',
       'Optional: under Windows Settings -> Display -> Graphics, set ProjectRClient-Win64-Shipping.exe to High Performance GPU.',
     ],
@@ -305,13 +305,13 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)',
     family: 'Workstations',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Windows-x64.zip / ProjectR-Linux-x64.tar.gz',
+    artifact: 'ProjectR-Windows-PC-Handheld.zip / ProjectR-Linux-SteamDeck.tar.gz',
     notes: [
       'High-end profile: 4K (3840×2160) DX12, VSync off, 240 FPS limit for Xeon / Threadripper / Core i9 / Ryzen 9 workstations with RTX or Radeon Pro GPUs.',
       'Runs the local backend, launcher, and game on 127.0.0.1 with Unlock All, ShopAI, STW PL 145, and 0–99 Bot Fill.',
     ],
     tutorialSteps: [
-      'Download ProjectR-Windows-x64.zip (or ProjectR-Linux-x64.tar.gz for a Linux workstation) and extract it to C:\\ProjectR\\ or ~/Applications/ProjectR/.',
+      'Download ProjectR-Windows-PC-Handheld.zip (or ProjectR-Linux-SteamDeck.tar.gz for a Linux workstation) and extract it to C:\\ProjectR\\ or ~/Applications/ProjectR/.',
       'Keep your archived Fortnite build with FortniteClient-Win64-Shipping.exe on a fast SSD.',
       'Run ProjectR-Launcher, browse to the build folder, select Workstation Desktop, and click Prepare & Clone Client.',
       'Click Play Offline Session. On Linux, start ./ProjectR-Backend and launch the client through Proton with the offline flags.',
@@ -322,7 +322,7 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Workstation Laptop (Mobile Workstation)',
     family: 'Workstations',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Windows-x64.zip / ProjectR-Linux-x64.tar.gz',
+    artifact: 'ProjectR-Windows-PC-Handheld.zip / ProjectR-Linux-SteamDeck.tar.gz',
     notes: [
       'Mobile workstation profile: 2560×1600 DX12, VSync off, 165 FPS limit, tuned for RTX Ada / Radeon Pro mobile GPUs.',
     ],
@@ -337,14 +337,14 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Windows Handheld (ROG Ally / Legion Go / MSI Claw)',
     family: 'Linux & Handhelds',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Windows-x64.zip',
+    artifact: 'ProjectR-Windows-PC-Handheld.zip',
     notes: [
       'Auto-generates 720p DX11 ES3.1 Performance Mode GameUserSettings.ini tailored for Z1 Extreme / Intel Arc handheld APUs.',
       'Built-in gamepad compatibility with VRR uncapped pacing.',
     ],
     tutorialSteps: [
       'Set your handheld TDP to 15W–25W and switch Control Mode to Gamepad.',
-      'Extract ProjectR-Windows-x64.zip, open ProjectR-Launcher.exe, and choose Windows Handheld.',
+      'Extract ProjectR-Windows-PC-Handheld.zip, open ProjectR-Launcher.exe, and choose Windows Handheld.',
       'Click Prepare & Clone Client to apply the 720p DX11 ES3.1 preset + VRR uncapped sync.',
       'Click Play Offline Session and play anywhere offline on 127.0.0.1.',
     ],
@@ -354,13 +354,13 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Linux Desktop (Ubuntu / Fedora / Arch / Proton)',
     family: 'Linux & Handhelds',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Linux-x64.tar.gz',
+    artifact: 'ProjectR-Linux-SteamDeck.tar.gz',
     notes: [
       'Native Linux x64 binaries (ProjectR-Backend, ProjectR-Launcher, ProjectR-Bot) run directly on Ubuntu, Fedora, Arch, Mint, Pop!_OS, and Bazzite.',
       'Launches your Win64 Fortnite folder through Proton Experimental / GE-Proton or Lutris/Heroic on 127.0.0.1:3551.',
     ],
     tutorialSteps: [
-      'Download ProjectR-Linux-x64.tar.gz from GitHub Actions, extract into ~/Applications/ProjectR/, and run chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot.',
+      'Download ProjectR-Linux-SteamDeck.tar.gz from GitHub Releases, extract into ~/Applications/ProjectR/, and run chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot.',
       'Start ./ProjectR-Backend (or ./ProjectR-Launcher -> Play Offline Session) so HTTP :3551 and XMPP :3552 listen on 127.0.0.1.',
       'Copy the generated DefaultEngine.ini into your Fortnite build at FortniteGame/Config/DefaultEngine.ini.',
       'Add FortniteClient-Win64-Shipping.exe in Steam (Proton Experimental / GE-Proton) or Lutris with the offline launch flags below and press Play.',
@@ -373,13 +373,13 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Steam Deck / Linux Handheld (SteamOS / Bazzite)',
     family: 'Linux & Handhelds',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Linux-x64.tar.gz',
+    artifact: 'ProjectR-Linux-SteamDeck.tar.gz',
     notes: [
       'Native x86_64 Linux binaries (ProjectR-Backend, ProjectR-Launcher, ProjectR-Bot) on 127.0.0.1.',
       'Pre-tuned 1280x720 60 FPS DX11 ES3.1 preset + native SteamOS controller support via Proton.',
     ],
     tutorialSteps: [
-      'Switch Steam Deck to Desktop Mode, extract ProjectR-Linux-x64.tar.gz to ~/ProjectR/, and run chmod +x on the binaries.',
+      'Switch Steam Deck to Desktop Mode, extract ProjectR-Linux-SteamDeck.tar.gz to ~/ProjectR/, and run chmod +x on the binaries.',
       'Open ./ProjectR-Launcher, pick Steam Deck / Linux Handheld, and click Export Device Config (creates 720p GameUserSettings.ini + DefaultEngine.ini).',
       'Copy DefaultEngine.ini into FortniteGame/Config/DefaultEngine.ini inside your Fortnite build folder.',
       'Add FortniteClient-Win64-Shipping.exe as a Non-Steam Game with Proton Experimental + offline launch flags, start ./ProjectR-Backend, and launch from Gaming Mode.',
@@ -392,7 +392,7 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Chromebook (ChromeOS Linux / Crostini / Android)',
     family: 'Linux & Handhelds',
     requiresLanBridge: false,
-    artifact: 'ProjectR-Linux-x64.tar.gz',
+    artifact: 'ProjectR-Linux-SteamDeck.tar.gz',
     notes: [
       'Runs ProjectR-Backend and ProjectR-Launcher natively inside ChromeOS Linux (Crostini Debian container) on 127.0.0.1:3551.',
       'Hardware GPU acceleration supported via chrome://flags/#crostini-gpu-support.',
@@ -400,7 +400,7 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     ],
     tutorialSteps: [
       'In ChromeOS Settings -> Advanced -> Developers, turn on "Linux development environment" (Crostini).',
-      'Download ProjectR-Linux-x64.tar.gz from GitHub Actions, move it to "Linux files", and extract with tar -xvf ProjectR-Linux-x64.tar.gz.',
+      'Download ProjectR-Linux-SteamDeck.tar.gz from GitHub Releases, move it to "Linux files", and extract with tar -xvf ProjectR-Linux-SteamDeck.tar.gz.',
       'Enable GPU acceleration by navigating to chrome://flags/#crostini-gpu-support, setting to Enabled, and restarting your Chromebook.',
       'In the Terminal, run chmod +x ProjectR-* and start ./ProjectR-Backend & so the local loopback server runs on 127.0.0.1:3551.',
       'Launch your local Fortnite build through Wine/Proton or side-by-side Android build pointing to local loopback.',
@@ -413,13 +413,13 @@ const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
     label: 'Mac (Apple Silicon M1–M6+ & Intel macOS)',
     family: 'Apple (Mac)',
     requiresLanBridge: false,
-    artifact: 'ProjectR-macOS-Universal.tar.gz',
+    artifact: 'ProjectR-Mac-AppleSilicon.zip',
     notes: [
       'Native Universal macOS binary (MacBook, iMac, Mac mini, Mac Studio, Mac Pro — arm64 Apple M1–M6+ & x86_64 Intel) packaged via lipo.',
       'Native Mac builds (up to v13.40) are detected at FortniteGame/Binaries/Mac/FortniteClient-Mac-Shipping.app/Contents/MacOS/FortniteClient-Mac-Shipping; Win64 builds run via Metal / CrossOver / Whisky / Game Porting Toolkit.',
     ],
     tutorialSteps: [
-      'Extract ProjectR-macOS-Universal.tar.gz to ~/Applications/ProjectR/ and run xattr -cr ~/Applications/ProjectR to clear macOS Gatekeeper quarantine.',
+      'Extract ProjectR-Mac-AppleSilicon.zip to ~/Applications/ProjectR/ and run xattr -cr ~/Applications/ProjectR to clear macOS Gatekeeper quarantine.',
       'Run ./ProjectR-Launcher, select Mac (Apple M1–M6+ & Intel macOS), browse to your Fortnite build folder, and click Prepare & Clone Client. Native Mac builds are detected automatically.',
       'Copy DefaultEngine.ini and GameUserSettings.ini into your Mac build FortniteGame/Saved/Config/MacClient/ (create the folder if needed), then click Play Offline Session to launch FortniteClient-Mac-Shipping.app.',
       'Win64 builds: open FortniteClient-Win64-Shipping.exe in CrossOver / Whisky / GPTK (D3DMetal + MSync enabled) with DefaultEngine.ini at FortniteGame/Config/DefaultEngine.ini and the offline launch flags.',
@@ -605,7 +605,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('download');
   const [githubRepo, setGithubRepo] = useState<string>(() => {
     try {
-      return window.localStorage.getItem('projectr_github_repo') || '';
+      return window.localStorage.getItem('projectr_github_repo') || 'sssssssfhhtgrfeg/Project-RV1';
     } catch {
       return '';
     }
@@ -1306,7 +1306,7 @@ export default function App() {
                           // Ignore storage restrictions
                         }
                       }}
-                      placeholder="username/project-r"
+                      placeholder="sssssssfhhtgrfeg/Project-RV1"
                       className="pr-input w-full font-mono text-xs"
                     />
                   </div>
@@ -1389,9 +1389,9 @@ export default function App() {
                     <div className="pr-card p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
                         <div className="pr-eyebrow">
-                          Apple M1–M6+ &amp; Intel
+                          Apple Silicon
                         </div>
-                        <h2 className="text-lg font-semibold text-white">macOS Universal</h2>
+                        <h2 className="text-lg font-semibold text-white">macOS Apple Silicon</h2>
                         <p className="text-xs text-zinc-400 leading-relaxed">
                           Extract the download and double-click <span className="font-mono text-zinc-200">Install-ProjectR.command</span>. It unlocks the app automatically and puts Project R in Applications.
                         </p>
@@ -1399,7 +1399,7 @@ export default function App() {
                       <div className="space-y-2">
                         {validSlug ? (
                           <a
-                            href={releaseUrl('ProjectR-macOS-Universal.tar.gz')}
+                            href={releaseUrl('ProjectR-Mac-AppleSilicon.zip')}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="pr-btn pr-btn-primary pr-btn-lg w-full"
@@ -1409,7 +1409,7 @@ export default function App() {
                           </a>
                         ) : (
                           <div className="pr-card-soft px-3 py-2 text-[11px] text-zinc-300">
-                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-macOS-Universal.tar.gz</span> on GitHub Releases.
+                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-Mac-AppleSilicon.zip</span> on GitHub Releases.
                           </div>
                         )}
                         <a
@@ -1436,7 +1436,7 @@ export default function App() {
                       <div className="space-y-2">
                         {validSlug ? (
                           <a
-                            href={releaseUrl('ProjectR-Linux-x64.tar.gz')}
+                            href={releaseUrl('ProjectR-Linux-SteamDeck.tar.gz')}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="pr-btn pr-btn-primary pr-btn-lg w-full"
@@ -1446,7 +1446,7 @@ export default function App() {
                           </a>
                         ) : (
                           <div className="pr-card-soft px-3 py-2 text-[11px] text-zinc-300">
-                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-Linux-x64.tar.gz</span> on GitHub Releases.
+                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-Linux-SteamDeck.tar.gz</span> on GitHub Releases.
                           </div>
                         )}
                         <a
