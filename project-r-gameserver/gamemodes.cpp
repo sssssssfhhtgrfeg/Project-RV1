@@ -12,6 +12,7 @@
 #include "playlist_registry.h"
 #include "rewards.h"
 #include "stw.h"
+#include "version_pack.h"
 
 #include <algorithm>
 #include <atomic>
@@ -32,6 +33,7 @@ std::atomic<uint64_t> g_tick_count{0};
 std::mutex g_playlist_mtx;
 std::string g_playlist_id = "Playlist_DefaultSolo";
 std::string g_build_version = "31.40";
+std::atomic<bool> g_playlist_explicit{false};
 PlaylistRules g_rules;
 MatchRuntime g_runtime;
 std::thread g_tick_thread;
@@ -610,9 +612,19 @@ bool GameModeManager::Start(uint16_t udp_port, uint32_t tick_rate_hz) {
         PlaylistRegistry::Instance().AddPlaylistCandidate("Playlist_DefaultSolo", "FortPlaylistAthena", "", false);
     }
 
+    // 1b. Version pack for the active build: register pack playlists and use
+    // the pack default playlist unless SetPlaylist chose one explicitly.
+    const VersionPackInfo pack = VersionPackStore::Instance().LoadForBuild(CurrentBuildVersion());
+    if (pack.Loaded) {
+        PlaylistRegistry::Instance().ApplyVersionPack(pack);
+    }
+
     // 2. Rules for the configured playlist.
     {
         std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        if (pack.Loaded && !g_playlist_explicit.load() && !pack.DefaultPlaylist.empty()) {
+            g_playlist_id = pack.DefaultPlaylist;
+        }
         g_rules = BuildRulesForPlaylist(g_playlist_id);
         g_runtime = MatchRuntime{};
         g_runtime.StormMaxPhases = g_rules.StormPhases;
@@ -646,6 +658,7 @@ bool GameModeManager::IsRunning() const {
 
 void GameModeManager::SetPlaylist(const std::string& playlist_id) {
     if (playlist_id.empty()) return;
+    g_playlist_explicit.store(true);
     PlaylistRules rules = BuildRulesForPlaylist(playlist_id);
     {
         std::lock_guard<std::mutex> lock(g_playlist_mtx);
@@ -670,8 +683,20 @@ void GameModeManager::SetPlaylist(const std::string& playlist_id) {
 }
 
 void GameModeManager::SetBuildVersion(const std::string& version) {
+    {
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        g_build_version = version;
+    }
+    const VersionPackInfo pack = VersionPackStore::Instance().LoadForBuild(version);
+    if (!pack.Loaded) return;
+    PlaylistRegistry::Instance().ApplyVersionPack(pack);
+    if (g_playlist_explicit.load() || pack.DefaultPlaylist.empty()) return;
+    const PlaylistRules rules = BuildRulesForPlaylist(pack.DefaultPlaylist);
     std::lock_guard<std::mutex> lock(g_playlist_mtx);
-    g_build_version = version;
+    if (g_playlist_explicit.load()) return;
+    g_playlist_id = pack.DefaultPlaylist;
+    g_rules = rules;
+    g_runtime.StormMaxPhases = g_rules.StormPhases;
 }
 
 std::string GameModeManager::CurrentBuildVersion() const {

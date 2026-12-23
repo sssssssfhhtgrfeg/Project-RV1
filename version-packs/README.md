@@ -111,10 +111,33 @@ sets another feed URL; the default is
    `supported: false`. With auto packs on, a valid unseen build is accepted as
    an auto pack (`supportLevel: "auto"`).
 
-Set `PROJECTR_VERSION_PACKS_DIR` to load curated packs from another folder.
-The loader also finds `version-packs/` next to the working directory
+Set `PROJECTR_VERSION_PACKS_DIR` to load curated packs from another folder. The loader also finds `version-packs/` next to the working directory
 automatically. `PROJECTR_AUTO_PACKS_DIR` sets the auto/synced pack folder
 (default `ProjectR_Data/version-packs`).
+
+## C++ game server
+
+`ProjectR_GS.dll` reads the same pack files through `version_pack.{h,cpp}`:
+
+- **Search order:** `<DLL folder>/version-packs`,
+  `<DLL folder>/ProjectR_Data/version-packs`, `PROJECTR_VERSION_PACKS_DIR`,
+  `PROJECTR_AUTO_PACKS_DIR`, `./version-packs`, `./ProjectR_Data/version-packs`.
+  An exact `<version>.json` wins. If no exact pack exists, the nearest lower
+  pack is used and marked `exact: false`.
+- `ProjectR_GS_SetBuildVersion` and server start load the pack for the active
+  build. The pack playlists are registered in `PlaylistRegistry` (tag
+  `pack:<version>`) and the pack `defaultPlaylist` is applied unless
+  `PROJECTR_PLAYLIST` or `ProjectR_GS_SetPlaylist` chose one explicitly.
+- `ProjectR_GS_DiscoveryJson` includes a `versionPack` object. The export
+  `ProjectR_GS_VersionPackJson` returns that JSON on its own.
+- `ProjectR-E2E.exe --e2e-test` has a version-pack step: it sets build `44.10`,
+  checks that the pack is loaded and exact, that season 44 matches, and that
+  the default playlist is registered and active. It then restores the previous
+  build.
+- Auto packs and feed sync stay in the Rust backend. The C++ server reads the
+  pack files that exist on disk, so run it from the bundle folder (or set
+  `PROJECTR_VERSION_PACKS_DIR`). Packs are data only; a new protocol or new
+  client checks still need code changes and real-device tests.
 
 ## Limits (be honest)
 

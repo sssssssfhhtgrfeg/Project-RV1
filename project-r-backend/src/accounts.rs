@@ -6,10 +6,12 @@
 //! token that is registered in the XMPP/party access-token registry, so the
 //! same token works for the launcher, XMPP WebSocket and game clients.
 
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Query, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -287,7 +289,49 @@ pub fn build_update_manifest(version: &str, url: &str, sha256: &str, notes: &str
     })
 }
 
+/// Default update archive name served by `GET /downloads/ProjectR-Windows-PC-Handheld.zip`.
+pub const DEFAULT_UPDATE_ARCHIVE: &str = "ProjectR-Windows-PC-Handheld.zip";
+
+/// Folder with update archives. `PROJECTR_DOWNLOADS_DIR`, else
+/// `./ProjectR_Data/downloads`.
+pub fn downloads_dir() -> PathBuf {
+    std::env::var("PROJECTR_DOWNLOADS_DIR")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("ProjectR_Data").join("downloads"))
+}
+
+/// True for a flat, safe file name (no folders, no `..`, ASCII only).
+pub fn is_safe_download_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 160
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+}
+
+/// SHA-256 of a local file as lowercase hex. Returns `None` when unreadable.
+pub fn file_sha256(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// `GET /api/projectr/updates/manifest` — auto-updater manifest for the launcher.
+/// The SHA-256 is taken from `PROJECTR_UPDATE_SHA256`, or computed from the
+/// local update archive when that file exists in the downloads folder.
 pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response {
     let version = std::env::var("PROJECTR_RELEASE_VERSION")
         .ok()
@@ -299,17 +343,61 @@ pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response
         .map(|ip| ip.clone())
         .unwrap_or_else(|_| "127.0.0.1".to_string());
     let default_url = format!(
-        "http://{}:{}/downloads/ProjectR-Windows-PC-Handheld.zip",
-        lan_ip, state.config.network.http_eos_port
+        "http://{}:{}/downloads/{}",
+        lan_ip, state.config.network.http_eos_port, DEFAULT_UPDATE_ARCHIVE
     );
     let url = std::env::var("PROJECTR_UPDATE_URL")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or(default_url);
-    let sha256 = std::env::var("PROJECTR_UPDATE_SHA256").unwrap_or_default();
+    let archive_path = downloads_dir().join(DEFAULT_UPDATE_ARCHIVE);
+    let sha256 = std::env::var("PROJECTR_UPDATE_SHA256")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| file_sha256(&archive_path).unwrap_or_default());
     let notes = std::env::var("PROJECTR_UPDATE_NOTES")
         .unwrap_or_else(|_| "Project R release with cross-play, hardware scaling and launcher updates.".to_string());
-    (StatusCode::OK, Json(build_update_manifest(&version, &url, &sha256, &notes))).into_response()
+    let mut manifest = build_update_manifest(&version, &url, &sha256, &notes);
+    if let Some(object) = manifest.as_object_mut() {
+        object.insert("downloadAvailable".to_string(), json!(archive_path.is_file()));
+    }
+    (StatusCode::OK, Json(manifest)).into_response()
+}
+
+/// `GET /downloads/:file` — serves update archives from [`downloads_dir`].
+pub async fn get_download(UrlPath(file): UrlPath<String>) -> Response {
+    if !is_safe_download_name(&file) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid download name.").into_response();
+    }
+    let path = downloads_dir().join(&file);
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let lower = file.to_ascii_lowercase();
+            let content_type = if lower.ends_with(".zip") {
+                "application/zip"
+            } else if lower.ends_with(".exe") {
+                "application/vnd.microsoft.portable-executable"
+            } else {
+                "application/octet-stream"
+            };
+            let mut response = (StatusCode::OK, bytes).into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static(content_type),
+            );
+            if let Ok(value) = axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
+                headers.insert(axum::http::header::CONTENT_DISPOSITION, value);
+            }
+            response
+        }
+        Err(_) => api_error(
+            StatusCode::NOT_FOUND,
+            format!("Download '{file}' was not found in {}.", downloads_dir().display()),
+        )
+        .into_response(),
+    }
 }
 
 #[cfg(test)]
@@ -335,6 +423,33 @@ mod tests {
         assert!(!constant_time_eq(&a, &b));
         assert!(validate_password("123").is_err());
         assert!(validate_password("1234").is_ok());
+    }
+
+    #[test]
+    fn download_names_are_flat_and_safe() {
+        assert!(is_safe_download_name("ProjectR-Windows-PC-Handheld.zip"));
+        assert!(is_safe_download_name("ProjectR-Launcher.update"));
+        assert!(!is_safe_download_name("../secret.zip"));
+        assert!(!is_safe_download_name("dir/file.zip"));
+        assert!(!is_safe_download_name("a\\b.zip"));
+        assert!(!is_safe_download_name(".hidden"));
+        assert!(!is_safe_download_name(""));
+        assert!(!is_safe_download_name("bad name.zip"));
+    }
+
+    #[test]
+    fn file_sha256_hashes_archives() {
+        let dir = std::env::temp_dir().join(format!("projectr_dl_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(DEFAULT_UPDATE_ARCHIVE);
+        std::fs::write(&file, b"abc").unwrap();
+        assert_eq!(
+            file_sha256(&file).as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        assert!(file_sha256(&dir.join("missing.zip")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

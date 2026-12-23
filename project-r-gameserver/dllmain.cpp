@@ -4,10 +4,21 @@
 #include "e2e_test.h"
 #include "events.h"
 #include "hardware_scaler.h"
+#include "version_pack.h"
 
+#include <cstdlib>
 #include <string>
 
 namespace {
+
+std::string ModuleDirectory(HMODULE module) {
+    char path[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameA(module, path, static_cast<DWORD>(sizeof(path)));
+    if (len == 0 || len >= static_cast<DWORD>(sizeof(path))) return "";
+    const std::string full(path, len);
+    const size_t slash = full.find_last_of("\\/");
+    return slash == std::string::npos ? "" : full.substr(0, slash);
+}
 
 void ConfigureFromEnvironment() {
     char value[256]{};
@@ -77,6 +88,12 @@ __declspec(dllexport) void ProjectR_GS_SetBuildVersion(const char* version) {
     if (version) {
         ProjectR::Server::GameModeManager::Instance().SetBuildVersion(version);
     }
+}
+
+__declspec(dllexport) const char* ProjectR_GS_VersionPackJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::VersionPackStore::Instance().CurrentJson();
+    return cached.c_str();
 }
 
 __declspec(dllexport) void ProjectR_GS_SetBotCount(uint32_t count) {
@@ -179,6 +196,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
     switch (ul_reason_for_call) {
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls(hModule);
+        ProjectR::Server::VersionPackStore::Instance().SetBaseDir(ModuleDirectory(hModule));
         ProjectR_GS_Init(7777, 60);
         break;
     case DLL_PROCESS_DETACH:

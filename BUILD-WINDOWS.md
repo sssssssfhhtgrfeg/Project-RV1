@@ -5,23 +5,23 @@ Use this file if you have MSVC / Visual Studio Build Tools and need to produce
 `ProjectR_GS.dll`, `ProjectR-E2E.exe`, the Rust `.exe` files, `ProjectR_Hook.dll`,
 and the seven release bundles.
 
-> **Status:** the project files, solution, and scripts are ready. No MSVC build
-> has run yet. The C++ sources were only stub-compiled on Linux with `g++` and
-> small fake Windows headers. Expect to fix real MSVC compile/link errors on
-> the first run. Do not remove features or exports to make it build.
+> **Status:** the project files, solution, and scripts are ready. All 19 C++
+> sources compile and link as Windows binaries in a mingw-w64 cross-compile
+> (`x86_64-windows-gnu`, Zig 0.13); no MSVC build has been confirmed yet.
+> `.github/workflows/windows-build.yml` runs MSVC on `windows-latest` and
+> prints compiler errors as annotations and in `windows-build-logs`. Do not
+> remove features or exports to make it build.
 
 ## 0. Get the right code
 
-`main` contains the current code: commit `3bd87d1` (merged from PR #3) has the
-Windows build fixes, installers, iOS/Android support, and the bot fix. This
-file, `BUILD-WINDOWS.md`, is in branch `freebuff/7594475e4c013e5a38ca830f`
-until its own PR is merged into `main`.
+`main` contains the current code (PR #7 merged the auto-update work; this
+guide and the Windows fixes are in the follow-up branch).
 
 ```powershell
 git clone https://github.com/sssssssfhhtgrfeg/Project-RV1.git
 cd Project-RV1
 git checkout main
-# If BUILD-WINDOWS.md is not in your checkout yet, get the branch that adds it:
+# If these fixes are not on main yet, use the branch that adds them:
 git fetch origin freebuff/7594475e4c013e5a38ca830f
 git checkout freebuff/7594475e4c013e5a38ca830f
 ```
@@ -63,9 +63,9 @@ rustc -vV                  # the 'host:' line must say x86_64-pc-windows-msvc
 - **Running MSVC alone is not enough** for a playable Windows bundle. Run the
   Cargo step too.
 
-Both C++ projects compile the same 17 sources. Keep it that way:
+Both C++ projects compile the same 18 sources. Keep it that way:
 
-- `project-r-gameserver.vcxproj` includes `dllmain.cpp` (DLL entry + 22
+- `project-r-gameserver.vcxproj` includes `dllmain.cpp` (DLL entry + 23
   `ProjectR_GS_*` exports). It must not include `e2e_main.cpp`.
 - `project-r-e2e.vcxproj` includes `e2e_main.cpp` (`main`). It must not include
   `dllmain.cpp`.
@@ -73,7 +73,10 @@ Both C++ projects compile the same 17 sources. Keep it that way:
   `creative.cpp`, `e2e_test.cpp`, `events.cpp`, `gamemodes.cpp`,
   `gameplay_modern.cpp`, `gameserver_net.cpp`, `hardware_scaler.cpp`,
   `metaverse.cpp`, `npcs.cpp`, `playlist_registry.cpp`, `rewards.cpp`,
-  `stw.cpp`, `ue_reflection.cpp`.
+  `stw.cpp`, `ue_reflection.cpp`, `version_pack.cpp`.
+- Winsock headers (`winsock2.h`, `ws2tcpip.h`) must come before `<windows.h>`
+  in files that include them directly (`gameserver_net.h` and `e2e_test.cpp`
+  do this now).
 - Build settings in both projects: toolset `v143`, C++20 (`stdcpp20`), x64,
   `/utf-8`, `WIN32_LEAN_AND_MEAN;NOMINMAX`, link `winhttp.lib;ws2_32.lib`.
 - `project-r-gameserver.sln` contains both projects, so one `msbuild` command
@@ -110,8 +113,10 @@ Notes:
     `project-r-hook\x64\Release\` (not used by the Rust hook), `target\release\`.
 - `ProjectR_Hook.dll` is a **Rust** cdylib. Do not look for it in
   `project-r-hook\x64\Release\`.
-- `Cargo.lock` is not committed (ignored by project rules), so Cargo resolves
-  current crate versions. If a new dependency version fails, fix or pin it.
+- `Cargo.lock` is committed, so Cargo uses the pinned crate versions. CI runs
+  `cargo build`, `cargo test` and `cargo check` with `--locked`. Run
+  `cargo update` only when you mean to upgrade dependencies, and commit the
+  new `Cargo.lock`.
 
 ## 4. Expected files
 
@@ -163,7 +168,7 @@ otherwise. Stop and fix on the first failure.
 - [ ] `project-r-gameserver\x64\Release\ProjectR_GS.dll` exists.
 - [ ] `project-r-gameserver\x64\Release\ProjectR-E2E.exe` exists.
 - [ ] `dumpbin /exports project-r-gameserver\x64\Release\ProjectR_GS.dll`
-      lists exactly these 22 exports (C names, no name mangling):
+      lists exactly these 23 exports (C names, no name mangling):
       `ProjectR_GS_Init`, `ProjectR_GS_Shutdown`, `ProjectR_GS_GetTickRate`,
       `ProjectR_GS_GetTickCount`, `ProjectR_GS_SetPlaylist`,
       `ProjectR_GS_SetBuildVersion`, `ProjectR_GS_SetBotCount`,
@@ -174,7 +179,7 @@ otherwise. Stop and fix on the first failure.
       `ProjectR_GS_EndEvent`, `ProjectR_GS_ActiveEventJson`,
       `ProjectR_GS_EventsCatalogJson`, `ProjectR_GS_PerformanceJson`,
       `ProjectR_GS_SetActivePlayerCount`, `ProjectR_GS_LastCrashReportPath`,
-      `ProjectR_GS_RunE2ETest`.
+      `ProjectR_GS_RunE2ETest`, `ProjectR_GS_VersionPackJson`.
 - [ ] Both projects built for `Release|x64` with zero errors. Fix all errors;
       warnings in `/SDL` or `/W3` are acceptable only if the build finishes.
 
@@ -186,6 +191,9 @@ otherwise. Stop and fix on the first failure.
       ```
       Prints `PASS` lines and exits with code 0 (`$LASTEXITCODE` = 0). HTTP
       steps are reported as skipped. Offline mode uses the in-memory UDP path.
+      Run it from the repository root or the extracted bundle folder so the
+      `version-pack` step finds `version-packs/44.10.json` (or set
+      `PROJECTR_VERSION_PACKS_DIR`).
 - [ ] Online (uses real WinHTTP + Winsock against the Rust backend):
       ```powershell
       .\project-r-gameserver\x64\Release\ProjectR-E2E.exe --e2e-test --backend .\target\release\ProjectR-Backend.exe
@@ -257,24 +265,24 @@ otherwise. Stop and fix on the first failure.
 
 ## 6. Known gaps and likely first-build errors
 
-1. **Real MSVC compile/link errors.** The C++ only passed `g++` with fake
-   headers. Real SDK headers may differ. Fix the code; keep the 22 exports and
-   all behavior.
-2. **Windows-only Rust code was never compiled.** Only `project-r-shared`
-   passed a Windows target check. Likely error spots:
-   - `project-r-hook/src/*.rs` (uses `retour`, `windows` 0.58, DllMain)
-   - `project-r-discord/src/main.rs` — the `#[cfg(windows)]` Discord IPC code
-   - `project-r-launcher/src/setup.rs` — DLL injection and `spawn_client_with_hook`
-   - `project-r-launcher/src/verify.rs` — `LoadLibraryW` hook export check
-   - `project-r-launcher/src/updater.rs` — Windows update helper
-   Cargo crates with C code (`ring`, `libudis86-sys`) need the MSVC tools;
-   they are present once Build Tools are installed.
+1. **MSVC compile/link errors are still possible.** The C++ compiles and links
+   for `x86_64-windows-gnu` (mingw-w64 headers, Zig 0.13), but MSVC's STL and
+   SDK headers can differ. The workflow now prints MSVC errors as annotations
+   and in `windows-build-logs`. Fix the code; keep the 23 exports and all
+   behavior. Fixed in this pass: `<winsock2.h>`/`<ws2tcpip.h>` include order,
+   `sin_addr.s_addr` initializers, missing `<cstdlib>`/`<cctype>` includes.
+2. **Windows Rust tests.** `project-r-backend` tests used `/bin/sh`; they now
+   use `cmd /C` on Windows. Real MSVC-only Rust code (`project-r-hook`,
+   `project-r-launcher` injection and updater Windows paths) still needs the
+   Windows CI run to confirm. Cargo crates with C code (`ring`,
+   `libudis86-sys`) need the MSVC tools; they are present once Build Tools are
+   installed.
 3. **SDK version mismatch.** Both `.vcxproj` files use
    `<WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>`. If
    MSBuild cannot resolve it, install a current Windows SDK or set the installed
    version in both files.
-4. **Fresh dependency versions.** `Cargo.lock` is ignored, so Cargo may pick
-   newer crates. Fix or pin what breaks.
+4. **Dependency versions.** `Cargo.lock` is committed and CI uses `--locked`,
+   so dependency versions are pinned. Run `cargo update` only on purpose.
 5. **Hook DLL location.** `ProjectR_Hook.dll` comes from cargo
    (`target\release\`), not from a C++ project.
 6. **Admin rights and antivirus.** DLL injection and binding ports 53/80/443
@@ -292,20 +300,47 @@ otherwise. Stop and fix on the first failure.
   `-projectr-version=`, and `PROJECTR_BUILD_VERSION`, `PROJECTR_SAVED_DIR`,
   `PROJECTR_PLAYLIST`, `PROJECTR_HOOK_DLL`.
 - Keep both DLLs injected right after the clone starts.
-- Keep the 22 `ProjectR_GS_*` exports and the 7 `ProjectR_Hook_*` exports.
+- Keep the 23 `ProjectR_GS_*` exports and the 7 `ProjectR_Hook_*` exports.
 - Do not commit `ProjectR_RootCA.key` or any `.crt` private material.
 - Keep the server loopback-only (`127.0.0.1`) unless the LAN bridge is enabled
   on purpose.
 
-## 8. Git and delivery
+## 8. Git, signing, releases and delivery
 
 - `.gitignore` ignores `*.exe`, `*.dll`, `x64/`, `Release/`, `*.pdb`, `*.lib`,
   `*.obj`, `target/`, and `dist/`. MSVC output will not be tracked.
-- Deliver the built files by attaching the `dist\` archives to a GitHub
-  Release, or use `git add -f` only if the user asks for binaries in the repo.
-- Never commit secrets, the Root CA private key, or `.pdb` files.
-- No GitHub Release assets exist yet. If `BUILD-WINDOWS.md` is not on `main`
-  yet, merge the docs PR (or use the branch) so other people can read it.
+  `Cargo.lock` is tracked now. Never commit certificates (`.pfx`, `.p12`),
+  signing passwords, the Root CA private key, or `.pdb` files.
+- **GitHub Release publishing:** pushing a tag that starts with `v` (for
+  example `git tag v2.2.0 && git push origin v2.2.0`) runs
+  `windows-build.yml` and `bundles-linux-macos.yml`. Their `release` jobs use
+  the built-in `GITHUB_TOKEN` (`contents: write`) to create or update the
+  GitHub Release and upload `ProjectR-Windows-PC-Handheld.zip`,
+  `ProjectR-Linux-SteamDeck.tar.gz` and `ProjectR-Mac-AppleSilicon.zip`. No tag
+  has been pushed and no release asset exists yet; the first tagged run will
+  show whether it works.
+- **Windows code signing (optional):** add repository secrets
+  `WINDOWS_CERT_PFX_BASE64` (base64 of your `.pfx`) and
+  `WINDOWS_CERT_PASSWORD`. `build_release.ps1` then calls
+  `installers\sign-windows.ps1` on the Rust `.exe`/`.dll` files and the MSVC
+  `ProjectR_GS.dll` / `ProjectR-E2E.exe` before copying them into the bundle
+  (SHA-256, timestamp `http://timestamp.digicert.com`). Local builds can use
+  `WINDOWS_CERT_PFX_PATH` + `WINDOWS_CERT_PASSWORD` instead. Without these
+  secrets the build stays unsigned and prints a skip line.
+- **Installer signing (optional):** after building the Inno Setup installer
+  (`ISCC.exe installers\ProjectR-Setup.iss`), run:
+  `powershell -File installers\sign-windows.ps1 -Files ProjectR-Setup-Windows-x64.exe`.
+  `build_release.ps1` does not run ISCC. No certificate is included in this
+  repository, so signing was not tested here.
+- **macOS signing (optional):** `build_release.sh` on macOS calls
+  `installers/sign-macos-bundle.sh` for `dist/ProjectR-Mac-AppleSilicon.zip`
+  when `PROJECTR_MACOS_SIGN_IDENTITY` is set. Secrets for the macOS workflow:
+  `MACOS_SIGN_IDENTITY`, `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD` and
+  (optional) `MACOS_NOTARY_PROFILE`. The script signs each Mach-O binary and
+  submits the zip with `xcrun notarytool` when a notary profile is set. It was
+  not run on macOS here.
+- **USB/offline delivery:** attach the `dist\` archives from a GitHub Release,
+  or use `git add -f` only if the user asks for binaries in the repo.
 
 ## 9. Short version (copy-paste)
 

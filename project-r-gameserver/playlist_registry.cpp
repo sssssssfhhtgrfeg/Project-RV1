@@ -420,6 +420,20 @@ void PlaylistRegistry::ScanConfiguredBuildDirectory() {
     }
 }
 
+void PlaylistRegistry::ApplyVersionPack(const VersionPackInfo& pack) {
+    if (!pack.Loaded) return;
+    const std::string version = pack.Version.empty() ? "unknown" : pack.Version;
+    std::vector<std::string> ids = pack.Playlists;
+    if (!pack.DefaultPlaylist.empty() &&
+        std::find(ids.begin(), ids.end(), pack.DefaultPlaylist) == ids.end()) {
+        ids.insert(ids.begin(), pack.DefaultPlaylist);
+    }
+    for (const auto& id : ids) {
+        const std::string path = "/Game/ProjectR/VersionPacks/" + version + "/" + id + "." + id;
+        AddPlaylistCandidate(id, "FortPlaylistAthena", path, false, {"pack:" + version});
+    }
+}
+
 const std::vector<DiscoveredPlaylist>& PlaylistRegistry::Playlists() const {
     return Playlists_;
 }
@@ -510,6 +524,7 @@ std::string PlaylistRegistry::BuildDiscoveryJson(const std::string& build_versio
           "\"ServerAttemptInteract\",\"ServerCraftSchematic\",\"ServerSelfRevive\",\"ServerSendPing\","
           "\"UIpNetDriver::TickFlush\",\"ServerAcknowledgePossession\",\"HandleStartingNewPlayer\","
           "\"UWorld::NotifyControlMessage\"]";
+    os << ",\"versionPack\":" << VersionPackStore::Instance().CurrentJson();
     os << "}";
     return os.str();
 }

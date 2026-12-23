@@ -5,6 +5,13 @@
 // (UIpNetDriver::TickFlush, ServerAcknowledgePossession, HandleStartingNewPlayer,
 // UWorld::NotifyControlMessage for NMT_Hello / NMT_Login / NMT_Join).
 
+// Winsock must come before <windows.h> (which ue_reflection.h includes).
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "ue_reflection.h"
 #include "gamemodes.h"
 

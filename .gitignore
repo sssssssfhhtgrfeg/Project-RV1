@@ -68,7 +68,6 @@ id_ed25519*
 
 # Rust build artifacts
 target/
-Cargo.lock
 
 # .NET build artifacts
 bin/
