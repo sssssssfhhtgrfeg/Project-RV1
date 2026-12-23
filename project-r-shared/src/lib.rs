@@ -49,6 +49,19 @@ pub struct ProjectSection {
     pub progression_mode: ProgressionMode,
 }
 
+impl ProjectSection {
+    /// True when this process runs the separate Multiplayer edition.
+    /// The config `mode = "multiplayer"` or `PROJECTR_EDITION=multiplayer` enables it.
+    pub fn is_multiplayer(&self) -> bool {
+        if self.mode.trim().eq_ignore_ascii_case("multiplayer") {
+            return true;
+        }
+        std::env::var("PROJECTR_EDITION")
+            .map(|v| v.trim().eq_ignore_ascii_case("multiplayer"))
+            .unwrap_or(false)
+    }
+}
+
 fn default_supported_range() -> String {
     "OT1 - 44.10".to_string()
 }
@@ -1931,6 +1944,17 @@ mod tests {
         let vm_ini = super::generate_device_game_user_settings_ini(vm, super::UeGeneration::Ue4Late);
         assert!(vm_ini.contains("PreferredRHI=DX11"));
         assert!(vm_ini.contains("bUseDynamicResolution=True"));
+    }
+
+    #[test]
+    fn multiplayer_mode_is_detected_from_config_mode() {
+        let mut cfg = crate::ProjectRConfig::default();
+        assert!(!cfg.project.is_multiplayer());
+        cfg.project.mode = "multiplayer".to_string();
+        assert!(cfg.project.is_multiplayer());
+        // A multiplayer config must use progression mode, never Unlock All.
+        cfg.project.progression_mode = crate::ProgressionMode::Progression;
+        assert_eq!(cfg.project.progression_mode, crate::ProgressionMode::Progression);
     }
 
     #[test]

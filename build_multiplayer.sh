@@ -23,6 +23,7 @@ fi
 cp -f "$ROOT/packaging/multiplayer/ProjectR.toml" "$STAGE/win/ProjectR.toml"
 cp -f "$ROOT/packaging/multiplayer/Launch-ProjectR-Multiplayer.bat" "$STAGE/win/Launch-ProjectR-Multiplayer.bat"
 cp -f "$ROOT/installers/Install-ProjectR-Multiplayer.bat" "$STAGE/win/Install-ProjectR-Multiplayer.bat"
+cp -f "$ROOT/installers/Install-ProjectR-Sprites.ps1" "$STAGE/win/Install-ProjectR-Sprites.ps1"
 cp -f "$ROOT/packaging/multiplayer/MULTIPLAYER.md" "$STAGE/win/MULTIPLAYER.md"
 rm -f "$STAGE/win/Install-ProjectR.bat" "$STAGE/win/Launch-ProjectR.bat"
 (cd "$STAGE/win" && zip -qr "$DIST/ProjectR-Multiplayer-Windows.zip" .)
@@ -32,9 +33,13 @@ cp -f "$ROOT/packaging/multiplayer/ProjectR.toml" "$STAGE/linux/ProjectR.toml"
 cp -f "$ROOT/packaging/multiplayer/MULTIPLAYER.md" "$STAGE/linux/MULTIPLAYER.md"
 cp -f "$ROOT/installers/setup-multiplayer-server.sh" "$STAGE/linux/setup-multiplayer-server.sh"
 cp -f "$ROOT/packaging/multiplayer/Launch-ProjectR-Multiplayer.sh" "$STAGE/linux/Launch-ProjectR-Multiplayer.sh"
-for cand in "$ROOT/target/release/ProjectR-Backend" "$ROOT/release_bin/ProjectR-Backend" "$ROOT/release_bin/linux/ProjectR-Backend"; do
-  if [[ -x "$cand" ]]; then install -m 0755 "$cand" "$STAGE/linux/ProjectR-Backend"; break; fi
+BACKEND_ADDED=0
+for cand in "${PROJECTR_BACKEND_BIN:-}" "$ROOT/dist/ProjectR-Linux-SteamDeck/ProjectR-Backend" "$ROOT/release-assets/ProjectR-Linux-SteamDeck/ProjectR-Backend" "$ROOT/target/release/ProjectR-Backend" "$ROOT/release_bin/ProjectR-Backend" "$ROOT/release_bin/linux/ProjectR-Backend"; do
+  if [[ -n "$cand" && -x "$cand" ]]; then install -m 0755 "$cand" "$STAGE/linux/ProjectR-Backend"; BACKEND_ADDED=1; break; fi
 done
+if [[ "$BACKEND_ADDED" -eq 0 ]]; then
+  echo "WARN: no Linux ProjectR-Backend binary found; multiplayer server tar will contain install scripts only."
+fi
 chmod +x "$STAGE/linux"/*.sh
 tar -C "$STAGE/linux" -czf "$DIST/ProjectR-Multiplayer-Linux-Server.tar.gz" .
 rm -rf "$STAGE"

@@ -31,7 +31,7 @@
 - **Discord `/news`** — previews or posts the holiday / 12.41 teaser to `DISCORD_NEWS_CHANNEL_ID` (now 21 slash commands).
 - **MSVC + .NET + DirectX packaging** — Windows CI builds Release|x64 with MSVC, publishes the Backport Studio helper as a self-contained .NET single-file exe, ships `Install-ProjectR-Prereqs.ps1`, and Linux/macOS runners no longer rebuild Windows bundles.
 - **Cloud gaming PCs** — Shadow PC, Stim.io, AirGPU, Paperspace, and other Windows cloud VMs use the VM preset. Aliases `cloud_pc`, `shadow`, `stim`, `stim.io`, `airgpu`, `paperspace` map to `virtual_machine`; see [packaging/cloud/CLOUD-GAMING-PCS.md](packaging/cloud/CLOUD-GAMING-PCS.md). Not live-tested on a cloud subscription.
-- **Unlock All styles and sprites** — the cosmetic catalog now lists all released items (16,717; 525 unreleased items excluded) with per-item style channels and add/remove/activate/reset controls via `POST /api/vault/style`. The portal sync button warms all released sprite PNGs (`warmReleasedSprites`; 16,717 cached locally in this build).
+- **Unlock All styles and sprites** — the cosmetic catalog now lists all released items (16,717; 525 unreleased items excluded) with per-item style channels and add/remove/activate/reset controls via `POST /api/vault/style`. The portal sync button warms all released sprite PNGs (`warmReleasedSprites`; 16,717 cached locally in this build). Releases ship `ProjectR-Released-Sprites.zip`, built from `config/released-sprites.json` by `node scripts/build-sprite-pack.mjs`, and the Windows/Linux installers copy the sprites into the cache on install.
 - **Site security** — the public site sends CSP, HSTS, no-referrer, frame-deny, COOP/CORP, and permissions headers; blocks non-GET/HEAD requests and common scanner paths; and publishes `/.well-known/security.txt`.
 - **Separate Multiplayer edition (progression only)** — see [packaging/multiplayer/MULTIPLAYER.md](packaging/multiplayer/MULTIPLAYER.md). Own Windows installer, Linux server installer (`projectr-multiplayer`), config, data folder (`multiplayer_data/`), and ports (portal 3100, backend 3651, XMPP 3652, admin 3653, UDP 7778). `PROJECTR_EDITION=multiplayer` forces progression mode and rejects Unlock All. Offline files and saves never sync with it. Separate site: [project-r-multiplayer.freebuff.site](https://project-r-multiplayer-42pxnu.freebuff.site) (source in `website-multiplayer/`). Bundles: `dist/ProjectR-Multiplayer-Windows.zip` and `dist/ProjectR-Multiplayer-Linux-Server.tar.gz` via `bash build_multiplayer.sh`. Live two-client play and real installs are not tested yet.
 
@@ -136,7 +136,8 @@ Full zero-to-MSVC tutorial (Visual Studio Build Tools, Rust MSVC, .NET 10, Direc
 - `PROJECTR_PLATFORM=linux_steam_deck` (plus your OS default) — platform hints.
 - `DISCORD_NEWS_CHANNEL_ID` — target channel for `/news`; `DISCORD_BOT_TOKEN` — bot auth.
 - `PROJECTR_BUNDLES_ONLY=all|windows|linux|macos` — scope `build_release.sh`.
-- `PROJECTR_EDITION=multiplayer` — enable the separate Multiplayer edition. It forces progression mode and uses `PROJECTR_MULTIPLAYER_DATA_DIR` (default `multiplayer_data/`). Add `PORT=3100` and `PROJECTR_HTTP_PORT=3651` to run beside offline.
+- `PROJECTR_EDITION=multiplayer` — enable the separate Multiplayer edition. The Node portal, Rust backend, and Discord bot all reject or ignore Unlock All and force progression mode. It uses `PROJECTR_MULTIPLAYER_DATA_DIR` (default `multiplayer_data/`). Add `PORT=3100` and `PROJECTR_HTTP_PORT=3651` to run beside offline.
+- `node scripts/build-sprite-pack.mjs --out dist/ProjectR-Released-Sprites.zip` — build the released sprite pack from `config/released-sprites.json` (16,717 released items; 525 unreleased items excluded).
 - `PROJECTR_MULTIPLAYER_DATA_DIR=<dir>` — multiplayer-only data folder. It never writes offline `ProjectR_Data/`.
 - `PROJECTR_LAN_IP=<private-ip>` — LAN bridge address baked into a bundle; keep admin ports loopback.
 
@@ -149,7 +150,8 @@ Full zero-to-MSVC tutorial (Visual Studio Build Tools, Rust MSVC, .NET 10, Direc
 - C++ DLLs compile in the MSVC Release|x64 workflow; stub/offline E2E passes. A real Fortnite client, DLL injection, live reflection, XMPP lobby refresh, and two-player sessions were **not** run in this environment.
 - Real `.pak`/`.utoc` scanning, AES, and Oodle decoding depend on your build and optional `unpak`/`retoc` sidecars; synthetic container tests pass, real seasonal containers are unverified.
 - Hardware probes are compile-tested on Linux; Windows WMI/CIM and macOS `sysctl` paths need a run on real machines.
-- Multiplayer edition: the portal rejection of Unlock All and the separate data folder are covered by typecheck and local checks; a real Windows install, systemd server install, cloud PC run, and two-client multiplayer match were **not** tested here.
+- Multiplayer edition: Unlock All rejection is covered by Rust tests (`project-r-backend` multiplayer enforcement and `project-r-shared` mode test) plus portal API checks, and the separate data folder is covered by local checks. A real Windows install, systemd server install, cloud PC run, and two-client multiplayer match were **not** tested here.
+- Sprite pack: the pack builder is tested with a 40-sprite subset from the local cache; a full 16,717-sprite pack is built in CI and was not uploaded in this environment.
 - Site headers: verified locally in worker code and after deploy; site behavior was not manually reviewed in a browser.
 - Use the [Live Era Test Checklist](docs/LIVE-ERA-TEST-CHECKLIST.md) to record results from OT1 through v44.10+ before calling a build live-ready.
 

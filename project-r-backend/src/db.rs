@@ -20,6 +20,29 @@ pub struct VaultStore {
 }
 
 impl VaultStore {
+    fn is_multiplayer(&self) -> bool {
+        self.config.project.is_multiplayer()
+    }
+
+    /// Multiplayer edition allows progression mode only. Convert any old unlock_all
+    /// vault loaded from a shared/copied database into a fresh progression vault.
+    fn enforce_progression_vault(&self, existing: AccountVault) -> AccountVault {
+        if !self.is_multiplayer() || existing.progression_mode == ProgressionMode::Progression {
+            return existing;
+        }
+        let mut rebuilt = crate::catalog::build_default_vault(
+            &existing.account_id,
+            &existing.display_name,
+            ProgressionMode::Progression,
+            existing.vbucks,
+            existing.return_tickets,
+        );
+        rebuilt.purchase_history = existing.purchase_history;
+        rebuilt.xp = existing.xp;
+        rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
+        rebuilt
+    }
+
     pub fn open(config: &ProjectRConfig) -> Result<Arc<Self>, String> {
         let db_dir = Path::new(&config.storage.database_dir);
         fs::create_dir_all(db_dir)
@@ -81,7 +104,14 @@ impl VaultStore {
         display_name: &str,
     ) -> Result<AccountVault, String> {
         if let Some(cached) = self.cache.get(account_id) {
-            return Ok(cached.value().clone());
+            let value = cached.value().clone();
+            drop(cached);
+            if self.is_multiplayer() && value.progression_mode != ProgressionMode::Progression {
+                let rebuilt = self.enforce_progression_vault(value);
+                self.save_account(&rebuilt)?;
+                return Ok(rebuilt);
+            }
+            return Ok(value);
         }
 
         let read_txn = self
@@ -92,22 +122,36 @@ impl VaultStore {
             .open_table(ACCOUNTS_TABLE)
             .map_err(|e| format!("redb open_table failed: {e}"))?;
 
-        if let Some(raw) = table
+        let existing_json = table
             .get(account_id)
             .map_err(|e| format!("redb get failed: {e}"))?
-        {
-            let vault: AccountVault = serde_json::from_str(raw.value())
-                .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))?;
-            self.cache.insert(account_id.to_string(), vault.clone());
-            return Ok(vault);
-        }
+            .map(|raw| raw.value().to_string());
         drop(table);
         drop(read_txn);
 
+        if let Some(json) = existing_json {
+            let vault: AccountVault = serde_json::from_str(&json)
+                .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))?;
+            let was_unlock_all = vault.progression_mode != ProgressionMode::Progression;
+            let vault = self.enforce_progression_vault(vault);
+            if self.is_multiplayer() && was_unlock_all {
+                // Persist the conversion so an old unlock_all save cannot return.
+                self.save_account(&vault)?;
+            } else {
+                self.cache.insert(account_id.to_string(), vault.clone());
+            }
+            return Ok(vault);
+        }
+
+        let start_mode = if self.is_multiplayer() {
+            ProgressionMode::Progression
+        } else {
+            self.config.project.progression_mode
+        };
         let mut vault = crate::catalog::build_default_vault(
             account_id,
             display_name,
-            self.config.project.progression_mode,
+            start_mode,
             self.config.economy.starting_vbucks,
             self.config.economy.starting_return_tickets,
         );
@@ -171,6 +215,9 @@ impl VaultStore {
         let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut vault = self.get_or_create_account(account_id, "ProjectRUser")?;
         mutator(&mut vault)?;
+        if self.is_multiplayer() {
+            vault.progression_mode = ProgressionMode::Progression;
+        }
         vault.updated_at = chrono::Utc::now();
         self.save_account(&vault)?;
         Ok(vault)
@@ -190,6 +237,9 @@ impl VaultStore {
         let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut vault = self.get_or_create_account(account_id, "ProjectRUser")?;
         if mutator(&mut vault)? {
+            if self.is_multiplayer() {
+                vault.progression_mode = ProgressionMode::Progression;
+            }
             vault.updated_at = chrono::Utc::now();
             self.save_account(&vault)?;
         }
@@ -201,6 +251,9 @@ impl VaultStore {
         account_id: &str,
         mode: ProgressionMode,
     ) -> Result<AccountVault, String> {
+        if self.is_multiplayer() && mode != ProgressionMode::Progression {
+            return Err("Unlock All is disabled in the multiplayer edition. Only progression mode is allowed.".to_string());
+        }
         let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
         let existing = self.get_or_create_account(account_id, "ProjectRUser")?;
         let mut rebuilt = crate::catalog::build_default_vault(
@@ -383,5 +436,52 @@ impl VaultStore {
         }
         out.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
         Ok(out)
+    }
+}
+
+
+#[cfg(test)]
+mod multiplayer_enforcement_tests {
+    use super::*;
+
+    fn temp_config(name: &str) -> ProjectRConfig {
+        let dir = std::env::temp_dir().join(format!("projectr-mp-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut cfg = ProjectRConfig::default();
+        cfg.project.mode = "multiplayer".to_string();
+        cfg.project.progression_mode = ProgressionMode::Progression;
+        cfg.storage.database_dir = dir.to_string_lossy().to_string();
+        cfg.storage.database_file = dir.join("vault.redb").to_string_lossy().to_string();
+        cfg
+    }
+
+    #[test]
+    fn multiplayer_rejects_unlock_all_and_forces_progression() {
+        let cfg = temp_config("reject");
+        let store = VaultStore::open(&cfg).expect("open store");
+        let err = store
+            .switch_progression_mode("ProjectR_OfflineUser", ProgressionMode::UnlockAll)
+            .expect_err("unlock_all must be rejected in multiplayer");
+        assert!(err.contains("Unlock All is disabled"));
+        let vault = store.get_or_create_account("ProjectR_OfflineUser", "Player").unwrap();
+        assert_eq!(vault.progression_mode, ProgressionMode::Progression);
+        let switched = store
+            .switch_progression_mode("ProjectR_OfflineUser", ProgressionMode::Progression)
+            .unwrap();
+        assert_eq!(switched.progression_mode, ProgressionMode::Progression);
+        let _ = fs::remove_dir_all(&cfg.storage.database_dir);
+    }
+
+    #[test]
+    fn offline_still_allows_unlock_all() {
+        let mut cfg = temp_config("offline");
+        cfg.project.mode = "offline_single_player".to_string();
+        cfg.project.progression_mode = ProgressionMode::UnlockAll;
+        let store = VaultStore::open(&cfg).expect("open store");
+        let switched = store
+            .switch_progression_mode("ProjectR_OfflineUser", ProgressionMode::UnlockAll)
+            .unwrap();
+        assert_eq!(switched.progression_mode, ProgressionMode::UnlockAll);
+        let _ = fs::remove_dir_all(&cfg.storage.database_dir);
     }
 }

@@ -666,9 +666,12 @@ export function resolveItemStyleState(
   for (const base of getVariantChannels(meta)) {
     seenChannels.add(base.channel.toLowerCase());
     const overrideOwned = override.owned?.[base.channel];
+    const channelHidden = hidden.has(base.channel.toLowerCase());
     const ownedSet = Array.isArray(overrideOwned)
       ? new Set(overrideOwned.map((t) => t.toLowerCase()))
-      : null;
+      : channelHidden
+        ? new Set<string>()
+        : null;
     const options: CosmeticVariantOption[] = base.options.map((o) => ({ ...o }));
     if (ownedSet) {
       // Custom style tags added for this cosmetic are kept alongside API options.

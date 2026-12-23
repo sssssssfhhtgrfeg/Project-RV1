@@ -2163,7 +2163,7 @@ async fn admin_toggle_progression(
                 })),
             )
         }
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(e) => api_error(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -3029,7 +3029,12 @@ async fn main() {
         )
         .init();
 
-    let config = ProjectRConfig::load_or_default(StdPath::new("ProjectR.toml"));
+    let mut config = ProjectRConfig::load_or_default(StdPath::new("ProjectR.toml"));
+    if config.project.is_multiplayer() {
+        config.project.mode = "multiplayer".to_string();
+        config.project.progression_mode = project_r_shared::ProgressionMode::Progression;
+        tracing::info!("[ProjectR-Backend] Multiplayer edition: progression mode enforced (Unlock All disabled).");
+    }
     let store = match VaultStore::open(&config) {
         Ok(s) => s,
         Err(e) => {

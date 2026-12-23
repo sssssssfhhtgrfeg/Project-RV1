@@ -389,6 +389,9 @@ jobs:
           PROJECTR_BUNDLES_ONLY: linux
         run: bash build_release.sh
 
+      - name: Build released sprite pack
+        run: node scripts/build-sprite-pack.mjs --out dist/ProjectR-Released-Sprites.zip
+
       - name: Upload Linux and utility bundles
         uses: actions/upload-artifact@v4
         with:
@@ -399,6 +402,7 @@ jobs:
             dist/ProjectR-PS4-PS5-JB.zip
             dist/ProjectR-iOS-iPhone-iPad.zip
             dist/ProjectR-Android-APK.zip
+            dist/ProjectR-Released-Sprites.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -474,9 +478,11 @@ jobs:
         run: |
           mkdir -p dist
           unzip -q -o release-assets/ProjectR-Windows-PC-Handheld.zip -d dist
+          tar -xzf release-assets/ProjectR-Linux-SteamDeck.tar.gz -C dist
           bash build_multiplayer.sh
           cp dist/ProjectR-Multiplayer-Windows.zip release-assets/
           cp dist/ProjectR-Multiplayer-Linux-Server.tar.gz release-assets/
+          ls -lh release-assets/ProjectR-Multiplayer-* release-assets/ProjectR-Released-Sprites.zip
 
       - name: Extract easy install files
         run: |
@@ -487,6 +493,7 @@ jobs:
             "ProjectR-Windows-PC-Handheld/Install-ProjectR-Cert.bat" \
             "ProjectR-Windows-PC-Handheld/install-root-ca.ps1" \
             "ProjectR-Windows-PC-Handheld/Install-ProjectR-Prereqs.ps1" \
+            "ProjectR-Windows-PC-Handheld/Install-ProjectR-Sprites.ps1" \
             "ProjectR-Windows-PC-Handheld/ProjectR.toml" \
             "ProjectR-Windows-PC-Handheld/WINDOWS-NOTES.md" \
             -d release-assets/easy
@@ -522,6 +529,7 @@ jobs:
             release-assets/ProjectR-Android-APK.zip
             release-assets/ProjectR-Multiplayer-Windows.zip
             release-assets/ProjectR-Multiplayer-Linux-Server.tar.gz
+            release-assets/ProjectR-Released-Sprites.zip
           )
           missing=0
           for f in "${unix_assets[@]}"; do
@@ -530,7 +538,7 @@ jobs:
               missing=1
             fi
           done
-          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ] || [ "${#easy[@]}" -lt 7 ] || [ "$missing" -ne 0 ]; then
+          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ] || [ "${#easy[@]}" -lt 8 ] || [ "$missing" -ne 0 ]; then
             echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]}, easy files: ${#easy[@]}, unix missing: $missing)."
             exit 1
           fi

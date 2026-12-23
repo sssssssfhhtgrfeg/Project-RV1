@@ -362,6 +362,7 @@ open(sys.argv[2], "wb").write(data)
 PY
 cp -f "$ROOT/installers/install-root-ca.ps1" "$WIN/install-root-ca.ps1"
 cp -f "$ROOT/installers/Install-ProjectR-Prereqs.ps1" "$WIN/Install-ProjectR-Prereqs.ps1"
+cp -f "$ROOT/installers/Install-ProjectR-Sprites.ps1" "$WIN/Install-ProjectR-Sprites.ps1"
 python3 - "$ROOT/installers/Install-ProjectR-Cert.bat" "$WIN/Install-ProjectR-Cert.bat" <<'PY'
 import sys
 data = open(sys.argv[1], "rb").read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
