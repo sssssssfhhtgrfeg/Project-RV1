@@ -3,10 +3,15 @@ name: Windows Bundle (Rust + MSVC)
 on:
   push:
     branches: [ main ]
-    tags: [ "v*" ]
+    tags: [ "v*", "V*", "[0-9]*" ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing tag to publish release assets to (for example V4). Leave empty to build only."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -180,6 +185,35 @@ jobs:
           "E2E online exit code: $code" >> $env:GITHUB_STEP_SUMMARY
           exit $code
 
+      - name: Install Inno Setup 6 (for ProjectR-Setup-Windows-x64.exe)
+        run: |
+          function Find-Iscc {
+            $candidates = @()
+            if (${env:ProgramFiles(x86)}) { $candidates += Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }
+            if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe" }
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cmd) { $candidates += $cmd.Source }
+            foreach ($c in $candidates) {
+              if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+            }
+            return $null
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::Inno Setup installation failed."
+              exit 1
+            }
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) {
+            Write-Host "::error::ISCC.exe was not found after Inno Setup install."
+            exit 1
+          }
+          Write-Host "ISCC: $iscc"
+          "Inno Setup: $iscc" >> $env:GITHUB_STEP_SUMMARY
+
       - name: Build Windows release bundle (seven bundles in dist/)
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
@@ -230,6 +264,66 @@ jobs:
           }
           "Windows bundle check: $($required.Count) required files present." >> $env:GITHUB_STEP_SUMMARY
 
+      - name: Verify Windows installer and stage executables for release
+        run: |
+          $setup = "ProjectR-Setup-Windows-x64.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+            Write-Host "::error::Missing $setup. build_release.ps1 needs Inno Setup 6 (ISCC.exe) to build it."
+            Write-Error "Missing $setup"
+            exit 1
+          }
+          $stage = "release-exes"
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $required = @(
+            @{ Name = "ProjectR-Setup-Windows-x64.exe"; Src = $setup },
+            @{ Name = "ProjectR-Launcher.exe"; Src = "target\release\ProjectR-Launcher.exe" },
+            @{ Name = "ProjectR-Backend.exe"; Src = "target\release\ProjectR-Backend.exe" },
+            @{ Name = "ProjectR-Bot.exe"; Src = "target\release\ProjectR-Bot.exe" },
+            @{ Name = "ProjectR-Shield.exe"; Src = "target\release\ProjectR-Shield.exe" },
+            @{ Name = "ProjectR-E2E.exe"; Src = "project-r-gameserver\x64\Release\ProjectR-E2E.exe" },
+            @{ Name = "ProjectR_Hook.dll"; Src = "target\release\ProjectR_Hook.dll" },
+            @{ Name = "ProjectR_GS.dll"; Src = "project-r-gameserver\x64\Release\ProjectR_GS.dll" }
+          )
+          $missing = @()
+          foreach ($item in $required) {
+            if (Test-Path -LiteralPath $item.Src -PathType Leaf) {
+              Copy-Item -LiteralPath $item.Src -Destination (Join-Path $stage $item.Name) -Force
+              Write-Host "[OK] $($item.Name)"
+            } else {
+              Write-Host "[MISSING] $($item.Src)"
+              $missing += $item.Src
+            }
+          }
+          foreach ($src in @("target\release\project-r-backporter.exe")) {
+            if (Test-Path -LiteralPath $src -PathType Leaf) {
+              Copy-Item -LiteralPath $src -Destination (Join-Path $stage "project-r-backporter.exe") -Force
+              Write-Host "[OK] project-r-backporter.exe (optional)"
+            } else {
+              Write-Host "[SKIP] project-r-backporter.exe (optional, not built)"
+            }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host "::error::Missing release executables: $($missing -join ', ')"
+            Write-Error ("Missing release executables: " + ($missing -join ", "))
+            exit 1
+          }
+          $files = @(Get-ChildItem -LiteralPath $stage -File)
+          if ($files.Count -lt $required.Count) {
+            Write-Host "::error::release-exes is incomplete."
+            Write-Error "release-exes is incomplete."
+            exit 1
+          }
+          "Windows release executables staged: $($files.Count) files." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload Windows executables artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-exes
+          path: release-exes/*
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload ProjectR-Windows-PC-Handheld.zip artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -279,10 +373,12 @@ jobs:
   release:
     name: Publish GitHub Release (tag)
     needs: build-windows
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
     steps:
       - name: Download Windows bundle artifact
         uses: actions/download-artifact@v4
@@ -290,14 +386,34 @@ jobs:
           name: ProjectR-Windows-PC-Handheld
           path: release-assets
 
+      - name: Download Windows executables artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release-exes
+          path: release-assets/exes
+
       - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="$GITHUB_REF_NAME"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --title "Project R $tag" --generate-notes
+          tag="$RELEASE_TAG"
+          if [ -z "$tag" ]; then
+            echo "::error::No release tag was selected. Set the release_tag workflow input."
+            exit 1
           fi
-          gh release upload "$tag" release-assets/ProjectR-Windows-PC-Handheld.zip --clobber
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            if ! gh release create "$tag" --verify-tag --title "Project R $tag" --generate-notes; then
+              gh release view "$tag" >/dev/null 2>&1 || { echo "::error::Could not create or find release $tag."; exit 1; }
+            fi
+          fi
+          shopt -s nullglob
+          zip="release-assets/ProjectR-Windows-PC-Handheld.zip"
+          exes=(release-assets/exes/*)
+          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ]; then
+            echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]})."
+            exit 1
+          fi
+          files=("$zip" "${exes[@]}")
+          gh release upload "$tag" "${files[@]}" --clobber
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"
