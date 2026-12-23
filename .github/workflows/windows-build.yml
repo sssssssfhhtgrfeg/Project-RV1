@@ -2,7 +2,7 @@ name: Windows Bundle (Rust + MSVC)
 
 on:
   push:
-    branches: [ main, freebuff/7594475e4c013e5a38ca830f ]
+    branches: [ main ]
     tags: [ "v*", "V*", "[0-9]*" ]
   pull_request:
     branches: [ main ]
@@ -439,7 +439,7 @@ jobs:
   release:
     name: Publish GitHub Release (tag + latest)
     needs: [ build-windows, bundles-linux, bundles-macos ]
-    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/freebuff/7594475e4c013e5a38ca830f'))
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -491,7 +491,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="$RELEASE_TAG"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && { [ "$GITHUB_REF" = "refs/heads/main" ] || [ "$GITHUB_REF" = "refs/heads/freebuff/7594475e4c013e5a38ca830f" ]; }; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
             tag="latest"
           fi
           if [ -z "$tag" ]; then
