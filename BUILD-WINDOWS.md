@@ -8,7 +8,7 @@ and the seven release bundles.
 > **Status:** the project files, solution, and scripts are ready. All 19 C++
 > sources compile and link as Windows binaries in a mingw-w64 cross-compile
 > (`x86_64-windows-gnu`, Zig 0.13), and the real MSVC (`v143`, Release|x64)
-> build, 23-export check, E2E offline/online runs and bundle check passed in
+> build, 25-export check, E2E offline/online runs and bundle check passed in
 > GitHub Actions run 51276967501. `.github/workflows/windows-build.yml` prints
 > errors as annotations and in `windows-build-logs`. Do not remove features or
 > exports to make it build.
@@ -64,13 +64,13 @@ rustc -vV                  # the 'host:' line must say x86_64-pc-windows-msvc
 - **Running MSVC alone is not enough** for a playable Windows bundle. Run the
   Cargo step too.
 
-Both C++ projects compile the same 19 sources. Keep it that way:
+Both C++ projects compile the same 20 sources. Keep it that way:
 
 - `project-r-gameserver.vcxproj` includes `dllmain.cpp` (DLL entry + 23
   `ProjectR_GS_*` exports). It must not include `e2e_main.cpp`.
 - `project-r-e2e.vcxproj` includes `e2e_main.cpp` (`main`). It must not include
   `dllmain.cpp`.
-- Shared sources: `bots.cpp`, `crash_handler.cpp`,
+- Shared sources: `anticheat.cpp`, `bots.cpp`, `crash_handler.cpp`,
   `creative.cpp`, `e2e_test.cpp`, `events.cpp`, `gamemodes.cpp`,
   `gameplay_modern.cpp`, `gameserver_net.cpp`, `hardware_scaler.cpp`,
   `metaverse.cpp`, `npcs.cpp`, `playlist_registry.cpp`, `rewards.cpp`,
@@ -148,7 +148,7 @@ The Windows zip must contain: `ProjectR-Launcher.exe`, `ProjectR-Backend.exe`,
 `ProjectR_GS.dll`, `ProjectR-E2E.exe`, `project-r-backporter.exe` (if built),
 `Install-ProjectR.bat`, `Launch-ProjectR.bat`, `Install-ProjectR-Cert.bat`,
 `install-root-ca.ps1`, `WINDOWS-NOTES.md`, `README-BUNDLE.txt`, `ProjectR.toml`,
-`ProjectR_RootCA.crt`, `connection-plan.json`.
+`projectr_anticheat.toml`, `ProjectR_RootCA.crt`, `connection-plan.json`.
 
 `README-BUNDLE.txt` must have **no `NOT INCLUDED` lines** for the required
 files. A Linux-built bundle has scripts only; a correct Windows build fills
@@ -169,13 +169,14 @@ otherwise. Stop and fix on the first failure.
 - [ ] `project-r-gameserver\x64\Release\ProjectR_GS.dll` exists.
 - [ ] `project-r-gameserver\x64\Release\ProjectR-E2E.exe` exists.
 - [ ] `dumpbin /exports project-r-gameserver\x64\Release\ProjectR_GS.dll`
-      lists exactly these 23 exports (C names, no name mangling):
+      lists exactly these 25 exports (C names, no name mangling):
       `ProjectR_GS_Init`, `ProjectR_GS_Shutdown`, `ProjectR_GS_GetTickRate`,
       `ProjectR_GS_GetTickCount`, `ProjectR_GS_SetPlaylist`,
       `ProjectR_GS_SetBuildVersion`, `ProjectR_GS_SetBotCount`,
       `ProjectR_GS_CurrentPlaylist`, `ProjectR_GS_ApplyHostCommand`,
       `ProjectR_GS_RescanUniverse`, `ProjectR_GS_PushDiscovery`,
       `ProjectR_GS_DiscoveryJson`, `ProjectR_GS_AuthorizeAdmin`,
+      `ProjectR_GS_AuthorizeAdminForPlayer`, `ProjectR_GS_RevokeAdmin`,
       `ProjectR_GS_NetPlayerCount`, `ProjectR_GS_TriggerEvent`,
       `ProjectR_GS_EndEvent`, `ProjectR_GS_ActiveEventJson`,
       `ProjectR_GS_EventsCatalogJson`, `ProjectR_GS_PerformanceJson`,
@@ -206,9 +207,10 @@ otherwise. Stop and fix on the first failure.
 - [ ] `target\release\ProjectR-Launcher.exe`, `ProjectR-Backend.exe`,
       `ProjectR-Bot.exe`, `ProjectR-Shield.exe`, `ProjectR_Hook.dll` exist.
 - [ ] `dumpbin /exports target\release\ProjectR_Hook.dll` lists
-      `ProjectR_Hook_VerifyExports`, `ProjectR_Hook_GetTargetUrl`, and
-      `ProjectR_Hook_Init` (among the 7 `ProjectR_Hook_*` exports).
-- [ ] Copy the five files above plus `ProjectR.toml` into one test folder
+      `ProjectR_Hook_VerifyExports`, `ProjectR_Hook_GetTargetUrl`,
+      `ProjectR_Hook_AuthorizeAdmin`, `ProjectR_Hook_RevokeAdmin`, and
+      `ProjectR_Hook_Init` (among the 9 `ProjectR_Hook_*` exports).
+- [ ] Copy the five files above plus `ProjectR.toml` and `projectr_anticheat.toml` into one test folder
       (or use the extracted Windows zip), then run from that folder:
       ```powershell
       .\ProjectR-Launcher.exe --mock-verify
@@ -271,7 +273,7 @@ otherwise. Stop and fix on the first failure.
    `sin_addr.s_addr` initializers, missing `<cstdlib>`/`<cctype>` includes,
    `inet_addr` (now `htonl(INADDR_LOOPBACK)`) and `getenv` (now
    `GetEnvironmentVariableA`) C4996 errors. A different local SDK could still
-   show other warnings; fix them and keep the 23 exports and all behavior.
+   show other warnings; fix them and keep the 25 exports and all behavior.
 2. **Windows Rust tests.** `project-r-backend` tests used `/bin/sh`; they now
    use `cmd /C` on Windows. Real MSVC-only Rust code (`project-r-hook`,
    `project-r-launcher` injection and updater Windows paths) still needs the
@@ -301,7 +303,7 @@ otherwise. Stop and fix on the first failure.
   `-projectr-version=`, and `PROJECTR_BUILD_VERSION`, `PROJECTR_SAVED_DIR`,
   `PROJECTR_PLAYLIST`, `PROJECTR_HOOK_DLL`.
 - Keep both DLLs injected right after the clone starts.
-- Keep the 23 `ProjectR_GS_*` exports and the 7 `ProjectR_Hook_*` exports.
+- Keep the 25 `ProjectR_GS_*` exports and the 9 `ProjectR_Hook_*` exports.
 - Do not commit `ProjectR_RootCA.key` or any `.crt` private material.
 - Keep the server loopback-only (`127.0.0.1`) unless the LAN bridge is enabled
   on purpose.

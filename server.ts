@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer as createViteServer } from 'vite';
@@ -40,6 +41,7 @@ import {
   updateVault,
   type CustomShopItemInput,
   type EquippedLoadout,
+  type PortalVaultState,
 } from './server/vaultStore.ts';
 import { renderShopTilePng } from './server/shopImage.ts';
 import {
@@ -374,7 +376,7 @@ const DISCORD_SLASH_COMMANDS: SlashCommandSpec[] = [
   },
   {
     name: 'shield',
-    description: 'Inspect loopback isolation and local endpoint bindings (no anti-cheat)',
+    description: 'Inspect loopback isolation, anti-cheat status and local endpoint bindings',
     type: 1,
     category: 'Diagnostics',
     example: '/shield',
@@ -593,9 +595,54 @@ function readProjectRTomlClientId(): string {
 }
 
 const app = express();
+// Trust one reverse proxy only for protocol/host detection (OAuth redirects).
+// Rate-limit buckets key on the socket peer address, never on spoofable
+// X-Forwarded-For values.
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '12mb' }));
 app.use(cookieParser());
+
+// Lightweight gzip for JSON/text responses (Node zlib only, no extra packages).
+// Express res.json() and res.send() both funnel through res.send(), so wrapping
+// it once covers API responses without touching every route.
+app.use((req, res, next) => {
+  if (req.method === 'HEAD' || !/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
+    next();
+    return;
+  }
+  const originalSend = res.send.bind(res);
+  res.send = ((body?: unknown) => {
+    try {
+      if (
+        !res.headersSent &&
+        !res.getHeader('Content-Encoding') &&
+        res.statusCode !== 204 &&
+        res.statusCode !== 304 &&
+        (typeof body === 'string' || Buffer.isBuffer(body))
+      ) {
+        const type = String(res.getHeader('Content-Type') || '').toLowerCase();
+        const compressible = /^(application\/(json|javascript|xml)|text\/|image\/svg\+xml)/.test(type);
+        if (compressible) {
+          const raw = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8');
+          if (raw.length >= 1024) {
+            const compressed = zlib.gzipSync(raw, { level: 6 });
+            if (compressed.length < raw.length) {
+              res.setHeader('Content-Encoding', 'gzip');
+              res.setHeader('Vary', 'Accept-Encoding');
+              res.removeHeader('Content-Length');
+              res.removeHeader('ETag');
+              body = compressed;
+            }
+          }
+        }
+      }
+    } catch {
+      // Compression is best effort; fall through with the original body.
+    }
+    return originalSend(body);
+  }) as express.Response['send'];
+  next();
+});
 
 const PUBLIC_API_PATHS = new Set([
   '/api/bot/config',
@@ -617,9 +664,22 @@ interface RateBucket {
 }
 
 const rateBuckets = new Map<string, RateBucket>();
+const MAX_RATE_BUCKETS = 2048;
+
+function pruneRateBuckets(now: number): void {
+  for (const [bucketKey, entry] of rateBuckets) {
+    if (entry.resetAt <= now) rateBuckets.delete(bucketKey);
+  }
+  // If every bucket is still live, evict the oldest insertions so memory stays bounded.
+  while (rateBuckets.size >= MAX_RATE_BUCKETS) {
+    const oldest = rateBuckets.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    rateBuckets.delete(oldest);
+  }
+}
 
 function rateLimit(req: express.Request, res: express.Response, maxHits: number, windowMs: number): boolean {
-  const address = req.ip || req.socket.remoteAddress || 'unknown';
+  const address = req.socket.remoteAddress || 'unknown';
   const routeGroup =
     req.path === '/api/auth/url' || req.path === '/api/bot/invite-url'
       ? req.path
@@ -632,11 +692,8 @@ function rateLimit(req: express.Request, res: express.Response, maxHits: number,
   const now = Date.now();
   const bucket = rateBuckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
-    if (rateBuckets.size > 2048) {
-      for (const [bucketKey, entry] of rateBuckets) {
-        if (entry.resetAt <= now) rateBuckets.delete(bucketKey);
-      }
-    }
+    if (bucket) rateBuckets.delete(key);
+    if (rateBuckets.size >= MAX_RATE_BUCKETS) pruneRateBuckets(now);
     rateBuckets.set(key, { hits: 1, resetAt: now + windowMs });
     return true;
   }
@@ -768,17 +825,30 @@ function autoUpdateManifestPaths(): string[] {
   ].filter(Boolean);
 }
 
-function readLocalAutoUpdateManifest(): Record<string, unknown> | null {
+let localManifestCache: { stamp: string; manifest: Record<string, unknown> | null } | null = null;
+
+function readLocalAutoUpdateManifestWithStamp(): { manifest: Record<string, unknown> | null; stamp: string } {
   for (const file of autoUpdateManifestPaths()) {
     try {
-      if (fs.existsSync(file)) {
-        return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+      const stat = fs.statSync(file);
+      if (!stat.isFile()) continue;
+      const stamp = `${file}|${stat.mtimeMs}|${stat.size}`;
+      if (localManifestCache && localManifestCache.stamp === stamp) {
+        return { manifest: localManifestCache.manifest, stamp };
       }
+      const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+      localManifestCache = { stamp, manifest };
+      return { manifest, stamp };
     } catch {
       // Try the next location.
     }
   }
-  return null;
+  localManifestCache = null;
+  return { manifest: null, stamp: 'none' };
+}
+
+function readLocalAutoUpdateManifest(): Record<string, unknown> | null {
+  return readLocalAutoUpdateManifestWithStamp().manifest;
 }
 
 async function fetchBackendJson(
@@ -1025,12 +1095,51 @@ function readAthenaCosmetics(): CatalogCosmetic[] {
   }
 }
 
-function buildCosmeticsCatalog(): {
+interface CosmeticsCatalog {
   items: CatalogCosmetic[];
   counts: Record<string, number>;
   sources: Record<string, number>;
-} {
+}
+
+function fileFingerprint(file: string): string {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+let cosmeticsCatalogCache: Array<{ key: string; catalog: CosmeticsCatalog }> = [];
+
+function cosmeticsCatalogKey(vault: PortalVaultState, manifestStamp: string): string {
+  const granted = vault.grantedItems.map((item) => item.templateId).join(',');
+  const equipped = Object.values(vault.equipped).join(',');
+  return [
+    manifestStamp,
+    fileFingerprint(path.resolve('ProjectR_Data', 'athena.json')),
+    fileFingerprint(path.resolve('cache', 'cosmetics', 'metadata_index.json')),
+    vault.progressionMode,
+    granted,
+    equipped,
+  ].join('|');
+}
+
+function buildCosmeticsCatalog(): CosmeticsCatalog {
+  const manifestInfo = readLocalAutoUpdateManifestWithStamp();
   const vault = getVault();
+  const key = cosmeticsCatalogKey(vault, manifestInfo.stamp);
+  const cached = cosmeticsCatalogCache.find((entry) => entry.key === key);
+  if (cached) return cached.catalog;
+  const catalog = buildCosmeticsCatalogUncached(vault, manifestInfo.manifest);
+  cosmeticsCatalogCache = [{ key, catalog }, ...cosmeticsCatalogCache.filter((entry) => entry.key !== key)].slice(0, 4);
+  return catalog;
+}
+
+function buildCosmeticsCatalogUncached(
+  vault: PortalVaultState,
+  manifest: Record<string, unknown> | null,
+): CosmeticsCatalog {
   const ownedTemplates = new Set<string>();
   if (vault.progressionMode === 'unlock_all') {
     for (const item of readAthenaCosmetics()) ownedTemplates.add(item.templateId);
@@ -1053,7 +1162,6 @@ function buildCosmeticsCatalog(): {
     byTemplate.set(key, { ...item, owned: item.owned || ownedTemplates.has(key) });
   };
 
-  const manifest = readLocalAutoUpdateManifest();
   const manifestCosmetics = Array.isArray(manifest?.['cosmetics'])
     ? (manifest['cosmetics'] as Array<Record<string, unknown>>)
     : [];
@@ -1524,11 +1632,15 @@ app.post('/api/vault/revoke', (req, res) => {
 });
 
 async function syncBackendEquip(slot: string, templateId: string): Promise<boolean> {
+  const adminToken = process.env['PROJECTR_ADMIN_TOKEN']?.trim();
   const backend = await fetchBackendJson(
     '/api/projectr/equip',
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+      },
       body: JSON.stringify({ slot, templateId }),
     },
     2500,
@@ -2444,6 +2556,103 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+interface StaticGzipEntry {
+  stamp: string;
+  body: Buffer;
+  compressed: boolean;
+  contentType: string;
+  cacheControl: string;
+  etag: string;
+}
+
+const staticGzipCache = new Map<string, StaticGzipEntry>();
+const STATIC_GZIP_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+};
+
+/** Serve production static text assets with gzip from a small mtime-keyed cache. */
+function serveCompressedStatic(
+  distPath: string,
+  req: express.Request,
+  res: express.Response,
+  overridePath?: string,
+): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (!/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) return false;
+  let pathname = overridePath ?? req.path;
+  if (!overridePath) {
+    try {
+      pathname = decodeURIComponent(pathname);
+    } catch {
+      return false;
+    }
+  }
+  if (pathname === '/' || pathname === '') pathname = '/index.html';
+  if (pathname.includes('\0')) return false;
+  const ext = path.extname(pathname).toLowerCase();
+  const contentType = STATIC_GZIP_TYPES[ext];
+  if (!contentType) return false;
+  const filePath = path.resolve(distPath, pathname.replace(/^\/+/, ''));
+  if (filePath !== distPath && !filePath.startsWith(distPath + path.sep)) return false;
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile()) return false;
+  const stamp = `${filePath}:${stat.mtimeMs}:${stat.size}`;
+  let entry = staticGzipCache.get(filePath);
+  if (!entry || entry.stamp !== stamp) {
+    try {
+      const raw = fs.readFileSync(filePath);
+      const gzip = raw.length >= 1024 ? zlib.gzipSync(raw, { level: 6 }) : raw;
+      const compressed = gzip !== raw && gzip.length < raw.length;
+      const cacheControl = overridePath || ext === '.html'
+        ? 'no-cache'
+        : pathname.startsWith('/assets/')
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=3600';
+      entry = {
+        stamp,
+        body: compressed ? gzip : raw,
+        compressed,
+        contentType,
+        cacheControl,
+        etag: `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`,
+      };
+      staticGzipCache.delete(filePath);
+      staticGzipCache.set(filePath, entry);
+      while (staticGzipCache.size > 64) {
+        const oldest = staticGzipCache.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        staticGzipCache.delete(oldest);
+      }
+    } catch {
+      return false;
+    }
+  }
+  res.setHeader('Content-Type', entry.contentType);
+  res.setHeader('Cache-Control', entry.cacheControl);
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('ETag', entry.etag);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (String(req.headers['if-none-match'] || '') === entry.etag) {
+    res.status(304).end();
+    return true;
+  }
+  if (entry.compressed) res.setHeader('Content-Encoding', 'gzip');
+  res.setHeader('Content-Length', String(entry.body.length));
+  res.status(200);
+  if (req.method === 'HEAD') res.end();
+  else res.end(entry.body);
+  return true;
+}
+
 async function startServer() {
   const port = Number(process.env['PORT'] || 3000);
   if (process.env['NODE_ENV'] !== 'production') {
@@ -2510,8 +2719,25 @@ export class ErrorOverlay extends HTMLElement {}
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve('dist');
-    app.use(express.static(distPath));
-    app.get(/.*/, (_req, res) => {
+    app.use((req, res, next) => {
+      if (serveCompressedStatic(distPath, req, res)) return;
+      next();
+    });
+    app.use(express.static(distPath, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (filePath.endsWith(`${path.sep}index.html`) || filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        }
+      },
+    }));
+    app.get(/.*/, (req, res) => {
+      if (serveCompressedStatic(distPath, req, res, '/index.html')) return;
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

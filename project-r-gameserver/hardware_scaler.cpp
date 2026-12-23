@@ -150,6 +150,13 @@ HardwareTier HardwareScaler::WorstTier(HardwareTier a, HardwareTier b) {
     return static_cast<int>(a) <= static_cast<int>(b) ? a : b;
 }
 
+void HardwareScaler::PublishLocked(const PerformanceSettings& s) {
+    Current_ = s;
+    Published_ = std::make_shared<const PerformanceSettings>(s);
+    CullDistanceSquaredCache_.store(s.CullDistanceSquared, std::memory_order_relaxed);
+    TickRateHzCache_.store(s.TickRateHz, std::memory_order_relaxed);
+}
+
 void HardwareScaler::ConfigureFromEnvironment() {
     std::lock_guard<std::mutex> lock(Mutex_);
     ProfileOverride_ = LowerCopy(GetEnvString("PROJECTR_PERF_PROFILE", "auto"));
@@ -206,7 +213,8 @@ void HardwareScaler::ConfigureFromEnvironment() {
         s.ActivePlayers = ActivePlayers_;
         s.PlayerCountScale = scale;
         s.WeakestClientPlatform = ClientPlatforms_.empty() ? "windows_pc" : ClientPlatforms_.front();
-        Current_ = s;
+        PublishLocked(s);
+        ConfiguredCache_.store(true, std::memory_order_release);
     }
 }
 
@@ -220,6 +228,10 @@ void HardwareScaler::ResetForTests() {
     ClientPlatforms_.clear();
     ActivePlayers_ = 0;
     Current_ = PerformanceSettings{};
+    Published_.reset();
+    CullDistanceSquaredCache_.store(300000.0 * 300000.0, std::memory_order_relaxed);
+    TickRateHzCache_.store(60.0, std::memory_order_relaxed);
+    ConfiguredCache_.store(false, std::memory_order_release);
     Configured_ = false;
 }
 
@@ -311,17 +323,29 @@ void HardwareScaler::Recalculate() {
     s.ActivePlayers = ActivePlayers_;
     s.PlayerCountScale = scale;
     s.WeakestClientPlatform = ClientPlatforms_.empty() ? "windows_pc" : ClientPlatforms_.front();
-    Current_ = s;
+    PublishLocked(s);
 }
 
 PerformanceSettings HardwareScaler::Current() const {
     {
         std::lock_guard<std::mutex> lock(Mutex_);
-        if (Configured_) return Current_;
+        if (Configured_ && Published_) return *Published_;
     }
     const_cast<HardwareScaler*>(this)->ConfigureFromEnvironment();
     std::lock_guard<std::mutex> lock(Mutex_);
+    if (Published_) return *Published_;
     return Current_;
+}
+
+std::shared_ptr<const PerformanceSettings> HardwareScaler::Snapshot() const {
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (Configured_ && Published_) return Published_;
+    }
+    const_cast<HardwareScaler*>(this)->ConfigureFromEnvironment();
+    std::lock_guard<std::mutex> lock(Mutex_);
+    if (Published_) return Published_;
+    return std::make_shared<const PerformanceSettings>(Current_);
 }
 
 HardwareTier HardwareScaler::Tier() const {
@@ -333,22 +357,26 @@ std::string HardwareScaler::ProfileName() const {
 }
 
 double HardwareScaler::EffectiveTickRate(double base_tick_rate) const {
-    const PerformanceSettings s = Current();
+    if (!ConfiguredCache_.load(std::memory_order_acquire)) (void)Current();
+    const double tick_hz = TickRateHzCache_.load(std::memory_order_relaxed);
     const double base = base_tick_rate > 0.0 ? base_tick_rate : 60.0;
-    return std::max(20.0, std::min(base, s.TickRateHz));
+    return std::max(20.0, std::min(base, tick_hz));
 }
 
 double HardwareScaler::CurrentTickRateHz() const {
-    return Current().TickRateHz;
+    if (!ConfiguredCache_.load(std::memory_order_acquire)) (void)Current();
+    return TickRateHzCache_.load(std::memory_order_relaxed);
 }
 
 bool HardwareScaler::ShouldReplicate(const ProjectR::UE::FVector& viewer, const ProjectR::UE::FVector& actor,
                                      bool always_relevant) const {
     if (always_relevant) return true;
+    if (!ConfiguredCache_.load(std::memory_order_acquire)) (void)Current();
+    const double cull_sq = CullDistanceSquaredCache_.load(std::memory_order_relaxed);
     const double dx = actor.X - viewer.X;
     const double dy = actor.Y - viewer.Y;
     const double dz = actor.Z - viewer.Z;
-    return (dx * dx + dy * dy + dz * dz) <= Current().CullDistanceSquared;
+    return (dx * dx + dy * dy + dz * dz) <= cull_sq;
 }
 
 bool HardwareScaler::ShouldReplicateActor(const ProjectR::UE::FVector& viewer, const ProjectR::UE::FVector& actor,

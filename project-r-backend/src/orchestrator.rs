@@ -87,6 +87,54 @@ pub struct Orchestrator {
     last_event: Mutex<Option<String>>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct EffectivePerf {
+    profile: String,
+    tick_rate: u32,
+    cull_distance: f64,
+    ai_hz: f64,
+}
+
+impl EffectivePerf {
+    fn from_section(perf: &PerformanceSection) -> Self {
+        let profile = perf.profile.trim().to_ascii_lowercase();
+        let (tick_rate, cull_distance, ai_hz) = match profile.as_str() {
+            "vm" | "virtual_machine" => (45, 200000.0, 12.0),
+            "low_end_handheld" | "handheld" => (
+                perf.handheld_tick_rate,
+                perf.cull_distance_handheld,
+                perf.ai_hz_handheld,
+            ),
+            "legacy_console" => (
+                perf.legacy_console_tick_rate,
+                perf.cull_distance_legacy_console,
+                perf.ai_hz_legacy_console,
+            ),
+            "current_console" => (
+                perf.current_console_tick_rate,
+                perf.cull_distance_current_console,
+                perf.ai_hz_current_console,
+            ),
+            "high_end" => (
+                perf.high_end_tick_rate,
+                perf.cull_distance_high_end,
+                perf.ai_hz_high_end,
+            ),
+            _ => (
+                perf.desktop_tick_rate,
+                perf.cull_distance_desktop,
+                perf.ai_hz_desktop,
+            ),
+        };
+        Self {
+            profile,
+            tick_rate,
+            cull_distance,
+            ai_hz,
+        }
+    }
+}
+
 pub fn port_is_free(port: u16) -> bool {
     UdpSocket::bind(("0.0.0.0", port)).is_ok()
 }
@@ -135,40 +183,11 @@ impl Orchestrator {
         }
     }
 
-    fn tick_rate_for_profile(&self) -> u32 {
+    /// Snapshot the performance section once so a child server and its status
+    /// cannot mix profiles from a concurrent `set_profile_override` call.
+    fn perf_snapshot(&self) -> EffectivePerf {
         let perf = self.perf.lock().unwrap_or_else(|e| e.into_inner());
-        match perf.profile.as_str() {
-            "vm" | "virtual_machine" => 45,
-            "low_end_handheld" | "handheld" => perf.handheld_tick_rate,
-            "legacy_console" => perf.legacy_console_tick_rate,
-            "current_console" => perf.current_console_tick_rate,
-            "high_end" => perf.high_end_tick_rate,
-            _ => perf.desktop_tick_rate,
-        }
-    }
-
-    fn cull_distance_for_profile(&self) -> f64 {
-        let perf = self.perf.lock().unwrap_or_else(|e| e.into_inner());
-        match perf.profile.as_str() {
-            "vm" | "virtual_machine" => 200000.0,
-            "low_end_handheld" | "handheld" => perf.cull_distance_handheld,
-            "legacy_console" => perf.cull_distance_legacy_console,
-            "current_console" => perf.cull_distance_current_console,
-            "high_end" => perf.cull_distance_high_end,
-            _ => perf.cull_distance_desktop,
-        }
-    }
-
-    fn ai_hz_for_profile(&self) -> f64 {
-        let perf = self.perf.lock().unwrap_or_else(|e| e.into_inner());
-        match perf.profile.as_str() {
-            "vm" | "virtual_machine" => 12.0,
-            "low_end_handheld" | "handheld" => perf.ai_hz_handheld,
-            "legacy_console" => perf.ai_hz_legacy_console,
-            "current_console" => perf.ai_hz_current_console,
-            "high_end" => perf.ai_hz_high_end,
-            _ => perf.ai_hz_desktop,
-        }
+        EffectivePerf::from_section(&perf)
     }
 
     fn alloc_port(&self, preferred: u16) -> Option<u16> {
@@ -204,7 +223,7 @@ impl Orchestrator {
             .open(log_path)
             .map_err(|e| format!("open log {}: {e}", log_path.display()))?;
         let stderr = stdout.try_clone().map_err(|e| format!("clone log handle: {e}"))?;
-        let profile = self.perf.lock().unwrap_or_else(|e| e.into_inner()).profile.clone();
+        let perf = self.perf_snapshot();
         let mut cmd = Command::new(&self.config.headless_executable);
         cmd.args(&args)
             .env("PROJECTR_UDP_PORT", port.to_string())
@@ -212,10 +231,10 @@ impl Orchestrator {
             .env("PROJECTR_MATCH_ID", match_id)
             .env("PROJECTR_PLAYLIST", playlist)
             .env("PROJECTR_BACKEND_URL", format!("http://127.0.0.1:{}", self.http_port))
-            .env("PROJECTR_PERF_PROFILE", &profile)
-            .env("PROJECTR_TICK_RATE", self.tick_rate_for_profile().to_string())
-            .env("PROJECTR_CULL_DISTANCE", format!("{:.0}", self.cull_distance_for_profile()))
-            .env("PROJECTR_AI_HZ", format!("{:.0}", self.ai_hz_for_profile()))
+            .env("PROJECTR_PERF_PROFILE", &perf.profile)
+            .env("PROJECTR_TICK_RATE", perf.tick_rate.to_string())
+            .env("PROJECTR_CULL_DISTANCE", format!("{:.0}", perf.cull_distance))
+            .env("PROJECTR_AI_HZ", format!("{:.0}", perf.ai_hz))
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr));
@@ -448,6 +467,7 @@ impl Orchestrator {
     pub fn status(&self) -> Value {
         let servers = self.list();
         let running = servers.iter().filter(|s| s.status == "running").count();
+        let perf = self.perf_snapshot();
         json!({
             "enabled": self.config.enabled,
             "headlessExecutable": self.config.headless_executable,
@@ -458,10 +478,10 @@ impl Orchestrator {
             "servers": servers,
             "lastEvent": self.last_event.lock().unwrap().clone(),
             "performance": {
-                "profile": self.perf.lock().unwrap_or_else(|e| e.into_inner()).profile.clone(),
-                "tickRate": self.tick_rate_for_profile(),
-                "cullDistance": self.cull_distance_for_profile(),
-                "aiHz": self.ai_hz_for_profile(),
+                "profile": perf.profile,
+                "tickRate": perf.tick_rate,
+                "cullDistance": perf.cull_distance,
+                "aiHz": perf.ai_hz,
             },
         })
     }
@@ -575,6 +595,28 @@ mod tests {
         cfg.orchestrator.max_instances = 2;
         cfg.orchestrator.log_dir = std::env::temp_dir().join(format!("projectr_orch_test_{}", std::process::id())).display().to_string();
         Orchestrator::new(&cfg)
+    }
+
+    #[test]
+    fn perf_snapshot_keeps_profile_and_rates_consistent() {
+        let orch = test_orchestrator("unused", vec![]);
+        orch.set_profile_override(Some("vm"));
+        let snap = orch.perf_snapshot();
+        assert_eq!(snap.profile, "vm");
+        assert_eq!(snap.tick_rate, 45);
+        assert_eq!(snap.cull_distance, 200000.0);
+        assert_eq!(snap.ai_hz, 12.0);
+        let status = orch.status();
+        assert_eq!(status["performance"]["profile"], "vm");
+        assert_eq!(status["performance"]["tickRate"], 45);
+        assert_eq!(status["performance"]["cullDistance"], 200000.0);
+        assert_eq!(status["performance"]["aiHz"], 12.0);
+
+        orch.set_profile_override(Some("low_end_handheld"));
+        let handheld = orch.perf_snapshot();
+        assert_eq!(handheld.profile, "low_end_handheld");
+        assert_eq!(handheld.tick_rate, orch.perf.lock().unwrap().handheld_tick_rate);
+        let _ = fs::remove_dir_all(&orch.config.log_dir);
     }
 
     #[test]

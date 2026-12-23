@@ -3,7 +3,7 @@
 //! The doctor checks config, build version, version pack, database folder,
 //! LAN bridge settings, Root CA, backend `/health` and the local ports. It
 //! prints `[PASS]`, `[WARN]` or `[FAIL]` lines and fails only on real blocking
-//! problems. Project R has no anti-cheat checks.
+//! problems. Anti-cheat configuration is checked separately by `verify-config`.
 
 use crate::platform_bridge::ROOT_CA_FILE;
 use project_r_shared::version_packs;

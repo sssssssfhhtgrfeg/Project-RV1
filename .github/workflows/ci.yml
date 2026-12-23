@@ -116,9 +116,9 @@ jobs:
           OBJDUMP="$(command -v x86_64-w64-mingw32-objdump || command -v objdump)"
           EXPORTS=$("$OBJDUMP" -p "$OUT/ProjectR_GS.dll" | grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u)
           COUNT=$(printf '%s\n' "$EXPORTS" | grep -c .)
-          echo "ProjectR_GS_* exports: $COUNT (expected 23)"
-          if [ "$COUNT" -ne 23 ]; then
-            echo "::error::Expected 23 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
+          echo "ProjectR_GS_* exports: $COUNT (expected 25)"
+          if [ "$COUNT" -ne 25 ]; then
+            echo "::error::Expected 25 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
             exit 1
           fi
-          echo "Windows cross-compile OK: DLL + E2E exe linked, 23 exports."
+          echo "Windows cross-compile OK: DLL + E2E exe linked, 25 exports."

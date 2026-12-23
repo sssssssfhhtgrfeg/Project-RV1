@@ -5,12 +5,12 @@
 
 use crate::{api_error, AppState};
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
 use project_r_shared::auto_update::{
-    canonical_manifest_path, canonical_sqlite_path, collect_source_files, is_aes_key_file,
+    canonical_manifest_path, canonical_sqlite_path, is_aes_key_file,
     is_newer_build_version, load_existing_manifest, load_manifest_from, mirror_manifest_path,
     mirror_sqlite_path, resolve_default_source_dirs, scan_auto_update_manifest, write_manifest_to,
     AutoAsset, AutoUpdateManifest,
@@ -292,7 +292,7 @@ pub fn load_or_scan_startup(build_version: &str, database_dir: &str) -> AutoUpda
 pub fn apply_manifest_to_state(state: &AppState, manifest: AutoUpdateManifest) {
     let manifest_version = manifest.build_version.trim().to_string();
     if let Ok(mut guard) = state.auto_update.write() {
-        *guard = manifest;
+        *guard = Arc::new(manifest);
     }
     if !manifest_version.is_empty() {
         if let Ok(mut active) = state.active_build_version.write() {
@@ -310,27 +310,76 @@ pub fn apply_manifest_to_state(state: &AppState, manifest: AutoUpdateManifest) {
     );
 }
 
-fn source_signature(dirs: &[PathBuf]) -> u64 {
-    let files = collect_source_files(dirs, 6000);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for path in files {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        let relevant = name.ends_with(".pak")
-            || name.ends_with(".utoc")
-            || name.ends_with(".ucas")
-            || is_aes_key_file(&name);
-        if !relevant {
+const WATCH_SIGNATURE_KEY: &str = "auto_update_watch_signature";
+const WATCH_FILE_LIMIT: usize = 6000;
+
+fn is_watch_relevant(name: &str) -> bool {
+    name.ends_with(".pak")
+        || name.ends_with(".utoc")
+        || name.ends_with(".ucas")
+        || is_aes_key_file(name)
+}
+
+fn collect_watch_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 10 || out.len() >= WATCH_FILE_LIMIT {
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.filter_map(|e| e.ok()) {
+        if out.len() >= WATCH_FILE_LIMIT {
+            return;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
             continue;
         }
+        if meta.is_dir() {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(name.as_str(), ".git" | "node_modules" | "target" | "__pycache__") {
+                continue;
+            }
+            collect_watch_files(&path, depth + 1, out);
+        } else if meta.is_file() {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if is_watch_relevant(&name) {
+                out.push(path);
+            }
+        }
+    }
+}
+
+fn source_signature(dirs: &[PathBuf]) -> u64 {
+    // Collect only pak/utoc/ucas/AES files. The shared scanner cap sorts all
+    // files before filtering, so large trees could drop relevant containers.
+    let mut files = Vec::new();
+    for dir in dirs {
+        collect_watch_files(dir, 0, &mut files);
+        if files.len() >= WATCH_FILE_LIMIT {
+            break;
+        }
+    }
+    files.sort();
+    files.dedup();
+    files.truncate(WATCH_FILE_LIMIT);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for path in files {
         path.to_string_lossy().hash(&mut hasher);
         if let Ok(meta) = fs::metadata(&path) {
             meta.len().hash(&mut hasher);
             if let Ok(modified) = meta.modified() {
                 if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
-                    dur.as_secs().hash(&mut hasher);
+                    dur.as_nanos().hash(&mut hasher);
                 }
             }
         }
@@ -338,12 +387,50 @@ fn source_signature(dirs: &[PathBuf]) -> u64 {
     hasher.finish()
 }
 
+async fn run_watcher_scan(state: &Arc<AppState>) -> bool {
+    let build_version = state
+        .active_build_version
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| state.config.project.build_version.clone());
+    let database_dir = state.config.storage.database_dir.clone();
+    let scanned = tokio::task::spawn_blocking(move || {
+        scan_and_persist(&build_version, &[], &database_dir, None)
+    })
+    .await;
+    match scanned {
+        Ok(Ok(manifest)) => {
+            tracing::info!(
+                "[ProjectR-Backend] Auto-update watcher rescanned build {} ({} assets)",
+                manifest.build_version,
+                manifest.counts.get("total").copied().unwrap_or(0)
+            );
+            apply_manifest_to_state(state, manifest);
+            true
+        }
+        Ok(Err(err)) => {
+            tracing::warn!("[ProjectR-Backend] Auto-update watcher scan failed: {err}");
+            false
+        }
+        Err(err) => {
+            tracing::warn!("[ProjectR-Backend] Auto-update watcher task failed: {err}");
+            false
+        }
+    }
+}
+
+fn record_watch_signature(state: &AppState, signature: u64) {
+    let _ = state
+        .store
+        .state_put(WATCH_SIGNATURE_KEY, &json!(signature));
+}
+
 /// Watch Fortnite source folders and rescan when pak/utoc/ucas/AES files change.
 pub fn spawn_watcher(state: Arc<AppState>) -> Option<tokio::task::JoinHandle<()>> {
     let interval_secs: u64 = std::env::var("PROJECTR_AUTO_UPDATE_WATCH_SECS")
         .ok()
         .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(20);
+        .unwrap_or(60);
     if interval_secs == 0 {
         return None;
     }
@@ -351,48 +438,47 @@ pub fn spawn_watcher(state: Arc<AppState>) -> Option<tokio::task::JoinHandle<()>
     if dirs.is_empty() {
         return None;
     }
+    let stored_signature = state
+        .store
+        .state_get(WATCH_SIGNATURE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_u64());
     Some(tokio::spawn(async move {
-        let mut last_signature = {
+        let initial_signature = {
             let dirs_clone = dirs.clone();
             tokio::task::spawn_blocking(move || source_signature(&dirs_clone))
                 .await
                 .unwrap_or(0)
         };
+        // A stored signature is the baseline from the last scan. If it differs
+        // (files changed while the backend was stopped), scan once immediately
+        // instead of waiting for the next live filesystem change. With no stored
+        // signature, startup has just scanned or loaded a manifest, so record the
+        // current signature without doing a duplicate scan at startup.
+        let mut last_scanned = match stored_signature {
+            Some(sig) => Some(sig),
+            None => {
+                record_watch_signature(&state, initial_signature);
+                Some(initial_signature)
+            }
+        };
+        if last_scanned != Some(initial_signature) && run_watcher_scan(&state).await {
+            record_watch_signature(&state, initial_signature);
+            last_scanned = Some(initial_signature);
+        }
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(interval_secs.max(5))).await;
             let dirs_clone = dirs.clone();
             let signature = tokio::task::spawn_blocking(move || source_signature(&dirs_clone))
                 .await
-                .unwrap_or(last_signature);
-            if signature == last_signature {
+                .unwrap_or_else(|_| last_scanned.unwrap_or(initial_signature));
+            if Some(signature) == last_scanned {
                 continue;
             }
-            last_signature = signature;
-            let build_version = state
-                .active_build_version
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or_else(|_| state.config.project.build_version.clone());
-            let database_dir = state.config.storage.database_dir.clone();
-            let scanned = tokio::task::spawn_blocking(move || {
-                scan_and_persist(&build_version, &[], &database_dir, None)
-            })
-            .await;
-            match scanned {
-                Ok(Ok(manifest)) => {
-                    tracing::info!(
-                        "[ProjectR-Backend] Auto-update watcher rescanned build {} ({} assets)",
-                        manifest.build_version,
-                        manifest.counts.get("total").copied().unwrap_or(0)
-                    );
-                    apply_manifest_to_state(&state, manifest);
-                }
-                Ok(Err(err)) => {
-                    tracing::warn!("[ProjectR-Backend] Auto-update watcher scan failed: {err}");
-                }
-                Err(err) => {
-                    tracing::warn!("[ProjectR-Backend] Auto-update watcher task failed: {err}");
-                }
+            if run_watcher_scan(&state).await {
+                record_watch_signature(&state, signature);
+                last_scanned = Some(signature);
             }
         }
     }))
@@ -454,8 +540,9 @@ pub async fn post_scan(
     .await;
     match result {
         Ok(Ok(manifest)) => {
-            apply_manifest_to_state(&state, manifest.clone());
-            (StatusCode::OK, Json(manifest)).into_response()
+            let view = manifest.api_view();
+            apply_manifest_to_state(&state, manifest);
+            (StatusCode::OK, Json(view)).into_response()
         }
         Ok(Err(err)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
         Err(err) => api_error(
@@ -471,7 +558,7 @@ pub async fn get_manifest(State(state): State<Arc<AppState>>) -> Response {
     let manifest = state
         .auto_update
         .read()
-        .map(|g| g.clone())
+        .map(|g| g.api_view())
         .unwrap_or_default();
     (StatusCode::OK, Json(manifest)).into_response()
 }
@@ -483,8 +570,25 @@ pub async fn get_cosmetics_catalog(State(state): State<Arc<AppState>>) -> Respon
     let manifest = state
         .auto_update
         .read()
-        .map(|g| g.clone())
-        .unwrap_or_default();
+        .map(|g| Arc::clone(&g))
+        .unwrap_or_else(|_| Arc::new(AutoUpdateManifest::default()));
+    let fingerprint = format!(
+        "{}|{}|{}|{}|{}|{}",
+        manifest.build_version,
+        manifest.updated_at,
+        manifest.cosmetics.len(),
+        manifest.passes.len(),
+        manifest.storefront.len(),
+        manifest.counts.get("total").copied().unwrap_or(0)
+    );
+    if let Ok(cache) = state.catalog_cache.read() {
+        if let Some((key, bytes)) = cache.as_ref() {
+            if key == &fingerprint {
+                return (StatusCode::OK, [(header::CONTENT_TYPE, "application/json")], bytes.clone())
+                    .into_response();
+            }
+        }
+    }
     let mut seen: HashSet<String> = HashSet::new();
     let mut items: Vec<Value> = Vec::new();
     let mut push_item = |template_id: &str, id: &str, name: &str, kind: &str, path: &str, source: &str| {
@@ -517,21 +621,22 @@ pub async fn get_cosmetics_catalog(State(state): State<Arc<AppState>>) -> Respon
         push_item(&seed.template_id, &id, &id, &namespace, "", "builtin");
     }
     let manifest_items = manifest.cosmetics.len();
-    (
-        StatusCode::OK,
-        Json(json!({
-            "buildVersion": manifest.build_version,
-            "updatedAt": manifest.updated_at,
-            "source": "builtin+auto_update_manifest",
-            "manifestCosmeticCount": manifest_items,
-            "total": items.len(),
-            "items": items,
-            "counts": manifest.counts,
-            "passes": manifest.passes,
-            "storefront": manifest.storefront,
-        })),
-    )
-        .into_response()
+    let body = json!({
+        "buildVersion": manifest.build_version,
+        "updatedAt": manifest.updated_at,
+        "source": "builtin+auto_update_manifest",
+        "manifestCosmeticCount": manifest_items,
+        "total": items.len(),
+        "items": items,
+        "counts": manifest.counts,
+        "passes": manifest.passes,
+        "storefront": manifest.storefront,
+    });
+    let bytes = axum::body::Bytes::from(serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec()));
+    if let Ok(mut cache) = state.catalog_cache.write() {
+        *cache = Some((fingerprint, bytes.clone()));
+    }
+    (StatusCode::OK, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
 }
 
 /// Helper for other backend modules: active build version (state -> manifest -> config).
@@ -605,6 +710,41 @@ mod tests {
         assert_eq!(rows[0].id, "CID_321_TestHero");
         assert!(query_sqlite_assets(&sqlite, "46.00", "weapons", "rifle").unwrap().len() == 1);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_signature_tracks_only_game_container_changes() {
+        let root = temp_dir("watchsig");
+        let paks = root.join("Paks");
+        fs::create_dir_all(&paks).unwrap();
+        let pak = paks.join("pakchunk0-WindowsClient.pak");
+        fs::write(&pak, b"first").unwrap();
+        fs::write(root.join("notes.txt"), b"ignore me").unwrap();
+        let dirs = vec![root.clone()];
+        let first = source_signature(&dirs);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(root.join("notes.txt"), b"still ignored, different length").unwrap();
+        assert_eq!(first, source_signature(&dirs));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&pak, b"second version").unwrap();
+        assert_ne!(first, source_signature(&dirs));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn api_view_drops_file_scan_cache() {
+        let mut manifest = AutoUpdateManifest {
+            build_version: "45.00".to_string(),
+            ..Default::default()
+        };
+        manifest.file_cache.insert(
+            "pakchunk0.pak".to_string(),
+            project_r_shared::auto_update::AutoUpdateScanCacheEntry::default(),
+        );
+        assert!(!manifest.file_cache.is_empty());
+        let view = manifest.api_view();
+        assert!(view.file_cache.is_empty());
+        assert!(!manifest.file_cache.is_empty());
     }
 
     #[test]

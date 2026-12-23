@@ -412,7 +412,7 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "shield",
-            "description": "Inspect loopback isolation and local endpoint bindings (no anti-cheat)",
+            "description": "Inspect loopback isolation, anti-cheat status and local endpoint bindings",
             "type": 1
         },
         {

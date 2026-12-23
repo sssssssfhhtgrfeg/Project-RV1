@@ -1,4 +1,4 @@
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use project_r_shared::is_private_lan_ipv4;
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -263,6 +263,103 @@ fn build_reply(
     }
 }
 
+enum FrameAction {
+    Reply(String),
+    Relay(String),
+}
+
+#[derive(Default)]
+struct FrameOutcome {
+    actions: Vec<FrameAction>,
+    disconnect: bool,
+}
+
+/// Process one WebSocket text or binary frame with the same stanza rules.
+/// Stream open and auth are allowed before login; every other stanza needs a
+/// valid token, and the reply is built with the live token snapshot.
+fn process_frame(
+    frame: &str,
+    authenticated: &mut bool,
+    resource: &str,
+    access_tokens: &RwLock<HashMap<String, i64>>,
+    allow_private_lan: bool,
+) -> FrameOutcome {
+    let mut outcome = FrameOutcome::default();
+    for chunk in split_stanzas(frame) {
+        let Some(stanza) = parse_stanza(&chunk) else { continue };
+        if stanza.tag.starts_with('/') || stanza.tag == "close" {
+            outcome.actions.push(FrameAction::Reply(
+                "<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>".to_string(),
+            ));
+            outcome.disconnect = true;
+            return outcome;
+        }
+        let tokens_snapshot = access_tokens
+            .read()
+            .map(|tokens| tokens.clone())
+            .unwrap_or_default();
+        let auth_ok = if stanza.tag == "auth" {
+            let ok = is_valid_xmpp_auth(stanza.text.as_deref(), &tokens_snapshot);
+            *authenticated = ok;
+            ok
+        } else {
+            *authenticated
+        };
+        if !*authenticated
+            && stanza.tag != "auth"
+            && stanza.tag != "open"
+            && stanza.tag != "stream:stream"
+        {
+            outcome.actions.push(FrameAction::Reply(
+                "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>"
+                    .to_string(),
+            ));
+            outcome.disconnect = true;
+            return outcome;
+        }
+        let reply = build_reply(
+            &stanza,
+            auth_ok,
+            resource,
+            &tokens_snapshot,
+            allow_private_lan,
+        );
+        if let Some(reply_text) = reply {
+            if stanza.tag == "message" && reply_text.contains("type='chat'") {
+                outcome.actions.push(FrameAction::Relay(reply_text));
+            } else {
+                outcome.actions.push(FrameAction::Reply(reply_text));
+            }
+        }
+    }
+    outcome
+}
+
+/// Send or relay the actions from one frame. Returns false when the
+/// connection must close.
+async fn apply_frame_outcome<S>(
+    outcome: FrameOutcome,
+    write: &mut S,
+    relay_tx: &broadcast::Sender<String>,
+) -> bool
+where
+    S: Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    for action in outcome.actions {
+        match action {
+            FrameAction::Reply(text) => {
+                if write.send(Message::Text(text)).await.is_err() {
+                    return false;
+                }
+            }
+            FrameAction::Relay(text) => {
+                let _ = relay_tx.send(text);
+            }
+        }
+    }
+    !outcome.disconnect
+}
+
 async fn handle_xmpp_connection(
     stream: TcpStream,
     mut refresh_rx: broadcast::Receiver<String>,
@@ -298,63 +395,28 @@ async fn handle_xmpp_connection(
             inbound = read.next() => {
                 match inbound {
                     Some(Ok(Message::Text(txt))) => {
-                        let tokens_snapshot = access_tokens
-                            .read()
-                            .map(|t| t.clone())
-                            .unwrap_or_default();
-                        for chunk in split_stanzas(&txt) {
-                            let Some(stanza) = parse_stanza(&chunk) else { continue };
-                            if stanza.tag.starts_with('/') || stanza.tag == "close" {
-                                let _ = write.send(Message::Text("<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>".to_string())).await;
-                                return;
-                            }
-                            // Auth is checked against the live token table.
-                            let auth_ok = if stanza.tag == "auth" {
-                                let ok = access_tokens
-                                    .read()
-                                    .map(|tokens| is_valid_xmpp_auth(stanza.text.as_deref(), &tokens))
-                                    .unwrap_or(false);
-                                authenticated = ok;
-                                ok
-                            } else {
-                                authenticated
-                            };
-                            // Stream open/close and auth are allowed before login; any
-                            // iq, presence or message stanza requires a valid auth first.
-                            if !authenticated
-                                && stanza.tag != "auth"
-                                && stanza.tag != "open"
-                                && stanza.tag != "stream:stream"
-                            {
-                                let failure = "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>".to_string();
-                                let _ = write.send(Message::Text(failure)).await;
-                                break;
-                            }
-                            let _ = &tokens_snapshot;
-                            let reply = build_reply(&stanza, auth_ok, resource, &tokens_snapshot, allow_private_lan);
-                            if let Some(reply_text) = reply {
-                                if stanza.tag == "message" && reply_text.contains("type='chat'") {
-                                    // Relay direct chat to every connected client (local server bus).
-                                    let _ = relay_tx.send(reply_text);
-                                } else if write.send(Message::Text(reply_text)).await.is_err() {
-                                    break;
-                                }
-                            }
+                        let outcome = process_frame(
+                            &txt,
+                            &mut authenticated,
+                            resource,
+                            &access_tokens,
+                            allow_private_lan,
+                        );
+                        if !apply_frame_outcome(outcome, &mut write, &relay_tx).await {
+                            break;
                         }
                     }
                     Some(Ok(Message::Binary(bin))) => {
-                        if !authenticated {
-                            let failure = "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>".to_string();
-                            let _ = write.send(Message::Text(failure)).await;
+                        let txt = String::from_utf8_lossy(&bin);
+                        let outcome = process_frame(
+                            &txt,
+                            &mut authenticated,
+                            resource,
+                            &access_tokens,
+                            allow_private_lan,
+                        );
+                        if !apply_frame_outcome(outcome, &mut write, &relay_tx).await {
                             break;
-                        }
-                        let txt = String::from_utf8_lossy(&bin).to_string();
-                        if let Some(stanza) = parse_stanza(&txt) {
-                            if let Some(reply) = build_reply(&stanza, true, resource, &HashMap::new(), allow_private_lan) {
-                                if write.send(Message::Text(reply)).await.is_err() {
-                                    break;
-                                }
-                            }
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break,
@@ -511,18 +573,77 @@ mod tests {
 
     #[test]
     fn builds_mcp_profile_updated_refresh_stanza() {
-        let stanza = build_profile_refresh_stanza("acct_1", "CustomShop_Updated");
+        let reason = "CustomShop_Updated & <test> > ok";
+        let stanza = build_profile_refresh_stanza("acct_1", reason);
         assert!(stanza.contains("type=\"com.epicgames.mcp.profile_updated\""));
         assert!(stanza.contains("to=\"acct_1@projectr.local\""));
+        assert!(stanza.contains("&amp;"));
+        assert!(stanza.contains("&lt;test&gt;"));
         let body = stanza
             .split_once("<body>")
             .and_then(|(_, rest)| rest.split_once("</body>"))
-            .map(|(body, _)| body.replace("&quot;", "\""))
+            .map(|(body, _)| {
+                body.replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&")
+            })
             .unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(parsed["profileId"], "athena");
         assert_eq!(parsed["refreshProfile"], true);
-        assert_eq!(parsed["reason"], "CustomShop_Updated");
+        assert_eq!(parsed["reason"], reason);
+    }
+
+    #[test]
+    fn stream_open_and_auth_work_before_login_and_iq_needs_auth() {
+        let tokens = RwLock::new(HashMap::from([(
+            "projectr_token_test".to_string(),
+            i64::MAX,
+        )]));
+        let mut authenticated = false;
+
+        let opened = process_frame(
+            "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>",
+            &mut authenticated,
+            "V31_40",
+            &tokens,
+            false,
+        );
+        assert!(!opened.disconnect);
+        assert!(matches!(opened.actions.first(), Some(FrameAction::Reply(r)) if r.contains("<open ")));
+        assert!(!authenticated);
+
+        // A stanza before auth is still rejected and closes the stream.
+        let denied = process_frame(
+            "<iq type='get' id='bind_1'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></iq>",
+            &mut authenticated,
+            "V31_40",
+            &tokens,
+            false,
+        );
+        assert!(denied.disconnect);
+        assert!(!authenticated);
+
+        let authed = process_frame(
+            "<auth mechanism='PLAIN'>AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0</auth>",
+            &mut authenticated,
+            "V31_40",
+            &tokens,
+            false,
+        );
+        assert!(authenticated);
+        assert!(!authed.disconnect);
+        assert!(matches!(authed.actions.first(), Some(FrameAction::Reply(r)) if r.contains("<success ")));
+
+        let bind = process_frame(
+            "<iq type='set' id='bind_2'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></iq>",
+            &mut authenticated,
+            "V31_40",
+            &tokens,
+            false,
+        );
+        assert!(!bind.disconnect);
+        assert!(matches!(bind.actions.first(), Some(FrameAction::Reply(r)) if r.contains("<jid>")));
     }
 
     #[test]

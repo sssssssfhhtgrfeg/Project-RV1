@@ -61,6 +61,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
     <button data-tab="overview" class="active">Overview</button>
     <button data-tab="servers">Servers</button>
     <button data-tab="players">Players</button>
+    <button data-tab="anticheat">Anti-Cheat</button>
     <button data-tab="replays">Replays (.prdemo)</button>
     <button data-tab="bans">Bans</button>
     <button data-tab="grants">V-Bucks &amp; Cosmetics</button>
@@ -104,7 +105,11 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
       </div>
     </section>
     <section id="tab-players">
-      <div class="panel"><h2>Online players</h2><div id="playersBox" class="muted">Loading…</div></div>
+      <div class="panel"><h2>Online players (social presence)</h2><div id="playersBox" class="muted">Loading…</div></div>
+      <div class="panel" style="margin-top:14px"><h2>Online players &amp; heartbeats</h2><div id="heartbeatBox" class="muted">Loading…</div></div>
+    </section>
+    <section id="tab-anticheat">
+      <div class="panel"><h2>Live anti-cheat suspicion scores</h2><div id="suspicionBox" class="muted">Loading…</div></div>
     </section>
     <section id="tab-replays">
       <div class="grid2">
@@ -247,12 +252,14 @@ function render() {
   const d = S.data; if (!d) return;
   $('version').textContent = 'v' + d.version;
   $('conn').textContent = 'Live · ' + new Date(d.time).toLocaleTimeString(); $('conn').className = 'badge ok';
-  const s = d.moderation || { bans: [] }, srv = d.servers, presence = d.presence || [];
+  const s = d.moderation || { bans: [] }, ac = d.shield || { enabled: false, players: [], suspicion: [], bans: s.bans, kickThreshold: 100, banThreshold: 170 }, srv = d.servers, presence = d.presence || [];
   $('statCards').innerHTML = [
     ['Headless servers', srv.running + ' / ' + srv.maxInstances, srv.enabled ? 'orchestrator enabled' : 'orchestrator disabled'],
+    ['Heartbeat players', ac.players.length, 'online or recently seen'],
     ['Online players', presence.length, 'social presence entries'],
     ['Custom matches', d.matches.length, d.matches.filter(m => m.started && !m.ended).length + ' running'],
-    ['Bans', s.bans.length, 'manual moderation, persisted in redb'],
+    ['Watched accounts', ac.suspicion.length, 'anti-cheat ' + (ac.enabled ? 'on' : 'off') + ' · kick ' + ac.kickThreshold + ' · ban ' + ac.banThreshold],
+    ['Bans', s.bans.length, 'moderation, persisted in redb'],
     ['Shop rotation', d.shop.rotationCount || 0, 'next in ' + Math.round((d.shop.secondsUntilRotation || 0) / 60) + ' min'],
     ['Replays', d.replays.count, '.prdemo library'],
     ['Crashes', d.crashes, (d.crashGroupCount || 0) + ' group(s)'],
@@ -266,21 +273,27 @@ function render() {
     '</td><td>' + esc(m.activeEvent || '—') + '</td><td class="mono">' + esc(m.udpPort) + '</td></tr>').join('') + '</table>' : 'No custom matches yet.';
   // Servers
   $('serversBox').innerHTML = (srv.servers || []).length ? '<table><tr><th>Key</th><th>Status</th><th>UDP</th><th>PID</th><th>Restarts</th><th>Health</th><th>Command</th><th></th></tr>' + srv.servers.map(v =>
-    '<tr><td class="mono">' + esc(v.key) + '</td><td><span class="badge ' + (v.status === 'running' ? 'ok' : v.status === 'failed' || v.status === 'exited' ? 'bad' : 'warn') + '">' + esc(v.status) + '</span></td><td class="mono">' + esc(v.udpPort) + '</td><td class="mono">' + esc(v.pid ?? '—') + '</td><td>' + esc(v.restarts) + '</td><td>' + esc(v.lastCheck || '') + (v.error ? '<div class="muted mono">' + esc(v.error) + '</div>' : '') + '</td><td class="mono" style="max-width:260px;word-break:break-all">' + esc(v.command || '') + '</td><td><button class="danger" onclick="stopServer(\'' + esc(v.key) + '\')">Stop</button></td></tr>').join('') + '</table>' : 'No managed servers. Matches spawn them automatically, or use “Spawn server”.';
-  // Players (social presence; no anti-cheat heartbeats)
+    '<tr><td class="mono">' + esc(v.key) + '</td><td><span class="badge ' + (v.status === 'running' ? 'ok' : v.status === 'failed' || v.status === 'exited' ? 'bad' : 'warn') + '">' + esc(v.status) + '</span></td><td class="mono">' + esc(v.udpPort) + '</td><td class="mono">' + esc(v.pid ?? '—') + '</td><td>' + esc(v.restarts) + '</td><td>' + esc(v.lastCheck || '') + (v.error ? '<div class="muted mono">' + esc(v.error) + '</div>' : '') + '</td><td class="mono" style="max-width:260px;word-break:break-all">' + esc(v.command || '') + '</td><td><button class="danger" data-stop-server="' + esc(v.key) + '">Stop</button></td></tr>').join('') + '</table>' : 'No managed servers. Matches spawn them automatically, or use “Spawn server”.';
+  // Players (social presence)
   $('playersBox').innerHTML = presence.length ? '<table><tr><th>Account</th><th>Status</th><th>Playlist</th><th>Region</th><th>Last update</th><th></th></tr>' + presence.map(p => {
     const id = p.accountId || p.account_id || '—';
     const seen = p.updatedAt || p.updated_at || '';
     const seenText = seen ? new Date(seen).toLocaleTimeString() : '—';
-    return '<tr><td class="mono">' + esc(id) + '</td><td>' + esc(p.status || 'online') + '</td><td>' + esc(p.playlistId || '—') + '</td><td>' + esc(p.region || '—') + '</td><td class="muted">' + esc(seenText) + '</td><td><button class="danger" onclick="quickBan(\'' + esc(id) + '\')">Ban</button></td></tr>';
+    return '<tr><td class="mono">' + esc(id) + '</td><td>' + esc(p.status || 'online') + '</td><td>' + esc(p.playlistId || '—') + '</td><td>' + esc(p.region || '—') + '</td><td class="muted">' + esc(seenText) + '</td><td><button class="danger" data-ban-account="' + esc(id) + '">Ban</button></td></tr>';
   }).join('') + '</table>' : 'No players online. Presence appears here when players join social/friends services.';
+  // Anti-cheat heartbeats and suspicion scores
+  $('heartbeatBox').innerHTML = ac.players.length ? '<table><tr><th>Account</th><th>Platform</th><th>Mode</th><th>Playlist</th><th>Verdict</th><th>Score</th><th>Last seen</th></tr>' + ac.players.map(p =>
+    '<tr><td class="mono">' + esc(p.accountId) + '</td><td>' + platformBadge(p.platformIcon, p.platform) + '</td><td>' + esc(p.mode) + '</td><td>' + esc(p.playlist || '—') + '</td><td><span class="badge ' + (p.allowed ? 'ok' : p.action === 'ban' ? 'bad' : 'warn') + '">' + esc(p.action) + '</span></td><td>' + esc(p.suspicion) + '</td><td class="muted">' + new Date(p.lastSeenUnixMs).toLocaleTimeString() + '</td></tr>').join('') + '</table>'
+    : 'No heartbeats yet. Players appear here after the game client or console posts to <span class="mono">/api/projectr/shield/heartbeat</span>.';
+  $('suspicionBox').innerHTML = ac.suspicion.length ? '<table><tr><th>Account</th><th>Platform</th><th>Score</th><th></th><th>Action</th><th>Flags</th><th></th></tr>' + ac.suspicion.map(x =>
+    '<tr><td class="mono">' + esc(x.accountId) + '</td><td>' + platformBadge(x.platformIcon, x.platform) + '</td><td>' + esc(x.score) + '</td><td>' + scoreBar(x.score, ac.kickThreshold, ac.banThreshold) + '</td><td><span class="badge ' + (x.action === 'allow' ? 'ok' : x.action === 'ban' ? 'bad' : 'warn') + '">' + esc(x.action) + '</span></td><td>' + (x.lastFlags || []).map(f => '<span class="tag">' + esc(f) + '</span>').join('') + '</td><td>' + (x.action !== 'allow' || x.score > 0 ? '<button class="danger" data-ban-account="' + esc(x.accountId) + '">Ban</button>' : '') + '</td></tr>').join('') + '</table>' : 'No suspicion events recorded.';
   // Bans
   $('bansBox').innerHTML = s.bans.length ? '<table><tr><th>Account</th><th>Reason</th><th>Banned at</th><th></th></tr>' + s.bans.map(b =>
-    '<tr><td class="mono">' + esc(b.accountId) + '</td><td>' + esc(b.reason) + '</td><td class="muted">' + new Date(b.bannedAtUnix * 1000).toLocaleString() + '</td><td><button onclick="unban(\'' + esc(b.accountId) + '\')">Unban</button></td></tr>').join('') + '</table>' : 'No bans.';
+    '<tr><td class="mono">' + esc(b.accountId) + '</td><td>' + esc(b.reason) + '</td><td class="muted">' + new Date(b.bannedAtUnix * 1000).toLocaleString() + '</td><td><button data-unban-account="' + esc(b.accountId) + '">Unban</button></td></tr>').join('') + '</table>' : 'No bans.';
   // Events
   const act = d.events.active || [];
   $('activeEventsBox').innerHTML = act.length ? act.map(a => '<span class="tag">' + esc(a.scope) + ' → ' + esc(a.name) + ' <span class="muted">(' + esc(a.modifier) + ')</span></span>').join('') : '<span class="muted">No active live events.</span>';
-  $('eventButtons').innerHTML = (d.events.catalog || []).map(ev => '<button title="' + esc(ev.description) + '" onclick="triggerEvent(\'' + esc(ev.id) + '\')">' + esc(ev.name) + ' <span class="muted">' + esc(ev.kind) + '</span></button>').join('');
+  $('eventButtons').innerHTML = (d.events.catalog || []).map(ev => '<button title="' + esc(ev.description) + '" data-trigger-event="' + esc(ev.id) + '">' + esc(ev.name) + ' <span class="muted">' + esc(ev.kind) + '</span></button>').join('');
   // Shop
   const sh = d.shop;
   $('shopBox').innerHTML = 'Rotation <span class="mono">' + esc(sh.rotationId || '—') + '</span> · last ' + esc(sh.lastRotationUtc || 'never') + ' · next <span class="mono">' + esc(sh.nextRotationUtc) + '</span> (' + Math.round((sh.secondsUntilRotation || 0) / 60) + ' min) · ' + esc(sh.offerCount) + ' offers · ' + esc(sh.dailyQuests) + ' daily / ' + esc(sh.weeklyQuests) + ' weekly quests';
@@ -314,7 +327,7 @@ async function loadReplays() {
   try {
     const r = await api('/api/projectr/replays'); S.replays = r.replays || [];
     $('replaysBox').innerHTML = S.replays.length ? '<table><tr><th>ID</th><th>Playlist</th><th>Frames</th><th>Duration</th><th>Size</th><th></th></tr>' + S.replays.map(x =>
-      '<tr><td class="mono">' + esc(x.id) + '</td><td>' + esc(x.playlist) + '</td><td>' + esc(x.frameCount) + '</td><td>' + (x.durationMs / 1000).toFixed(1) + 's</td><td>' + Math.round(x.sizeBytes / 1024) + ' KB</td><td><button onclick="openReplay(\'' + esc(x.id) + '\')">View</button> <button class="danger" onclick="removeReplay(\'' + esc(x.id) + '\')">Delete</button></td></tr>').join('') + '</table>' : 'No replays yet. Upload a .prdemo file.';
+      '<tr><td class="mono">' + esc(x.id) + '</td><td>' + esc(x.playlist) + '</td><td>' + esc(x.frameCount) + '</td><td>' + (x.durationMs / 1000).toFixed(1) + 's</td><td>' + Math.round(x.sizeBytes / 1024) + ' KB</td><td><button data-open-replay="' + esc(x.id) + '">View</button> <button class="danger" data-remove-replay="' + esc(x.id) + '">Delete</button></td></tr>').join('') + '</table>' : 'No replays yet. Upload a .prdemo file.';
   } catch (e) { $('replaysBox').textContent = e.message; }
 }
 window.openReplay = async (id) => { try { S.replay = await api('/api/projectr/replays/' + encodeURIComponent(id)); S.frame = 0; S.playing = false; $('btnPlay').textContent = 'Play'; $('seek').max = Math.max(0, (S.replay.frames || []).length - 1); $('seek').value = 0; $('viewerTitle').textContent = id + ' · ' + (S.replay.playlist || '') + ' · ' + ((S.replay.players || []).map(p => p.accountId + ' (' + (p.platform || '?') + ')').join(', ')); drawReplay(); } catch (e) { toast(e.message, true); } };
@@ -371,7 +384,7 @@ async function loadCompanion() {
   try {
     const r = await api('/admin/api/companion/devices'); const devs = r.devices || [];
     $('devicesBox').innerHTML = devs.length ? '<table><tr><th>Name</th><th>ID</th><th>Paired</th><th>Expires</th><th>Last seen</th><th></th></tr>' + devs.map(dv =>
-      '<tr><td>' + esc(dv.name) + '</td><td class="mono">' + esc(dv.id) + '</td><td class="muted">' + esc(dv.createdAt) + '</td><td class="muted">' + esc(dv.expiresAt) + '</td><td class="muted">' + esc(dv.lastSeenAt || 'never') + '</td><td><button class="danger" onclick="revokeDevice(\'' + esc(dv.id) + '\')">Revoke</button></td></tr>').join('') + '</table>' : 'No paired devices yet.';
+      '<tr><td>' + esc(dv.name) + '</td><td class="mono">' + esc(dv.id) + '</td><td class="muted">' + esc(dv.createdAt) + '</td><td class="muted">' + esc(dv.expiresAt) + '</td><td class="muted">' + esc(dv.lastSeenAt || 'never') + '</td><td><button class="danger" data-revoke-device="' + esc(dv.id) + '">Revoke</button></td></tr>').join('') + '</table>' : 'No paired devices yet.';
   } catch (e) { $('devicesBox').textContent = e.message; }
 }
 window.revokeDevice = async (id) => { if (!confirm('Revoke companion device ' + id + '?')) return; try { await api('/admin/api/companion/devices/' + encodeURIComponent(id), { method: 'DELETE' }); toast('Device revoked'); await loadCompanion(); await refresh(); } catch (e) { toast(e.message, true); } };
@@ -405,6 +418,20 @@ $('btnDiag').onclick = async () => {
     toast('Diagnostics downloaded');
   } catch (e) { toast(e.message, true); }
 };
+// Delegated button actions: account IDs and other data stay in data attributes,
+// never in inline JavaScript. Clicks choose the action from the dataset only.
+document.addEventListener('click', (event) => {
+  const btn = event.target instanceof Element ? event.target.closest('button') : null;
+  if (!btn) return;
+  const d = btn.dataset;
+  if (d.stopServer !== undefined) { window.stopServer(d.stopServer); return; }
+  if (d.banAccount !== undefined) { window.quickBan(d.banAccount); return; }
+  if (d.unbanAccount !== undefined) { window.unban(d.unbanAccount); return; }
+  if (d.triggerEvent !== undefined) { window.triggerEvent(d.triggerEvent); return; }
+  if (d.openReplay !== undefined) { window.openReplay(d.openReplay); return; }
+  if (d.removeReplay !== undefined) { window.removeReplay(d.removeReplay); return; }
+  if (d.revokeDevice !== undefined) { window.revokeDevice(d.revokeDevice); return; }
+});
 // ---- Boot ----
 (async function boot() {
   if (!S.token) return;

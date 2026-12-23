@@ -2,8 +2,9 @@
 
 This guide connects an Xbox console in Developer Mode to a Project R backend on
 your private LAN. It covers DNS redirection and the local Root CA. Project R
-has no anti-cheat. It does not include a UWP game package; the console still
-runs its own UWP/GDK client.
+uses cross-platform anti-cheat that never blocks Xbox hardware or Dev Mode. It
+does not include a UWP game package; the console still runs its own UWP/GDK
+client.
 
 ## What you need
 
@@ -77,14 +78,21 @@ curl --cacert ProjectR_RootCA.crt \
 A `200` response with the backend health JSON means the DNS and TLS bridge is
 working.
 
-## 5. No anti-cheat
+## 5. Anti-cheat on Xbox
 
-Project R has no anti-cheat engine. Xbox User-Agents (`Xbox`, `UWP`, `GDK`,
-`Xbox One`, `Xbox Series`) connect directly:
+Project R has cross-platform anti-cheat enabled by default. Xbox User-Agents
+(`Xbox`, `UWP`, `GDK`, `Xbox One`, `Xbox Series`) are never blocked for being
+Xbox or Dev Mode. Consoles use heartbeat mode:
 
-- No session tokens, heartbeats, module scans, suspicion scores, or automatic bans.
-- Manual moderation bans and crash reports are visible in the admin dashboard at
-  `http://127.0.0.1:3553/admin` (token from `PROJECTR_ADMIN_TOKEN`).
+- Signed session tokens (HMAC-SHA256) plus server-side movement, fire-rate,
+  packet, and inventory checks. No PE module scan or module list is required.
+- No automatic block for hardware, firmware, Dev Mode, or Microsoft libraries.
+- Manual moderation bans, crash reports, heartbeats, and suspicion scores are
+  visible in the admin dashboard at `http://127.0.0.1:3553/admin` (token from
+  `PROJECTR_ADMIN_TOKEN`).
+- Rules live in `projectr_anticheat.toml`; disable with `enabled = false` or
+  `PROJECTR_ANTICHEAT_ENABLED=0`. Live enforcement on a physical Xbox is not
+  tested yet.
 
 ## Limits
 

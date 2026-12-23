@@ -974,7 +974,8 @@ void GameModeManager::TickOnce(double delta_seconds) {
     static double npc_accum = 0.0;
     static double reward_accum = 0.0;
     {
-        const PerformanceSettings perf = HardwareScaler::Instance().Current();
+        const auto perf_snapshot = HardwareScaler::Instance().Snapshot();
+        const PerformanceSettings& perf = *perf_snapshot;
         std::lock_guard<std::mutex> lock(cadence_mtx);
         if (bots_frozen) {
             // botsfreeze 1: pause bot AI ticks and movement completely.

@@ -41,9 +41,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::Path as StdPath;
 use std::sync::{Arc, RwLock};
 use tokio::sync::broadcast;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tracing::{error, info};
 use uuid::Uuid;
@@ -54,6 +56,9 @@ struct AppState {
     store: Arc<VaultStore>,
     xmpp_tx: broadcast::Sender<String>,
     xmpp_access_tokens: Arc<RwLock<HashMap<String, i64>>>,
+    /// Account ID bound to each issued session/OAuth token. Used to prove
+    /// account ownership before issuing a signed shield session token.
+    token_owners: Arc<RwLock<HashMap<String, String>>>,
     active_build_version: Arc<RwLock<String>>,
     remote_launcher: Arc<RwLock<LauncherRemoteState>>,
     target_device: Arc<RwLock<TargetDevicePlatform>>,
@@ -64,7 +69,8 @@ struct AppState {
     orchestrator: Arc<orchestrator::Orchestrator>,
     bridge_active: Arc<std::sync::atomic::AtomicBool>,
     companion: Arc<companion::CompanionRuntime>,
-    auto_update: Arc<RwLock<AutoUpdateManifest>>,
+    auto_update: Arc<RwLock<Arc<AutoUpdateManifest>>>,
+    catalog_cache: Arc<RwLock<Option<(String, axum::body::Bytes)>>>,
     console_bridge: Arc<console_bridge::ConsoleBridge>,
 }
 
@@ -93,28 +99,34 @@ fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
         .unwrap_or_else(|_| state.config.project.build_version.clone())
 }
 
-fn issue_access_token(state: &AppState) -> Result<(String, i64, String), String> {
+fn issue_access_token(state: &AppState, account_id: &str) -> Result<(String, i64, String), String> {
     let token = format!("projectr_token_{}", Uuid::new_v4());
     let expires_at = Utc::now() + chrono::Duration::hours(8);
     let expires_at_unix = expires_at.timestamp();
-    let mut tokens = state
-        .xmpp_access_tokens
-        .write()
-        .map_err(|_| "XMPP access-token registry is unavailable".to_string())?;
-    let now = Utc::now().timestamp();
-    tokens.retain(|_, expiry| *expiry > now);
-    while tokens.len() >= 5000 {
-        let oldest_token = tokens
-            .iter()
-            .min_by_key(|(_, expiry)| **expiry)
-            .map(|(token, _)| token.clone());
-        if let Some(oldest_token) = oldest_token {
-            tokens.remove(&oldest_token);
-        } else {
-            break;
+    {
+        let mut tokens = state
+            .xmpp_access_tokens
+            .write()
+            .map_err(|_| "XMPP access-token registry is unavailable".to_string())?;
+        let now = Utc::now().timestamp();
+        tokens.retain(|_, expiry| *expiry > now);
+        while tokens.len() >= 5000 {
+            let oldest_token = tokens
+                .iter()
+                .min_by_key(|(_, expiry)| **expiry)
+                .map(|(token, _)| token.clone());
+            if let Some(oldest_token) = oldest_token {
+                tokens.remove(&oldest_token);
+            } else {
+                break;
+            }
+        }
+        tokens.insert(token.clone(), expires_at_unix);
+        if let Ok(mut owners) = state.token_owners.write() {
+            owners.retain(|tok, _| tokens.contains_key(tok));
+            owners.insert(token.clone(), account_id.trim().to_string());
         }
     }
-    tokens.insert(token.clone(), expires_at_unix);
     Ok((token, expires_at_unix, expires_at.to_rfc3339()))
 }
 
@@ -126,6 +138,23 @@ fn access_token_expiry(state: &AppState, token: &str) -> Option<i64> {
         .get(token)
         .copied()
         .filter(|expires_at| *expires_at > Utc::now().timestamp())
+}
+
+/// Extract a bearer token from `Authorization: Bearer <token>`.
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = raw.split_once(char::is_whitespace)?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    (!token.is_empty()).then_some(token)
+}
+
+/// Return the lowercase account ID bound to a live session/OAuth token.
+pub(crate) fn token_owner(state: &AppState, token: &str) -> Option<String> {
+    access_token_expiry(state, token)?;
+    state.token_owners.read().ok()?.get(token).cloned()
 }
 
 fn api_error(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<serde_json::Value>) {
@@ -216,9 +245,8 @@ async fn oauth_token(State(state): State<Arc<AppState>>) -> axum::response::Resp
     let oauth_build = auto_update::active_build_version(&state);
     let vault = state
         .store
-        .mutate_account(account_id, |vault| {
-            catalog::sync_vault_to_build(vault, &oauth_build, Some(&oauth_manifest));
-            Ok(())
+        .mutate_account_changed(account_id, |vault| {
+            Ok(catalog::sync_vault_to_build(vault, &oauth_build, Some(oauth_manifest.as_ref())))
         })
         .unwrap_or_else(|_| {
             let mut vault = catalog::build_default_vault(
@@ -228,11 +256,11 @@ async fn oauth_token(State(state): State<Arc<AppState>>) -> axum::response::Resp
                 state.config.economy.starting_vbucks,
                 state.config.economy.starting_return_tickets,
             );
-            catalog::sync_vault_to_build(&mut vault, &oauth_build, Some(&oauth_manifest));
+            catalog::sync_vault_to_build(&mut vault, &oauth_build, Some(oauth_manifest.as_ref()));
             vault
         });
 
-    let (access_token, expires_at_unix, expires_at) = match issue_access_token(&state) {
+    let (access_token, expires_at_unix, expires_at) = match issue_access_token(&state, &vault.account_id) {
         Ok(token) => token,
         Err(err) => {
             error!("[ProjectR-Backend] Failed to issue OAuth token: {err}");
@@ -273,12 +301,12 @@ async fn account_info(Path(account_id): Path<String>, State(state): State<Arc<Ap
     }
 }
 
-fn manifest_snapshot(state: &AppState) -> AutoUpdateManifest {
+fn manifest_snapshot(state: &AppState) -> Arc<AutoUpdateManifest> {
     state
         .auto_update
         .read()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+        .map(|g| Arc::clone(&g))
+        .unwrap_or_else(|_| Arc::new(AutoUpdateManifest::default()))
 }
 
 fn build_version_for_display(state: &AppState, manifest: &AutoUpdateManifest) -> String {
@@ -303,21 +331,9 @@ async fn content_pages(State(state): State<Arc<AppState>>) -> impl IntoResponse 
     let manifest = manifest_snapshot(&state);
     let build = build_version_for_display(&state, &manifest);
     let now = Utc::now();
-    let vault = state
-        .store
-        .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")
-        .unwrap_or_else(|_| {
-            catalog::build_default_vault(
-                "ProjectR_OfflineUser",
-                "ProjectRUser",
-                state.config.project.progression_mode,
-                state.config.economy.starting_vbucks,
-                state.config.economy.starting_return_tickets,
-            )
-        });
-    let shop = match get_or_refresh_shop(&state, &vault).await {
+    let shop = match get_or_refresh_shop(&state).await {
         Ok(shop) => shop,
-        Err(_) => shop_ai::generate_manifest_shop(&state.config, &vault, &manifest),
+        Err(_) => shop_ai::generate_manifest_shop(&state.config, &manifest),
     };
 
     let sections = [
@@ -547,9 +563,9 @@ fn cloudstorage_file_meta(filename: &str, content: &str) -> Value {
 /// auto-generated seasonal hotfix file.
 async fn cloudstorage_system(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let manifest = manifest_snapshot(&state);
-    let default_game = hotfix_ini_content(&state, &manifest);
-    let hotfix_name = hotfix_filename(&manifest);
     let hotfix = hotfix_ini_content(&state, &manifest);
+    let default_game = hotfix.clone();
+    let hotfix_name = hotfix_filename(&manifest);
     Json(json!([
         cloudstorage_file_meta("DefaultGame.ini", &default_game),
         cloudstorage_file_meta(&hotfix_name, &hotfix),
@@ -605,7 +621,6 @@ fn save_storefront_shop(
 
 async fn get_or_refresh_shop(
     state: &AppState,
-    vault: &AccountVault,
 ) -> Result<project_r_shared::ShopAiCatalog, String> {
     let now = Utc::now();
     let hour = state.config.shop_ai.rotation_hour.min(23);
@@ -620,7 +635,7 @@ async fn get_or_refresh_shop(
     }
     let manifest = manifest_snapshot(state);
     let nonce = shop::manifest_manual_nonce(state, &slot.slot_key);
-    let fresh = shop_ai::generate_manifest_shop_at(&state.config, vault, &manifest, now, &slot, nonce);
+    let fresh = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, nonce);
     save_storefront_shop(state, &fresh)?;
     Ok(fresh)
 }
@@ -628,11 +643,7 @@ async fn get_or_refresh_shop(
 /// `GET /fortnite/api/storefront/v2/catalog` — dynamic 0 V-Bucks storefront
 /// generated from the latest auto-update manifest or the active custom shop.
 async fn storefront_catalog(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let vault = match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
-        Ok(v) => v,
-        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
-    };
-    match get_or_refresh_shop(&state, &vault).await {
+    match get_or_refresh_shop(&state).await {
         Ok(shop) => {
             let manifest = manifest_snapshot(&state);
             let catalog = shop_ai::build_storefront_catalog(&shop, &manifest);
@@ -645,10 +656,6 @@ async fn storefront_catalog(State(state): State<Arc<AppState>>) -> impl IntoResp
 /// `POST /api/projectr/shop/rotate` — manual rotate. Each call increments the
 /// slot's manual counter so the shop is different from the previous one.
 async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let vault = match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
-        Ok(v) => v,
-        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
-    };
     let manifest = manifest_snapshot(&state);
     let now = Utc::now();
     let slot = shop::shop_slot(now, state.config.shop_ai.rotation_hour.min(23));
@@ -656,7 +663,7 @@ async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoRespons
         Ok(nonce) => nonce,
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let fresh = shop_ai::generate_manifest_shop_at(&state.config, &vault, &manifest, now, &slot, nonce);
+    let fresh = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, nonce);
     if let Err(e) = save_storefront_shop(&state, &fresh) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
@@ -833,14 +840,10 @@ async fn reset_custom_shop(State(state): State<Arc<AppState>>) -> impl IntoRespo
     if let Err(e) = shop::reset_manifest_manual_nonce(&state) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
-    let vault = match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
-        Ok(v) => v,
-        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
-    };
     let manifest = manifest_snapshot(&state);
     let now = Utc::now();
     let slot = shop::shop_slot(now, state.config.shop_ai.rotation_hour.min(23));
-    let catalog = shop_ai::generate_manifest_shop_at(&state.config, &vault, &manifest, now, &slot, 0);
+    let catalog = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, 0);
     if let Err(e) = save_storefront_shop(&state, &catalog) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
@@ -868,12 +871,35 @@ struct PortalEquipRequest {
     account_id: Option<String>,
 }
 
+/// Resolve the optional portal account ID. Missing or empty means the local
+/// offline user; any supplied ID must be a valid account ID or the request is
+/// rejected instead of silently mutating a different account.
+fn portal_equip_account_id(raw: Option<&str>) -> Result<String, &'static str> {
+    let Some(value) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok("ProjectR_OfflineUser".to_string());
+    };
+    if value.len() > 64
+        || !value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err("Invalid account ID.");
+    }
+    Ok(value.to_string())
+}
+
 /// `POST /api/projectr/equip` — portal/Discord locker equip. Updates the backend
 /// Athena profile and sends an XMPP profile refresh so the live lobby updates.
+/// Every caller, including local relays (portal and Discord bot), must present
+/// the admin bearer token. Loopback peer addresses are not treated as auth.
 async fn portal_equip(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<PortalEquipRequest>,
 ) -> impl IntoResponse {
+    if !state.shield.is_admin(&headers, None) {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
+    }
     let Some(mcp_slot) = portal_slot_to_mcp_slot(&req.slot) else {
         return api_error(StatusCode::BAD_REQUEST, "Unknown loadout slot.").into_response();
     };
@@ -881,21 +907,14 @@ async fn portal_equip(
     if !template_id.is_empty() && !is_valid_custom_template_id(template_id) {
         return api_error(StatusCode::BAD_REQUEST, "Invalid template ID.").into_response();
     }
-    let account_id = req
-        .account_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 64
-                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        })
-        .unwrap_or("ProjectR_OfflineUser")
-        .to_string();
+    let account_id = match portal_equip_account_id(req.account_id.as_deref()) {
+        Ok(id) => id,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    };
     let updated = state
         .store
         .mutate_account(&account_id, |vault| {
-            apply_equip_to_vault(vault, mcp_slot, template_id, 0)
+            apply_equip_to_vault(vault, mcp_slot, template_id, 0, true)
         });
     match updated {
         Ok(vault) => {
@@ -1017,14 +1036,61 @@ fn locker_v4_entry(template_id: &str) -> Option<LockerV4SlotEntry> {
     })
 }
 
+fn is_known_mcp_equip_slot(slot: &str) -> bool {
+    matches!(
+        slot,
+        "Character"
+            | "Backpack"
+            | "Pickaxe"
+            | "Glider"
+            | "Dance"
+            | "ItemWrap"
+            | "Kicks"
+            | "Vehicle"
+            | "SkyDiveContrail"
+            | "MusicPack"
+            | "LoadingScreen"
+            | "Sidekick"
+            | "JamTrack"
+            | "Instrument"
+            | "LEGOKit"
+    )
+}
+
 /// Apply one equipped item to every Athena view the client reads: favorite
 /// stats, the legacy CosmeticLocker item, and the active Locker V4 loadout.
+/// `allow_grant` is true only for the trusted portal/Discord equip path; game
+/// profile `EquipBattleRoyaleCustomization` calls must use an item already in
+/// the account's Athena inventory.
 fn apply_equip_to_vault(
     vault: &mut AccountVault,
     slot: &str,
     template_id: &str,
     index: usize,
+    allow_grant: bool,
 ) -> Result<(), String> {
+    if !is_known_mcp_equip_slot(slot) {
+        return Err(format!("Unknown loadout slot: {slot}"));
+    }
+    let template_id = template_id.trim();
+    if !template_id.is_empty() && !is_valid_custom_template_id(template_id) {
+        return Err("Invalid template ID.".to_string());
+    }
+    {
+        let athena = vault
+            .profiles
+            .get("athena")
+            .ok_or_else(|| "athena profile missing".to_string())?;
+        if !template_id.is_empty()
+            && !athena.items.contains_key(template_id)
+            && !allow_grant
+        {
+            return Err(format!(
+                "Item {template_id} is not owned by this account."
+            ));
+        }
+    }
+
     let loadout_id = vault.active_locker_v4_id.clone();
     if let Some(loadout) = vault.locker_v4_loadouts.get_mut(&loadout_id) {
         let single = locker_v4_entry(template_id);
@@ -1037,6 +1103,10 @@ fn apply_equip_to_vault(
             "MusicPack" => loadout.slots.music_pack = single,
             "LoadingScreen" => loadout.slots.loading_screen = single,
             "Vehicle" => loadout.slots.vehicle_body = single,
+            "Instrument" => loadout.slots.instrument_guitar = single,
+            "Kicks" => loadout.slots.kicks = single,
+            "Sidekick" => loadout.slots.sidekick = single,
+            "LEGOKit" => loadout.slots.lego_kit = single,
             "Dance" => {
                 while loadout.slots.dance.len() < 6 {
                     loadout.slots.dance.push(None);
@@ -1051,6 +1121,13 @@ fn apply_equip_to_vault(
                 let idx = index.min(6);
                 loadout.slots.item_wrap[idx] = single;
             }
+            "JamTrack" => {
+                let idx = index.min(19);
+                while loadout.slots.jam_tracks.len() <= idx {
+                    loadout.slots.jam_tracks.push(None);
+                }
+                loadout.slots.jam_tracks[idx] = single;
+            }
             _ => {}
         }
         loadout.updated_at = Utc::now();
@@ -1060,7 +1137,7 @@ fn apply_equip_to_vault(
         .profiles
         .get_mut("athena")
         .ok_or_else(|| "athena profile missing".to_string())?;
-    if !template_id.is_empty() {
+    if !template_id.is_empty() && allow_grant && !athena.items.contains_key(template_id) {
         athena
             .items
             .entry(template_id.to_string())
@@ -1180,7 +1257,7 @@ fn claim_offline_pass_tiers(
 
     let mut granted: Vec<String> = Vec::new();
     let vault = state.store.mutate_account(account_id, |vault| {
-        catalog::sync_vault_to_build(vault, &build, Some(&manifest));
+        catalog::sync_vault_to_build(vault, &build, Some(manifest.as_ref()));
         vault.battle_pass_level = vault.battle_pass_level.max(max_tier).min(1000);
         let desired_book_level = vault.battle_pass_level.max(track_level).max(max_tier);
         let athena = vault
@@ -1325,11 +1402,7 @@ async fn mcp_client_command(
                     .and_then(|v| v.as_str())
                     .map(ToString::to_string),
             };
-            let current_vault = match state.store.get_or_create_account(&account_id, "ProjectRUser") {
-                Ok(v) => v,
-                Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
-            };
-            let catalog = match get_or_refresh_shop(&state, &current_vault).await {
+            let catalog = match get_or_refresh_shop(&state).await {
                 Ok(c) => c,
                 Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
             };
@@ -1337,7 +1410,7 @@ async fn mcp_client_command(
             let build = auto_update::active_build_version(&state);
             let mut receipt = None;
             let updated = state.store.mutate_account(&account_id, |vault| {
-                catalog::sync_vault_to_build(vault, &build, Some(&manifest));
+                catalog::sync_vault_to_build(vault, &build, Some(manifest.as_ref()));
                 let r = shop_ai::execute_purchase(vault, &catalog, &req)?;
                 receipt = Some(r);
                 Ok(())
@@ -1498,7 +1571,7 @@ async fn mcp_client_command(
                 .max(0) as usize;
 
             let updated = state.store.mutate_account(&account_id, |vault| {
-                apply_equip_to_vault(vault, slot_name, &item_to_slot, index)
+                apply_equip_to_vault(vault, slot_name, &item_to_slot, index, false)
             });
             match updated {
                 Ok(vault) => {
@@ -1595,9 +1668,8 @@ async fn mcp_client_command(
         _ => {
             let build_ver = auto_update::active_build_version(&state);
             let manifest = manifest_snapshot(&state);
-            let vault = match state.store.mutate_account(&account_id, |vault| {
-                catalog::sync_vault_to_build(vault, &build_ver, Some(&manifest));
-                Ok(())
+            let vault = match state.store.mutate_account_changed(&account_id, |vault| {
+                Ok(catalog::sync_vault_to_build(vault, &build_ver, Some(manifest.as_ref())))
             }) {
                 Ok(v) => v,
                 Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -2257,6 +2329,7 @@ async fn oauth_verify(
     else {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Token service unavailable");
     };
+    let account_id = token_owner(&state, token).unwrap_or_else(|| "ProjectR_OfflineUser".to_string());
     (
         StatusCode::OK,
         Json(json!({
@@ -2266,13 +2339,13 @@ async fn oauth_verify(
         "client_id": "projectr_client",
         "internal_client": true,
         "client_service": "fortnite",
-        "account_id": "ProjectR_OfflineUser",
+        "account_id": account_id,
         "expires_in": expires_at.saturating_sub(Utc::now().timestamp()),
         "expires_at": expires_at_string,
         "auth_method": "password",
         "display_name": "ProjectRUser",
         "app": "fortnite",
-        "in_app_id": "ProjectR_OfflineUser"
+        "in_app_id": account_id
         })),
     )
 }
@@ -2580,6 +2653,7 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/companion/api/state", get(companion::companion_state))
         .route("/companion/api/pair/claim", post(companion::pair_claim))
         .merge(extra_routes())
+        .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -2590,6 +2664,9 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/admin", get(admin::admin_page))
         .route("/admin/api/overview", get(admin::admin_overview))
         .route("/admin/api/grant", post(admin::admin_grant))
+        .route("/api/projectr/shield/session", post(shield::post_session))
+        .route("/api/projectr/shield/heartbeat", post(shield::post_heartbeat))
+        .route("/api/projectr/shield/scores", get(shield::get_scores))
         .route("/api/projectr/shield/ban", post(shield::post_ban))
         .route("/api/projectr/shield/ban/:account_id", delete(shield::delete_ban))
         .route("/api/projectr/shield/crash", post(shield::post_crash))
@@ -2676,6 +2753,7 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/passes/:account_id", get(passes::get_passes))
         .route("/api/projectr/creative/islands", get(creative::list_creative_islands))
         .merge(extra_routes())
+        .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -2888,13 +2966,15 @@ async fn main() {
         store,
         xmpp_tx: xmpp_tx.clone(),
         xmpp_access_tokens: Arc::new(RwLock::new(HashMap::new())),
+        token_owners: Arc::new(RwLock::new(HashMap::new())),
         registry,
         social,
         shield,
         orchestrator,
         bridge_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         companion: companion::CompanionRuntime::new(),
-        auto_update: Arc::new(RwLock::new(startup_manifest)),
+        auto_update: Arc::new(RwLock::new(Arc::new(startup_manifest))),
+        catalog_cache: Arc::new(RwLock::new(None)),
         console_bridge: Arc::new(console_bridge::ConsoleBridge::new()),
     });
 
@@ -2959,10 +3039,16 @@ async fn main() {
     shield::maybe_start_bridge(state.clone()).await;
 
     tokio::select! {
-        res = axum::serve(http_listener, http_app) => {
+        res = axum::serve(
+            http_listener,
+            http_app.into_make_service_with_connect_info::<SocketAddr>(),
+        ) => {
             if let Err(e) = res { error!("[ProjectR-Backend] HTTP server exited: {e}"); }
         }
-        res = axum::serve(admin_listener, admin_app) => {
+        res = axum::serve(
+            admin_listener,
+            admin_app.into_make_service_with_connect_info::<SocketAddr>(),
+        ) => {
             if let Err(e) = res { error!("[ProjectR-Backend] Admin API exited: {e}"); }
         }
         res = xmpp::run_xmpp_server(
@@ -2973,5 +3059,83 @@ async fn main() {
         ) => {
             if let Err(e) = res { error!("[ProjectR-Backend] XMPP server exited: {e}"); }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_vault() -> AccountVault {
+        crate::catalog::build_default_vault(
+            "acct_test",
+            "Test Account",
+            project_r_shared::ProgressionMode::UnlockAll,
+            0,
+            0,
+        )
+    }
+
+    #[test]
+    fn portal_equip_account_id_is_strict() {
+        assert_eq!(
+            portal_equip_account_id(None).unwrap(),
+            "ProjectR_OfflineUser"
+        );
+        assert_eq!(
+            portal_equip_account_id(Some("   ")).unwrap(),
+            "ProjectR_OfflineUser"
+        );
+        assert_eq!(
+            portal_equip_account_id(Some(" Player_One ")).unwrap(),
+            "Player_One"
+        );
+        assert!(portal_equip_account_id(Some("bad id")).is_err());
+        assert!(portal_equip_account_id(Some("../other")).is_err());
+        assert!(portal_equip_account_id(Some(&"a".repeat(65))).is_err());
+    }
+
+    #[test]
+    fn mcp_equip_requires_owned_item_and_valid_slot() {
+        let mut vault = test_vault();
+        let unowned = "AthenaCharacter:CID_4242_TestUnowned";
+        vault.profiles.get_mut("athena").unwrap().items.remove(unowned);
+        let before = vault.profiles["athena"].stats["attributes"]["favorite_character"].clone();
+
+        let err = apply_equip_to_vault(&mut vault, "Character", unowned, 0, false).unwrap_err();
+        assert!(err.contains("not owned"), "{err}");
+        assert_eq!(vault.profiles["athena"].stats["attributes"]["favorite_character"], before);
+        assert!(!vault.profiles["athena"].items.contains_key(unowned));
+
+        // Invalid slots and malformed template IDs are rejected before mutation.
+        assert!(apply_equip_to_vault(&mut vault, "NotASlot", unowned, 0, true).is_err());
+        assert!(apply_equip_to_vault(&mut vault, "Character", "bad id", 0, true).is_err());
+
+        // Only the trusted portal/Discord path may grant a missing item.
+        apply_equip_to_vault(&mut vault, "Character", unowned, 0, true).unwrap();
+        assert!(vault.profiles["athena"].items.contains_key(unowned));
+        assert_eq!(
+            vault.profiles["athena"].stats["attributes"]["favorite_character"],
+            json!(unowned)
+        );
+    }
+
+    #[test]
+    fn equip_updates_instrument_and_jam_track_v4_slots() {
+        let mut vault = test_vault();
+        let instrument = "AthenaPickaxe:Pickaxe_TestInstrument";
+        let track = "AthenaDance:EID_TestJamTrack";
+        apply_equip_to_vault(&mut vault, "Instrument", instrument, 0, true).unwrap();
+        apply_equip_to_vault(&mut vault, "JamTrack", track, 1, true).unwrap();
+        let active = vault.active_locker_v4_id.clone();
+        let loadout = vault.locker_v4_loadouts.get(&active).expect("active V4 loadout");
+        assert_eq!(
+            loadout.slots.instrument_guitar.as_ref().map(|e| e.template_id.as_str()),
+            Some(instrument)
+        );
+        assert_eq!(
+            loadout.slots.jam_tracks.get(1).and_then(|e| e.as_ref()).map(|e| e.template_id.as_str()),
+            Some(track)
+        );
     }
 }

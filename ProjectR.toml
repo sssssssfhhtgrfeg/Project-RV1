@@ -45,11 +45,21 @@ featured_slots = 8
 curated_bundle_slots = 4
 
 [shield]
-# Loopback isolation and backend integrity status. No anti-cheat runs.
+# Loopback isolation and backend integrity status.
 enabled = true
 enforce_loopback_only = true
 verify_dll_signatures = true
 telemetry_interval_secs = 15
+
+[anticheat]
+# Cross-platform anti-cheat for every OS, handheld and virtual machine.
+# It never blocks a platform or hardware; only cheat signals flag an account.
+# Set enabled = false (or PROJECTR_ANTICHEAT_ENABLED=0) to turn automatic
+# detection off. Manual moderation bans still apply.
+enabled = true
+config_file = "projectr_anticheat.toml"
+token_secret_env = "PROJECTR_SHIELD_SECRET"
+admin_token_env = "PROJECTR_ADMIN_TOKEN"
 
 [discord]
 enabled = true

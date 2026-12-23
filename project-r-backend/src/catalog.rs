@@ -352,21 +352,26 @@ pub fn sync_vault_to_build(
         if vault.progression_mode == ProgressionMode::UnlockAll {
             if let Some(manifest) = manifest {
                 for asset in &manifest.cosmetics {
-                    let template = asset.template_id.clone().unwrap_or_else(|| {
-                        let kind = if asset.kind.trim().is_empty() {
-                            "AthenaCharacter"
-                        } else {
-                            asset.kind.trim()
-                        };
-                        format!("{kind}:{}", asset.id)
-                    });
-                    if template.trim().is_empty() || athena.items.contains_key(&template) {
+                    let owned_template;
+                    let template: &str = match asset.template_id.as_deref() {
+                        Some(value) if !value.trim().is_empty() => value,
+                        _ => {
+                            let kind = if asset.kind.trim().is_empty() {
+                                "AthenaCharacter"
+                            } else {
+                                asset.kind.trim()
+                            };
+                            owned_template = format!("{kind}:{}", asset.id);
+                            owned_template.as_str()
+                        }
+                    };
+                    if template.trim().is_empty() || athena.items.contains_key(template) {
                         continue;
                     }
                     athena.items.insert(
-                        template.clone(),
+                        template.to_string(),
                         McpItem {
-                            template_id: template,
+                            template_id: template.to_string(),
                             attributes: json!({
                                 "item_seen": false,
                                 "purchased_via": "ProjectR-AutoUpdate"

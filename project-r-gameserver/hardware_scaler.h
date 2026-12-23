@@ -9,6 +9,8 @@
 
 #include "ue_reflection.h"
 
+#include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -58,6 +60,10 @@ public:
     void Recalculate();
 
     PerformanceSettings Current() const;
+    /// Cheap immutable snapshot for hot loops: one short lock and one
+    /// shared_ptr copy, with no string copies. Hold the returned pointer while
+    /// using it; it stays valid even if the scaler recalculates.
+    std::shared_ptr<const PerformanceSettings> Snapshot() const;
     HardwareTier Tier() const;
     std::string ProfileName() const;
     double EffectiveTickRate(double base_tick_rate) const;
@@ -79,6 +85,10 @@ public:
 private:
     HardwareScaler() = default;
 
+    /// Caller must hold Mutex_. Publishes Current_, the shared snapshot and the
+    /// lock-free scalar caches atomically with respect to other writers.
+    void PublishLocked(const PerformanceSettings& s);
+
     mutable std::mutex Mutex_;
     std::string ProfileOverride_ = "auto";
     double TickOverride_ = 0.0;
@@ -88,6 +98,10 @@ private:
     std::vector<std::string> ClientPlatforms_;
     int ActivePlayers_ = 0;
     PerformanceSettings Current_{};
+    std::shared_ptr<const PerformanceSettings> Published_;
+    std::atomic<double> CullDistanceSquaredCache_{300000.0 * 300000.0};
+    std::atomic<double> TickRateHzCache_{60.0};
+    std::atomic<bool> ConfiguredCache_{false};
     bool Configured_ = false;
 };
 

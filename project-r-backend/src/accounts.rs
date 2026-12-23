@@ -8,9 +8,9 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -19,6 +19,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
 
 use crate::registry::KvTable;
 use crate::{api_error, AppState};
@@ -108,28 +109,36 @@ fn save_account(state: &AppState, account: &StoredAccount) -> Result<(), String>
         .kv_put(KvTable::Accounts, &account_key(&account.account_id), &json)
 }
 
-fn issue_session(state: &AppState, _account_id: &str) -> Result<(String, i64), String> {
+fn issue_session(state: &AppState, account_id: &str) -> Result<(String, i64), String> {
     let token = format!("projectr_session_{}", uuid::Uuid::new_v4());
     let expires_at = Utc::now().timestamp() + SESSION_TTL_SECS;
-    let mut tokens = state
-        .xmpp_access_tokens
-        .write()
-        .map_err(|_| "Session token registry is unavailable.".to_string())?;
-    let now = Utc::now().timestamp();
-    tokens.retain(|_, expiry| *expiry > now);
-    while tokens.len() >= 5000 {
-        let oldest = tokens
-            .iter()
-            .min_by_key(|(_, expiry)| **expiry)
-            .map(|(token, _)| token.clone());
-        match oldest {
-            Some(token) => {
-                tokens.remove(&token);
+    {
+        let mut tokens = state
+            .xmpp_access_tokens
+            .write()
+            .map_err(|_| "Session token registry is unavailable.".to_string())?;
+        let now = Utc::now().timestamp();
+        tokens.retain(|_, expiry| *expiry > now);
+        while tokens.len() >= 5000 {
+            let oldest = tokens
+                .iter()
+                .min_by_key(|(_, expiry)| **expiry)
+                .map(|(token, _)| token.clone());
+            match oldest {
+                Some(token) => {
+                    tokens.remove(&token);
+                }
+                None => break,
             }
-            None => break,
         }
+        tokens.insert(token.clone(), expires_at);
+        let mut owners = state
+            .token_owners
+            .write()
+            .map_err(|_| "Session token registry is unavailable.".to_string())?;
+        owners.retain(|tok, _| tokens.contains_key(tok));
+        owners.insert(token.clone(), account_id.trim().to_string());
     }
-    tokens.insert(token.clone(), expires_at);
     Ok((token, expires_at))
 }
 
@@ -329,9 +338,53 @@ pub fn file_sha256(path: &Path) -> Option<String> {
     Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+static LOCAL_SHA_CACHE: OnceLock<Mutex<Option<(PathBuf, u64, u128, String)>>> = OnceLock::new();
+
+/// SHA-256 of a local archive, cached by path, size and modification time and
+/// computed on the blocking pool so repeated launcher manifest polls never
+/// stall a Tokio worker or re-read an unchanged archive.
+async fn local_archive_sha256(path: &Path) -> Option<String> {
+    let metadata = tokio::fs::metadata(path).await.ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let mtime_nanos = metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let path_buf = path.to_path_buf();
+    if let Ok(guard) = LOCAL_SHA_CACHE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    {
+        if let Some((cached_path, cached_len, cached_mtime, cached_sha)) = guard.as_ref() {
+            if cached_path == &path_buf
+                && *cached_len == metadata.len()
+                && *cached_mtime == mtime_nanos
+            {
+                return Some(cached_sha.clone());
+            }
+        }
+    }
+    let hash_path = path_buf.clone();
+    let sha256 = tokio::task::spawn_blocking(move || file_sha256(&hash_path))
+        .await
+        .ok()
+        .flatten()?;
+    if let Ok(mut guard) = LOCAL_SHA_CACHE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    {
+        *guard = Some((path_buf, metadata.len(), mtime_nanos, sha256.clone()));
+    }
+    Some(sha256)
+}
+
 /// `GET /api/projectr/updates/manifest` — auto-updater manifest for the launcher.
 /// The SHA-256 is taken from `PROJECTR_UPDATE_SHA256`, or computed from the
-/// local update archive when that file exists in the downloads folder.
+/// local update archive when the default local URL is used.
 pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response {
     let version = std::env::var("PROJECTR_RELEASE_VERSION")
         .ok()
@@ -342,58 +395,97 @@ pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response
         "http://{}:{}/downloads/{}",
         lan_ip, state.config.network.http_eos_port, DEFAULT_UPDATE_ARCHIVE
     );
-    let url = std::env::var("PROJECTR_UPDATE_URL")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or(default_url);
-    let archive_path = downloads_dir().join(DEFAULT_UPDATE_ARCHIVE);
-    let sha256 = std::env::var("PROJECTR_UPDATE_SHA256")
+    let override_url = std::env::var("PROJECTR_UPDATE_URL")
         .ok()
         .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| file_sha256(&archive_path).unwrap_or_default());
+        .filter(|v| !v.is_empty());
+    let using_local_archive = override_url.is_none();
+    let url = override_url.unwrap_or(default_url);
+    let archive_path = downloads_dir().join(DEFAULT_UPDATE_ARCHIVE);
+    let configured_sha = std::env::var("PROJECTR_UPDATE_SHA256")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let sha256 = match configured_sha {
+        Some(sha) => sha,
+        None if using_local_archive => local_archive_sha256(&archive_path).await.unwrap_or_default(),
+        None => String::new(),
+    };
     let notes = std::env::var("PROJECTR_UPDATE_NOTES")
         .unwrap_or_else(|_| "Project R release with cross-play, hardware scaling and launcher updates.".to_string());
     let mut manifest = build_update_manifest(&version, &url, &sha256, &notes);
     if let Some(object) = manifest.as_object_mut() {
-        object.insert("downloadAvailable".to_string(), json!(archive_path.is_file()));
+        object.insert(
+            "downloadAvailable".to_string(),
+            json!(!using_local_archive || archive_path.is_file()),
+        );
     }
     (StatusCode::OK, Json(manifest)).into_response()
 }
 
-/// `GET /downloads/:file` — serves update archives from [`downloads_dir`].
+/// `GET /downloads/:file` — streams update archives from [`downloads_dir`]
+/// in bounded chunks instead of buffering whole archives in memory.
 pub async fn get_download(UrlPath(file): UrlPath<String>) -> Response {
     if !is_safe_download_name(&file) {
         return api_error(StatusCode::BAD_REQUEST, "Invalid download name.").into_response();
     }
     let path = downloads_dir().join(&file);
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => {
-            let lower = file.to_ascii_lowercase();
-            let content_type = if lower.ends_with(".zip") {
-                "application/zip"
-            } else if lower.ends_with(".exe") {
-                "application/vnd.microsoft.portable-executable"
-            } else {
-                "application/octet-stream"
-            };
-            let mut response = (StatusCode::OK, bytes).into_response();
-            let headers = response.headers_mut();
-            headers.insert(
-                axum::http::header::CONTENT_TYPE,
-                axum::http::HeaderValue::from_static(content_type),
-            );
-            if let Ok(value) = axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
-                headers.insert(axum::http::header::CONTENT_DISPOSITION, value);
-            }
-            response
-        }
-        Err(_) => api_error(
-            StatusCode::NOT_FOUND,
-            format!("Download '{file}' was not found in {}.", downloads_dir().display()),
-        )
-        .into_response(),
+    match tokio::fs::metadata(&path).await {
+        Ok(meta) if meta.is_file() => {}
+        _ => return api_error(StatusCode::NOT_FOUND, "Download not found.").into_response(),
     }
+    let file_handle = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(_) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Download could not be opened.")
+                .into_response()
+        }
+    };
+    let content_length = file_handle.metadata().await.ok().map(|meta| meta.len());
+    let lower = file.to_ascii_lowercase();
+    let content_type = if lower.ends_with(".zip") {
+        "application/zip"
+    } else if lower.ends_with(".exe") {
+        "application/vnd.microsoft.portable-executable"
+    } else {
+        "application/octet-stream"
+    };
+    let stream = futures_util::stream::unfold(Some(file_handle), |state| async move {
+        let mut file = state?;
+        let mut buffer = vec![0u8; 64 * 1024];
+        match file.read(&mut buffer).await {
+            Ok(0) => None,
+            Ok(read) => {
+                buffer.truncate(read);
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(buffer)), Some(file)))
+            }
+            Err(err) => Some((Err(err), None)),
+        }
+    });
+    let mut response = match Response::builder()
+        .status(StatusCode::OK)
+        .header(axum::http::header::CONTENT_TYPE, content_type)
+        .body(Body::from_stream(stream))
+    {
+        Ok(response) => response,
+        Err(_) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Could not build download response.")
+                .into_response()
+        }
+    };
+    if let Some(length) = content_length {
+        if let Ok(value) = axum::http::HeaderValue::from_str(&length.to_string()) {
+            response
+                .headers_mut()
+                .insert(axum::http::header::CONTENT_LENGTH, value);
+        }
+    }
+    if let Ok(value) = axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
+        response
+            .headers_mut()
+            .insert(axum::http::header::CONTENT_DISPOSITION, value);
+    }
+    response
 }
 
 #[cfg(test)]

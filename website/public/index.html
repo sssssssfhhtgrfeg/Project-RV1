@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0c0e12" />
+    <meta name="theme-color" content="#07070c" />
     <title>Project R — Offline Fortnite preservation suite</title>
     <meta
       name="description"
-      content="Project R is a local, offline preservation suite for Fortnite builds OT1 through v44.10. Rust backend, launcher, hook, game server, locker, item shop, and Discord bot."
+      content="Project R is a local, offline preservation suite for Fortnite builds OT1 through v44.10. Rust backend, launcher, hook, game server, locker, item shop, Discord bot, and setup guides for Windows, handhelds, Linux, macOS, VMs, consoles, and mobile."
     />
     <meta property="og:title" content="Project R — Offline Fortnite preservation suite" />
     <meta
@@ -40,15 +40,12 @@
         </button>
         <nav class="nav-links" id="nav-links" data-nav-links aria-label="Main">
           <a href="#features">Features</a>
-          <a href="#launcher">Launcher</a>
-          <a href="#todo">Things to do</a>
-          <a href="#console">Console</a>
-          <a href="#shop">Shop</a>
-          <a href="#ingame">In-game</a>
-          <a href="#commands">Commands</a>
-          <a href="#sandbox">Sandbox</a>
           <a href="#download">Download</a>
-          <a href="#setup">Setup</a>
+          <a href="#platforms">Platforms</a>
+          <a href="#ingame">In-game</a>
+          <a href="#friends">Friends</a>
+          <a href="#commands">Commands</a>
+          <a href="#hardware">Hardware</a>
           <a href="#limits">Limits</a>
           <a class="nav-cta" href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         </nav>
@@ -60,20 +57,22 @@
         <div class="wrap hero-grid">
           <div>
             <p class="kicker">Local and offline by default</p>
-            <h1>Keep old Fortnite builds playable on your own machine.</h1>
+            <h1>Keep old Fortnite builds playable on <span class="grad">your own machine.</span></h1>
             <p class="lead">
-              Project R is a free, non-commercial preservation suite. It runs a local backend, a new launcher with a
-              Start Here guide and console bridge, a hook, a game server, and a web portal. You supply your own legally
-              obtained game files.
+              Project R is a free, non-commercial preservation suite. It runs a local backend, a launcher with a
+              Start Here guide and console bridge, a hook, a game server, and a purple web portal. It works on Windows,
+              handhelds, Linux and Steam Deck, Apple Silicon Macs, virtual machines, consoles, and mobile. You supply
+              your own legally obtained game files.
             </p>
             <div class="actions">
               <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download Windows bundle</a>
-              <a class="btn" href="#download">Easy install</a>
-              <a class="btn" href="#setup">Setup steps</a>
+              <a class="btn" href="#platforms">Choose your platform</a>
+              <a class="btn" href="#friends">Play with friends</a>
               <a class="btn btn-quiet" href="http://127.0.0.1:3000" target="_blank" rel="noopener noreferrer">Open local portal</a>
             </div>
             <p class="note">
-              The portal and backend bind to <code>127.0.0.1</code>. No game files are hosted here.
+              The portal and backend bind to <code>127.0.0.1</code>. No game files are hosted here. Anti-cheat only flags
+              cheat signals. It never blocks your OS, hardware, Linux/Wine, macOS, or a virtual machine.
             </p>
           </div>
           <div class="summary-box" aria-label="Project facts">
@@ -86,6 +85,8 @@
             <div class="summary-row"><span>Auto-update index</span><strong>JSON manifest + SQLite</strong></div>
             <div class="summary-row"><span>Item shop</span><strong>Daily 8 PM · PNG tiles · custom</strong></div>
             <div class="summary-row"><span>Discord bot</span><strong>20 slash commands</strong></div>
+            <div class="summary-row"><span>Platforms</span><strong>PC · handheld · Linux · macOS · VM · consoles · mobile</strong></div>
+            <div class="summary-row"><span>Anti-cheat</span><strong>Cheat signals only · never platform or hardware</strong></div>
           </div>
         </div>
       </section>
@@ -100,10 +101,14 @@
           <div class="grid-3">
             <article class="card">
               <h3>1. Download the bundle</h3>
-              <p>Full Windows bundle with the launcher, backend, hook, game server, configs, and install scripts.</p>
+              <p>Full Windows bundle with the launcher, backend, hook, game server, configs, and install scripts. Linux, macOS, console, and mobile bundles are on the Releases page.</p>
               <div class="actions">
                 <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download Windows zip</a>
                 <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">All releases</a>
+              </div>
+              <div class="pill-row">
+                <a class="pill" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Linux-SteamDeck.tar.gz" target="_blank" rel="noopener noreferrer">Linux / Steam Deck</a>
+                <a class="pill" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Mac-AppleSilicon.zip" target="_blank" rel="noopener noreferrer">macOS Apple Silicon</a>
               </div>
             </article>
             <article class="card">
@@ -125,7 +130,214 @@
               </div>
             </article>
           </div>
-          <p class="muted">No anti-cheat runs. Ports stay on loopback by default. The optional certificate is only for the LAN HTTPS bridge or browser trust.</p>
+          <p class="muted">Anti-cheat is enabled by default and only acts on cheat signals and injected cheat modules. It never blocks a platform, OS, handheld, Linux/Wine, macOS, or VM. Ports stay on loopback by default. The optional certificate is only for the LAN HTTPS bridge or browser trust.</p>
+        </div>
+      </section>
+
+      <section class="section" id="platforms">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Tutorials for every platform</p>
+            <h2>Choose your platform</h2>
+            <p class="section-lead">Pick your hardware, open the guide, and follow the steps. Every guide starts from the free release bundles. You supply your own legally obtained game files. Detailed notes are also in <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/README.md" target="_blank" rel="noopener noreferrer">README.md</a> and the <code>packaging/</code> folder.</p>
+          </div>
+
+          <div class="guide-grid">
+            <details class="guide" id="platform-windows" open>
+              <summary><span>Windows PC or laptop<small>Full bundle · best first install</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>Download <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">ProjectR-Windows-PC-Handheld.zip</a> and extract it to a folder you can write to.</li>
+                  <li>Double-click <code>Install-ProjectR.bat</code>. It copies Project R to <code>%LOCALAPPDATA%\Programs\Project R</code> and adds shortcuts. Or double-click <code>Launch-ProjectR.bat</code> to run in place.</li>
+                  <li>Open <code>ProjectR-Launcher.exe</code>. On the <strong>Play</strong> tab choose <strong>Windows Desktop (x64)</strong>, pick your Fortnite build folder, click <strong>Prepare &amp; Clone Client</strong>, pick a playlist, then click <strong>Play Offline Session</strong>.</li>
+                  <li>Wait for the lobby. Open the <strong>Console</strong> tab in the launcher or <code>http://127.0.0.1:3000</code> in the portal. Send <code>listassets weapons</code> to test the bridge.</li>
+                </ol>
+                <h4>If something fails</h4>
+                <ul>
+                  <li>Right-click the launcher and choose <strong>Run as administrator</strong> if DLL injection or port binding fails.</li>
+                  <li>Check <code>README-BUNDLE.txt</code> for any <code>NOT INCLUDED</code> line. Full Windows builds come from the release zip or <code>build_release.ps1</code> on Windows.</li>
+                  <li>Optional Root CA: run <code>Install-ProjectR-Cert.bat</code> only for the LAN bridge, consoles, phones, or browser trust. It needs no Administrator prompt.</li>
+                </ul>
+                <p><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/windows/WINDOWS-NOTES.md" target="_blank" rel="noopener noreferrer">Full Windows notes</a></p>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-handheld">
+              <summary><span>Windows handheld<small>ROG Ally · Legion Go · MSI Claw</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>Use the same <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Windows bundle</a> and run <code>Install-ProjectR.bat</code>.</li>
+                  <li>In the launcher choose target device <strong>Windows Handheld</strong>. The launcher keeps <code>PROJECTR_PERF_PROFILE=auto</code> and picks a 30 Hz server tier, shorter cull distance, and lower AI rate.</li>
+                  <li>Pick your build folder, click <strong>Prepare &amp; Clone Client</strong>, then <strong>Play Offline Session</strong>. Use a wired or 5 GHz connection for the LAN bridge.</li>
+                </ol>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>Vendor overlays (Armoury Crate, Legion Zone, MSI Center, Steam overlay, Xbox Game Bar) are allowed. Anti-cheat never blocks handheld hardware or overlays.</li>
+                  <li>Lower the in-game resolution to 720p or 900p if frame rate drops.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-linux">
+              <summary><span>Linux desktop or Steam Deck<small>Native backend + Proton / Wine client</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>Download <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Linux-SteamDeck.tar.gz" target="_blank" rel="noopener noreferrer">ProjectR-Linux-SteamDeck.tar.gz</a> and extract it.</li>
+                </ol>
+                <pre><code>tar -xzf ProjectR-Linux-SteamDeck.tar.gz
+cd ProjectR-Linux-SteamDeck
+chmod +x *.sh ProjectR-* 2&gt;/dev/null || true
+./install-projectr.sh   # or run in place: ./launch-steamdeck.sh</code></pre>
+                <ol start="2">
+                  <li>Start the Windows Fortnite client through Proton or Wine. In Steam, set Launch Options to:</li>
+                </ol>
+                <pre><code>WINEDLLOVERRIDES="ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b;winegstreamer=n,b" PROJECTR_PLATFORM=linux_steam_deck PROJECTR_PERF_PROFILE=auto %command% -saveddirsuffix=ProjectR -epicportal -skippatchcheck</code></pre>
+                <ol start="3">
+                  <li>Open <code>http://127.0.0.1:3000</code> for the portal. The backend log is <code>/tmp/projectr-backend.log</code>.</li>
+                </ol>
+                <h4>If something fails</h4>
+                <ul>
+                  <li>The release tar includes native Linux binaries. If you built a tar on Windows, build on Linux with <code>cargo build --release --workspace</code> and rerun <code>build_release.sh</code>.</li>
+                  <li>Wine, Proton, DXVK, VKD3D-Proton, gamescope, MangoHud, vkBasalt, gamemode, and the Steam runtime are explicitly allowed by anti-cheat.</li>
+                </ul>
+                <p><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/linux/STEAM-DECK-NOTES.md" target="_blank" rel="noopener noreferrer">Full Linux / Steam Deck notes</a></p>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-mac">
+              <summary><span>Apple Silicon Mac<small>M1–M5 · CrossOver / GPTK / Rosetta 2</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>Download <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Mac-AppleSilicon.zip" target="_blank" rel="noopener noreferrer">ProjectR-Mac-AppleSilicon.zip</a>, extract it, and run <code>./Install-ProjectR.command</code>.</li>
+                  <li>Prepare your CrossOver/GPTK bottle:</li>
+                </ol>
+                <pre><code>./patch-crossover-bottle.sh --bottle "$HOME/Library/Application Support/CrossOver/Bottles/ProjectR"</code></pre>
+                <ol start="3">
+                  <li>Start the backend if it is not already running, then launch:</li>
+                </ol>
+                <pre><code>export PROJECTR_BACKEND_URL="http://127.0.0.1:3551"
+./launch-crossover.sh "/path/to/FortniteGame/Binaries/Win64/ProjectRClient-Win64-Shipping.exe"</code></pre>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>No native Mac binary? Run the backend on another machine on your LAN and set <code>PROJECTR_BACKEND_URL=http://&lt;lan-ip&gt;:3551</code>, or build with <code>cargo build --release --workspace</code> on macOS.</li>
+                  <li>Anti-cheat allows MoltenVK, D3DMetal, wine64-preloader, CrossOver, GPTK, and Rosetta layers. It never blocks macOS or Apple Silicon.</li>
+                </ul>
+                <p><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/mac/CROSSOVER-NOTES.md" target="_blank" rel="noopener noreferrer">Full macOS notes</a></p>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-vm">
+              <summary><span>Virtual machine<small>VMware · VirtualBox · Hyper-V · KVM · QEMU · Proxmox · Parallels</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>Give the VM at least <strong>4 GB RAM</strong>, 3D acceleration, and a private network adapter. Use a <strong>bridged</strong> or <strong>host-only</strong> adapter for host-to-VM play.</li>
+                  <li>In a Windows guest, extract the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Windows bundle</a> and run <code>Install-ProjectR.bat</code>. Or keep the backend on the host and set <code>PROJECTR_BACKEND_URL=http://&lt;host-ip&gt;:3551</code> in the guest.</li>
+                  <li>Select target device <strong>Virtual Machine</strong> in the launcher, portal, or Discord <code>/platform</code>. The VM preset writes DX11, 1280×720, dynamic resolution, 60 FPS, and sets <code>PROJECTR_PLATFORM=virtual_machine</code> and <code>PROJECTR_PERF_PROFILE=vm</code>.</li>
+                  <li>Click <strong>Prepare &amp; Clone Client</strong>, then <strong>Play Offline Session</strong>. The VM game-server tier runs at 45 Hz with 200000 cull distance, 12 Hz AI, and 8 Hz NPCs.</li>
+                </ol>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>Anti-cheat never blocks a VM or hypervisor. VMware, VirtualBox, Hyper-V, KVM/QEMU, Proxmox, Parallels, virtio, SVGA3D, and virtual audio/network drivers are allowed.</li>
+                  <li>For host-to-VM play, keep both machines on the same private LAN and open the backend ports only on that private network.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-xbox">
+              <summary><span>Xbox Dev Mode<small>Xbox One / Series X|S · LAN bridge</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>On the host PC, set your LAN IP (for example <code>192.168.1.50</code>) and merge the <code>[bridge]</code> section from <code>bridge-config.toml</code> into <code>ProjectR.toml</code>. Start <code>ProjectR-Backend.exe</code>.</li>
+                  <li>Allow UDP 53, TCP 80, TCP 443, TCP 3551, TCP 3552, and UDP 7777+ through the private-network firewall. Binding ports 53/80/443 needs Administrator rights.</li>
+                  <li>Copy <code>ProjectR_RootCA.crt</code> to the console and trust it in the Dev Mode certificate store.</li>
+                  <li>Set the Xbox DNS to Manual with the host IP as Primary DNS. Run the network test, then start your own UWP/GDK Fortnite client.</li>
+                </ol>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>No UWP game package is included. This bundle holds network configuration, the Root CA, <code>hosts.txt</code>, and <code>DEV-MODE-GUIDE.md</code>.</li>
+                  <li>Xbox clients use server-side heartbeat checks and signed tokens, not Windows module scanning. Console hardware is never blocked.</li>
+                </ul>
+                <p><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/xbox/DEV-MODE-GUIDE.md" target="_blank" rel="noopener noreferrer">Full Xbox Dev Mode guide</a></p>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-ps">
+              <summary><span>PS4 / PS5 (jailbroken)<small>Orbis / Prospero · LAN bridge + redirector</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>On the host PC, enable the LAN bridge with your private LAN IP. Allow UDP 53 and TCP 80/443, plus 3551/3552 and UDP 7777+ on the private network.</li>
+                  <li>Set the console DNS to the host IP (or HTTP proxy <code>&lt;host-ip&gt;:80</code>) and trust <code>ProjectR_RootCA.crt</code> in the store used by your payload or network stack.</li>
+                  <li>Write <code>backend=&lt;host-ip&gt;:3551</code> to <code>payload/url_redirector.cfg</code>. Load <code>payload/url_redirector.elf</code> with your homebrew loader. Build the payload with a matching Orbis/Prospero SDK for real hardware; the bundled ELF is a host reference build.</li>
+                  <li>Launch Fortnite. The redirector rewrites Epic domains to your host backend.</li>
+                </ol>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>No firmware offsets or PSN/Epic online bypass are included. Use only files you are allowed to preserve.</li>
+                  <li>PlayStation clients use signed session tokens and server-side heartbeat checks without PE module scans. Jailbroken hardware and firmware are never blocked.</li>
+                </ul>
+                <p><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/ps/INSTALL-PS4-PS5-JB.md" target="_blank" rel="noopener noreferrer">Full PS4/PS5 guide</a></p>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-ios">
+              <summary><span>iOS (iPhone / iPad)<small>Chapter 1 Season 3 common · LAN bridge</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>On the host PC, Mac, Linux machine, or Chromebook, start the backend and enable the LAN bridge with your private IP.</li>
+                  <li>Patch your own decrypted <code>.ipa</code>, then sign it with your certificate (Sideloadly, AltStore, SideStore, or Xcode):</li>
+                </ol>
+                <pre><code>python3 patch_ios_ipa.py Fortnite-3.5-decrypted.ipa ProjectR-iOS-3.5.ipa 3.5</code></pre>
+                <ol start="3">
+                  <li>Install the signed <code>.ipa</code> with Sideloadly, AltStore, SideStore, the portal OTA button, or <code>ideviceinstaller -i ProjectR-iOS-3.5.ipa</code>.</li>
+                  <li>Copy <code>ProjectR_RootCA.crt</code> to the device, install the profile, and enable full trust in <strong>Certificate Trust Settings</strong>. Set the Wi-Fi HTTP proxy or DNS to the host IP shown in <code>ios-proxy.json</code>.</li>
+                  <li>Launch Fortnite while the bridge runs. Early builds fit the proxy + Root CA path best.</li>
+                </ol>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>No Apple-signed app or <code>.ipa</code> is included. Newer builds use stronger certificate pinning.</li>
+                  <li>iOS clients use server-side heartbeat checks and signed tokens. No module scan is needed.</li>
+                </ul>
+                <p><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/ios/INSTALL-IOS.md" target="_blank" rel="noopener noreferrer">Full iOS guide</a></p>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-android">
+              <summary><span>Android / Chromebook<small>Phone · tablet · Chromebook host or client</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>Start the host on a PC, Mac, Linux machine, or Chromebook (Linux terminal). Enable the LAN bridge with your private Wi-Fi or Tailscale IP.</li>
+                  <li>Patch your own <code>.apk</code>, then align and sign it with your key:</li>
+                </ol>
+                <pre><code>python3 patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk 5.41
+zipalign -f 4 ProjectR-Fortnite.apk ProjectR-Fortnite-aligned.apk
+apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortnite-aligned.apk</code></pre>
+                <ol start="3">
+                  <li>Uninstall any old Fortnite app, install the signed APK, and install <code>ProjectR_RootCA.crt</code> as a user CA.</li>
+                  <li>Join the same Wi-Fi as the host or a private Tailscale network. Point the Wi-Fi proxy or private DNS at the host IP in <code>android-proxy.json</code>.</li>
+                  <li>Launch Fortnite while the bridge runs. The backend uses ports 3551/3552 and game server UDP 7777+.</li>
+                </ol>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>No signed APK or game file is included. Newer builds may use tighter integrity checks.</li>
+                  <li>Android clients use server-side heartbeat checks and signed tokens. Chromebook hardware is never blocked.</li>
+                </ul>
+                <p><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/android/INSTALL-ANDROID.md" target="_blank" rel="noopener noreferrer">Full Android guide</a></p>
+              </div>
+            </details>
+          </div>
+
+          <div class="callout">
+            <p><strong>Before you start:</strong> every platform needs your own legally obtained Fortnite build. No game files, keys, or signed apps are hosted here. Keep the backend on loopback or a private LAN; never expose Project R ports to the public internet.</p>
+          </div>
         </div>
       </section>
 
@@ -198,13 +410,14 @@
               </ul>
             </article>
             <article class="card">
-              <h3>No anti-cheat</h3>
-              <p>Project R has no anti-cheat engine. Module scans, heartbeats, suspicion scores, and automatic bans are removed.</p>
+              <h3>Anti-cheat for every platform</h3>
+              <p>Anti-cheat is back and shared across Windows, handhelds, Linux/Steam Deck, Apple Silicon, virtual machines, consoles, and mobile. It only reacts to cheat signals.</p>
               <ul>
-                <li>No <code>projectr_anticheat.toml</code> or <code>[anticheat]</code> config</li>
-                <li>No session, heartbeat, or suspicion endpoints</li>
-                <li>Manual moderation bans stay in the admin dashboard</li>
-                <li>Works in virtual machines</li>
+                <li>Flags injected cheat modules, impossible movement, fire-rate, packet, and inventory anomalies, and forged session tokens</li>
+                <li>Session tokens require proof of account ownership; heartbeats need a valid signed token, and portal/Discord equip needs <code>PROJECTR_ADMIN_TOKEN</code></li>
+                <li><strong>Never blocks</strong> an OS, hardware, handheld overlay, Wine/Proton/DXVK, CrossOver/GPTK, jailbreak, or VM/hypervisor</li>
+                <li>Configured in <code>ProjectR.toml</code> <code>[anticheat]</code> + <code>projectr_anticheat.toml</code>; disable with <code>enabled = false</code> or <code>PROJECTR_ANTICHEAT_ENABLED=0</code></li>
+                <li>Admin Anti-Cheat tab, heartbeat view, manual bans, and crash reports remain</li>
               </ul>
             </article>
             <article class="card">
@@ -421,10 +634,45 @@
                 <div class="code-row"><code>giveweapon WID_Assault_Auto_Athena_SR 1</code><button type="button" class="copy-btn" data-copy="giveweapon WID_Assault_Auto_Athena_SR 1">Copy</button></div>
                 <div class="code-row"><code>cheatscript god; infammo; timescale 1.5</code><button type="button" class="copy-btn" data-copy="cheatscript god; infammo; timescale 1.5">Copy</button></div>
               </div>
-              <p class="muted">Edit the locker and shop before launch. Restart the session if you change your profile while the game is open. If a command fails, check the arguments and make sure both DLLs are loaded.</p>
+              <p class="muted">Locker and shop edits send an XMPP <code>com.epicgames.mcp.profile_updated</code> refresh, so the open lobby should update without a restart. If your build does not refresh, restart the session. If a command fails, check the arguments and make sure both DLLs are loaded.</p>
             </article>
           </div>
           <p class="muted">The live in-game call path needs a real Fortnite client with <code>ProjectR_Hook.dll</code> and <code>ProjectR_GS.dll</code>. It was not tested in this build environment.</p>
+        </div>
+      </section>
+
+      <section class="section" id="friends">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Play with friends</p>
+            <h2>Local play works now. Friend sessions are experimental.</h2>
+            <p class="section-lead">You can start an offline session alone right away. Real two-client Fortnite play with friends is <strong>not verified yet</strong>. Read the limits before you invite anyone.</p>
+          </div>
+          <div class="grid-2">
+            <article class="card">
+              <h3>Set up a private LAN session (experimental)</h3>
+              <ol>
+                <li>Put the host and the other device on the same private Wi-Fi or a private Tailscale network. Never use public ports.</li>
+                <li>In <code>ProjectR.toml</code>, set <code>[bridge] enabled = true</code> and <code>lan_ip</code> to the host's private IPv4 address. Or pass <code>PROJECTR_LAN_IP=&lt;host-ip&gt;</code> when you build a bundle.</li>
+                <li>Start a Play session on the host. The backend listens on HTTP 3551, XMPP 3552, admin 3553 (loopback only), and game server UDP 7777 and up.</li>
+                <li>Check the plan with <code>ProjectR-Shield plan &lt;target&gt; --lan-ip &lt;host-ip&gt;</code> or <code>GET /api/projectr/bridge/plan/&lt;target&gt;</code>. It lists the exact ports and hosts to redirect.</li>
+                <li>Use a custom match key with <code>PROJECTR_MATCH_KEY</code> for private custom matches. The C++ LAN UDP relay shares party teams for connected relay players.</li>
+              </ol>
+            </article>
+            <article class="card">
+              <h3>Current limits (important)</h3>
+              <ul>
+                <li>Offline OAuth always signs in as <code>ProjectR_OfflineUser</code>. Two clients on one backend share one account.</li>
+                <li>Separate backends do not share parties, friends, or matchmaking tickets.</li>
+                <li>The C++ LAN relay is not a substitute for Fortnite replication.</li>
+                <li>No live test has joined two Fortnite clients through the backend, EOS party, or matchmaking yet.</li>
+                <li>Real friend sessions still need per-client account mapping, shared session routing, and a live two-client test for each Fortnite era.</li>
+              </ul>
+            </article>
+          </div>
+          <div class="callout">
+            <p><strong>Honest status:</strong> solo offline sessions and the local APIs are ready to try. Friend multiplayer is for local testing only right now. Do not expect a ready-made co-op experience.</p>
+          </div>
         </div>
       </section>
 
@@ -514,7 +762,7 @@
           </div>
           <ol class="steps">
             <li><strong>Get the files.</strong> <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download the Windows bundle</a>, or build it with <code>build_release.ps1</code> on Windows or <code>build_release.sh</code> on Linux/macOS.</li>
-            <li><strong>Pick your build folder.</strong> Open the launcher Start Here tab, choose your legally obtained Fortnite build folder, and select a target device (including <strong>Virtual Machine</strong>). No anti-cheat runs.</li>
+            <li><strong>Pick your build folder.</strong> Open the launcher Start Here tab, choose your legally obtained Fortnite build folder, and select a target device (including <strong>Virtual Machine</strong>). Anti-cheat only flags cheat signals and never blocks your OS, hardware, or VM.</li>
             <li><strong>Prepare and scan.</strong> Click Prepare and Clone Client. The launcher scans new build files and writes the auto-update manifest before the game starts.</li>
             <li><strong>Play offline and use the console.</strong> Click Play Offline Session. Open Console in the launcher or portal to queue a command. Stop the session when you finish.</li>
           </ol>
@@ -539,15 +787,14 @@
               <h3>Real game checks</h3>
               <p>
                 The Rust crates, portal build, and C++ game-server targets are checked by local builds and tests.
-                Real Fortnite client behavior, DLL injection, reflection calls, and signature patches were not tested in a live game client.
+                Real Fortnite client behavior, DLL injection, reflection calls, signature patches, and live anti-cheat enforcement were not tested in a live game client.
                 Test them with the build you supply.
               </p>
             </article>
             <article class="card">
               <h3>Pak scanning</h3>
               <p>
-                The auto-update scanner reads file names and embedded asset strings. It does not decrypt encrypted pak files.
-                When an AES key is needed, provide the key file with your build.
+                The auto-update scanner reads file names, bounded embedded asset strings, and encrypted <code>.pak</code> directory indexes with AES-256 keys from <code>aes_keys.json</code> or <code>*.aes</code>. Encrypted <code>.utoc</code> names need the optional trusted <code>retoc</code> sidecar (absolute <code>PROJECTR_RETOC</code> path or next to the backend). Because <code>retoc</code> only takes keys on its command line, encrypted <code>.utoc</code> key attempts stay off until you set <code>PROJECTR_RETOC_ALLOW_ARGV_KEY=1</code>; scans then run no-key only, with a 90 second default budget. Oodle-compressed chunk contents are not decoded.
               </p>
             </article>
             <article class="card">
@@ -568,7 +815,7 @@
               <h3>Independent project</h3>
               <p>
                 Project R is not affiliated with, endorsed by, or sponsored by Epic Games or any console vendor.
-                It is non-commercial and intended for educational research and offline preservation.
+                It is non-commercial and intended for educational research and offline preservation. It does not connect to live game services or bypass live anti-cheat systems.
               </p>
             </article>
           </div>

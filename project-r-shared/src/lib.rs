@@ -28,6 +28,8 @@ pub struct ProjectRConfig {
     #[serde(default)]
     pub bridge: BridgeSection,
     #[serde(default)]
+    pub anticheat: AnticheatSection,
+    #[serde(default)]
     pub offline_shop: OfflineShopSection,
 }
 
@@ -891,6 +893,30 @@ impl Default for BridgeSection {
     }
 }
 
+/// Cross-platform anti-cheat settings. The engine itself reads
+/// `projectr_anticheat.toml`; these values wire the backend runtime.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnticheatSection {
+    /// Automatic enforcement switch. Manual moderation bans still apply when
+    /// this is false. It never gates a platform or hardware type.
+    pub enabled: bool,
+    pub config_file: String,
+    pub token_secret_env: String,
+    pub admin_token_env: String,
+}
+
+impl Default for AnticheatSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            config_file: "projectr_anticheat.toml".to_string(),
+            token_secret_env: "PROJECTR_SHIELD_SECRET".to_string(),
+            admin_token_env: "PROJECTR_ADMIN_TOKEN".to_string(),
+        }
+    }
+}
+
 /// Returns true for loopback, RFC 1918 LAN addresses, and the 100.64.0.0/10
 /// range that Tailscale assigns to devices on a private tailnet.
 pub fn is_private_lan_ipv4(ip: &str) -> bool {
@@ -1249,6 +1275,7 @@ impl Default for ProjectRConfig {
             performance: PerformanceSection::default(),
             orchestrator: OrchestratorSection::default(),
             bridge: BridgeSection::default(),
+            anticheat: AnticheatSection::default(),
             offline_shop: OfflineShopSection::default(),
         }
     }
@@ -1539,6 +1566,9 @@ pub struct LockerV4Slots {
     pub instrument_mic: Option<LockerV4SlotEntry>,
     pub instrument_keytar: Option<LockerV4SlotEntry>,
     pub jam_tracks: Vec<Option<LockerV4SlotEntry>>,
+    pub kicks: Option<LockerV4SlotEntry>,
+    pub sidekick: Option<LockerV4SlotEntry>,
+    pub lego_kit: Option<LockerV4SlotEntry>,
 }
 
 impl Default for LockerV4Slots {
@@ -1596,6 +1626,9 @@ impl Default for LockerV4Slots {
             instrument_mic: None,
             instrument_keytar: None,
             jam_tracks: vec![None; 8],
+            kicks: None,
+            sidekick: None,
+            lego_kit: None,
         }
     }
 }

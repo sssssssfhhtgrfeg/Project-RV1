@@ -1,5 +1,6 @@
 #include "ue5_reflection.hpp"
 
+#include "anticheat.h"
 #include "auto_update_manifest.h"
 #include "crash_handler.h"
 #include "e2e_test.h"
@@ -22,18 +23,6 @@ std::string ModuleDirectory(HMODULE module) {
     return slash == std::string::npos ? "" : full.substr(0, slash);
 }
 
-bool ConstantTimeEquals(const char* a, const char* b) {
-    if (!a || !b) return false;
-    const size_t la = std::strlen(a);
-    const size_t lb = std::strlen(b);
-    if (la != lb || la == 0) return false;
-    unsigned char diff = 0;
-    for (size_t i = 0; i < la; ++i) {
-        diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
-    }
-    return diff == 0;
-}
-
 void ConfigureFromEnvironment() {
     char value[256]{};
     DWORD length = GetEnvironmentVariableA("PROJECTR_PLAYLIST", value, static_cast<DWORD>(sizeof(value)));
@@ -52,6 +41,11 @@ void ConfigureFromEnvironment() {
     length = GetEnvironmentVariableA("PROJECTR_CUSTOM_KEY", value, static_cast<DWORD>(sizeof(value)));
     if (length > 0 && length < static_cast<DWORD>(sizeof(value))) {
         ProjectR::Server::GameServerNet::Instance().SetMatchKey(value);
+    }
+    char shield_secret[256]{};
+    length = GetEnvironmentVariableA("PROJECTR_SHIELD_SECRET", shield_secret, static_cast<DWORD>(sizeof(shield_secret)));
+    if (length > 0 && length < static_cast<DWORD>(sizeof(shield_secret))) {
+        ProjectR::Server::ServerShield::Instance().SetTokenSecret(shield_secret);
     }
     // Hardware-adaptive profile: PROJECTR_PERF_PROFILE / TICK_RATE / CULL_DISTANCE / AI_HZ.
     ProjectR::Server::HardwareScaler::Instance().ConfigureFromEnvironment();
@@ -150,11 +144,20 @@ __declspec(dllexport) const char* ProjectR_GS_DiscoveryJson() {
     return cached.c_str();
 }
 
+// Legacy one-argument export: verifies the admin token only. It does not grant
+// any player a bypass. Use ProjectR_GS_AuthorizeAdminForPlayer for a scoped,
+// expiring bypass bound to one player ID.
 __declspec(dllexport) bool ProjectR_GS_AuthorizeAdmin(const char* secret) {
-    char token[256]{};
-    const DWORD len = GetEnvironmentVariableA("PROJECTR_ADMIN_TOKEN", token, static_cast<DWORD>(sizeof(token)));
-    if (len == 0 || len >= static_cast<DWORD>(sizeof(token))) return false;
-    return secret && ConstantTimeEquals(secret, token);
+    return secret && ProjectR::Server::ServerShield::Instance().VerifyAdminSecret(secret);
+}
+
+__declspec(dllexport) bool ProjectR_GS_AuthorizeAdminForPlayer(const char* player_id, const char* secret) {
+    return player_id && secret &&
+           ProjectR::Server::ServerShield::Instance().AuthorizeAdminSecret(player_id, secret);
+}
+
+__declspec(dllexport) void ProjectR_GS_RevokeAdmin(const char* player_id) {
+    if (player_id) ProjectR::Server::ServerShield::Instance().RevokeAdmin(player_id);
 }
 
 __declspec(dllexport) int ProjectR_GS_NetPlayerCount() {

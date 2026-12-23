@@ -364,7 +364,7 @@ pub fn export_device_bridge_bundle(
             "Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels) Setup\n\
              1. Give the VM 3D acceleration and at least 4 GB RAM. Keep DX11, 720p, dynamic resolution and the VM performance profile.\n\
              2. Browse to your Fortnite build folder, click Prepare & Clone Client to apply the VM-safe profile, then click Play Offline Session on 127.0.0.1:{}. The launcher sets PROJECTR_PLATFORM=virtual_machine and PROJECTR_PERF_PROFILE=vm.\n\
-             3. No anti-cheat checks run. For host-to-VM play, use a bridged or host-only network adapter.\n\
+             3. Anti-cheat never blocks virtual machines or hardware. It only flags cheat signals. For host-to-VM play, use a bridged or host-only network adapter.\n\
              4. Optional: run ProjectR-Backend and the client inside the VM, or run the backend on the host and point the VM client to it on a private LAN IP.",
             cfg.network.http_eos_port
         ),

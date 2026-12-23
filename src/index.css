@@ -2,19 +2,19 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0c0e12;
-  --panel: #14171d;
-  --panel-2: #191d25;
-  --line: #272c36;
-  --line-soft: #1e232c;
-  --text: #e8eaf0;
-  --muted: #949cab;
-  --accent: #4f8cff;
-  --accent-hover: #6a9dff;
-  --good: #40b77a;
-  --warn: #e0a84a;
-  --danger: #e26666;
-  --radius: 8px;
+  --bg: #07070c;
+  --panel: #100d1b;
+  --panel-2: #171226;
+  --line: #2c2440;
+  --line-soft: #211a33;
+  --text: #f5f2ff;
+  --muted: #b7b0cf;
+  --accent: #8b5cf6;
+  --accent-hover: #a78bfa;
+  --good: #34d399;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --radius: 10px;
 }
 
 * {
@@ -32,7 +32,11 @@ body {
   font-size: 14px;
   line-height: 1.5;
   color: var(--text);
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(1000px 620px at 8% -10%, rgba(99, 102, 241, 0.2), transparent 60%),
+    radial-gradient(820px 560px at 100% 0%, rgba(168, 85, 247, 0.14), transparent 55%);
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -321,8 +325,8 @@ code {
 }
 
 .pr-btn:hover:not(:disabled) {
-  border-color: #3a4352;
-  background: #202632;
+  border-color: #3b2f58;
+  background: #1d1630;
 }
 
 .pr-btn-primary {
@@ -478,8 +482,8 @@ code {
 }
 
 .pr-row-btn:hover {
-  border-color: #3a4352;
-  background: #202632;
+  border-color: #3b2f58;
+  background: #1d1630;
 }
 
 .pr-row-btn strong {
@@ -532,7 +536,7 @@ textarea {
   padding: 7px 9px;
   border-radius: 6px;
   border: 1px solid var(--line);
-  background: #0f1217;
+  background: #0b0814;
   color: var(--text);
   font-size: 13px;
 }
@@ -578,7 +582,7 @@ textarea::placeholder {
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #0f1217;
+  background: #0b0814;
   color: var(--muted);
   min-width: 220px;
   flex: 0 1 320px;
@@ -610,13 +614,13 @@ textarea::placeholder {
 
 .pr-chips button:hover {
   color: var(--text);
-  border-color: #3a4352;
+  border-color: #3b2f58;
 }
 
 .pr-chips button.is-active {
   background: var(--panel-2);
   color: var(--text);
-  border-color: #3f4a5c;
+  border-color: #514070;
 }
 
 .pr-list {
@@ -747,7 +751,7 @@ textarea::placeholder {
   margin: 10px 0 0;
   padding: 6px 8px;
   border-radius: 5px;
-  background: #0f1217;
+  background: #0b0814;
   border: 1px solid var(--line-soft);
 }
 
@@ -828,7 +832,7 @@ textarea::placeholder {
   height: auto;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  background: #0f1217;
+  background: #0b0814;
   border-bottom: 1px solid var(--line);
 }
 
@@ -884,7 +888,7 @@ textarea::placeholder {
 }
 
 .pr-shop-pool-item:hover {
-  border-color: #3a4352;
+  border-color: #3b2f58;
 }
 
 .pr-shop-pool-item.is-selected {
@@ -897,7 +901,7 @@ textarea::placeholder {
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  background: #0f1217;
+  background: #0b0814;
 }
 
 .pr-shop-pool-check {
@@ -1007,7 +1011,7 @@ textarea::placeholder {
   gap: 4px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #0f1217;
+  background: #0b0814;
   border: 1px solid var(--line-soft);
 }
 

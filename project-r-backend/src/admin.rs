@@ -44,6 +44,9 @@ pub async fn admin_overview(
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
     let bans = state.shield.bans();
+    let shield_players = state.shield.players_snapshot();
+    let shield_suspicion = state.shield.engine.suspicion_snapshot();
+    let shield_cfg = state.shield.engine.config();
     let presence: Vec<Value> = state
         .social
         .presence
@@ -82,6 +85,15 @@ pub async fn admin_overview(
         "version": env!("CARGO_PKG_VERSION"),
         "moderation": {
             "bans": bans,
+        },
+        "shield": {
+            "enabled": state.shield.anticheat_enabled(),
+            "players": shield_players,
+            "suspicion": shield_suspicion,
+            "bans": bans,
+            "kickThreshold": shield_cfg.scoring.kick_threshold,
+            "banThreshold": shield_cfg.scoring.ban_threshold,
+            "totalBlocked": state.shield.bans().len(),
         },
         "presence": presence,
         "matches": matches,

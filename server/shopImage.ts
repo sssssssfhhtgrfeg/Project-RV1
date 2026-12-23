@@ -178,8 +178,33 @@ async function loadSharp(): Promise<typeof import('sharp')> {
   return sharpModule;
 }
 
+const TILE_PNG_CACHE_LIMIT = 128;
+const tilePngCache = new Map<string, Buffer>();
+
+/** Render a shop tile PNG. Results are cached in a bounded LRU keyed by all inputs. */
 export async function renderShopTilePng(options: ShopTileOptions): Promise<Buffer> {
+  const key = JSON.stringify([
+    options.title,
+    options.section,
+    options.rarity,
+    options.category,
+    options.priceVbucks,
+    options.templateId ?? '',
+  ]);
+  const cached = tilePngCache.get(key);
+  if (cached) {
+    tilePngCache.delete(key);
+    tilePngCache.set(key, cached);
+    return cached;
+  }
   const svg = renderShopTileSvg(options);
   const { default: sharp } = await loadSharp();
-  return sharp(Buffer.from(svg, 'utf8')).png({ compressionLevel: 9 }).toBuffer();
+  const png = await sharp(Buffer.from(svg, 'utf8')).png({ compressionLevel: 6 }).toBuffer();
+  tilePngCache.set(key, png);
+  while (tilePngCache.size > TILE_PNG_CACHE_LIMIT) {
+    const oldest = tilePngCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    tilePngCache.delete(oldest);
+  }
+  return png;
 }

@@ -14,6 +14,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -26,6 +27,9 @@ const HALF_SCAN_BYTES: u64 = MAX_SCAN_BYTES_PER_FILE / 2;
 const MAX_FILES: usize = 5000;
 const MAX_ASSETS: usize = 20_000;
 const MAX_TOKEN_LEN: usize = 160;
+const DEFAULT_RETOC_BUDGET_SECS: u64 = 90;
+const MAX_RETOC_BUDGET_SECS: u64 = 3600;
+const RETOC_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn default_schema() -> u32 {
     SCHEMA_VERSION
@@ -56,6 +60,26 @@ pub struct AutoUpdateFileStats {
     pub decrypted_utoc: usize,
 }
 
+/// File identity used for incremental scanning. It stores metadata only, never
+/// file content or key material.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoUpdateFileFingerprint {
+    pub len: u64,
+    pub modified_secs: Option<u64>,
+    pub modified_nanos: u32,
+}
+
+/// Cached contribution of one scanned file so unchanged files can be skipped.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoUpdateScanCacheEntry {
+    pub fingerprint: AutoUpdateFileFingerprint,
+    pub scanned: bool,
+    pub decrypted_pak: bool,
+    pub decrypted_utoc: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AutoGameplayAssets {
@@ -83,6 +107,15 @@ pub struct AutoUpdateManifest {
     pub storefront: Vec<AutoAsset>,
     pub gameplay: AutoGameplayAssets,
     pub counts: BTreeMap<String, usize>,
+    /// Per-file fingerprints from the previous scan so unchanged files are not
+    /// read or indexed again. Older manifests without this map still load.
+    #[serde(default)]
+    pub file_cache: BTreeMap<String, AutoUpdateScanCacheEntry>,
+    /// Source dirs walked by the scan that produced this manifest. Local only
+    /// (never serialized) so `merge_manifests` can tell which cached paths the
+    /// fresh scan actually covered.
+    #[serde(skip)]
+    pub scanned_dirs: Vec<String>,
 }
 
 impl Default for AutoUpdateManifest {
@@ -100,9 +133,21 @@ impl Default for AutoUpdateManifest {
             storefront: Vec::new(),
             gameplay: AutoGameplayAssets::default(),
             counts: BTreeMap::new(),
+            file_cache: BTreeMap::new(),
+            scanned_dirs: Vec::new(),
         };
         recount_manifest(&mut manifest);
         manifest
+    }
+}
+
+impl AutoUpdateManifest {
+    /// Clone for HTTP API responses. Drops the internal file-scan cache so it
+    /// never bloats manifest responses; persistence keeps the full struct.
+    pub fn api_view(&self) -> Self {
+        let mut view = self.clone();
+        view.file_cache.clear();
+        view
     }
 }
 
@@ -907,8 +952,25 @@ impl ScanCollector {
             total: 0,
             manifest,
         };
-        // Seed de-dup sets from an existing manifest so old entries are kept.
+        // Reset the manifest first, then seed de-dup sets from the old manifest
+        // so old entries are kept in the fresh output.
         let old = std::mem::take(&mut collector.manifest);
+        collector.manifest = AutoUpdateManifest {
+            schema: SCHEMA_VERSION,
+            updated_at: old.updated_at,
+            build_version: old.build_version,
+            aes_key_count: old.aes_key_count,
+            aes_key_files: old.aes_key_files,
+            source_dirs: old.source_dirs,
+            files: AutoUpdateFileStats::default(),
+            cosmetics: Vec::new(),
+            passes: Vec::new(),
+            storefront: Vec::new(),
+            gameplay: AutoGameplayAssets::default(),
+            counts: BTreeMap::new(),
+            file_cache: old.file_cache,
+            scanned_dirs: Vec::new(),
+        };
         for asset in old.cosmetics {
             collector.insert_existing("cosmetics", asset);
         }
@@ -930,20 +992,6 @@ impl ScanCollector {
                 collector.insert_existing(cat, asset);
             }
         }
-        collector.manifest = AutoUpdateManifest {
-            schema: SCHEMA_VERSION,
-            updated_at: old.updated_at,
-            build_version: old.build_version,
-            aes_key_count: old.aes_key_count,
-            aes_key_files: old.aes_key_files,
-            source_dirs: old.source_dirs,
-            files: AutoUpdateFileStats::default(),
-            cosmetics: Vec::new(),
-            passes: Vec::new(),
-            storefront: Vec::new(),
-            gameplay: AutoGameplayAssets::default(),
-            counts: BTreeMap::new(),
-        };
         collector
     }
 
@@ -1055,18 +1103,36 @@ fn hex_key(key: &[u8; 32]) -> String {
     out
 }
 
+/// Open a pak with version guessing. `unpak::Pak::new_any` stops early on some
+/// I/O errors (for example tiny files where a high-version footer seek is
+/// before the start of the file), so retry each known version explicitly.
+fn open_pak_with_key(path: &Path, key: Option<&[u8]>) -> Option<unpak::Pak> {
+    let guessed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unpak::Pak::new_any(path, key)
+    }));
+    if let Ok(Ok(pak)) = guessed {
+        return Some(pak);
+    }
+    for version in unpak::Version::iter().rev() {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unpak::Pak::new(path, version, key)
+        }));
+        if let Ok(Ok(pak)) = result {
+            return Some(pak);
+        }
+    }
+    None
+}
+
 /// Open a `.pak` with `unpak` (all UE4/UE5 index versions, AES-256 encrypted
 /// index supported). Returns the entry paths and whether an AES key was used.
 fn scan_pak_index(path: &Path, keys: &[[u8; 32]]) -> (Vec<String>, bool) {
-    for (key, uses_key) in keys
-        .iter()
-        .map(|k| (Some(k), true))
-        .chain(std::iter::once((None, false)))
+    // Try without a key first: an unencrypted index opens without a key and
+    // must not be counted in decrypted_pak when key files happen to exist.
+    for (key, uses_key) in std::iter::once((None, false))
+        .chain(keys.iter().map(|k| (Some(k), true)))
     {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            unpak::Pak::new_any(path, key.map(|k| k.as_slice()))
-        }));
-        if let Ok(Ok(pak)) = result {
+        if let Some(pak) = open_pak_with_key(path, key.map(|k| k.as_slice())) {
             let mut entries = pak.entries();
             entries.sort();
             entries.dedup();
@@ -1076,14 +1142,69 @@ fn scan_pak_index(path: &Path, keys: &[[u8; 32]]) -> (Vec<String>, bool) {
     (Vec::new(), false)
 }
 
+/// Parse a boolean opt-in flag. Only `1`, `true`, `yes` and `on` enable it.
+fn env_flag_enabled(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1") | Some("true") | Some("yes") | Some("on")
+    )
+}
+
+/// retoc has no stdin, environment or key-file option: `--aes-key` is the only
+/// key input and it is visible in process listings. Do not pass any AES key to
+/// retoc unless the operator explicitly opts in with
+/// `PROJECTR_RETOC_ALLOW_ARGV_KEY=1`.
+fn retoc_key_argv_allowed_from(value: Option<&str>) -> bool {
+    env_flag_enabled(value)
+}
+
+fn retoc_key_argv_allowed() -> bool {
+    retoc_key_argv_allowed_from(std::env::var("PROJECTR_RETOC_ALLOW_ARGV_KEY").ok().as_deref())
+}
+
+/// Searching PATH is disabled by default so a planted `retoc` cannot receive
+/// containers or keys. Set `PROJECTR_RETOC_ALLOW_PATH=1` to opt in.
+fn retoc_path_lookup_allowed_from(value: Option<&str>) -> bool {
+    env_flag_enabled(value)
+}
+
+/// Return a canonical, absolute path to an existing file. Relative paths and
+/// unresolved symlinks are rejected so the sidecar location is unambiguous.
+fn trusted_retoc_path(candidate: &Path) -> Option<PathBuf> {
+    if !candidate.is_absolute() || !candidate.is_file() {
+        return None;
+    }
+    let canonical = candidate.canonicalize().ok()?;
+    canonical.is_file().then_some(canonical)
+}
+
+fn find_retoc_on_path() -> Option<PathBuf> {
+    let raw = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&raw) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let dir = if dir.is_absolute() {
+            dir
+        } else {
+            std::env::current_dir().ok()?.join(dir)
+        };
+        for name in ["retoc", "retoc.exe"] {
+            if let Some(path) = trusted_retoc_path(&dir.join(name)) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 fn retoc_binary() -> Option<PathBuf> {
     static BIN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     BIN.get_or_init(|| {
         if let Ok(configured) = std::env::var("PROJECTR_RETOC") {
             let trimmed = configured.trim();
             if !trimmed.is_empty() {
-                let path = PathBuf::from(trimmed);
-                if path.is_file() {
+                if let Some(path) = trusted_retoc_path(Path::new(trimmed)) {
                     return Some(path);
                 }
             }
@@ -1091,47 +1212,139 @@ fn retoc_binary() -> Option<PathBuf> {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(parent) = exe.parent() {
                 for name in ["retoc", "retoc.exe"] {
-                    let candidate = parent.join(name);
-                    if candidate.is_file() {
-                        return Some(candidate);
+                    if let Some(path) = trusted_retoc_path(&parent.join(name)) {
+                        return Some(path);
                     }
                 }
             }
         }
-        for name in ["retoc", "retoc.exe"] {
-            let ok = Command::new(name)
-                .arg("--version")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if ok {
-                return Some(PathBuf::from(name));
-            }
+        let allow_path = retoc_path_lookup_allowed_from(
+            std::env::var("PROJECTR_RETOC_ALLOW_PATH").ok().as_deref(),
+        );
+        if allow_path {
+            return find_retoc_on_path();
         }
         None
     })
     .clone()
 }
 
-fn run_retoc_list(bin: &Path, utoc: &Path, key: Option<&[u8; 32]>) -> Option<Vec<String>> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
-    let out_path = std::env::temp_dir().join(format!(
-        "projectr_retoc_{}_{}.out",
-        std::process::id(),
-        stamp
-    ));
-    let err_path = std::env::temp_dir().join(format!(
-        "projectr_retoc_{}_{}.err",
-        std::process::id(),
-        stamp
-    ));
-    let out_file = fs::File::create(&out_path).ok()?;
-    let err_file = fs::File::create(&err_path).ok()?;
+/// Total time budget for all retoc attempts in one manifest scan. A hung or
+/// failing sidecar cannot stall a scan for hours.
+#[derive(Debug, Clone)]
+struct RetocBudget {
+    remaining: Duration,
+}
+
+impl RetocBudget {
+    fn new(total_secs: u64) -> Self {
+        Self {
+            remaining: Duration::from_secs(total_secs.min(MAX_RETOC_BUDGET_SECS)),
+        }
+    }
+
+    fn from_env() -> Self {
+        let secs = std::env::var("PROJECTR_RETOC_BUDGET_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_RETOC_BUDGET_SECS);
+        Self::new(secs)
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.remaining.is_zero()
+    }
+
+    fn next_timeout(&self) -> Duration {
+        self.remaining.min(RETOC_ATTEMPT_TIMEOUT)
+    }
+
+    fn charge(&mut self, elapsed: Duration) {
+        self.remaining = self.remaining.saturating_sub(elapsed);
+    }
+}
+
+/// Private temporary directory for one retoc invocation. It is removed when
+/// dropped, including on spawn errors and timeouts.
+struct RetocTempDir {
+    path: PathBuf,
+}
+
+static RETOC_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static SCAN_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+
+impl RetocTempDir {
+    fn new() -> Option<Self> {
+        let base = std::env::temp_dir();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        for _ in 0..8 {
+            let seq = RETOC_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!(
+                "projectr_retoc_{}_{}_{}",
+                std::process::id(),
+                stamp,
+                seq
+            ));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Some(Self { path }),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    fn create_private_file(&self, name: &str) -> Option<fs::File> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(self.path.join(name)).ok()
+    }
+
+    fn read_file(&self, name: &str) -> String {
+        fs::read_to_string(self.path.join(name)).unwrap_or_default()
+    }
+}
+
+impl Drop for RetocTempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+enum RetocRun {
+    Output(Vec<String>),
+    Failed,
+    TimedOut,
+}
+
+/// Call `retoc [--aes-key KEY] list --path <utoc>` with a bounded timeout.
+/// Key material is never placed in stdout/stderr files, and temporary files
+/// live in a private directory that is removed on return.
+fn run_retoc_list(bin: &Path, utoc: &Path, key: Option<&[u8; 32]>, timeout: Duration) -> RetocRun {
+    let Some(temp) = RetocTempDir::new() else {
+        return RetocRun::Failed;
+    };
+    let (Some(out_file), Some(err_file)) = (
+        temp.create_private_file("stdout"),
+        temp.create_private_file("stderr"),
+    ) else {
+        return RetocRun::Failed;
+    };
     let mut cmd = Command::new(bin);
     if let Some(key) = key {
         cmd.arg("--aes-key").arg(hex_key(key));
@@ -1143,66 +1356,102 @@ fn run_retoc_list(bin: &Path, utoc: &Path, key: Option<&[u8; 32]>) -> Option<Vec
         .stderr(Stdio::from(err_file));
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(_) => {
-            let _ = fs::remove_file(&out_path);
-            let _ = fs::remove_file(&err_path);
-            return None;
-        }
+        Err(_) => return RetocRun::Failed,
     };
     let start = Instant::now();
-    let mut status = None;
     loop {
         match child.try_wait() {
-            Ok(Some(done)) => {
-                status = Some(done);
-                break;
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return RetocRun::Failed;
+                }
+                let stdout = temp.read_file("stdout");
+                return RetocRun::Output(
+                    stdout
+                        .lines()
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                );
             }
             Ok(None) => {}
-            Err(_) => break,
+            Err(_) => return RetocRun::Failed,
         }
-        if start.elapsed() > Duration::from_secs(30) {
+        if start.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
-            break;
+            return RetocRun::TimedOut;
         }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    let stdout = fs::read_to_string(&out_path).unwrap_or_default();
-    let _ = fs::remove_file(&out_path);
-    let _ = fs::remove_file(&err_path);
-    if status.is_some_and(|s| s.success()) {
-        Some(
-            stdout
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_string)
-                .collect(),
-        )
-    } else {
-        None
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
 /// List a `.utoc` directory index with the optional `retoc` sidecar.
 /// Returns `(Some(paths), used_key)` on success, `(None, false)` when `retoc`
-/// is missing or cannot open the container.
-fn scan_utoc_index(path: &Path, keys: &[[u8; 32]]) -> (Option<Vec<String>>, bool) {
+/// is missing or cannot open the container. The no-key attempt runs first so
+/// unencrypted containers are never counted as decrypted. Key attempts require
+/// an explicit `PROJECTR_RETOC_ALLOW_ARGV_KEY=1` opt-in and share one time
+/// budget across the whole scan.
+fn scan_utoc_index(
+    path: &Path,
+    keys: &[[u8; 32]],
+    budget: &mut RetocBudget,
+) -> (Option<Vec<String>>, bool) {
     let Some(bin) = retoc_binary() else {
         return (None, false);
     };
-    for (key, uses_key) in keys
-        .iter()
-        .map(|k| (Some(k), true))
-        .chain(std::iter::once((None, false)))
-    {
-        if let Some(mut lines) = run_retoc_list(&bin, path, key) {
-            lines.sort();
-            lines.dedup();
-            return (Some(lines), uses_key);
+    let mut attempts: Vec<Option<&[u8; 32]>> = vec![None];
+    if retoc_key_argv_allowed() {
+        attempts.extend(keys.iter().map(Some));
+    }
+    for (index, key) in attempts.into_iter().enumerate() {
+        if budget.is_exhausted() {
+            return (None, false);
+        }
+        let timeout = budget.next_timeout();
+        let start = Instant::now();
+        match run_retoc_list(&bin, path, key, timeout) {
+            RetocRun::Output(mut lines) => {
+                budget.charge(start.elapsed());
+                lines.sort();
+                lines.dedup();
+                return (Some(lines), index > 0);
+            }
+            RetocRun::Failed => {
+                budget.charge(start.elapsed());
+            }
+            RetocRun::TimedOut => {
+                budget.charge(start.elapsed().max(timeout));
+                // Do not retry this container with more keys after a timeout.
+                return (None, false);
+            }
         }
     }
     (None, false)
+}
+
+fn fingerprint_from_metadata(meta: &fs::Metadata) -> Option<AutoUpdateFileFingerprint> {
+    if !meta.is_file() {
+        return None;
+    }
+    let modified = meta.modified().ok()?;
+    let since_epoch = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(AutoUpdateFileFingerprint {
+        len: meta.len(),
+        modified_secs: Some(since_epoch.as_secs()),
+        modified_nanos: since_epoch.subsec_nanos(),
+    })
+}
+
+fn cache_entry_reusable(
+    entry: &AutoUpdateScanCacheEntry,
+    fingerprint: &AutoUpdateFileFingerprint,
+    force_rescan: bool,
+) -> bool {
+    !force_rescan
+        && entry.fingerprint == *fingerprint
+        && entry.fingerprint.modified_secs.is_some()
 }
 
 fn filename_tokens(path: &Path) -> Vec<String> {
@@ -1226,6 +1475,8 @@ pub fn scan_auto_update_manifest(
     previous: Option<&AutoUpdateManifest>,
 ) -> AutoUpdateManifest {
     let previous = previous.cloned().unwrap_or_default();
+    let previous_cache = previous.file_cache.clone();
+    let mut new_cache: BTreeMap<String, AutoUpdateScanCacheEntry> = BTreeMap::new();
     let mut collector = ScanCollector::new(previous.clone());
 
     let mut dirs: Vec<String> = previous.source_dirs.clone();
@@ -1236,6 +1487,10 @@ pub fn scan_auto_update_manifest(
         }
     }
     collector.manifest.source_dirs = dirs;
+    collector.manifest.scanned_dirs = source_dirs
+        .iter()
+        .map(|dir| dir.to_string_lossy().to_string())
+        .collect();
     collector.manifest.build_version = if build_version.trim().is_empty() {
         previous.build_version.clone()
     } else {
@@ -1248,7 +1503,11 @@ pub fn scan_auto_update_manifest(
     let files = collect_source_files(source_dirs, MAX_FILES);
 
     // Pass 1: collect AES-256 keys from `aes_keys.json` / `*.aes` in memory.
+    // Key files are tiny, so they are always read; their fingerprints only decide
+    // whether unchanged encrypted containers need to be rescanned.
     let mut aes_keys: Vec<[u8; 32]> = Vec::new();
+    let mut current_key_files: BTreeSet<String> = BTreeSet::new();
+    let mut keys_changed = false;
     for path in &files {
         let name = path
             .file_name()
@@ -1258,7 +1517,28 @@ pub fn scan_auto_update_manifest(
             continue;
         }
         let path_str = path.to_string_lossy().to_string();
-        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        current_key_files.insert(path_str.clone());
+        let meta = fs::metadata(path).ok();
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let fingerprint = meta.as_ref().and_then(fingerprint_from_metadata);
+        let unchanged = fingerprint.as_ref().is_some_and(|fp| {
+            fp.modified_secs.is_some()
+                && previous_cache
+                    .get(&path_str)
+                    .is_some_and(|entry| entry.fingerprint == *fp)
+        });
+        if !unchanged {
+            keys_changed = true;
+        }
+        if let Some(fp) = fingerprint {
+            new_cache.insert(
+                path_str.clone(),
+                AutoUpdateScanCacheEntry {
+                    fingerprint: fp,
+                    ..Default::default()
+                },
+            );
+        }
         let sample = read_scan_sample(path, size.min(MAX_SCAN_BYTES_PER_FILE));
         let count = count_aes_keys(&sample);
         if count > 0 {
@@ -1275,6 +1555,24 @@ pub fn scan_auto_update_manifest(
             collector.manifest.aes_key_files.push(path_str.clone());
         }
     }
+    // A removed key file can unlock/lock different containers, so invalidate
+    // cached container results when the key-file set shrinks too.
+    if !keys_changed {
+        for old_path in previous_cache.keys() {
+            if current_key_files.contains(old_path) {
+                continue;
+            }
+            let old_name = Path::new(old_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            if is_aes_key_file(old_name) {
+                keys_changed = true;
+                break;
+            }
+        }
+    }
+    let mut retoc_budget = RetocBudget::from_env();
 
     // Pass 2: scan containers (decrypted directory indexes first) and text files.
     for path in &files {
@@ -1306,18 +1604,54 @@ pub fn scan_auto_update_manifest(
         if !scan_body || collector.total >= MAX_ASSETS {
             continue;
         }
-        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let meta = fs::metadata(path).ok();
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let fingerprint = meta.as_ref().and_then(fingerprint_from_metadata);
+
+        // Incremental scan: reuse the previous result when size and mtime are
+        // unchanged. Container indexes are invalidated when AES key files change.
+        let cached = fingerprint.as_ref().and_then(|fp| {
+            previous_cache.get(&path_str).filter(|entry| {
+                let force_rescan = keys_changed
+                    && (lower.ends_with(".pak")
+                        || lower.ends_with(".utoc")
+                        || is_aes_key_file(&name));
+                cache_entry_reusable(entry, fp, force_rescan)
+            })
+        });
+        if let Some(entry) = cached {
+            #[cfg(test)]
+            SCAN_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+            collector.manifest.files.scanned += usize::from(entry.scanned);
+            collector.manifest.files.decrypted_pak += usize::from(entry.decrypted_pak);
+            collector.manifest.files.decrypted_utoc += usize::from(entry.decrypted_utoc);
+            new_cache.insert(path_str.clone(), entry.clone());
+            continue;
+        }
         if size > 2 * 1024 * 1024 * 1024 {
             // Skip absurdly large containers beyond the scan budget.
+            if let Some(fp) = fingerprint {
+                new_cache.insert(
+                    path_str.clone(),
+                    AutoUpdateScanCacheEntry {
+                        fingerprint: fp,
+                        ..Default::default()
+                    },
+                );
+            }
             continue;
         }
 
         let mut indexed = false;
+        let mut decrypted_pak = false;
+        let mut decrypted_utoc = false;
+        let mut scanned = false;
         if lower.ends_with(".pak") {
             let (entries, used_key) = scan_pak_index(path, &aes_keys);
             if !entries.is_empty() {
                 indexed = true;
                 if used_key {
+                    decrypted_pak = true;
                     collector.manifest.files.decrypted_pak += 1;
                 }
                 for entry in entries {
@@ -1328,10 +1662,11 @@ pub fn scan_auto_update_manifest(
                 }
             }
         } else if lower.ends_with(".utoc") {
-            let (entries, used_key) = scan_utoc_index(path, &aes_keys);
+            let (entries, used_key) = scan_utoc_index(path, &aes_keys, &mut retoc_budget);
             if let Some(entries) = entries {
                 indexed = true;
                 if used_key {
+                    decrypted_utoc = true;
                     collector.manifest.files.decrypted_utoc += 1;
                 }
                 for entry in entries {
@@ -1343,40 +1678,54 @@ pub fn scan_auto_update_manifest(
             }
         }
 
-        if size == 0 {
-            continue;
-        }
-        let sample = read_scan_sample(path, size);
-        if sample.is_empty() {
-            if is_scan_container(&name) && !indexed {
-                collector.manifest.files.scanned += 1;
-            }
-            continue;
-        }
+        let sample = if size > 0 {
+            read_scan_sample(path, size)
+        } else {
+            Vec::new()
+        };
         if is_scan_container(&name) && !indexed {
             collector.manifest.files.scanned += 1;
+            scanned = true;
         }
-        let source = if is_scan_container(&name) {
-            "pak-strings"
-        } else {
-            "file-strings"
-        };
-        for run in extract_ascii_runs(&sample) {
-            collector.feed_text(&run, &path_str, source);
-            if collector.total >= MAX_ASSETS {
-                break;
-            }
-        }
-        if collector.total < MAX_ASSETS {
-            for run in extract_utf16le_runs(&sample) {
+        if !sample.is_empty() {
+            let source = if is_scan_container(&name) {
+                "pak-strings"
+            } else {
+                "file-strings"
+            };
+            for run in extract_ascii_runs(&sample) {
                 collector.feed_text(&run, &path_str, source);
                 if collector.total >= MAX_ASSETS {
                     break;
                 }
             }
+            if collector.total < MAX_ASSETS {
+                for run in extract_utf16le_runs(&sample) {
+                    collector.feed_text(&run, &path_str, source);
+                    if collector.total >= MAX_ASSETS {
+                        break;
+                    }
+                }
+            }
+        }
+        // A .utoc that did not index (missing retoc, key opt-in off, timeout,
+        // or exhausted budget) must not be cached as final. Leaving it out lets
+        // the next scan retry it with a fresh budget.
+        let skip_cache = lower.ends_with(".utoc") && !indexed;
+        if let (Some(fp), false) = (fingerprint, skip_cache) {
+            new_cache.insert(
+                path_str.clone(),
+                AutoUpdateScanCacheEntry {
+                    fingerprint: fp,
+                    scanned,
+                    decrypted_pak,
+                    decrypted_utoc,
+                },
+            );
         }
     }
 
+    collector.manifest.file_cache = new_cache;
     if collector.manifest.build_version.is_empty() {
         collector.manifest.build_version = "44.10".to_string();
     }
@@ -1426,6 +1775,29 @@ pub fn merge_manifests(previous: Option<&AutoUpdateManifest>, fresh: AutoUpdateM
     merge_category(&mut merged.gameplay.vehicles, fresh.gameplay.vehicles);
     merge_category(&mut merged.gameplay.sidekicks, fresh.gameplay.sidekicks);
     merge_category(&mut merged.gameplay.abilities, fresh.gameplay.abilities);
+    // Keep previous cache entries only for files that still exist and were not
+    // covered by the fresh scan (for example a previously scanned source dir
+    // that this run did not walk). Fresh entries win. Deleted files are pruned,
+    // and a path the fresh scan covered but did not cache (such as a .utoc that
+    // timed out or had no retoc) is left out so the next scan retries it.
+    let fresh_scanned_dirs = fresh.scanned_dirs;
+    let mut cache = fresh.file_cache;
+    for (path, entry) in std::mem::take(&mut merged.file_cache) {
+        if cache.contains_key(&path) {
+            continue;
+        }
+        let file_path = Path::new(&path);
+        if !file_path.is_file() {
+            continue;
+        }
+        if !fresh_scanned_dirs.is_empty()
+            && fresh_scanned_dirs.iter().any(|dir| file_path.starts_with(dir))
+        {
+            continue;
+        }
+        cache.insert(path, entry);
+    }
+    merged.file_cache = cache;
     merged.aes_key_files.sort();
     merged.source_dirs.sort();
     recount_manifest(&mut merged);
@@ -1617,6 +1989,171 @@ mod tests {
         assert!(!locked.cosmetics.iter().any(|a| a.id == "CID_4243_LockedHero"));
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&no_key_dir);
+    }
+
+    #[test]
+    fn unencrypted_pak_with_keys_is_not_counted_as_decrypted() {
+        let dir = std::env::temp_dir().join(format!("projectr_auto_plain_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Paks")).unwrap();
+        let key_hex = "42".repeat(32);
+        let pak_path = dir.join("Paks").join("pakchunk0-WindowsClient.pak");
+        fs::write(
+            &pak_path,
+            build_test_pak(&["../../../FortniteGame/Content/Items/CID_5151_PlainHero.uasset"], None),
+        )
+        .unwrap();
+        fs::write(dir.join("aes_keys.json"), format!("{{\"mainKey\":\"{key_hex}\"}}")).unwrap();
+
+        // Keys present: direct call must try no-key first and report uses_key=false.
+        let (entries, used_key) = scan_pak_index(&pak_path, &[[0x42u8; 32]]);
+        assert!(entries.iter().any(|e| e.contains("CID_5151_PlainHero")));
+        assert!(!used_key);
+
+        let manifest = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        assert_eq!(manifest.files.pak, 1);
+        assert_eq!(manifest.files.decrypted_pak, 0);
+        assert!(manifest.cosmetics.iter().any(|a| a.id == "CID_5151_PlainHero"));
+        assert!(!serde_json::to_string(&manifest).unwrap().contains(&key_hex));
+
+        // Second unchanged scan reuses the cache and keeps stats without a rescan.
+        let hits_before = SCAN_CACHE_HITS.load(Ordering::Relaxed);
+        let second = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&manifest));
+        assert!(SCAN_CACHE_HITS.load(Ordering::Relaxed) > hits_before);
+        assert_eq!(second.files.decrypted_pak, 0);
+        assert!(second.cosmetics.iter().any(|a| a.id == "CID_5151_PlainHero"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incremental_scan_detects_changed_and_new_files() {
+        let dir = std::env::temp_dir().join(format!("projectr_auto_incr_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let first_path = dir.join("notes.txt");
+        fs::write(&first_path, b"CID_6161_CacheHero").unwrap();
+        let first = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        let first_key = first_path.to_string_lossy().to_string();
+        let first_fp = first.file_cache.get(&first_key).expect("cached text file").fingerprint.clone();
+        assert!(first_fp.modified_secs.is_some());
+        assert!(first.cosmetics.iter().any(|a| a.id == "CID_6161_CacheHero"));
+
+        // Unchanged file is skipped via cache.
+        let hits_before = SCAN_CACHE_HITS.load(Ordering::Relaxed);
+        let mut second = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&first));
+        assert!(SCAN_CACHE_HITS.load(Ordering::Relaxed) > hits_before);
+        assert_eq!(second.file_cache.get(&first_key).unwrap().fingerprint, first_fp);
+
+        // Changed file (new size) and a new file are scanned. Old assets stay
+        // available through the existing union-merge behavior.
+        fs::write(&first_path, b"CID_6262_ChangedHero\0CID_6363_SecondHero").unwrap();
+        let added_path = dir.join("paks.ini");
+        fs::write(&added_path, b"WID_CacheRifle").unwrap();
+        let mut third = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&second));
+        assert_ne!(third.file_cache.get(&first_key).unwrap().fingerprint, first_fp);
+        assert!(third.file_cache.contains_key(&added_path.to_string_lossy().to_string()));
+        assert!(merge_manifests(Some(&first), third.clone())
+            .cosmetics
+            .iter()
+            .any(|a| a.id == "CID_6262_ChangedHero"));
+        assert!(third.gameplay.weapons.iter().any(|a| a.id == "WID_CacheRifle"));
+        let _ = fs::remove_dir_all(&dir);
+
+        // Keep second used for clarity that merge_manifests preserves the cache.
+        second = merge_manifests(Some(&first), second);
+        assert!(second.file_cache.contains_key(&first_key));
+    }
+
+    #[test]
+    fn failed_utoc_is_rechecked_and_merge_drops_deleted_cache_entries() {
+        let dir = std::env::temp_dir().join(format!("projectr_auto_utoc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let utoc_path = dir.join("broken.utoc");
+        fs::write(&utoc_path, b"not a real container").unwrap();
+        let utoc_key = utoc_path.to_string_lossy().to_string();
+
+        let first = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        assert!(!first.file_cache.contains_key(&utoc_key), "failed .utoc must not be cached as final");
+        let second = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&first));
+        assert!(!second.file_cache.contains_key(&utoc_key));
+
+        let mut previous = first.clone();
+        previous.file_cache.insert(
+            "deleted-key-file.aes".to_string(),
+            AutoUpdateScanCacheEntry::default(),
+        );
+        // A previous entry for the covered .utoc path must not come back either.
+        previous.file_cache.insert(utoc_key.clone(), AutoUpdateScanCacheEntry::default());
+        let mut merged = merge_manifests(Some(&previous), second.clone());
+        assert!(!merged.file_cache.contains_key("deleted-key-file.aes"), "deleted cache entry must be dropped");
+        assert!(!merged.file_cache.contains_key(&utoc_key), "covered failed .utoc must stay uncached");
+        assert_eq!(merged.file_cache.len(), second.file_cache.len());
+
+        // Previous source dirs not walked by the fresh scan keep their cache
+        // entries while their files still exist, and lose them once deleted.
+        let dir_a = dir.join("a");
+        let dir_b = dir.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        let file_a = dir_a.join("notes.txt");
+        let file_b = dir_b.join("notes.txt");
+        fs::write(&file_a, b"CID_7171_UnchangedHero").unwrap();
+        fs::write(&file_b, b"CID_7272_UnchangedHero").unwrap();
+        let key_a = file_a.to_string_lossy().to_string();
+        let key_b = file_b.to_string_lossy().to_string();
+        let both = scan_auto_update_manifest("45.00", &[dir_a.clone(), dir_b.clone()], None);
+        assert!(both.file_cache.contains_key(&key_a) && both.file_cache.contains_key(&key_b));
+        let only_a = scan_auto_update_manifest("45.00", &[dir_a.clone()], Some(&both));
+        let kept = merge_manifests(Some(&both), only_a.clone());
+        assert!(kept.source_dirs.iter().any(|d| d == &dir_b.to_string_lossy()));
+        assert!(kept.file_cache.contains_key(&key_b), "unscanned dir cache must be kept while file exists");
+        assert!(kept.file_cache.contains_key(&key_a));
+        fs::remove_file(&file_b).unwrap();
+        let pruned = merge_manifests(Some(&kept), only_a);
+        assert!(!pruned.file_cache.contains_key(&key_b), "deleted file in unscanned dir must be pruned");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retoc_helpers_enforce_trusted_paths_key_opt_in_and_budget() {
+        assert!(env_flag_enabled(Some("1")));
+        assert!(env_flag_enabled(Some(" TRUE ")));
+        assert!(env_flag_enabled(Some("yes")));
+        assert!(!env_flag_enabled(Some("0")));
+        assert!(!env_flag_enabled(None));
+        // Keys are not put on retoc argv by default; PATH lookup is off by default.
+        assert!(!retoc_key_argv_allowed_from(None));
+        assert!(!retoc_key_argv_allowed_from(Some("0")));
+        assert!(retoc_key_argv_allowed_from(Some("1")));
+        assert!(!retoc_path_lookup_allowed_from(None));
+        assert!(retoc_path_lookup_allowed_from(Some("true")));
+
+        // Only absolute existing files are trusted sidecar paths.
+        assert!(trusted_retoc_path(Path::new("retoc")).is_none());
+        let temp = RetocTempDir::new().expect("private temp dir");
+        let held = temp.create_private_file("stdout").expect("private file");
+        drop(held);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file_mode = fs::metadata(temp.path.join("stdout")).unwrap().permissions().mode() & 0o777;
+            let dir_mode = fs::metadata(&temp.path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600);
+            assert_eq!(dir_mode, 0o700);
+        }
+        let temp_path = temp.path.clone();
+        drop(temp);
+        assert!(!temp_path.exists());
+
+        assert!(RetocBudget::new(0).is_exhausted());
+        let mut budget = RetocBudget::new(45);
+        assert_eq!(budget.next_timeout(), Duration::from_secs(30));
+        budget.charge(Duration::from_secs(20));
+        assert_eq!(budget.next_timeout(), Duration::from_secs(25));
+        budget.charge(Duration::from_secs(99));
+        assert!(budget.is_exhausted());
+        assert_eq!(RetocBudget::new(5000).next_timeout(), Duration::from_secs(30));
     }
 
     #[test]

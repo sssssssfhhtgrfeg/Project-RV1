@@ -34,7 +34,7 @@ MSI Claw).
   `ProjectR_Hook.dll` (Rust cdylib from `project-r-hook`),
   `ProjectR_GS.dll` (MSVC, from `project-r-gameserver`), `ProjectR-E2E.exe`
   (optional test runner), `project-r-backporter.exe` (optional Backport Studio
-  helper), `ProjectR.toml`, `ProjectR_RootCA.crt`, and
+  helper), `ProjectR.toml`, `projectr_anticheat.toml`, `ProjectR_RootCA.crt`, and
   `connection-plan.json`.
 
 ## Files
@@ -55,7 +55,7 @@ MSI Claw).
 - `ProjectR_Hook.dll`, `ProjectR_GS.dll` — native hook DLL (Rust) and game
   server DLL (C++). The launcher injects both into `ProjectRClient-Win64-Shipping.exe`
   when a session starts.
-- `ProjectR.toml`, `connection-plan.json`, `ProjectR_RootCA.crt`.
+- `ProjectR.toml`, `projectr_anticheat.toml`, `connection-plan.json`, `ProjectR_RootCA.crt`.
 - `README-BUNDLE.txt` — exact list of what this zip contains.
 
 ## Self-test (optional)
@@ -113,12 +113,15 @@ The launcher and game server auto-scale for low-power handhelds:
 - `PROJECTR_PERF_PROFILE=auto` selects the profile from CPU count and connected
   client platforms.
 - Dynamic UDP ports start at 7777 for custom matches.
-- No anti-cheat checks run, so vendor overlays (Armoury Crate, Legion Zone,
-  MSI Center, Steam overlay, Xbox Game Bar) work without restrictions.
+- Anti-cheat never blocks handheld hardware or vendor overlays (Armoury Crate,
+  Legion Zone, MSI Center, Steam overlay, Xbox Game Bar). It only checks cheat
+  signals: injected cheat modules, impossible movement/fire-rate/packet or
+  inventory changes, forged session tokens, and bans. Disable it with
+  `enabled = false` in `projectr_anticheat.toml` or `PROJECTR_ANTICHEAT_ENABLED=0`.
 
-## Admin dashboard
+## Anti-cheat and admin dashboard
 
-Project R has no anti-cheat engine. The admin dashboard has manual moderation bans, crash reports, replays, grants, events, shop and quests.
+Anti-cheat is enabled by default in `ProjectR.toml` `[anticheat]` and `projectr_anticheat.toml`. It works on Windows PC, handhelds, Linux/Wine, Apple Silicon, virtual machines, consoles, and mobile. It never blocks a platform, OS, hardware, VM/hypervisor, or translation layer; it only flags cheat modules and server-side cheat signals. Check the rules with `ProjectR-Shield.exe verify-config projectr_anticheat.toml`. The admin dashboard at `http://127.0.0.1:3553/admin` has the Anti-Cheat tab (heartbeats and suspicion scores), manual bans, crash reports, replays, grants, events, shop, and quests.
 
 Open `http://127.0.0.1:3553/admin`. The bearer token comes from the
 `PROJECTR_ADMIN_TOKEN` environment variable, or from the backend's first-start

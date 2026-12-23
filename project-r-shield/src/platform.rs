@@ -1,5 +1,5 @@
 //! Client platform identifiers used by connection plans and diagnostics.
-//! This module contains no anti-cheat logic.
+//! Connection plans and diagnostics only; anti-cheat logic lives in `anticheat`.
 
 use serde::{Deserialize, Serialize};
 
