@@ -40,7 +40,7 @@
           <span></span><span></span><span></span>
         </button>
         <nav class="nav-links" id="nav-links" data-nav-links aria-label="Main">
-          <a href="#holiday">🎄 Holiday</a>
+          <a href="#holiday" data-season-link>🎄 Holiday</a>
           <a href="#features">Features</a>
           <a href="#download">Download</a>
           <a href="#platforms">Platforms</a>
@@ -53,9 +53,14 @@
         </nav>
       </div>
       <div class="holiday-strip">
-        <div class="wrap holiday-strip-row">
+        <div class="wrap holiday-strip-row" data-holiday-strip>
           <span><strong>🎄 Holiday Update:</strong> 12.41 Multiplayer arrives <strong>Late January 2027</strong>.</span>
           <a href="#holiday">Read the teaser →</a>
+          <span class="holiday-credit">Built with <a href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">FortForge</a></span>
+        </div>
+        <div class="wrap holiday-strip-row" data-newyear-strip hidden>
+          <span><strong>🎆 Happy New Year 2027:</strong> the New Year's Pack is live with 1,500 V-Bucks back.</span>
+          <a href="#newyear">Open the New Year hub →</a>
           <span class="holiday-credit">Built with <a href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">FortForge</a></span>
         </div>
       </div>
@@ -94,7 +99,7 @@
             <div class="summary-row"><span>Portal</span><strong>React · 7 tabs · local API</strong></div>
             <div class="summary-row"><span>Auto-update index</span><strong>JSON manifest + SQLite</strong></div>
             <div class="summary-row"><span>Item shop</span><strong>Daily 8 PM · PNG tiles · custom</strong></div>
-            <div class="summary-row"><span>Discord bot</span><strong>21 slash commands</strong></div>
+            <div class="summary-row"><span>Discord bot</span><strong>24 slash commands</strong></div>
             <div class="summary-row"><span>Platforms</span><strong>PC · handheld · Linux · macOS · VM · consoles · mobile</strong></div>
             <div class="summary-row"><span>Anti-cheat</span><strong>Cheat signals only · never platform or hardware</strong></div>
           </div>
@@ -130,6 +135,38 @@
               <div class="holiday-date">12.41<small>Multiplayer</small></div>
               <div class="holiday-tag">Late January 2027</div>
               <div class="holiday-snowline">❄️ ❄️ ❄️</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section newyear-section" id="newyear" hidden>
+        <div class="wrap">
+          <div class="holiday-card newyear-card">
+            <div class="holiday-copy">
+              <p class="kicker">🎆 New Year 2027 · A fresh year of preservation</p>
+              <h2><span class="holiday-grad">Happy New Year 2027</span> from Project R</h2>
+              <p class="lead">
+                The site switches to the New Year theme automatically on <strong>January 1, 2027 (UTC)</strong>.
+                Celebrate with seasonal packs and a free welcome bundle for new accounts.
+              </p>
+              <ul class="holiday-list">
+                <li>🎁 <strong>First-Time Join Pack</strong> — free for new accounts: three classic cosmetics plus <strong>1,000 V-Bucks</strong>.</li>
+                <li>🎄 <strong>Christmas / Winterfest Pack</strong> — Gingerbread duo, Candy Cane pickaxe and Holiday glider, with 600 V-Bucks back.</li>
+                <li>🎆 <strong>New Year's Pack 2027</strong> — K-pop fashion outfit, Fireworks emote and New Year's wrap, with 1,500 V-Bucks back.</li>
+                <li>🔐 <strong>Offline and online stay separate</strong> — offline overrides never touch online progression.</li>
+              </ul>
+              <div class="actions">
+                <a class="btn btn-holiday" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Get the latest release</a>
+                <a class="btn" href="#download">Download Project R</a>
+              </div>
+              <p class="note">🎆 New Year, same preservation mission. Built with <a href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">FortForge</a>.</p>
+            </div>
+            <div class="holiday-art" aria-hidden="true">
+              <div class="holiday-ornament">🎆</div>
+              <div class="holiday-date">2027<small>New Year</small></div>
+              <div class="holiday-tag">Free First-Time Join Pack</div>
+              <div class="holiday-snowline">✨ 🎆 ✨</div>
             </div>
           </div>
         </div>
@@ -468,7 +505,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
               <ul>
                 <li>No build step needed to run the portal in dev</li>
                 <li>Cosmetics and auto-update API endpoints</li>
-                <li>21 slash commands with copy buttons</li>
+                <li>24 slash commands with copy buttons</li>
                 <li>Install scripts and config downloads</li>
               </ul>
             </article>
@@ -552,7 +589,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
             <li><strong>Start the offline session.</strong> Click Play Offline Session. The launcher starts the backend, Discord bot, hook, game server, and client.</li>
             <li><strong>Open the local portal.</strong> Go to <code>http://127.0.0.1:3000</code> to edit your locker, rotate the shop, check updates, and send console commands.</li>
             <li><strong>Try a console command.</strong> Open Console, pick a quick command such as <code>god</code> or <code>spawnbot 10</code>, and click Queue command.</li>
-            <li><strong>Explore more.</strong> Use the Locker, ShopAI, Backport, Shield, Account, and Discord bot tabs. The bot has 21 slash commands, including <code>/play</code>.</li>
+            <li><strong>Explore more.</strong> Use the Locker, ShopAI, Backport, Shield, Account, and Discord bot tabs. The bot has 24 slash commands, including <code>/play</code>.</li>
           </ol>
           <div class="grid-3">
             <article class="card">
@@ -743,7 +780,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
         <div class="wrap">
           <div class="section-head">
             <p class="kicker">Discord bot</p>
-            <h2>21 slash commands</h2>
+            <h2>24 slash commands</h2>
             <p class="section-lead">Filter by group, then copy any example into your Discord client or terminal.</p>
           </div>
           <div class="command-tools">

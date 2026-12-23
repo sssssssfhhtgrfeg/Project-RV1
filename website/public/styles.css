@@ -1110,3 +1110,47 @@ main, .site-footer { position: relative; z-index: 2; }
   .holiday-card { grid-template-columns: 1fr; }
   .holiday-art { order: -1; padding-bottom: 6px; }
 }
+
+/* New Year theme: app.js adds body.newyear-theme at 2027-01-01T00:00:00Z. */
+[hidden] { display: none !important; }
+body.newyear-theme {
+  background:
+    radial-gradient(1100px 520px at 12% -10%, rgba(99, 102, 241, 0.32), transparent 62%),
+    radial-gradient(900px 480px at 88% 0%, rgba(245, 158, 11, 0.22), transparent 58%),
+    #070b1f;
+  color: #eef2ff;
+}
+body.newyear-theme .holiday-strip {
+  background: linear-gradient(90deg, #0b1030, #312e81 48%, #b45309);
+  border-bottom-color: rgba(253, 224, 71, 0.35);
+}
+body.newyear-theme .site-header {
+  background: rgba(7, 11, 31, 0.86);
+  border-bottom-color: rgba(129, 140, 248, 0.28);
+}
+body.newyear-theme .newyear-card {
+  background:
+    radial-gradient(700px 300px at 85% 10%, rgba(250, 204, 21, 0.18), transparent 60%),
+    linear-gradient(135deg, rgba(17, 24, 52, 0.96), rgba(30, 27, 75, 0.92));
+  border-color: rgba(250, 204, 21, 0.35);
+  box-shadow: 0 26px 70px rgba(2, 6, 23, 0.55);
+}
+body.newyear-theme .newyear-card .holiday-grad {
+  background: linear-gradient(90deg, #fde68a, #f59e0b, #a5b4fc);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+body.newyear-theme .newyear-card .holiday-tag {
+  border-color: rgba(253, 224, 71, 0.55);
+  background: rgba(49, 46, 129, 0.65);
+  color: #fef3c7;
+}
+body.newyear-theme .newyear-card .btn-holiday {
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.92), rgba(245, 158, 11, 0.92));
+  border-color: rgba(253, 224, 71, 0.5);
+}
+body.newyear-theme .snow {
+  opacity: 0.45;
+  filter: hue-rotate(35deg) saturate(1.3);
+}

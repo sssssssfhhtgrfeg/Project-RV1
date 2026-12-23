@@ -38,6 +38,7 @@ impl VaultStore {
             existing.return_tickets,
         );
         rebuilt.purchase_history = existing.purchase_history;
+        rebuilt.claimed_special_packs = existing.claimed_special_packs;
         rebuilt.xp = existing.xp;
         rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
         rebuilt
@@ -264,6 +265,7 @@ impl VaultStore {
             existing.return_tickets,
         );
         rebuilt.purchase_history = existing.purchase_history;
+        rebuilt.claimed_special_packs = existing.claimed_special_packs;
         if mode == ProgressionMode::Progression {
             rebuilt.xp = existing.xp;
             rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
