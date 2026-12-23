@@ -5,20 +5,29 @@ Fortnite client through Proton or Wine.
 
 ## Bundle files
 
-- `ProjectR-Backend`, `ProjectR-Bot` — native Linux binaries (when built).
+- `ProjectR-Backend`, `ProjectR-Bot` — native Linux binaries (when built on Linux).
 - `ProjectR-Launcher` — native Linux GUI launcher (optional).
 - `ProjectR-Shield` — config check, Root CA, and connection plan tool.
+- `install-projectr.sh` — copies the bundle to `~/.local/share/ProjectR`, adds an
+  app-menu entry, and starts the launcher when present.
 - `launch-steamdeck.sh` — sets the Project R environment and starts the
   backend (and launcher when present).
 - `ProjectR.toml`, `projectr_anticheat.toml`, `ProjectR_RootCA.crt`,
   `connection-plan.json`.
 
-## Launch
+## Quick start
 
 ```sh
+tar -xzf ProjectR-Linux-SteamDeck.tar.gz
 cd ProjectR-Linux-SteamDeck
+chmod +x *.sh ProjectR-* 2>/dev/null || true
+./install-projectr.sh        # installs and starts the launcher
+# or run in place:
 ./launch-steamdeck.sh
 ```
+
+A tar built on Windows has scripts and configs only. Build the Rust workspace on
+Linux (`cargo build --release --workspace`) to get the native binaries.
 
 The script exports:
 

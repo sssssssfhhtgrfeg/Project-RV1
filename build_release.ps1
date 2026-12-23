@@ -14,12 +14,18 @@
 #    (release_bin\, target\release\, target\debug\, or project-r-*\x64\Release\).
 #  - Linux ELF and macOS Mach-O binaries are never faked; drop them in
 #    release_bin\linux\ or release_bin\mac\ if you cross-built them.
-#  - This script was not executed in the Linux build environment. Check syntax
-#    with PowerShell before publishing.
+#  - Run this script on Windows with PowerShell 5.1+ or PowerShell 7+.
+#  - Build order: cargo build (backend, bot, shield, ProjectR_Hook.dll, launcher),
+#    then MSBuild for ProjectR_GS.dll and ProjectR-E2E.exe (or copy release_bin\\):
+#      msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64
+#  - -SkipLauncher skips the slow GUI launcher build. -SkipRust reuses binaries
+#    already in target\release or target\debug. -BuildLauncher is kept for
+#    backward compatibility; the launcher is built by default now.
 
 param(
     [string]$LanIp = $(if ($env:PROJECTR_LAN_IP) { $env:PROJECTR_LAN_IP } else { "127.0.0.1" }),
     [switch]$SkipRust,
+    [switch]$SkipLauncher,
     [switch]$BuildLauncher
 )
 
@@ -34,10 +40,12 @@ function Write-Log([string]$Message) { Write-Host "[build_release] $Message" }
 
 function Find-Exe([string]$Name) {
     $candidates = @(
-        (Join-Path $Root "release_bin\$Name.exe"),
-        (Join-Path $Root "release_bin\windows\$Name.exe"),
-        (Join-Path $Root "target\release\$Name.exe"),
-        (Join-Path $Root "target\debug\$Name.exe")
+        (Join-Path $Root "release_bin/$Name.exe"),
+        (Join-Path $Root "release_bin/windows/$Name.exe"),
+        (Join-Path $Root "project-r-gameserver/x64/Release/$Name.exe"),
+        (Join-Path $Root "dist/backporter/$Name.exe"),
+        (Join-Path $Root "target/release/$Name.exe"),
+        (Join-Path $Root "target/debug/$Name.exe")
     )
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c -PathType Leaf) { return (Resolve-Path -LiteralPath $c).Path }
@@ -47,10 +55,10 @@ function Find-Exe([string]$Name) {
 
 function Find-Dll([string]$Name) {
     $candidates = @(
-        (Join-Path $Root "release_bin\$Name"),
-        (Join-Path $Root "project-r-gameserver\x64\Release\$Name"),
-        (Join-Path $Root "project-r-hook\x64\Release\$Name"),
-        (Join-Path $Root "target\release\$Name")
+        (Join-Path $Root "release_bin/$Name"),
+        (Join-Path $Root "project-r-gameserver/x64/Release/$Name"),
+        (Join-Path $Root "project-r-hook/x64/Release/$Name"),
+        (Join-Path $Root "target/release/$Name")
     )
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c -PathType Leaf) { return (Resolve-Path -LiteralPath $c).Path }
@@ -77,13 +85,15 @@ if (-not $SkipRust) {
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         throw "[build_release] ERROR: cargo not found. Install Rust or pass -SkipRust."
     }
-    Write-Log "Building Rust binaries (release): ProjectR-Backend, ProjectR-Bot, ProjectR-Shield"
-    & cargo build --release -p project-r-backend -p project-r-discord -p project-r-shield
+    Write-Log "Building Rust binaries (release): ProjectR-Backend, ProjectR-Bot, ProjectR-Shield, ProjectR_Hook.dll"
+    & cargo build --release -p project-r-backend -p project-r-discord -p project-r-shield -p project-r-hook
     if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: cargo build failed." }
-    if ($BuildLauncher) {
+    if (-not $SkipLauncher) {
         Write-Log "Building ProjectR-Launcher (release, GUI)..."
         & cargo build --release -p project-r-launcher
         if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: cargo build (launcher) failed." }
+    } else {
+        Write-Log "SkipLauncher: reusing an existing ProjectR-Launcher.exe if present."
     }
 } else {
     Write-Log "SkipRust: reusing existing binaries in target\release or target\debug"
@@ -152,9 +162,16 @@ Write-Log "Root CA generated (public certificate is bundled; private key stays i
 function Write-Plan([string]$Target, [string]$Path) {
     $json = $null
     if ($ShieldCmd.Count -gt 0) { $json = Invoke-Shield @("plan", $Target, "--lan-ip", $LanIp) }
-    if ($json -and $json.TrimStart().StartsWith("{")) {
-        Write-Utf8NoBom $Path ($json.Trim() + "`n")
-        return
+    if ($json) {
+        # Cargo may print compiler warnings before the JSON when it has to build first.
+        $start = $json.IndexOf("{")
+        if ($start -ge 0) {
+            $candidate = $json.Substring($start).Trim()
+            if ($candidate.StartsWith("{") -and $candidate.EndsWith("}")) {
+                Write-Utf8NoBom $Path ($candidate + "`n")
+                return
+            }
+        }
     }
     Write-Log "WARNING: ProjectR-Shield plan failed for $Target; writing minimal fallback plan"
     $hosts = @(
@@ -181,6 +198,11 @@ function Write-Plan([string]$Target, [string]$Path) {
 function Write-Hosts([string]$Path) {
     $text = $null
     if ($ShieldCmd.Count -gt 0) { $text = Invoke-Shield @("hosts", "--lan-ip", $LanIp) }
+    if ($text) {
+        # Keep only hosts-file lines (IP + host, or comments); ignore cargo warnings.
+        $lines = @($text -split "`r?`n" | Where-Object { $_ -match '^\s*(#|\d{1,3}(\.\d{1,3}){3}\s+\S)' })
+        $text = ($lines -join "`r`n")
+    }
     if (-not $text -or -not $text.Trim()) {
         $names = @("ol.epicgames.com", "epicgames.dev", "epicgames.com", "fortnite.com")
         $text = ($names | ForEach-Object { "$LanIp`t$_" }) -join "`r`n"
@@ -269,28 +291,51 @@ foreach ($dll in @("ProjectR_Hook.dll", "ProjectR_GS.dll")) {
         Copy-Item -Force -LiteralPath $src -Destination (Join-Path $Win $dll)
         $winBins += "- $dll (copied from $($src.Substring($Root.Length + 1)))"
     } else {
-        $winBins += "- $dll: NOT INCLUDED (MSVC build from project-r-hook / project-r-gameserver, or place it in release_bin\)"
+        $winBins += "- ${dll}: NOT INCLUDED (MSVC build from project-r-hook / project-r-gameserver, or place it in release_bin/)"
     }
+}
+$src = Find-Exe "ProjectR-E2E"
+if ($src) {
+    Copy-Item -Force -LiteralPath $src -Destination (Join-Path $Win "ProjectR-E2E.exe")
+    $winBins += "- ProjectR-E2E.exe (copied from $($src.Substring($Root.Length + 1))); optional offline self-test runner"
+} else {
+    $winBins += "- ProjectR-E2E.exe: not included (optional; build project-r-gameserver.sln with MSBuild)"
+}
+$src = Find-Exe "project-r-backporter"
+if ($src) {
+    Copy-Item -Force -LiteralPath $src -Destination (Join-Path $Win "project-r-backporter.exe")
+    $winBins += "- project-r-backporter.exe (copied from $($src.Substring($Root.Length + 1))); optional Backport Studio helper"
 }
 $bat = @'
 @echo off
 setlocal
 cd /d "%~dp0"
 set "PROJECTR_PERF_PROFILE=auto"
-if exist "ProjectR-Backend.exe" start "" /B "ProjectR-Backend.exe"
+if not exist "ProjectR-Backend.exe" (
+  echo ProjectR-Backend.exe is missing from this folder.
+  echo Build the Windows binaries on Windows with build_release.ps1, or copy the .exe and .dll files here.
+  echo See README-BUNDLE.txt and WINDOWS-NOTES.md.
+  pause
+  exit /b 1
+)
+start "" /B "ProjectR-Backend.exe"
+ping -n 2 127.0.0.1 >nul
 if exist "ProjectR-Launcher.exe" (
   start "" "ProjectR-Launcher.exe"
 ) else (
-  echo ProjectR-Launcher.exe is not present in this bundle.
-  echo Start ProjectR-Backend.exe and the game client manually, or build the launcher with build_release.ps1 -BuildLauncher.
+  echo ProjectR-Launcher.exe is missing. Start the game manually.
   pause
 )
 endlocal
 '@
 $batCrlf = ($bat -replace "`r?`n", "`r`n") + "`r`n"
 [System.IO.File]::WriteAllText((Join-Path $Win "Launch-ProjectR.bat"), $batCrlf, (New-Object System.Text.ASCIIEncoding))
-Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\windows\WINDOWS-NOTES.md") -Destination (Join-Path $Win "WINDOWS-NOTES.md")
-Write-BundleReadme $Win "Windows PC & Handheld (x86_64)" "windows_pc_handheld" ($winBins -join "`r`n") "- Launch-ProjectR.bat starts ProjectR-Backend.exe then ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.`r`n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).`r`n- See WINDOWS-NOTES.md."
+$instBat = Get-Content -LiteralPath (Join-Path $Root "installers/Install-ProjectR.bat") -Raw
+$instCrlf = ($instBat -replace "`r?`n", "`r`n")
+if (-not $instCrlf.EndsWith("`r`n")) { $instCrlf += "`r`n" }
+[System.IO.File]::WriteAllText((Join-Path $Win "Install-ProjectR.bat"), $instCrlf, (New-Object System.Text.ASCIIEncoding))
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/windows/WINDOWS-NOTES.md") -Destination (Join-Path $Win "WINDOWS-NOTES.md")
+Write-BundleReadme $Win "Windows PC & Handheld (x86_64)" "windows_pc_handheld" ($winBins -join "`r`n") "- Easiest setup: extract this zip, then double-click Install-ProjectR.bat (installs to %LOCALAPPDATA%\Programs\Project R and creates Desktop + Start Menu shortcuts) or Launch-ProjectR.bat (runs in place).`r`n- Launch-ProjectR.bat checks for ProjectR-Backend.exe, starts it in the background, waits, then starts ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.`r`n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).`r`n- If an .exe or .dll is listed as NOT INCLUDED above, build it on Windows with build_release.ps1 (Rust + MSBuild) or copy it into release_bin\ and run the script again.`r`n- See WINDOWS-NOTES.md."
 New-ZipBundle "ProjectR-Windows-PC-Handheld" "ProjectR-Windows-PC-Handheld.zip"
 
 # ---------------------------------------------------------------------------
@@ -301,10 +346,10 @@ $Linux = Join-Path $Staging "ProjectR-Linux-SteamDeck"
 Copy-Common $Linux "linux_steam_deck"
 $linuxBins = @()
 foreach ($name in @("ProjectR-Backend", "ProjectR-Bot", "ProjectR-Launcher", "ProjectR-Shield")) {
-    $src = Join-Path $Root "release_bin\linux\$name"
+    $src = Join-Path $Root "release_bin/linux/$name"
     if (Test-Path -LiteralPath $src -PathType Leaf) {
         Copy-Item -Force -LiteralPath $src -Destination (Join-Path $Linux $name)
-        $linuxBins += "- $name (Linux binary copied from release_bin\linux\$name)"
+        $linuxBins += "- $name (Linux binary copied from release_bin/linux/$name)"
     } elseif ($name -eq "ProjectR-Launcher") {
         $linuxBins += "- $name`: not included (optional GUI launcher; build on Linux with PROJECTR_BUILD_LAUNCHER=1)"
     } else {
@@ -347,8 +392,10 @@ fi
 echo "Start the game through Proton with the launch options shown above."
 '@
 Write-LfText (Join-Path $Linux "launch-steamdeck.sh") $steamScript
-Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\linux\STEAM-DECK-NOTES.md") -Destination (Join-Path $Linux "STEAM-DECK-NOTES.md")
-Write-BundleReadme $Linux "Linux & Steam Deck (x86_64, Proton/Wine)" "linux_steam_deck" ($linuxBins -join "`r`n") "- launch-steamdeck.sh sets WINEDLLOVERRIDES, PROJECTR_SHIELD_PLATFORM=linux_steam_deck, and PROJECTR_PERF_PROFILE=auto, then starts the backend and optional launcher.`r`n- See STEAM-DECK-NOTES.md.`r`n- Windows DLLs are not part of this archive; copy them into the game prefix from the Windows bundle."
+$instSh = (Get-Content -LiteralPath (Join-Path $Root "installers/install-projectr.sh") -Raw) -replace "`r`n", "`n"
+Write-LfText (Join-Path $Linux "install-projectr.sh") $instSh
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/linux/STEAM-DECK-NOTES.md") -Destination (Join-Path $Linux "STEAM-DECK-NOTES.md")
+Write-BundleReadme $Linux "Linux & Steam Deck (x86_64, Proton/Wine)" "linux_steam_deck" ($linuxBins -join "`r`n") "- Easiest setup: extract, then run bash install-projectr.sh (installs to ~/.local/share/ProjectR, adds a menu entry, starts the launcher when present) or run bash launch-steamdeck.sh directly. Run chmod +x *.sh install-projectr.sh first if needed.`r`n- launch-steamdeck.sh sets WINEDLLOVERRIDES, PROJECTR_SHIELD_PLATFORM=linux_steam_deck, and PROJECTR_PERF_PROFILE=auto, then starts the backend and optional launcher.`r`n- Build the Rust workspace on Linux (cargo build --release --workspace) to get native ProjectR-Backend, ProjectR-Bot, ProjectR-Launcher and ProjectR-Shield binaries; a tar built on Windows has scripts only.`r`n- See STEAM-DECK-NOTES.md.`r`n- Windows DLLs are not part of this archive; copy them into the game prefix from the Windows bundle."
 $tarPath = Join-Path $Dist "ProjectR-Linux-SteamDeck.tar.gz"
 if (Test-Path -LiteralPath $tarPath) { Remove-Item -LiteralPath $tarPath -Force }
 & tar -czf $tarPath -C $Staging "ProjectR-Linux-SteamDeck"
@@ -363,10 +410,10 @@ $Mac = Join-Path $Staging "ProjectR-Mac-AppleSilicon"
 Copy-Common $Mac "mac_apple_silicon"
 $macBins = @()
 foreach ($name in @("ProjectR-Backend", "ProjectR-Bot", "ProjectR-Launcher", "ProjectR-Shield")) {
-    $src = Join-Path $Root "release_bin\mac\$name"
+    $src = Join-Path $Root "release_bin/mac/$name"
     if (Test-Path -LiteralPath $src -PathType Leaf) {
         Copy-Item -Force -LiteralPath $src -Destination (Join-Path $Mac $name)
-        $macBins += "- $name (macOS binary copied from release_bin\mac\$name)"
+        $macBins += "- $name (macOS binary copied from release_bin/mac/$name)"
     } else {
         $macBins += "- $name`: NOT INCLUDED (no macOS Mach-O binary in release_bin\mac; build the Rust workspace on macOS or run the backend on a LAN machine)"
     }
@@ -484,8 +531,10 @@ echo "certificate copy are managed files; launch-crossover.sh also sets these en
 '@
 Write-LfText (Join-Path $Mac "launch-crossover.sh") $macLaunch
 Write-LfText (Join-Path $Mac "patch-crossover-bottle.sh") $macPatch
-Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\mac\CROSSOVER-NOTES.md") -Destination (Join-Path $Mac "CROSSOVER-NOTES.md")
-Write-BundleReadme $Mac "Apple Silicon Mac (M1-M5, CrossOver / GPTK / Rosetta 2)" "mac_apple_silicon" ($macBins -join "`r`n") "- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps.`r`n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.`r`n- Shield whitelists libMoltenVK, D3DMetal, wine64-preloader, CrossOver and GPTK libraries; Rosetta/CrossOver frame spikes are normalized.`r`n- See CROSSOVER-NOTES.md."
+$instCmd = (Get-Content -LiteralPath (Join-Path $Root "installers/Install-ProjectR.command") -Raw) -replace "`r`n", "`n"
+Write-LfText (Join-Path $Mac "Install-ProjectR.command") $instCmd
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/mac/CROSSOVER-NOTES.md") -Destination (Join-Path $Mac "CROSSOVER-NOTES.md")
+Write-BundleReadme $Mac "Apple Silicon Mac (M1-M5, CrossOver / GPTK / Rosetta 2)" "mac_apple_silicon" ($macBins -join "`r`n") "- Easiest setup: extract, then run ./Install-ProjectR.command (copies files to ~/Applications/Project R, clears quarantine and prints next steps) or use the files in this folder directly.`r`n- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps.`r`n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.`r`n- Build the Rust workspace on macOS (cargo build --release --workspace) to get native ProjectR-Backend, ProjectR-Bot, ProjectR-Launcher and ProjectR-Shield binaries; a zip built on Linux/Windows has scripts only.`r`n- Shield whitelists libMoltenVK, D3DMetal, wine64-preloader, CrossOver and GPTK libraries; Rosetta/CrossOver frame spikes are normalized.`r`n- See CROSSOVER-NOTES.md."
 New-ZipBundle "ProjectR-Mac-AppleSilicon" "ProjectR-Mac-AppleSilicon.zip"
 
 # ---------------------------------------------------------------------------
@@ -510,7 +559,7 @@ upstream_dns = "1.1.1.1:53"
 cert_dir = "./ProjectR_Data/bridge"
 '@
 Write-Utf8NoBom (Join-Path $Xbox "bridge-config.toml") (($bridgeCfg -replace "`r`n", "`n").Replace("__LAN_IP__", $LanIp) + "`n")
-Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\xbox\DEV-MODE-GUIDE.md") -Destination (Join-Path $Xbox "DEV-MODE-GUIDE.md")
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/xbox/DEV-MODE-GUIDE.md") -Destination (Join-Path $Xbox "DEV-MODE-GUIDE.md")
 Write-BundleReadme $Xbox "Xbox One / Series X|S (Dev Mode UWP/GDK)" "xbox_dev_mode" "- No executable is included in this bundle. It contains network configuration, the Root CA, and documentation for the console client.`r`n- The backend runs on the host PC (ProjectR-Backend.exe, built on Windows)." "- bridge-config.toml enables the LAN DNS + HTTPS bridge with lan_ip = $LanIp.`r`n- hosts.txt lists the Epic domains redirected to the host.`r`n- DEV-MODE-GUIDE.md covers Dev Mode certificate trust, console DNS settings, bridge ports, verification commands, and Console Heartbeat Mode.`r`n- Shield treats Xbox/UWP/GDK User-Agents as consoles: no Windows PE module list; signed tokens plus server-side movement, combat, packet and inventory checks."
 New-ZipBundle "ProjectR-Xbox-DevMode" "ProjectR-Xbox-DevMode.zip"
 
@@ -523,8 +572,8 @@ Copy-Common $Ps "ps4_ps5_jb"
 Write-Hosts (Join-Path $Ps "hosts.txt")
 $PsPayload = Join-Path $Ps "payload"
 New-Item -ItemType Directory -Force -Path $PsPayload | Out-Null
-Copy-Item -Force -LiteralPath (Join-Path $Root "tools\ps-payload\url_redirector.c") -Destination (Join-Path $PsPayload "url_redirector.c")
-Copy-Item -Force -LiteralPath (Join-Path $Root "tools\ps-payload\build_payload.sh") -Destination (Join-Path $PsPayload "build_payload.sh")
+Copy-Item -Force -LiteralPath (Join-Path $Root "tools/ps-payload/url_redirector.c") -Destination (Join-Path $PsPayload "url_redirector.c")
+Copy-Item -Force -LiteralPath (Join-Path $Root "tools/ps-payload/build_payload.sh") -Destination (Join-Path $PsPayload "build_payload.sh")
 $payloadElf = Join-Path $PsPayload "url_redirector.elf"
 $payloadNote = ""
 if (Get-Command gcc -ErrorAction SilentlyContinue) {
@@ -560,7 +609,7 @@ $proxy = [ordered]@{
     notes = "Set console DNS to $LanIp or HTTP proxy to ${LanIp}:80. Trust ProjectR_RootCA.crt. payload/url_redirector.elf is the host/reference ELF unless rebuilt with an Orbis/Prospero toolchain; see INSTALL-PS4-PS5-JB.md."
 }
 Write-Utf8NoBom (Join-Path $Ps "ps-proxy.json") (($proxy | ConvertTo-Json -Depth 6) + "`n")
-Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\ps\INSTALL-PS4-PS5-JB.md") -Destination (Join-Path $Ps "INSTALL-PS4-PS5-JB.md")
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/ps/INSTALL-PS4-PS5-JB.md") -Destination (Join-Path $Ps "INSTALL-PS4-PS5-JB.md")
 $psExtras = "- ps-proxy.json: lanIp = $LanIp, DNS 53, HTTP 80, HTTPS 443, Epic DNS overrides, and setup notes.`r`n- hosts.txt: Epic hostnames redirected to $LanIp.`r`n- payload/: url_redirector.c, build_payload.sh, and url_redirector.elf when built.`r`n- INSTALL-PS4-PS5-JB.md: DNS/proxy steps, Root CA trust-store note, payload usage, Console Heartbeat Mode, and honest limits.`r`n$payloadNote`r`n- The redirector is a reference implementation and contains no firmware offsets. Rebuild with a matching homebrew SDK for real hardware.`r`n- Shield treats PlayStation/Orbis/Prospero/libhttp User-Agents as consoles: signed session tokens plus server-side movement, combat, packet, and inventory/build checks."
 Write-BundleReadme $Ps "PS4 (Orbis) / PS5 (Prospero) Jailbroken" "ps4_ps5_jb" "- No console executable is included other than payload/url_redirector.elf (see notes).`r`n- The backend runs on the host PC or Mac on the same LAN." $psExtras
 New-ZipBundle "ProjectR-PS4-PS5-JB" "ProjectR-PS4-PS5-JB.zip"
@@ -572,7 +621,7 @@ New-ZipBundle "ProjectR-PS4-PS5-JB" "ProjectR-PS4-PS5-JB.zip"
 $Ios = Join-Path $Staging "ProjectR-iOS-iPhone-iPad"
 Copy-Common $Ios "ios"
 Write-Hosts (Join-Path $Ios "hosts.txt")
-Copy-Item -Force -LiteralPath (Join-Path $Root "installers\patch_ios_ipa.py") -Destination (Join-Path $Ios "patch_ios_ipa.py")
+Copy-Item -Force -LiteralPath (Join-Path $Root "installers/patch_ios_ipa.py") -Destination (Join-Path $Ios "patch_ios_ipa.py")
 Write-LfText (Join-Path $Ios "ue4commandline.txt") "../../../FortniteGame/FortniteGame.uproject -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=3.5`n"
 $iosPlan = $null
 try { $iosPlan = Get-Content -LiteralPath (Join-Path $Ios "connection-plan.json") -Raw | ConvertFrom-Json } catch { $iosPlan = $null }
@@ -598,7 +647,7 @@ $iosProxy = [ordered]@{
     notes = "Patch a decrypted .ipa with patch_ios_ipa.py <in.ipa> <out.ipa> <version>, sign it with your own certificate, install ProjectR_RootCA.crt on the device, and point Wi-Fi proxy/DNS at $LanIp. See INSTALL-IOS.md."
 }
 Write-Utf8NoBom (Join-Path $Ios "ios-proxy.json") (($iosProxy | ConvertTo-Json -Depth 6) + "`n")
-Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\ios\INSTALL-IOS.md") -Destination (Join-Path $Ios "INSTALL-IOS.md")
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/ios/INSTALL-IOS.md") -Destination (Join-Path $Ios "INSTALL-IOS.md")
 Write-BundleReadme $Ios "iOS (iPhone / iPad — all supported builds via LAN Bridge)" "ios" "- No executable is included in this bundle. It contains device configuration, the Root CA, the IPA patch script, and documentation.`r`n- The backend runs on the host PC, Mac, Linux machine, or Chromebook on the same Wi-Fi or private Tailscale network." "- ios-proxy.json: lanIp = $LanIp, backend ${LanIp}:3551, XMPP ${LanIp}:3552, game server UDP ${LanIp}:7777, Epic DNS overrides, bundle id, and setup notes.`r`n- hosts.txt: Epic hostnames redirected to $LanIp.`r`n- patch_ios_ipa.py: adds the offline launch flags to ue4commandline.txt inside a decrypted .ipa for any supported build (OT1 - 44.10).`r`n- ue4commandline.txt: example offline launch flags for a v3.5 payload; pass your own build version to patch_ios_ipa.py.`r`n- INSTALL-IOS.md: patch, sign, Root CA trust, Wi-Fi proxy, OTA/USB sideload, Shield mobile heartbeat mode, and honest limits.`r`n- Shield treats iOS clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list."
 New-ZipBundle "ProjectR-iOS-iPhone-iPad" "ProjectR-iOS-iPhone-iPad.zip"
 
@@ -609,7 +658,7 @@ New-ZipBundle "ProjectR-iOS-iPhone-iPad" "ProjectR-iOS-iPhone-iPad.zip"
 $Android = Join-Path $Staging "ProjectR-Android-APK"
 Copy-Common $Android "android"
 Write-Hosts (Join-Path $Android "hosts.txt")
-Copy-Item -Force -LiteralPath (Join-Path $Root "installers\patch_android_apk.py") -Destination (Join-Path $Android "patch_android_apk.py")
+Copy-Item -Force -LiteralPath (Join-Path $Root "installers/patch_android_apk.py") -Destination (Join-Path $Android "patch_android_apk.py")
 Write-LfText (Join-Path $Android "UE4CommandLine.txt") "../../../FortniteGame/FortniteGame.uproject -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=5.41`n"
 $androidPlan = $null
 try { $androidPlan = Get-Content -LiteralPath (Join-Path $Android "connection-plan.json") -Raw | ConvertFrom-Json } catch { $androidPlan = $null }
@@ -634,7 +683,7 @@ $androidProxy = [ordered]@{
     notes = "Patch a Fortnite Android .apk with patch_android_apk.py <in.apk> <out.apk> <version>, align and sign it with your own key, install ProjectR_RootCA.crt as a user CA, and point Wi-Fi proxy/DNS (or private Tailscale) at $LanIp. See INSTALL-ANDROID.md."
 }
 Write-Utf8NoBom (Join-Path $Android "android-proxy.json") (($androidProxy | ConvertTo-Json -Depth 6) + "`n")
-Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\android\INSTALL-ANDROID.md") -Destination (Join-Path $Android "INSTALL-ANDROID.md")
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/android/INSTALL-ANDROID.md") -Destination (Join-Path $Android "INSTALL-ANDROID.md")
 Write-BundleReadme $Android "Android (Phone / Tablet / Chromebook — all supported builds via LAN Bridge)" "android" "- No executable is included in this bundle. It contains device configuration, the Root CA, the APK patch script, and documentation.`r`n- The backend runs on the host PC, Mac, Linux machine, or Chromebook on the same Wi-Fi or private Tailscale network." "- android-proxy.json: lanIp = $LanIp, backend ${LanIp}:3551, XMPP ${LanIp}:3552, game server UDP ${LanIp}:7777, Epic DNS overrides, and setup notes.`r`n- hosts.txt: Epic hostnames redirected to $LanIp.`r`n- patch_android_apk.py: adds assets/UE4CommandLine.txt with the offline launch flags for any supported build (OT1 - 44.10) and removes old signatures.`r`n- UE4CommandLine.txt: example launch flags for a v5.41 build; pass your own build version to patch_android_apk.py.`r`n- INSTALL-ANDROID.md: patch, zipalign/apksigner, Root CA trust, Wi-Fi/Tailscale bridge, Shield mobile heartbeat mode, and honest limits.`r`n- Shield treats Android clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list."
 New-ZipBundle "ProjectR-Android-APK" "ProjectR-Android-APK.zip"
 

@@ -6,6 +6,9 @@ translation prefix.
 
 ## Bundle files
 
+- `Install-ProjectR.command` — copies the bundle to `~/Applications/Project R`,
+  clears the macOS quarantine flag, marks scripts executable, and prints the next
+  steps (or starts `ProjectR-Launcher` when it is present).
 - `launch-crossover.sh` — starts the game through a CrossOver/GPTK `wine64`
   loader with Project R launch arguments (`-saveddirsuffix=ProjectR`,
   `-epicportal`, `-skippatchcheck`).
@@ -18,9 +21,11 @@ translation prefix.
 - `ProjectR.toml`, `projectr_anticheat.toml`.
 
 macOS (Mach-O) builds of the Rust backend are not produced on Linux or Windows
-hosts. If no macOS binary is present in `Binaries/`, run the backend on another
-machine on the LAN and set `PROJECTR_BACKEND_URL=http://<lan-ip>:3551`, or
-build the workspace on macOS with `cargo build --release`.
+hosts. If no macOS binary is present in the bundle (check `README-BUNDLE.txt`),
+run the backend on another machine on the LAN and set
+`PROJECTR_BACKEND_URL=http://<lan-ip>:3551`, or build the workspace on macOS with
+`cargo build --release --workspace` and copy `target/release/ProjectR-*` into
+`~/Applications/Project R/`.
 
 ## 1. Patch the bottle
 

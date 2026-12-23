@@ -30,6 +30,7 @@ DIST="$ROOT/dist"
 STAGING="$DIST/.staging"
 SKIP_RUST="${PROJECTR_SKIP_RUST:-0}"
 BUILD_LAUNCHER="${PROJECTR_BUILD_LAUNCHER:-0}"
+HOST_OS="$(uname -s)"
 
 log() { printf '[build_release] %s\n' "$*"; }
 die() { printf '[build_release] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -51,8 +52,12 @@ done
 
 find_bin() { # Linux ELF binaries (release first, then debug)
     local name="$1" cand
-    for cand in "$ROOT/release_bin/linux/$name" "$ROOT/release_bin/$name" \
-                "$ROOT/target/release/$name" "$ROOT/target/debug/$name"; do
+    local cands=("$ROOT/release_bin/linux/$name" "$ROOT/release_bin/$name")
+    # On macOS, target/ holds Mach-O files, not Linux ELF files.
+    if [ "$HOST_OS" != "Darwin" ]; then
+        cands+=("$ROOT/target/release/$name" "$ROOT/target/debug/$name")
+    fi
+    for cand in "${cands[@]}"; do
         if [ -f "$cand" ] && [ -x "$cand" ]; then
             printf '%s\n' "$cand"
             return 0
@@ -87,8 +92,12 @@ find_dll() { # Windows DLLs built with MSVC
 
 find_mac_bin() { # macOS Mach-O binaries (must be built on macOS)
     local name="$1" cand
-    for cand in "$ROOT/release_bin/mac/$name" "$ROOT/release_bin/macos/$name"; do
-        if [ -f "$cand" ]; then
+    local cands=("$ROOT/release_bin/mac/$name" "$ROOT/release_bin/macos/$name")
+    if [ "$HOST_OS" = "Darwin" ]; then
+        cands+=("$ROOT/target/release/$name" "$ROOT/target/debug/$name")
+    fi
+    for cand in "${cands[@]}"; do
+        if [ -f "$cand" ] && [ -x "$cand" ]; then
             printf '%s\n' "$cand"
             return 0
         fi
@@ -287,24 +296,47 @@ for dll in ProjectR_Hook.dll ProjectR_GS.dll; do
         win_bins+="- $dll: NOT INCLUDED (MSVC build from project-r-hook / project-r-gameserver, or place it in release_bin/)"$'\n'
     fi
 done
+bp="$(find_exe project-r-backporter || true)"
+if [ -n "$bp" ]; then
+    cp -f "$bp" "$WIN/project-r-backporter.exe"
+    win_bins+="- project-r-backporter.exe (copied from $(rel "$bp")); optional Backport Studio helper"$'\n'
+fi
+e2e="$(find_exe ProjectR-E2E || true)"
+if [ -n "$e2e" ]; then
+    cp -f "$e2e" "$WIN/ProjectR-E2E.exe"
+    win_bins+="- ProjectR-E2E.exe (copied from $(rel "$e2e")); optional offline self-test runner"$'\n'
+fi
 {
     printf '%s\r\n' '@echo off'
     printf '%s\r\n' 'setlocal'
     printf '%s\r\n' 'cd /d "%~dp0"'
     printf '%s\r\n' 'set "PROJECTR_PERF_PROFILE=auto"'
-    printf '%s\r\n' 'if exist "ProjectR-Backend.exe" start "" /B "ProjectR-Backend.exe"'
+    printf '%s\r\n' 'if not exist "ProjectR-Backend.exe" ('
+    printf '%s\r\n' '  echo ProjectR-Backend.exe is missing from this folder.'
+    printf '%s\r\n' '  echo This bundle was built without Windows binaries. On Windows, run build_release.ps1'
+    printf '%s\r\n' '  echo from the repository, or copy the .exe and .dll files into this folder.'
+    printf '%s\r\n' '  echo See README-BUNDLE.txt and WINDOWS-NOTES.md.'
+    printf '%s\r\n' '  pause'
+    printf '%s\r\n' '  exit /b 1'
+    printf '%s\r\n' ')'
+    printf '%s\r\n' 'start "" /B "ProjectR-Backend.exe"'
+    printf '%s\r\n' 'ping -n 2 127.0.0.1 >nul'
     printf '%s\r\n' 'if exist "ProjectR-Launcher.exe" ('
     printf '%s\r\n' '  start "" "ProjectR-Launcher.exe"'
     printf '%s\r\n' ') else ('
-    printf '%s\r\n' '  echo ProjectR-Launcher.exe is not present in this bundle.'
-    printf '%s\r\n' '  echo Start ProjectR-Backend.exe and the game client manually, or build the launcher with build_release.ps1 -BuildLauncher.'
+    printf '%s\r\n' '  echo ProjectR-Launcher.exe is missing. Start the game manually.'
     printf '%s\r\n' '  pause'
     printf '%s\r\n' ')'
     printf '%s\r\n' 'endlocal'
 } >"$WIN/Launch-ProjectR.bat"
+python3 - "$ROOT/installers/Install-ProjectR.bat" "$WIN/Install-ProjectR.bat" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+open(sys.argv[2], "wb").write(data)
+PY
 cp -f "$ROOT/packaging/windows/WINDOWS-NOTES.md" "$WIN/WINDOWS-NOTES.md"
 write_readme "$WIN" "Windows PC & Handheld (x86_64)" "windows_pc_handheld" "$win_bins" \
-"$(printf -- '- Launch-ProjectR.bat starts ProjectR-Backend.exe, then ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.\n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).\n- See WINDOWS-NOTES.md.\n')"
+"$(printf -- '- Easiest setup: extract this zip, then double-click Install-ProjectR.bat (installs to %%LOCALAPPDATA%%\\Programs\\Project R and creates Desktop + Start Menu shortcuts) or Launch-ProjectR.bat (runs in place).\n- Launch-ProjectR.bat checks for ProjectR-Backend.exe, starts it in the background, waits, then starts ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.\n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).\n- A bundle built on Linux has no .exe or .dll files. On Windows run build_release.ps1 -LanIp <LAN IP> to produce ProjectR-Launcher.exe, ProjectR-Backend.exe, ProjectR-Bot.exe, ProjectR-Shield.exe, ProjectR_Hook.dll, ProjectR_GS.dll and ProjectR-E2E.exe, or copy those files from release_bin\\ into this bundle.\n- See WINDOWS-NOTES.md.\n')"
 (cd "$STAGING" && zip -qr "$DIST/ProjectR-Windows-PC-Handheld.zip" "ProjectR-Windows-PC-Handheld")
 log "Built dist/ProjectR-Windows-PC-Handheld.zip"
 
@@ -368,9 +400,11 @@ fi
 echo "Start the game through Proton with the launch options shown above."
 EOF
 chmod +x "$LINUX/launch-steamdeck.sh"
+cp -f "$ROOT/installers/install-projectr.sh" "$LINUX/install-projectr.sh"
+chmod +x "$LINUX/install-projectr.sh"
 cp -f "$ROOT/packaging/linux/STEAM-DECK-NOTES.md" "$LINUX/STEAM-DECK-NOTES.md"
 write_readme "$LINUX" "Linux & Steam Deck (x86_64, Proton/Wine)" "linux_steam_deck" "$linux_bins" \
-"$(printf -- '- launch-steamdeck.sh sets WINEDLLOVERRIDES, PROJECTR_SHIELD_PLATFORM=linux_steam_deck, and PROJECTR_PERF_PROFILE=auto, then starts the backend and optional launcher.\n- Steam launch option line is printed by the script and listed in STEAM-DECK-NOTES.md.\n- Shield whitelists winegstreamer, dxvk, vkd3d-proton, gamescope and other Proton layers; frame spikes are normalized.\n- Windows DLLs (ProjectR_Hook.dll, ProjectR_GS.dll) are copied into the game prefix by the user; they are not part of this Linux archive unless placed in the Windows bundle.\n')"
+"$(printf -- '- Easiest setup: extract, then run bash install-projectr.sh (installs to ~/.local/share/ProjectR, adds a menu entry, starts the launcher when present) or run ./launch-steamdeck.sh directly.\n- launch-steamdeck.sh sets WINEDLLOVERRIDES, PROJECTR_SHIELD_PLATFORM=linux_steam_deck, and PROJECTR_PERF_PROFILE=auto, then starts the backend and optional launcher.\n- Steam launch option line is printed by the script and listed in STEAM-DECK-NOTES.md.\n- Shield whitelists winegstreamer, dxvk, vkd3d-proton, gamescope and other Proton layers; frame spikes are normalized.\n- Windows DLLs (ProjectR_Hook.dll, ProjectR_GS.dll) are copied into the game prefix by the user; they are not part of this Linux archive unless placed in the Windows bundle.\n')"
 tar -czf "$DIST/ProjectR-Linux-SteamDeck.tar.gz" -C "$STAGING" "ProjectR-Linux-SteamDeck"
 log "Built dist/ProjectR-Linux-SteamDeck.tar.gz"
 
@@ -503,9 +537,11 @@ echo "Note: CrossOver keeps bottle settings in its own UI. The env file and the"
 echo "certificate copy are managed files; launch-crossover.sh also sets these env vars."
 EOF
 chmod +x "$MAC/launch-crossover.sh" "$MAC/patch-crossover-bottle.sh"
+cp -f "$ROOT/installers/Install-ProjectR.command" "$MAC/Install-ProjectR.command"
+chmod +x "$MAC/Install-ProjectR.command"
 cp -f "$ROOT/packaging/mac/CROSSOVER-NOTES.md" "$MAC/CROSSOVER-NOTES.md"
 write_readme "$MAC" "Apple Silicon Mac (M1-M5, CrossOver / GPTK / Rosetta 2)" "mac_apple_silicon" "$mac_bins" \
-"$(printf -- '- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps when the game path or loader is missing.\n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.\n- Shield whitelists libMoltenVK, D3DMetal, wine64-preloader, CrossOver and GPTK libraries; Rosetta/CrossOver frame spikes are normalized.\n- See CROSSOVER-NOTES.md.\n')"
+"$(printf -- '- Easiest setup: extract, then run ./Install-ProjectR.command (copies files to ~/Applications/Project R, clears quarantine and prints the next steps) or use the files in this folder directly.\n- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps when the game path or loader is missing.\n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.\n- Build the Rust workspace on macOS (cargo build --release --workspace) to get native ProjectR-Backend, ProjectR-Bot, ProjectR-Launcher and ProjectR-Shield binaries; a zip built on Linux/Windows has scripts only.\n- Shield whitelists libMoltenVK, D3DMetal, wine64-preloader, CrossOver and GPTK libraries; Rosetta/CrossOver frame spikes are normalized.\n- See CROSSOVER-NOTES.md.\n')"
 (cd "$STAGING" && zip -qr "$DIST/ProjectR-Mac-AppleSilicon.zip" "ProjectR-Mac-AppleSilicon")
 log "Built dist/ProjectR-Mac-AppleSilicon.zip"
 

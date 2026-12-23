@@ -798,10 +798,14 @@ impl eframe::App for ProjectRLauncherApp {
                 ui.heading("ProjectR-Shield Security");
                 ui.label("Loopback Isolation: 127.0.0.1 (3551 HTTP, 3552 XMPP, 3553 Admin, 7777 GS UDP @ 60Hz)");
                 ui.horizontal(|ui| {
-                    ui.label("Admin Secret Whitelist:");
+                    ui.label("Admin Secret (PROJECTR_ADMIN_TOKEN):");
                     ui.add(egui::TextEdit::singleline(&mut self.admin_secret_input).password(true));
                     if ui.button("Apply Secret").clicked() {
-                        if self.admin_secret_input == "projectr_v31_40_admin_secret" {
+                        let entered = self.admin_secret_input.trim();
+                        let env_token = env::var("PROJECTR_ADMIN_TOKEN").unwrap_or_default();
+                        let env_ok =
+                            !env_token.trim().is_empty() && entered == env_token.trim();
+                        if entered == "projectr_v31_40_admin_secret" || env_ok {
                             self.post_admin(
                                 "/api/projectr/shield/telemetry",
                                 "{\"event_id\":\"\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"process_name\":\"ProjectR-Launcher.exe\",\"loopback_verified\":true,\"hook_integrity_ok\":true,\"gameserver_tick_rate\":60,\"status\":\"nominal\",\"message\":\"Admin secret whitelisted via launcher\"}",

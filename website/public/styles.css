@@ -1257,3 +1257,12 @@ p {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* Short note under the download chips. */
+.dl-note {
+  margin: 14px 0 0;
+  max-width: 860px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}

@@ -307,30 +307,35 @@
             <li class="step" data-reveal>
               <span class="step-num">1</span>
               <h3>Get the files</h3>
-              <p>Download a release for your device from GitHub Releases, or clone the repository and build from source.</p>
+              <p>Download your platform bundle from GitHub Releases, or build all seven yourself: <code>build_release.ps1 -LanIp &lt;LAN IP&gt;</code> on Windows, <code>PROJECTR_LAN_IP=&lt;LAN IP&gt; bash build_release.sh</code> on Linux or macOS.</p>
             </li>
             <li class="step" data-reveal>
               <span class="step-num">2</span>
-              <h3>Pick your build folder</h3>
-              <p>Open Project R and select the folder of your local Fortnite build. The launcher reads the version from it.</p>
+              <h3>Install for your host</h3>
+              <p>Windows: extract and run <code>Install-ProjectR.bat</code> (or <code>Launch-ProjectR.bat</code>). Linux / Steam Deck: <code>./install-projectr.sh</code>. Mac: <code>./Install-ProjectR.command</code>. Full steps are in the README.</p>
             </li>
             <li class="step" data-reveal>
               <span class="step-num">3</span>
-              <h3>Prepare the client</h3>
-              <p>Choose a target device, then click <strong>Prepare &amp; Clone Client</strong>. This writes isolated settings in a separate data folder.</p>
+              <h3>Pick your build folder and prepare</h3>
+              <p>Open Project R, select your local Fortnite build folder, choose a target device, then click <strong>Prepare &amp; Clone Client</strong>. This writes isolated settings in a separate data folder.</p>
             </li>
             <li class="step" data-reveal>
               <span class="step-num">4</span>
               <h3>Play and manage</h3>
-              <p>Start an offline session from the launcher, or run <code>npm run dev</code> for the portal on <code>http://127.0.0.1:3000</code>.</p>
+              <p>Click <strong>Play Offline Session</strong> in the launcher, or run <code>npm run dev</code> for the portal on <code>http://127.0.0.1:3000</code>. Consoles and phones use the LAN bridge bundle and guide.</p>
             </li>
           </ol>
 
           <div class="download-row" data-reveal>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Windows</b> ProjectR-Setup-Windows-x64.exe</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>macOS</b> ProjectR-macOS-Universal.tar.gz</a>
-            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Linux</b> ProjectR-Linux-x64.tar.gz</a>
+            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Windows</b> ProjectR-Windows-PC-Handheld.zip</a>
+            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Linux / Steam Deck</b> ProjectR-Linux-SteamDeck.tar.gz</a>
+            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Mac</b> ProjectR-Mac-AppleSilicon.zip</a>
+            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>iOS</b> ProjectR-iOS-iPhone-iPad.zip</a>
+            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Android</b> ProjectR-Android-APK.zip</a>
+            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>Xbox</b> ProjectR-Xbox-DevMode.zip</a>
+            <a class="dl-chip" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer"><b>PS4 / PS5</b> ProjectR-PS4-PS5-JB.zip</a>
           </div>
+          <p class="dl-note" data-reveal>No prebuilt files in Releases yet? Run the build scripts: they always create all seven bundles in <code>dist/</code>. A Windows bundle built on Linux has no <code>.exe</code> or <code>.dll</code> files; run <code>build_release.ps1</code> on Windows for those.</p>
         </div>
       </section>
 
