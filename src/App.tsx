@@ -5,15 +5,17 @@ import {
   Copy,
   Download,
   ExternalLink,
+  ListChecks,
   LogOut,
   RefreshCw,
+  Send,
   Search,
   ShieldCheck,
   ShoppingBag,
   Terminal,
 } from 'lucide-react';
 
-type TabId = 'overview' | 'locker' | 'shop' | 'bot' | 'updates' | 'downloads';
+type TabId = 'overview' | 'locker' | 'shop' | 'console' | 'bot' | 'updates' | 'downloads';
 
 interface LockerItem {
   templateId: string;
@@ -165,10 +167,50 @@ interface AutoStatus {
   manifest: AutoManifest | null;
 }
 
+interface ConsoleRecord {
+  id: string;
+  seq: number;
+  command: string;
+  source: string;
+  status: string;
+  createdAt: string;
+  dispatchedAt?: string;
+  completedAt?: string;
+  ok?: boolean;
+  message?: string;
+}
+
+interface ConsoleHistory {
+  ok?: boolean;
+  pending?: number;
+  hookConnected?: boolean;
+  lastPollAt?: string | null;
+  records?: ConsoleRecord[];
+  allowed?: string[];
+  error?: string;
+}
+
+const CONSOLE_EXAMPLES = [
+  'listassets weapons',
+  'spawnbot 10',
+  'spawnboss Boss_Titan',
+  'giveweapon WID_Assault_Auto_Athena_SR 1',
+  'god',
+  'infammo',
+  'cheatscript god; infammo; timescale 1.5',
+];
+
+function consoleStatusClass(status: string): string {
+  if (status === 'done') return 'is-good';
+  if (status === 'error') return 'is-error';
+  return 'is-warn';
+}
+
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'locker', label: 'Locker' },
   { id: 'shop', label: 'Shop' },
+  { id: 'console', label: 'Console' },
   { id: 'bot', label: 'Discord bot' },
   { id: 'updates', label: 'Auto-update' },
   { id: 'downloads', label: 'Downloads' },
@@ -251,6 +293,10 @@ export default function App() {
   const [scanFolder, setScanFolder] = useState('');
   const [scanVersion, setScanVersion] = useState('');
   const [scanExtra, setScanExtra] = useState('');
+  const [consoleHistory, setConsoleHistory] = useState<ConsoleHistory | null>(null);
+  const [consoleCommand, setConsoleCommand] = useState('listassets weapons');
+  const [consoleLoading, setConsoleLoading] = useState(false);
+  const [consoleSending, setConsoleSending] = useState(false);
 
   const report = useCallback((kind: 'ok' | 'error', text: string) => {
     setNotice({ kind, text });
@@ -312,6 +358,28 @@ export default function App() {
     }
   }, []);
 
+  const loadConsoleHistory = useCallback(async () => {
+    setConsoleLoading(true);
+    try {
+      const resp = await fetch('/api/projectr/console/history?limit=30');
+      const data = (await resp.json()) as ConsoleHistory;
+      setConsoleHistory({
+        ...data,
+        records: Array.isArray(data.records) ? data.records : [],
+        error: resp.ok ? undefined : data.error || 'Could not load console history.',
+      });
+    } catch (err) {
+      setConsoleHistory({
+        records: [],
+        pending: 0,
+        hookConnected: false,
+        error: err instanceof Error ? err.message : 'Could not load console history.',
+      });
+    } finally {
+      setConsoleLoading(false);
+    }
+  }, []);
+
   const loadCosmetics = useCallback(async (search: string, category: string) => {
     try {
       const params = new URLSearchParams({ limit: '300' });
@@ -330,7 +398,16 @@ export default function App() {
     void loadVault();
     void loadAutoStatus();
     void loadAuth();
-  }, [loadAuth, loadAutoStatus, loadVault]);
+    void loadConsoleHistory();
+  }, [loadAuth, loadAutoStatus, loadConsoleHistory, loadVault]);
+
+  useEffect(() => {
+    if (tab !== 'console') return;
+    const timer = window.setInterval(() => {
+      void loadConsoleHistory();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [tab, loadConsoleHistory]);
 
   useEffect(() => {
     if (tab !== 'locker') return;
@@ -357,6 +434,40 @@ export default function App() {
       return data;
     },
     [],
+  );
+
+  const sendConsoleCommand = useCallback(
+    async (raw?: string) => {
+      const command = (raw ?? consoleCommand).trim();
+      if (!command) {
+        report('error', 'Enter a console command.');
+        return;
+      }
+      setConsoleSending(true);
+      try {
+        const data = await postJson(
+          '/api/projectr/console/command',
+          { command, source: 'portal' },
+          'Could not queue the console command.',
+        );
+        const record = data['record'] as ConsoleRecord | undefined;
+        const hookConnected = Boolean(data['hookConnected']);
+        const queued = record?.command || command;
+        report(
+          'ok',
+          hookConnected
+            ? `Queued command: ${queued}. The game hook is polling.`
+            : `Queued command: ${queued}. Start a Play session with the hook to run it.`,
+        );
+        setConsoleCommand('');
+        await loadConsoleHistory();
+      } catch (err) {
+        report('error', err instanceof Error ? err.message : 'Could not queue the console command.');
+      } finally {
+        setConsoleSending(false);
+      }
+    },
+    [consoleCommand, loadConsoleHistory, postJson, report],
   );
 
   const runAction = useCallback(
@@ -523,6 +634,7 @@ export default function App() {
                 void loadVault();
                 void loadAutoStatus();
                 void loadAuth();
+                void loadConsoleHistory();
                 if (tab === 'locker') void loadCosmetics(cosmeticSearch, cosmeticCategory);
                 report('ok', 'Refreshed local data.');
               }}
@@ -558,9 +670,14 @@ export default function App() {
                 <h1>Offline session overview</h1>
                 <p>Local vault, auto-update index, and server state. Data stays on this machine.</p>
               </div>
-              <button type="button" className="pr-btn pr-btn-primary" onClick={() => setTab('updates')}>
-                Auto-update <ArrowRight size={15} />
-              </button>
+              <div className="pr-inline-actions">
+                <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('console')}>
+                  <Terminal size={15} /> Console
+                </button>
+                <button type="button" className="pr-btn pr-btn-primary" onClick={() => setTab('updates')}>
+                  Auto-update <ArrowRight size={15} />
+                </button>
+              </div>
             </div>
 
             <div className="pr-grid pr-grid-4">
@@ -593,6 +710,63 @@ export default function App() {
             <div className="pr-grid pr-grid-2">
               <article className="pr-card">
                 <div className="pr-card-head">
+                  <h2>Things to do</h2>
+                  <span className="pr-badge"><ListChecks size={12} /> Start here</span>
+                </div>
+                <p className="pr-muted">New here? Follow this list. The launcher shows the same steps on its Start Here tab.</p>
+                <div className="pr-action-list" style={{ marginTop: 10 }}>
+                  <button type="button" className="pr-row-btn" onClick={() => setTab('updates')}>
+                    <span><strong>1. Pick a build folder and scan new files</strong><small>Builds the auto-update manifest and SQLite index.</small></span>
+                    <ArrowRight size={16} />
+                  </button>
+                  <button type="button" className="pr-row-btn" onClick={() => setTab('locker')}>
+                    <span><strong>2. Edit your locker and loadout</strong><small>Grant, equip, and search offline cosmetics.</small></span>
+                    <ArrowRight size={16} />
+                  </button>
+                  <button type="button" className="pr-row-btn" onClick={() => setTab('shop')}>
+                    <span><strong>3. Rotate the local item shop</strong><small>Refresh offers and buy with offline V-Bucks.</small></span>
+                    <ArrowRight size={16} />
+                  </button>
+                  <button type="button" className="pr-row-btn" onClick={() => setTab('console')}>
+                    <span><strong>4. Queue a console or sandbox command</strong><small>Send commands to the running game through the hook.</small></span>
+                    <ArrowRight size={16} />
+                  </button>
+                  <a className="pr-row-btn" href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">
+                    <span><strong>5. Read the website guide</strong><small>Launcher, things to do, sandbox, console bridge, and setup.</small></span>
+                    <ExternalLink size={16} />
+                  </a>
+                  <button type="button" className="pr-row-btn" onClick={() => setTab('downloads')}>
+                    <span><strong>6. Get config and setup files</strong><small>Downloads, install scripts, and release links.</small></span>
+                    <ArrowRight size={16} />
+                  </button>
+                </div>
+              </article>
+
+              <article className="pr-card">
+                <div className="pr-card-head">
+                  <h2>What is new</h2>
+                  <span className="pr-badge is-good">Launcher + bridge</span>
+                </div>
+                <ul className="pr-steps" style={{ marginBottom: 0 }}>
+                  <li><strong>New launcher:</strong> Start Here checklist, Console tab, pre-launch auto-update scan, one-click session, and the Locker, ShopAI, Backport, Shield, and Account tools.</li>
+                  <li><strong>Console command bridge:</strong> queue a command here or in the launcher. The game hook polls the backend and calls the game server inside the running game.</li>
+                  <li><strong>New website:</strong> a short guide for the launcher, things to do, sandbox commands, console bridge examples, setup, and limits.</li>
+                  <li><strong>Auto-update index:</strong> cosmetics, passes, storefront, weapons, bots, bosses, vehicles, sidekicks, and abilities.</li>
+                </ul>
+                <div className="pr-inline-actions" style={{ marginTop: 12 }}>
+                  <a className="pr-btn pr-btn-ghost" href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">
+                    Project website <ExternalLink size={14} />
+                  </a>
+                  <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('console')}>
+                    <Terminal size={15} /> Open console
+                  </button>
+                </div>
+              </article>
+            </div>
+
+            <div className="pr-grid pr-grid-2">
+              <article className="pr-card">
+                <div className="pr-card-head">
                   <h2>Quick actions</h2>
                 </div>
                 <div className="pr-action-list">
@@ -602,6 +776,10 @@ export default function App() {
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('shop')}>
                     <span><strong>Open item shop</strong><small>Rotate and buy local offers.</small></span>
+                    <ArrowRight size={16} />
+                  </button>
+                  <button type="button" className="pr-row-btn" onClick={() => setTab('console')}>
+                    <span><strong>Open console bridge</strong><small>Send sandbox or host commands to the running game.</small></span>
                     <ArrowRight size={16} />
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('updates')}>
@@ -629,9 +807,38 @@ export default function App() {
                   <div><dt>Session</dt><dd>{vault?.sessionActive ? 'Active' : 'Stopped'}</dd></div>
                   <div><dt>Manifest source</dt><dd>{autoStatus?.source || '—'}</dd></div>
                   <div><dt>Discord bot</dt><dd>{botConnectedLabel}</dd></div>
+                  <div><dt>Console hook</dt><dd>{consoleHistory?.hookConnected ? 'Polling' : 'Waiting'}</dd></div>
+                  <div><dt>Console queue</dt><dd>{consoleHistory?.pending ? `${consoleHistory.pending} pending` : 'Empty'}</dd></div>
                 </dl>
               </article>
             </div>
+
+            <article className="pr-card">
+              <div className="pr-card-head">
+                <h2>When you load into Fortnite</h2>
+                <span className="pr-badge">In-game tutorial</span>
+              </div>
+              <ol className="pr-steps">
+                <li><strong>Wait for the lobby.</strong> The launcher starts the backend and injects ProjectR_Hook.dll and ProjectR_GS.dll.</li>
+                <li><strong>Open Console.</strong> Use the Console tab here or in the launcher. "Hook polling" means the hook is connected. "Hook waiting" means start a Play session with both DLLs.</li>
+                <li><strong>Test the bridge.</strong> Send <code>listassets weapons</code>. A done row with "Applied in ProjectR_GS" means the command reached the game server.</li>
+                <li><strong>Start or join a match</strong>, then send <code>god</code>, <code>infammo</code>, <code>spawnbot 10</code>, or <code>spawnboss Boss_Titan</code>.</li>
+                <li><strong>Check Recent commands.</strong> Errors usually mean a bad argument or a missing DLL in the game process.</li>
+                <li><strong>Profile changes:</strong> edit the locker and shop before launch. Restart the session if you change them while in game.</li>
+              </ol>
+              <div className="pr-inline-actions" style={{ marginTop: 12 }}>
+                <button type="button" className="pr-btn pr-btn-primary" onClick={() => setTab('console')}>
+                  <Terminal size={15} /> Open Console
+                </button>
+                <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('locker')}>
+                  Open locker
+                </button>
+                <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('shop')}>
+                  Open shop
+                </button>
+              </div>
+              <p className="pr-hint">The live in-game call path needs a real Fortnite client with both DLLs. It was not tested in this build environment.</p>
+            </article>
           </section>
         ) : null}
 
@@ -1305,6 +1512,130 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
+            </article>
+          </section>
+        ) : null}
+
+        {tab === 'console' ? (
+          <section className="pr-section">
+            <div className="pr-section-head">
+              <div>
+                <h1>Console command bridge</h1>
+                <p>
+                  Queue a sandbox or host command. ProjectR_Hook.dll collects it and calls
+                  ProjectR_GS_ApplyHostCommand inside the running game.
+                </p>
+              </div>
+              <div className="pr-inline-actions">
+                <span className={`pr-badge ${consoleHistory?.hookConnected ? 'is-good' : 'is-warn'}`}>
+                  {consoleHistory?.hookConnected ? 'Hook polling' : 'Hook waiting'}
+                </span>
+                <button
+                  type="button"
+                  className="pr-btn pr-btn-ghost"
+                  onClick={() => void loadConsoleHistory()}
+                  disabled={consoleLoading}
+                >
+                  <RefreshCw size={15} /> Refresh
+                </button>
+              </div>
+            </div>
+
+            <article className="pr-card">
+              <div className="pr-card-head">
+                <h2>Send a command</h2>
+                <span className="pr-muted">{consoleHistory?.pending ?? 0} pending</span>
+              </div>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void sendConsoleCommand();
+                }}
+              >
+                <div className="pr-form-row">
+                  <label>
+                    Console command
+                    <input
+                      value={consoleCommand}
+                      onChange={(event) => setConsoleCommand(event.target.value)}
+                      placeholder="spawnboss Boss_Titan"
+                      maxLength={512}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="pr-btn pr-btn-primary"
+                    disabled={consoleSending || !consoleCommand.trim()}
+                  >
+                    <Send size={15} /> {consoleSending ? 'Queuing…' : 'Queue command'}
+                  </button>
+                </div>
+              </form>
+              <p className="pr-hint">
+                Wait for the Fortnite lobby, then send <code>listassets weapons</code> to test the bridge. The hook polls every 250 ms
+                and needs ProjectR_Hook.dll and ProjectR_GS.dll in the game process. Allowed commands:{' '}
+                <code>
+                  {consoleHistory?.allowed?.length
+                    ? consoleHistory.allowed.join(', ')
+                    : 'giveweapon, listassets, spawnboss, spawnbot, god, cheatscript, …'}
+                </code>
+              </p>
+              <div className="pr-subhead">Quick commands</div>
+              <div className="pr-chips">
+                {CONSOLE_EXAMPLES.map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    onClick={() => setConsoleCommand(example)}
+                    disabled={consoleSending}
+                  >
+                    {example}
+                  </button>
+                ))}
+              </div>
+            </article>
+
+            <article className="pr-card">
+              <div className="pr-card-head">
+                <h2>Recent commands</h2>
+                <span className="pr-muted">
+                  {consoleHistory?.lastPollAt
+                    ? `Last hook poll: ${new Date(consoleHistory.lastPollAt).toLocaleTimeString()}`
+                    : 'No hook poll yet'}
+                </span>
+              </div>
+              {consoleHistory?.error ? (
+                <p className="pr-hint" style={{ marginTop: 0 }}>{consoleHistory.error}</p>
+              ) : null}
+              <div className="pr-table-wrap">
+                <table className="pr-table">
+                  <thead>
+                    <tr><th>#</th><th>Status</th><th>Source</th><th>Command</th><th>Result</th></tr>
+                  </thead>
+                  <tbody>
+                    {(consoleHistory?.records || []).map((record) => (
+                      <tr key={record.id}>
+                        <td>{record.seq}</td>
+                        <td>
+                          <span className={`pr-badge ${consoleStatusClass(record.status)}`}>
+                            {record.status}
+                          </span>
+                        </td>
+                        <td>{record.source}</td>
+                        <td><code className="pr-console-command">{record.command}</code></td>
+                        <td>{record.message || '—'}</td>
+                      </tr>
+                    ))}
+                    {!(consoleHistory?.records || []).length ? (
+                      <tr><td colSpan={5} className="pr-empty">No commands yet. Queue one above.</td></tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+              <p className="pr-hint">
+                One command is sent to the game per poll. A command stays queued until the hook reports a result.
+                If it fails, check that the game session is running and the command arguments are valid.
+              </p>
             </article>
           </section>
         ) : null}

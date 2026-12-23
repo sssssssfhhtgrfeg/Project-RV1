@@ -24,7 +24,9 @@ use updater::UpdateInfo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LauncherTab {
+    StartHere,
     PlaySetup,
+    ConsoleBridge,
     AdminLocker,
     ShopAiStudio,
     BackportStudio,
@@ -69,6 +71,10 @@ struct ProjectRLauncherApp {
     update_status: String,
     pending_update: Option<UpdateInfo>,
     staged_update: Option<PathBuf>,
+    console_command_input: String,
+    console_history_preview: String,
+    console_last_result: String,
+    console_history_loaded: bool,
 }
 
 impl ProjectRLauncherApp {
@@ -114,8 +120,12 @@ impl ProjectRLauncherApp {
             update_status: format!("Current launcher version: {}. Set PROJECTR_UPDATE_MANIFEST_URL or edit the manifest URL to check for updates.", env!("CARGO_PKG_VERSION")),
             pending_update: None,
             staged_update: None,
+            console_command_input: "listassets weapons".to_string(),
+            console_history_preview: "Click 'Refresh History' to load the console bridge queue.".to_string(),
+            console_last_result: "No command sent yet.".to_string(),
+            console_history_loaded: false,
             config,
-            active_tab: LauncherTab::PlaySetup,
+            active_tab: LauncherTab::StartHere,
             build_folder: r"C:\Games\Fortnite_44.10".to_string(),
             target_version: "44.10".to_string(),
             selected_playlist: PlaylistOption::BattleRoyale,
@@ -259,6 +269,75 @@ impl ProjectRLauncherApp {
         }
     }
 
+    fn refresh_console_history(&mut self) {
+        match http_request(
+            &self.config.admin_addr(),
+            "GET",
+            "/api/projectr/console/history?limit=25",
+            None,
+        ) {
+            Ok(reply) if reply.status == 200 => {
+                self.console_history_preview = format_console_history(&reply.body);
+            }
+            Ok(reply) => {
+                self.console_history_preview = format!(
+                    "Console bridge error (HTTP {}): {}",
+                    reply.status,
+                    backend_error_text(&reply.body)
+                );
+            }
+            Err(err) => {
+                self.console_history_preview = format!(
+                    "Console bridge offline: {err}. Start the local backend first."
+                );
+            }
+        }
+    }
+
+    fn send_console_command(&mut self, command: &str) {
+        let command = command.trim();
+        if command.is_empty() {
+            self.status_log = "Enter a console command first.".to_string();
+            return;
+        }
+        let body = console_command_body(command, "launcher");
+        match http_request(
+            &self.config.admin_addr(),
+            "POST",
+            "/api/projectr/console/command",
+            Some(&body),
+        ) {
+            Ok(reply) if reply.status == 200 => {
+                let hook_connected = serde_json::from_str::<serde_json::Value>(&reply.body)
+                    .ok()
+                    .and_then(|v| v.get("hookConnected").and_then(|b| b.as_bool()))
+                    .unwrap_or(false);
+                self.console_last_result = if hook_connected {
+                    format!("Queued '{command}'. The game hook is polling and will run it.")
+                } else {
+                    format!(
+                        "Queued '{command}'. The hook is not polling. Start a Play session with the hook and game server enabled."
+                    )
+                };
+                self.console_history_loaded = true;
+                self.refresh_console_history();
+            }
+            Ok(reply) => {
+                self.console_last_result = format!(
+                    "Console bridge error (HTTP {}): {}",
+                    reply.status,
+                    backend_error_text(&reply.body)
+                );
+            }
+            Err(err) => {
+                self.console_last_result = format!(
+                    "Console bridge offline: {err}. Start the local backend first."
+                );
+            }
+        }
+        self.status_log = self.console_last_result.clone();
+    }
+
     fn post_admin(&mut self, path: &str, body: &str) {
         let addr = self.config.admin_addr();
         match http_request(&addr, "POST", path, Some(body)) {
@@ -277,13 +356,15 @@ impl eframe::App for ProjectRLauncherApp {
         self.poll_remote_discord_command();
         egui::TopBottomPanel::top("projectr_header").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Project R — OT1 (Alpha) to Current Season (v44.10)");
+                ui.heading("Project R");
                 ui.separator();
-                ui.selectable_value(&mut self.active_tab, LauncherTab::PlaySetup, "Play & Setup");
-                ui.selectable_value(&mut self.active_tab, LauncherTab::AdminLocker, "Admin Locker");
-                ui.selectable_value(&mut self.active_tab, LauncherTab::ShopAiStudio, "ProjectR-ShopAI");
-                ui.selectable_value(&mut self.active_tab, LauncherTab::BackportStudio, "Backport Studio");
-                ui.selectable_value(&mut self.active_tab, LauncherTab::SecurityShield, "Security (Shield)");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::StartHere, "Start Here");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::PlaySetup, "Play");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::ConsoleBridge, "Console");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::AdminLocker, "Locker");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::ShopAiStudio, "ShopAI");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::BackportStudio, "Backport");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::SecurityShield, "Shield");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::Account, "Account");
             });
         });
@@ -293,8 +374,156 @@ impl eframe::App for ProjectRLauncherApp {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| match self.active_tab {
+            LauncherTab::StartHere => {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.heading("Start Here: New Launcher, Things to Do, and More");
+                    ui.label(
+                        "The launcher starts the backend, Discord bot, and client in one place. It scans new build files before every launch, writes the auto-update manifest and SQLite index, injects ProjectR_Hook.dll (and ProjectR_GS.dll), and sends Epic traffic to 127.0.0.1.",
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.hyperlink_to("Local portal (127.0.0.1:3000)", "http://127.0.0.1:3000");
+                        ui.separator();
+                        ui.hyperlink_to("Project website", "https://project-r-b6qqdc.freebuff.site");
+                        ui.separator();
+                        ui.hyperlink_to("README", "https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/README.md");
+                    });
+
+                    ui.add_space(10.0);
+                    ui.heading("Things to do");
+                    ui.label("Follow these steps in order. Each button does the step or opens the right tab.");
+                    ui.add_space(4.0);
+                    egui::Grid::new("things_to_do_grid")
+                        .num_columns(3)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.strong("Done");
+                            ui.strong("Step");
+                            ui.strong("Action");
+                            ui.end_row();
+
+                            ui.label(if !self.build_folder.trim().is_empty() { "[x]" } else { "[ ]" });
+                            ui.label(format!(
+                                "1. Pick your build folder and season (v{}).",
+                                self.target_version
+                            ));
+                            ui.horizontal(|ui| {
+                                if ui.button("Open Play").clicked() {
+                                    self.active_tab = LauncherTab::PlaySetup;
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label("[ ]");
+                            ui.label("2. Prepare and clone the client for the target device.");
+                            ui.horizontal(|ui| {
+                                if ui.button("Prepare now").clicked() {
+                                    match prepare_build_folder_for_device(
+                                        Path::new(&self.build_folder),
+                                        &self.target_version,
+                                        self.target_device,
+                                    ) {
+                                        Ok(msg) => self.status_log = msg,
+                                        Err(err) => self.status_log = err,
+                                    }
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label("[ ]");
+                            ui.label("3. Scan new build files (manifest + SQLite index). This also runs before each launch.");
+                            ui.horizontal(|ui| {
+                                if ui.button("Scan now").clicked() {
+                                    let exe_dir = env::current_exe()
+                                        .ok()
+                                        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                                        .unwrap_or_else(|| PathBuf::from("."));
+                                    let report = auto_sync::prelaunch_sync(
+                                        Some(Path::new(&self.build_folder)),
+                                        &self.target_version,
+                                        &self.config,
+                                        &exe_dir,
+                                    );
+                                    self.status_log = report.summary();
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label("[ ]");
+                            ui.label("4. Start the offline session (backend, Discord bot, hook, game server, client).");
+                            ui.horizontal(|ui| {
+                                if ui.button("Play offline").clicked() {
+                                    self.start_session_with_current();
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label("[ ]");
+                            ui.label("5. Open the local portal to edit the locker, shop, updates, and console.");
+                            ui.horizontal(|ui| {
+                                ui.hyperlink_to("Open portal", "http://127.0.0.1:3000");
+                            });
+                            ui.end_row();
+
+                            ui.label("[ ]");
+                            ui.label("6. Send a console or sandbox command to the running game.");
+                            ui.horizontal(|ui| {
+                                if ui.button("Open Console").clicked() {
+                                    self.active_tab = LauncherTab::ConsoleBridge;
+                                }
+                            });
+                            ui.end_row();
+                        });
+
+                    ui.add_space(10.0);
+                    ui.heading("When you load into Fortnite");
+                    ui.label("1. Wait for the lobby. The launcher has started the backend and injected ProjectR_Hook.dll and ProjectR_GS.dll.");
+                    ui.label("2. Open the Console tab here or in the portal. 'Hook polling' means the hook is connected. 'Hook waiting' means start a Play session with both DLLs first.");
+                    ui.label("3. Send 'listassets weapons' to test the bridge. A done row shows 'Applied in ProjectR_GS: listassets weapons'.");
+                    ui.label("4. Start or join a match, then send god, infammo, spawnbot 10, spawnboss Boss_Titan, or cheatscript god; infammo; timescale 1.5.");
+                    ui.label("5. Check Recent commands for done or error. If a command fails, check the arguments and make sure both DLLs are loaded.");
+                    ui.label("6. Edit the locker and shop before launch. Restart the session if you change your profile while in game.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Open Console").clicked() {
+                            self.active_tab = LauncherTab::ConsoleBridge;
+                        }
+                        ui.hyperlink_to("Portal Console", "http://127.0.0.1:3000");
+                    });
+
+                    ui.add_space(10.0);
+                    ui.heading("More tools");
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Locker and progression").clicked() {
+                            self.active_tab = LauncherTab::AdminLocker;
+                        }
+                        if ui.button("ShopAI studio").clicked() {
+                            self.active_tab = LauncherTab::ShopAiStudio;
+                        }
+                        if ui.button("Backport studio").clicked() {
+                            self.active_tab = LauncherTab::BackportStudio;
+                        }
+                        if ui.button("Shield and ports").clicked() {
+                            self.active_tab = LauncherTab::SecurityShield;
+                        }
+                        if ui.button("Account login").clicked() {
+                            self.active_tab = LauncherTab::Account;
+                        }
+                    });
+
+                    ui.add_space(10.0);
+                    ui.heading("What is new");
+                    ui.label("— Auto-update index: a JSON manifest and SQLite index cover cosmetics, passes, storefront, weapons, bots, bosses, vehicles, sidekicks, and abilities.");
+                    ui.label("— Console command bridge: queue a command in this launcher or the portal. ProjectR_Hook.dll reads it and calls ProjectR_GS_ApplyHostCommand in the game.");
+                    ui.label("— Offline endpoints: status, waiting room, version checks, content pages, storefront, profiles, and matchmaking stay local.");
+                    ui.label("— New website: a static guide covers the launcher, things to do, an in-game tutorial, sandbox commands, console bridge examples, setup, and limits.");
+                    ui.label("— In-game tutorial: open Start Here or the portal Overview after the lobby loads. It lists the first commands to test the console bridge.");
+                    ui.label("— Portal: Overview, Locker, Shop, Console, Discord bot, Auto-update, and Downloads tabs at http://127.0.0.1:3000.");
+                });
+            }
+
             LauncherTab::PlaySetup => {
                 ui.heading("1-Click Setup & Play (OT1 – v44.10)");
+                ui.label("New: build files are scanned before every launch, and the hook bridges console commands. See Start Here for the task list and descriptions.");
                 ui.horizontal(|ui| {
                     ui.label("Target Season (OT1 – 44.10):");
                     let presets = supported_season_presets();
@@ -560,6 +789,52 @@ impl eframe::App for ProjectRLauncherApp {
                     }
                 });
                 ui.label(&self.update_status);
+            }
+
+            LauncherTab::ConsoleBridge => {
+                if !self.console_history_loaded {
+                    self.console_history_loaded = true;
+                    self.refresh_console_history();
+                }
+                ui.heading("Console Command Bridge");
+                ui.label("Queue a sandbox or host command. ProjectR_Hook.dll collects it and calls ProjectR_GS_ApplyHostCommand inside the running game. Wait for the lobby, then start with 'listassets weapons' to test the bridge.");
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Command:");
+                    ui.add(egui::TextEdit::singleline(&mut self.console_command_input).desired_width(460.0));
+                    if ui.button("Send Command").clicked() {
+                        let command = self.console_command_input.clone();
+                        self.send_console_command(&command);
+                    }
+                    if ui.button("Refresh History").clicked() {
+                        self.refresh_console_history();
+                    }
+                });
+                ui.label(&self.console_last_result);
+                ui.add_space(6.0);
+                ui.label("Quick commands:");
+                ui.horizontal_wrapped(|ui| {
+                    for example in [
+                        "listassets weapons",
+                        "spawnbot 10",
+                        "spawnboss Boss_Titan",
+                        "giveweapon WID_Assault_Auto_Athena_SR 1",
+                        "god",
+                        "infammo",
+                        "cheatscript god; infammo; timescale 1.5",
+                    ] {
+                        if ui.button(example).clicked() {
+                            self.console_command_input = example.to_string();
+                            self.send_console_command(example);
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.label("Recent commands (newest first):");
+                egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
+                    ui.monospace(&self.console_history_preview);
+                });
             }
 
             LauncherTab::AdminLocker => {
@@ -1038,6 +1313,97 @@ fn run_auto_update_cli(args: &[String]) -> i32 {
     }
 }
 
+fn console_command_body(command: &str, source: &str) -> String {
+    serde_json::json!({
+        "command": command.trim(),
+        "source": source,
+    })
+    .to_string()
+}
+
+fn backend_error_text(body: &str) -> String {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(error) = value.get("error").and_then(|v| v.as_str()) {
+            return error.to_string();
+        }
+    }
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        "No response body.".to_string()
+    } else {
+        trimmed.chars().take(200).collect()
+    }
+}
+
+fn format_console_history(body: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return body.trim().to_string();
+    };
+    let hook_connected = value
+        .get("hookConnected")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let pending = value.get("pending").and_then(|v| v.as_u64()).unwrap_or(0);
+    let mut out = format!(
+        "Hook bridge: {} | Pending: {}\n",
+        if hook_connected { "connected" } else { "waiting" },
+        pending
+    );
+    let mut count = 0usize;
+    if let Some(records) = value.get("records").and_then(|v| v.as_array()) {
+        for record in records {
+            let seq = record.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
+            let status = record.get("status").and_then(|v| v.as_str()).unwrap_or("?");
+            let source = record.get("source").and_then(|v| v.as_str()).unwrap_or("api");
+            let command = record.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            let message = record.get("message").and_then(|v| v.as_str()).unwrap_or("");
+            out.push_str(&format!("#{seq} [{status}] ({source}) {command}"));
+            if !message.is_empty() {
+                out.push_str(&format!(" -> {message}"));
+            }
+            out.push('\n');
+            count += 1;
+        }
+    }
+    if count == 0 {
+        out.push_str("No console commands queued yet.\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn console_request_body_has_command_and_source() {
+        let body = console_command_body("  spawnboss Boss_Titan  ", "launcher");
+        let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["command"], "spawnboss Boss_Titan");
+        assert_eq!(value["source"], "launcher");
+    }
+
+    #[test]
+    fn console_history_is_readable() {
+        let body = r#"{"ok":true,"hookConnected":true,"pending":1,"records":[{"seq":2,"status":"queued","source":"portal","command":"god"},{"seq":1,"status":"done","source":"launcher","command":"listassets weapons","message":"Listed 12 assets"}]}"#;
+        let text = format_console_history(body);
+        assert!(text.contains("Hook bridge: connected | Pending: 1"));
+        assert!(text.contains("#2 [queued] (portal) god"));
+        assert!(text.contains("#1 [done] (launcher) listassets weapons -> Listed 12 assets"));
+        let empty = format_console_history(r#"{"hookConnected":false,"pending":0,"records":[]}"#);
+        assert!(empty.contains("Hook bridge: waiting"));
+        assert!(empty.contains("No console commands queued yet."));
+        assert_eq!(format_console_history("plain error"), "plain error");
+    }
+
+    #[test]
+    fn backend_errors_are_extracted() {
+        assert_eq!(backend_error_text(r#"{"error":"Unknown command"}"#), "Unknown command");
+        assert_eq!(backend_error_text("  "), "No response body.");
+        assert!(backend_error_text("plain text").contains("plain text"));
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let is_auto_update = args.iter().any(|a| a == "--auto-update");
@@ -1066,8 +1432,8 @@ fn main() {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([960.0, 640.0])
-            .with_title("Project R Launcher — OT1 to Current Season (v44.10 + auto packs)"),
+            .with_inner_size([1040.0, 680.0])
+            .with_title("Project R Launcher — Start Here, Offline Play, Console Bridge"),
         ..Default::default()
     };
 

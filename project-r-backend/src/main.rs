@@ -4,6 +4,7 @@ mod auto_update;
 mod campaign;
 mod catalog;
 mod companion;
+mod console_bridge;
 mod creative;
 mod db;
 mod events;
@@ -63,6 +64,7 @@ struct AppState {
     bridge_active: Arc<std::sync::atomic::AtomicBool>,
     companion: Arc<companion::CompanionRuntime>,
     auto_update: Arc<RwLock<AutoUpdateManifest>>,
+    console_bridge: Arc<console_bridge::ConsoleBridge>,
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -2168,6 +2170,11 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/updates/manifest", get(accounts::get_update_manifest))
         .route("/api/projectr/auto-update/scan", post(auto_update::post_scan))
         .route("/api/projectr/auto-update/manifest", get(auto_update::get_manifest))
+        // Console command bridge: local tools queue, the hook polls and runs.
+        .route("/api/projectr/console/command", post(console_bridge::post_command))
+        .route("/api/projectr/console/next", get(console_bridge::get_next))
+        .route("/api/projectr/console/result", post(console_bridge::post_result))
+        .route("/api/projectr/console/history", get(console_bridge::get_history))
         .route("/api/projectr/catalog/cosmetics", get(auto_update::get_cosmetics_catalog))
         .route("/api/projectr/cosmetics", get(auto_update::get_cosmetics_catalog))
         .route("/downloads/:file", get(accounts::get_download))
@@ -2438,6 +2445,7 @@ async fn main() {
         bridge_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         companion: companion::CompanionRuntime::new(),
         auto_update: Arc::new(RwLock::new(startup_manifest)),
+        console_bridge: Arc::new(console_bridge::ConsoleBridge::new()),
     });
 
     // Bind guard: loopback and private LAN only. A public address requires the

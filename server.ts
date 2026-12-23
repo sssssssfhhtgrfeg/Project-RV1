@@ -854,6 +854,60 @@ app.post('/api/projectr/auto-update/scan', async (req, res) => {
   res.json(backend.body);
 });
 
+app.get('/api/projectr/console/history', async (req, res) => {
+  const rawLimit = typeof req.query['limit'] === 'string' ? req.query['limit'] : '40';
+  const limit = /^\d{1,3}$/.test(rawLimit) ? rawLimit : '40';
+  const backend = await fetchBackendJson(`/api/projectr/console/history?limit=${limit}`, {}, 2500);
+  if (backend.ok && backend.body && typeof backend.body === 'object') {
+    res.json(backend.body);
+    return;
+  }
+  res.status(503).json({
+    ok: false,
+    backendReachable: false,
+    hookConnected: false,
+    pending: 0,
+    records: [],
+    allowed: [],
+    error: 'Backend console bridge is offline. Start ProjectR-Backend first.',
+    detail: backend.body,
+    backendUrl: BACKEND_BASE_URL,
+  });
+});
+
+app.post('/api/projectr/console/command', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const body = (req.body || {}) as Record<string, unknown>;
+  const command = typeof body['command'] === 'string' ? body['command'] : '';
+  const forward = { command, source: 'portal' };
+  const backend = await fetchBackendJson(
+    '/api/projectr/console/command',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(forward),
+    },
+    3000,
+  );
+  if (!backend.ok) {
+    const status = backend.status === 0 ? 503 : backend.status;
+    const detail = backend.body && typeof backend.body === 'object' ? (backend.body as Record<string, unknown>) : {};
+    res.status(status).json({
+      error:
+        typeof detail['error'] === 'string'
+          ? detail['error']
+          : 'Backend console bridge is offline. Start ProjectR-Backend first.',
+      detail: backend.body,
+      backendUrl: BACKEND_BASE_URL,
+    });
+    return;
+  }
+  res.json(backend.body);
+});
+
 interface CatalogCosmetic {
   id: string;
   templateId: string;
@@ -2256,8 +2310,10 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  app.listen(port, '127.0.0.1', () => {
-    console.log(`Project R Discord Portal listening on http://127.0.0.1:${port}`);
+  // Loopback by default. Preview runs can opt into 0.0.0.0 with HOST=0.0.0.0.
+  const listenHost = (process.env['HOST'] || '127.0.0.1').trim() || '127.0.0.1';
+  app.listen(port, listenHost, () => {
+    console.log(`Project R Discord Portal listening on http://${listenHost}:${port}`);
     void syncVaultAthenaFile().catch(() => {});
 
     const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();

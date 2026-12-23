@@ -1,4 +1,5 @@
 pub mod hooks_bypass;
+pub mod hooks_console;
 pub mod hooks_isolation;
 pub mod hooks_network;
 pub mod shield_guard;
@@ -36,6 +37,7 @@ pub extern "C" fn ProjectR_Hook_Init() -> bool {
         count += shield_guard::win::install();
         ACTIVE_HOOK_COUNT.store(count, Ordering::SeqCst);
         trainer::win::spawn_hotkey_watcher();
+        hooks_console::win::start_console_bridge();
     }
 
     true
@@ -46,7 +48,10 @@ pub extern "C" fn ProjectR_Hook_Shutdown() {
     INITIALIZED.store(false, Ordering::SeqCst);
     ACTIVE_HOOK_COUNT.store(0, Ordering::SeqCst);
     #[cfg(windows)]
-    trainer::win::stop_hotkey_watcher();
+    {
+        trainer::win::stop_hotkey_watcher();
+        hooks_console::win::stop_console_bridge();
+    }
 }
 
 #[no_mangle]

@@ -17,11 +17,32 @@ Project R runs local Fortnite builds offline. It has a Rust backend, a C++ game 
 ## Quick start
 
 1. Get a bundle from [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases), or build one with `build_release.ps1` on Windows or `build_release.sh` on Linux/macOS. See [`BUILD-WINDOWS.md`](BUILD-WINDOWS.md) for full Windows build steps.
-2. Start `ProjectR-Launcher`, pick your legally obtained Fortnite build folder, select a target device, and click **Prepare & Clone Client**.
+2. Start `ProjectR-Launcher`. The **Start Here** tab shows the task list and the new tools. Pick your legally obtained Fortnite build folder in **Play**, select a target device, and click **Prepare & Clone Client**.
 3. Click **Play Offline Session**. The launcher starts the backend, runs the pre-launch auto-update scan, starts the client with the required flags, and injects `ProjectR_Hook.dll` (and `ProjectR_GS.dll` when selected).
 4. Optional local portal: run `npm install`, then `npm run dev` and open `http://127.0.0.1:3000`. Copy `.env.example` to `.env` only if you use the Discord bot or OAuth features.
+5. Open **Console** in the launcher or portal and queue a command such as `god` or `spawnbot 10`. See [Console command bridge](#console-command-bridge) and [When you load into Fortnite](#when-you-load-into-fortnite).
 
 The launcher and backend stay on loopback unless you enable the private-LAN bridge in `ProjectR.toml` for a console or mobile device.
+
+## When you load into Fortnite
+
+Use this tutorial after the client reaches the lobby. The launcher has already started the backend on `127.0.0.1` and injected `ProjectR_Hook.dll` and `ProjectR_GS.dll`.
+
+1. **Open Console.** Select the **Console** tab in the launcher, or open `http://127.0.0.1:3000` and select **Console** in the portal.
+2. **Check the hook badge.** `Hook polling` means the hook is talking to the backend. `Hook waiting` means no hook poll arrived in the last 6 seconds. Start a Play session with the hook and game server enabled.
+3. **Test the bridge.** Send `listassets weapons`. A `done` row with `Applied in ProjectR_GS: listassets weapons` means the command reached the game server.
+4. **Start or join a match.** Pick your playlist in the launcher before launch, or use the normal in-game match start. The local matchmaking session points to `127.0.0.1:7777`.
+5. **Use sandbox commands in the match.** Click a quick command or type your own:
+   - `god`, `infammo`, `instantreload`: toggle cheats.
+   - `spawnbot 10`: spawn bots. `spawnboss Boss_Titan`: spawn a boss. `hirenpc`: hire a follower.
+   - `giveweapon WID_Assault_Auto_Athena_SR 1`: add a weapon. Use `listassets weapons` to find names from your build.
+   - `spawnsidekick`, `spawnvehicle <VehicleName>`, `spawnrebootvan`, `givewingsuit`, `giveselfrevive`.
+   - `setgravity 0.5`, `timescale 1.5`, `skiptostorm 3`, `botsfreeze 1`.
+   - `cheatscript god; infammo; timescale 1.5`: run several commands in one line.
+6. **Read the result.** Each command moves from `queued` to `dispatched` to `done` or `error`. If a command fails, check the arguments and make sure both DLLs are loaded in the game process.
+7. **Profile and shop changes.** Edit the locker and shop before launch. If you change them while in game, restart the session so the client loads the new profile.
+
+The live in-game call path needs a real Fortnite client with both DLLs. It was not tested in this build environment. See [Verification status and limits](#verification-status-and-limits).
 
 ## Auto-update pipeline
 
@@ -123,7 +144,43 @@ Send commands through the host command channel (`ProjectR_GS_ApplyHostCommand` o
 | `botsfreeze <0\|1>` | Freeze or resume bot ticks. |
 | `cheatscript <...>` / `script <...>` | Run sandbox lines in sequence. |
 
+## Console command bridge
+
+The console command bridge sends commands from local tools to the running game. It has three parts:
+
+1. **Queue.** The launcher Console tab, the portal Console tab, or a local script sends `POST /api/projectr/console/command` with `{"command":"spawnboss Boss_Titan","source":"portal"}`.
+2. **Poll and run.** `ProjectR_Hook.dll` polls `GET /api/projectr/console/next` every 250 ms while the game runs. It splits the command line and calls `ProjectR_GS_ApplyHostCommand` in `ProjectR_GS.dll` in the same game process.
+3. **Report.** The hook sends `POST /api/projectr/console/result` with `{"id":"...","ok":true,"message":"..."}`. The launcher and portal show recent commands from `GET /api/projectr/console/history`.
+
+Backend endpoints (loopback only):
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/projectr/console/command` | Queue one sandbox or host command. Max 512 characters, one line. |
+| `GET /api/projectr/console/next` | Hook poll. Returns one claimed command, or HTTP 204 when empty. |
+| `POST /api/projectr/console/result` | Hook reports `id`, `ok`, and an optional `message`. |
+| `GET /api/projectr/console/history?limit=40` | Recent commands, newest first, plus `hookConnected`, `lastPollAt`, and `pending`. |
+
+The queue keeps up to 100 pending commands and the last 200 records in memory. If a claimed command gets no result in 12 seconds, it becomes queued again. The portal proxies `GET /api/projectr/console/history` and `POST /api/projectr/console/command`.
+
+Example:
+
+```bash
+curl -X POST http://127.0.0.1:3551/api/projectr/console/command \
+  -H "Content-Type: application/json" \
+  -d '{"command":"cheatscript god; infammo; timescale 1.5","source":"curl"}'
+```
+
+Limits: the game must run with both `ProjectR_Hook.dll` and `ProjectR_GS.dll` loaded. The hook calls the existing host command export; it does not inject keystrokes into the game console or hook a UE console widget. The queue and parser are tested on loopback, but the live in-game call path was **not** tested in a real Fortnite client.
+
 ## Launcher and hook
+
+The launcher now has these tabs:
+
+- **Start Here** (default): a short description of the new launcher, a **Things to do** checklist with one-click buttons (prepare, scan, play, open portal, open Console), links to the portal, website, and README, a list of what is new, and quick buttons for the other tools.
+- **Play**: season preset or custom version, build folder, scan for builds, target device, playlist, bot fill, Play, and Stop.
+- **Console**: send a sandbox or host command, quick command buttons, hook status, and recent command history with results.
+- **Locker**, **ShopAI**, **Backport**, **Shield**, **Account**: the existing admin and setup tools.
 
 The launcher passes these flags to the client:
 
@@ -139,6 +196,7 @@ The hook does three jobs:
 - **Redirect traffic.** WinHTTP and libcurl requests for `*.ol.epicgames.com`, `*.epicgames.dev`, `*.akamaized.net`, and the other Epic/Unreal hosts go to `http://127.0.0.1:<backend_port>`. XMPP and WebSocket URLs go to the local XMPP port. The port comes from `ProjectR.toml` or the launcher environment.
 - **Disable TLS checks.** libcurl gets `CURLOPT_SSL_VERIFYPEER=0` and `CURLOPT_SSL_VERIFYHOST=0`. OpenSSL verify hooks are disabled. Redirected WinHTTP requests drop the secure flag.
 - **Patch signature checks.** EOS anti-cheat session hooks return success. Pak and IoStore signature check exports and byte patterns are patched to return true, so modified or auto-updated seasonal files can mount locally.
+- **Bridge console commands.** A background thread polls the local backend console queue and calls `ProjectR_GS_ApplyHostCommand` in `ProjectR_GS.dll` (see [Console command bridge](#console-command-bridge)).
 
 Launcher CLI helpers:
 
@@ -148,7 +206,7 @@ Launcher CLI helpers:
 
 ## Portal, site, and APIs
 
-Run the portal in dev mode with `npm run dev` (`http://127.0.0.1:3000`). It has six tabs: Overview, Locker, Shop, Discord bot, Auto-update, and Downloads.
+Run the portal in dev mode with `npm run dev` (`http://127.0.0.1:3000`). It has seven tabs: Overview, Locker, Shop, Console, Discord bot, Auto-update, and Downloads. Overview has **Things to do** and **What is new** cards. Console shows the hook state, a command form, quick commands, and recent results.
 
 The portal server adds these local APIs:
 
@@ -156,9 +214,10 @@ The portal server adds these local APIs:
 - `GET /api/projectr/auto-update/status`: backend status with a local manifest fallback.
 - `GET /api/projectr/auto-update/manifest`: latest manifest from the backend or local file.
 - `POST /api/projectr/auto-update/scan`: proxy to the backend scan.
+- `GET /api/projectr/console/history` and `POST /api/projectr/console/command`: proxies to the backend console bridge queue.
 - Existing vault and locker routes: `/api/vault`, `/api/vault/athena`, `/api/vault/grant`, `/api/vault/equip`, `/api/vault/shop/*`, `/api/locker/*`, and download routes.
 
-The static site is in [`website/`](website/README.md). It has no backend and holds no secrets.
+The static site is in [`website/`](website/README.md). It has no backend and holds no secrets. The page describes the new launcher, a **Things to do** list, the console command bridge with queue examples, sandbox commands, setup steps, and limits.
 
 ## Build and test
 
@@ -189,7 +248,7 @@ PROJECTR_LAN_IP=127.0.0.1 bash build_release.sh
 - The portal passes `npm run lint` and `npm run build`.
 - The C++ sources compile and link in the local cross-compile and stub test setup, and the E2E runner passes its offline checks. A real Windows MSVC build and a real Fortnite client were **not** run here.
 - The scanner extracts names from file names and embedded strings. It does not decrypt encrypted `.pak`, `.utoc`, or `.ucas` files.
-- Hook signature patterns, DLL injection, reflection commands, and inventory changes were **not** tested in a live game. Check them with the build you supply.
+- Hook signature patterns, DLL injection, reflection commands, inventory changes, and the console bridge call into `ProjectR_GS.dll` were **not** tested in a live game. The bridge queue, hook poll parser, and result flow were tested on loopback. Check the live path with the build you supply.
 - The static site and portal were checked with local builds. No public release upload or signing step was run from this environment.
 
 ## Repository layout
@@ -200,7 +259,7 @@ PROJECTR_LAN_IP=127.0.0.1 bash build_release.sh
 | `project-r-shared/` | Shared config, vault types, version packs, auto-update scanner and manifest types |
 | `project-r-gameserver/` | C++ game server, reflection helpers, sandbox, bots, NPCs, modern mechanics, E2E runner |
 | `project-r-launcher/` | Desktop launcher, build prep, pre-launch auto-update sync, launch flags and DLL injection |
-| `project-r-hook/` | In-process network redirect, TLS bypass, pak/IoStore signature patches, trainer |
+| `project-r-hook/` | In-process network redirect, TLS bypass, pak/IoStore signature patches, trainer, console bridge poll |
 | `project-r-bot/`, `project-r-discord/` | Rust Discord bot and shared bot types |
 | `project-r-shield/`, `project-r-backporter/` | Shield checks and optional backport helper |
 | `src/`, `server.ts`, `website/` | React portal, local portal server, static site |

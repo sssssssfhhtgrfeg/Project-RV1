@@ -398,6 +398,18 @@ code {
   border-color: rgba(224, 168, 74, 0.4);
 }
 
+.pr-badge.is-error {
+  color: #f08a8a;
+  border-color: rgba(226, 102, 102, 0.45);
+}
+
+.pr-console-command {
+  display: block;
+  max-width: 360px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .pr-price {
   font-size: 12px;
   color: var(--muted);
@@ -460,6 +472,7 @@ code {
   background: var(--panel-2);
   color: var(--text);
   text-align: left;
+  text-decoration: none;
   transition: border-color 0.12s ease, background 0.12s ease;
 }
 
