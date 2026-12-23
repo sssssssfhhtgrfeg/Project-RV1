@@ -45,6 +45,7 @@ TierPreset PresetFor(HardwareTier tier) {
     switch (tier) {
         case HardwareTier::Mobile:         return {30.0, 100000.0, 8.0, 5.0, 48};
         case HardwareTier::LowEndHandheld: return {30.0, 120000.0, 10.0, 6.0, 64};
+        case HardwareTier::VirtualMachine:  return {45.0, 200000.0, 12.0, 8.0, 120};
         case HardwareTier::LegacyConsole:  return {30.0, 150000.0, 10.0, 8.0, 80};
         case HardwareTier::CurrentConsole: return {45.0, 200000.0, 15.0, 10.0, 120};
         case HardwareTier::HighEnd:        return {60.0, 400000.0, 30.0, 16.0, 256};
@@ -60,6 +61,12 @@ bool ParseTierName(const std::string& raw, HardwareTier& out) {
     }
     if (s == "low_end_handheld" || s == "handheld" || s == "low_end" || s == "steam_deck" || s == "rog_ally") {
         out = HardwareTier::LowEndHandheld; return true;
+    }
+    if (s == "vm" || s == "virtual_machine" || s == "virtualmachine" || s == "virtual" ||
+        s == "vmware" || s == "virtualbox" || s == "hyperv" || s == "hyper_v" || s == "hyper-v" ||
+        s == "qemu" || s == "kvm" || s == "proxmox" || s == "parallels" || s == "cloud_vm" ||
+        s == "guest_vm") {
+        out = HardwareTier::VirtualMachine; return true;
     }
     if (s == "legacy_console" || s == "ps4" || s == "xbox_one") {
         out = HardwareTier::LegacyConsole; return true;
@@ -87,6 +94,7 @@ const char* HardwareScaler::TierName(HardwareTier tier) {
     switch (tier) {
         case HardwareTier::Mobile: return "mobile";
         case HardwareTier::LowEndHandheld: return "low_end_handheld";
+        case HardwareTier::VirtualMachine: return "vm";
         case HardwareTier::LegacyConsole: return "legacy_console";
         case HardwareTier::CurrentConsole: return "current_console";
         case HardwareTier::HighEnd: return "high_end";
@@ -104,6 +112,15 @@ HardwareTier HardwareScaler::TierForPlatform(const std::string& platform_id) {
     if (s.find("handheld") != std::string::npos || s.find("rog") != std::string::npos ||
         s.find("legion") != std::string::npos || s.find("claw") != std::string::npos) {
         return HardwareTier::LowEndHandheld;
+    }
+    if (s == "vm" || s == "cloud_vm" || s == "guest_vm" || s.find("virtual_machine") != std::string::npos ||
+        s.find("virtual machine") != std::string::npos || s.find("virtualmachine") != std::string::npos ||
+        s.find("vmware") != std::string::npos || s.find("virtualbox") != std::string::npos ||
+        s.find("hyper-v") != std::string::npos || s.find("hyper_v") != std::string::npos ||
+        s.find("hyperv") != std::string::npos || s.find("qemu") != std::string::npos ||
+        s.find("kvm") != std::string::npos || s.find("proxmox") != std::string::npos ||
+        s.find("parallels") != std::string::npos) {
+        return HardwareTier::VirtualMachine;
     }
     if (s.find("steam_deck") != std::string::npos || s.find("steamdeck") != std::string::npos ||
         s.find("steam deck") != std::string::npos || s.find("linux") != std::string::npos) {

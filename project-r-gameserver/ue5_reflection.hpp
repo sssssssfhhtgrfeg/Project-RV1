@@ -8,7 +8,6 @@
 #include "ue_helpers.h"
 #include "gamemodes.h"
 #include "playlist_registry.h"
-#include "anticheat.h"
 #include "rewards.h"
 #include "bots.h"
 #include "npcs.h"

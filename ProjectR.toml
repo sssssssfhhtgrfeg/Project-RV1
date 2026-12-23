@@ -45,6 +45,7 @@ featured_slots = 8
 curated_bundle_slots = 4
 
 [shield]
+# Loopback isolation and backend integrity status. No anti-cheat runs.
 enabled = true
 enforce_loopback_only = true
 verify_dll_signatures = true
@@ -60,8 +61,8 @@ presence_update_secs = 15
 
 [platform]
 # Supported: windows_desktop, gaming_laptop, workstation_desktop, workstation_laptop,
-# handheld_windows, linux_desktop, handheld_linux, chromebook, mac_apple, xbox_dev_mode,
-# ps4_jailbroken, ps5_jailbroken, switch_jailbroken, ios_ch1_s3, android
+# virtual_machine, handheld_windows, linux_desktop, handheld_linux, chromebook, mac_apple,
+# xbox_dev_mode, ps4_jailbroken, ps5_jailbroken, switch_jailbroken, ios_ch1_s3, android
 target_device = "windows_desktop"
 # Set lan_bridge_enabled = true and your host Mac/PC private LAN IP (e.g. 192.168.1.50)
 # when connecting Xbox Dev Mode, Jailbroken PS5, or iOS (Chapter 1 Season 3, v3.5) over Wi-Fi/LAN.
@@ -71,7 +72,7 @@ display_preset = "auto"
 
 [performance]
 # Hardware-adaptive scaling (hardware_scaler.cpp reads these via env from the orchestrator).
-# Supported profiles: auto, low_end_handheld, legacy_console, current_console, desktop, high_end
+# Supported profiles: auto, vm, low_end_handheld, legacy_console, current_console, desktop, high_end
 profile = "auto"
 min_tick_rate = 20
 max_tick_rate = 60
@@ -116,10 +117,3 @@ http_port = 80
 https_port = 443
 upstream_dns = "1.1.1.1:53"
 cert_dir = "./ProjectR_Data/bridge"
-
-[anticheat]
-enabled = true
-config_file = "projectr_anticheat.toml"
-token_secret_env = "PROJECTR_SHIELD_SECRET"
-admin_token_env = "PROJECTR_ADMIN_TOKEN"
-

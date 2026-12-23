@@ -18,7 +18,7 @@ translation prefix.
 - `ProjectR_RootCA.crt` — Root CA for the LAN HTTPS bridge (only needed when
   connecting to a LAN bridge; a local backend on `127.0.0.1` works without it).
 - `connection-plan.json` — platform connection plan.
-- `ProjectR.toml`, `projectr_anticheat.toml`.
+- `ProjectR.toml`.
 
 macOS (Mach-O) builds of the Rust backend are not produced on Linux or Windows
 hosts. If no macOS binary is present in the bundle (check `README-BUNDLE.txt`),
@@ -37,7 +37,7 @@ The script writes `<bottle>/projectr-bottle-env.sh` with:
 
 ```sh
 WINEDLLOVERRIDES="ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b"
-PROJECTR_SHIELD_PLATFORM=mac_apple_silicon
+PROJECTR_PLATFORM=mac_apple_silicon
 PROJECTR_PERF_PROFILE=auto
 CX_BOTTLE=ProjectR
 ```
@@ -56,32 +56,16 @@ export PROJECTR_BACKEND_URL="http://127.0.0.1:3551"   # or http://<lan-ip>:3551
 CrossOver, Game Porting Toolkit, and Homebrew `wine64` paths. If no loader or
 game binary exists it prints the required steps and exits non-zero.
 
-## 3. Shield behavior on Mac
+## 3. No anti-cheat on Mac
 
-ProjectR-Shield explicitly whitelists translation and capture libraries so they
-are never flagged as injected cheat DLLs:
-
-- `libMoltenVK`, `MoltenVK`, `D3DMetal`, `wine64-preloader`, `wine-preloader`,
-  `libwine`, `wine32on64`, `ntdll.so`, CrossOver, GPTK, Rosetta, and the usual
-  macOS frameworks.
-
-Frame-time handling on Mac is normalized:
-
-- Frame delta samples are clamped with a wider cap (`median * 5 + 60 ms`).
-- The spike fraction (`raw dt - normalized dt`) grants a distance allowance to
-  movement checks. A Rosetta/CrossOver frame spike therefore does not become a
-  speedhack or teleport flag.
-- Time-desync scoring from raw dt is disabled on translation layers.
-
-Suspicion still applies to real violations: blocked cheat tools, impossible
-movement over sustained intervals, combat trace anomalies, packet floods, and
-inventory/build rate abuse.
+Project R has no anti-cheat engine. There are no module scans, movement
+rejection, suspicion scores, or automatic bans. Translation layers such as
+`libMoltenVK`, `D3DMetal`, `wine64-preloader`, CrossOver, GPTK and Rosetta work
+without restrictions.
 
 ## Limits
 
-- Tested in unit tests on the Rust shield engine; not tested on a physical
+- Connection plans and diagnostics are tested; the game itself is not tested on a physical
   Apple Silicon Mac in this build environment.
 - CrossOver and GPTK update their binary paths between versions. Set
   `PROJECTR_CROSSOVER_BIN` if the automatic lookup misses your install.
-- Anti-cheat for macOS relies on server-side heartbeats plus module names; it
-  cannot read Windows Authenticode signatures inside CrossOver.

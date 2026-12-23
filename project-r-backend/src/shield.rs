@@ -1,5 +1,8 @@
-//! ProjectR-Shield runtime for the backend: signed session tokens, heartbeat
-//! evaluation, bans, crash reports and the multi-platform bridge endpoints.
+//! ProjectR-Shield runtime for the backend: loopback isolation status,
+//! manual moderation bans, crash reports and the multi-platform bridge.
+//!
+//! Project R has no anti-cheat engine: there are no heartbeats, suspicion
+//! scores, module scans, speed checks, or automatic bans.
 
 use crate::registry::KvTable;
 use crate::{api_error, effective_advertised_host, AppState};
@@ -12,9 +15,6 @@ use chrono::Utc;
 use project_r_shield::platform_bridge::{
     build_connection_plan, hosts_file_lines, normalize_target, CertAuthority, ConnectionPlan,
 };
-use project_r_shield::{
-    AnticheatConfig, BanEntry, HeartbeatReport, IssuedToken, Platform, ShieldEngine, Verdict,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -22,51 +22,24 @@ use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-const DEFAULT_LOCAL_SHIELD_SECRET: &str = "projectr_local_shield_secret_v1";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct PlayerHeartbeat {
+pub struct BanEntry {
     pub account_id: String,
-    pub platform: String,
-    pub platform_icon: String,
-    pub mode: String,
-    pub playlist: String,
-    pub build_version: String,
-    pub source: String,
-    pub allowed: bool,
-    pub action: String,
-    pub suspicion: i32,
-    pub flags: Vec<String>,
-    pub last_seen_unix_ms: i64,
+    pub reason: String,
+    pub banned_at_unix: i64,
 }
 
 pub struct ShieldRuntime {
-    pub engine: ShieldEngine,
     pub registry: Arc<crate::registry::RegistryStore>,
-    pub token_secret: Vec<u8>,
     pub admin_token: String,
-    pub heartbeats: Mutex<HashMap<String, PlayerHeartbeat>>,
+    pub bans: Mutex<HashMap<String, BanEntry>>,
     pub crashes: Mutex<Vec<Value>>,
 }
 
 impl ShieldRuntime {
-    pub fn new(config: &project_r_shared::ProjectRConfig, registry: Arc<crate::registry::RegistryStore>) -> Arc<Self> {
-        let ac = &config.anticheat;
-        let ac_cfg = AnticheatConfig::load_or_default(std::path::Path::new(&ac.config_file));
-        // The C++ game server validates the same HMAC-SHA256 tokens, so the
-        // default key is the shared local constant. Operators can override it
-        // with PROJECTR_SHIELD_SECRET (passed to managed servers by the
-        // orchestrator).
-        let token_secret = std::env::var(&ac.token_secret_env)
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| {
-                let _ = registry.kv_put(KvTable::RuntimeMeta, "shield_secret", DEFAULT_LOCAL_SHIELD_SECRET);
-                DEFAULT_LOCAL_SHIELD_SECRET.to_string()
-            });
-
-        let admin_token = std::env::var(&ac.admin_token_env)
+    pub fn new(registry: Arc<crate::registry::RegistryStore>) -> Arc<Self> {
+        let admin_token = std::env::var("PROJECTR_ADMIN_TOKEN")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| {
@@ -83,103 +56,48 @@ impl ShieldRuntime {
                 token
             });
 
-        let engine = ShieldEngine::new(ac_cfg, token_secret.as_bytes());
-        let token_secret_bytes = token_secret.as_bytes().to_vec();
-        // Restore bans saved in redb.
+        // Restore manual moderation bans saved in redb.
+        let mut bans = HashMap::new();
         if let Ok(rows) = registry.kv_list(KvTable::Bans) {
             for (_, raw) in rows {
                 if let Ok(entry) = serde_json::from_str::<BanEntry>(&raw) {
-                    engine.ban(&entry.account_id, &entry.reason);
+                    bans.insert(entry.account_id.to_ascii_lowercase(), entry);
                 }
             }
         }
+
         Arc::new(Self {
-            engine,
             registry,
-            token_secret: token_secret_bytes,
             admin_token,
-            heartbeats: Mutex::new(HashMap::new()),
+            bans: Mutex::new(bans),
             crashes: Mutex::new(Vec::new()),
         })
     }
 
-    pub fn now_unix_ms() -> i64 {
-        Utc::now().timestamp_millis()
-    }
-
-    pub fn record_heartbeat(&self, report: &HeartbeatReport) -> Verdict {
-        let now_ms = Self::now_unix_ms();
-        let verdict = self.engine.evaluate(report, now_ms);
-        {
-            let mut guard = self.heartbeats.lock().unwrap();
-            guard.insert(
-                report.account_id.clone(),
-                PlayerHeartbeat {
-                    account_id: report.account_id.clone(),
-                    platform: verdict.platform.clone(),
-                    platform_icon: verdict.platform_icon.clone(),
-                    mode: verdict.mode.clone(),
-                    playlist: report.mode.clone(),
-                    build_version: report.build_version.clone(),
-                    source: if report.source.is_empty() { "client".to_string() } else { report.source.clone() },
-                    allowed: verdict.allowed,
-                    action: verdict.action.clone(),
-                    suspicion: verdict.suspicion,
-                    flags: verdict.flags.iter().map(|f| f.code.clone()).collect(),
-                    last_seen_unix_ms: now_ms,
-                },
-            );
-            if guard.len() > 2048 {
-                let cutoff = now_ms - 15 * 60 * 1000;
-                guard.retain(|_, hb| hb.last_seen_unix_ms >= cutoff);
-            }
-        }
-        if verdict.action == "ban" && !self.engine.is_banned(&report.account_id) {
-            let detail = verdict
-                .flags
-                .iter()
-                .map(|f| f.code.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.ban(&report.account_id, &format!("Automatic ban: {detail}"));
-        }
-        verdict
-    }
-
-    pub fn players_snapshot(&self) -> Vec<PlayerHeartbeat> {
-        let mut players: Vec<PlayerHeartbeat> = self.heartbeats.lock().unwrap().values().cloned().collect();
-        players.sort_by(|a, b| b.last_seen_unix_ms.cmp(&a.last_seen_unix_ms));
-        players
-    }
-
+    /// Manual moderation ban. This is not tied to any automatic anti-cheat.
     pub fn ban(&self, account_id: &str, reason: &str) -> BanEntry {
-        self.engine.ban(account_id, reason);
-        let entry = self
-            .engine
-            .bans()
-            .into_iter()
-            .find(|b| b.account_id.eq_ignore_ascii_case(account_id))
-            .unwrap_or(BanEntry {
-                account_id: account_id.to_string(),
-                reason: reason.to_string(),
-                banned_at_unix: Utc::now().timestamp(),
-            });
+        let key = account_id.to_ascii_lowercase();
+        let entry = BanEntry {
+            account_id: account_id.to_string(),
+            reason: reason.to_string(),
+            banned_at_unix: Utc::now().timestamp(),
+        };
+        self.bans.lock().unwrap().insert(key.clone(), entry.clone());
         if let Ok(raw) = serde_json::to_string(&entry) {
-            let _ = self.registry.kv_put(KvTable::Bans, &entry.account_id.to_ascii_lowercase(), &raw);
+            let _ = self.registry.kv_put(KvTable::Bans, &key, &raw);
         }
         entry
     }
 
     pub fn unban(&self, account_id: &str) -> bool {
         let key = account_id.to_ascii_lowercase();
-        let existed = self.engine.is_banned(account_id);
-        self.engine.unban(account_id);
+        let existed = self.bans.lock().unwrap().remove(&key).is_some();
         let _ = self.registry.kv_delete(KvTable::Bans, &key);
         existed
     }
 
     pub fn bans(&self) -> Vec<BanEntry> {
-        let mut list = self.engine.bans();
+        let mut list: Vec<BanEntry> = self.bans.lock().unwrap().values().cloned().collect();
         list.sort_by(|a, b| b.banned_at_unix.cmp(&a.banned_at_unix));
         list
     }
@@ -208,7 +126,12 @@ impl ShieldRuntime {
             }
         }
         if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-            let token = auth.trim().strip_prefix("Bearer ").or_else(|| auth.trim().strip_prefix("bearer ")).unwrap_or("").trim();
+            let token = auth
+                .trim()
+                .strip_prefix("Bearer ")
+                .or_else(|| auth.trim().strip_prefix("bearer "))
+                .unwrap_or("")
+                .trim();
             if !token.is_empty() && constant_time_eq(token.as_bytes(), self.admin_token.as_bytes()) {
                 return true;
             }
@@ -233,90 +156,9 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|v| v.to_str().ok())
-}
-
-fn detect_platform(headers: &HeaderMap, explicit: Option<&str>) -> Platform {
-    let hint = explicit
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| header_str(headers, "x-projectr-platform"));
-    let ua = header_str(headers, "user-agent").unwrap_or("");
-    if let Some(h) = hint {
-        if let Some(p) = Platform::from_id(h) {
-            return p;
-        }
-    }
-    Platform::detect(ua, hint)
-}
-
-/// `POST /api/projectr/shield/session` — issue a signed session token.
-/// Body: `{ "accountId": "...", "platform": "optional id or UA" }`.
-pub async fn post_session(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> impl IntoResponse {
-    let payload: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let account_id = payload
-        .get("accountId")
-        .or_else(|| payload.get("account_id"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("ProjectR_OfflineUser")
-        .to_string();
-    if state.shield.engine.is_banned(&account_id) {
-        return api_error(StatusCode::FORBIDDEN, "Account is banned by ProjectR-Shield.").into_response();
-    }
-    let explicit = payload.get("platform").and_then(|v| v.as_str());
-    let platform = detect_platform(&headers, explicit);
-    let now = Utc::now().timestamp();
-    let issued: IssuedToken = state.shield.engine.issue_token(&account_id, platform, now);
-    // Ensure the vault exists so console/PC accounts land in redb immediately.
-    let _ = state.store.get_or_create_account(&account_id, &account_id);
-    (StatusCode::OK, Json(json!({
-        "accountId": account_id,
-        "platform": issued.platform,
-        "platformName": platform.display_name(),
-        "platformIcon": platform.icon(),
-        "mode": issued.mode,
-        "token": issued.token,
-        "expiresAtUnix": issued.expires_at_unix,
-        "ttlSeconds": state.shield.engine.config().token_ttl_secs,
-    })))
-    .into_response()
-}
-
-/// `POST /api/projectr/shield/heartbeat` — evaluate one client/console heartbeat.
-pub async fn post_heartbeat(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> impl IntoResponse {
-    let mut report: HeartbeatReport = match serde_json::from_slice(&body) {
-        Ok(r) => r,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid heartbeat JSON: {err}")).into_response(),
-    };
-    if report.account_id.trim().is_empty() {
-        report.account_id = "ProjectR_OfflineUser".to_string();
-    }
-    // Fill the platform from headers when the body does not carry one.
-    if report.platform.trim().is_empty() {
-        report.platform = detect_platform(&headers, None).id().to_string();
-    }
-    let verdict = state.shield.record_heartbeat(&report);
-    (StatusCode::OK, Json(json!(verdict))).into_response()
-}
-
-/// `GET /api/projectr/shield/scores` — suspicion snapshot, heartbeats, bans.
-pub async fn get_scores(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    Json(json!({
-        "suspicion": state.shield.engine.suspicion_snapshot(),
-        "players": state.shield.players_snapshot(),
-        "bans": state.shield.bans(),
-        "kickThreshold": state.shield.engine.config().scoring.kick_threshold,
-        "banThreshold": state.shield.engine.config().scoring.ban_threshold,
-    }))
-}
+// ---------------------------------------------------------------------------
+// Manual moderation bans and crash reports
+// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -327,7 +169,7 @@ pub struct BanRequest {
     pub reason: String,
 }
 
-/// `POST /api/projectr/shield/ban` — admin only.
+/// `POST /api/projectr/shield/ban` — admin-only manual moderation ban.
 pub async fn post_ban(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -354,7 +196,6 @@ pub async fn delete_ban(
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
     let removed = state.shield.unban(&account_id);
-    state.shield.engine.reset_suspicion(&account_id);
     (StatusCode::OK, Json(json!({ "ok": true, "removed": removed, "accountId": account_id }))).into_response()
 }
 
@@ -414,7 +255,16 @@ pub async fn bridge_plan(Path(platform): Path<String>, State(state): State<Arc<A
 /// `GET /api/projectr/bridge/plans`
 pub async fn bridge_plans(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let mut plans = Vec::new();
-    for target in ["windows_pc_handheld", "linux_steam_deck", "mac_apple_silicon", "xbox_dev_mode", "ps4_ps5_jb", "ios", "android"] {
+    for target in [
+        "windows_pc_handheld",
+        "virtual_machine",
+        "linux_steam_deck",
+        "mac_apple_silicon",
+        "xbox_dev_mode",
+        "ps4_ps5_jb",
+        "ios",
+        "android",
+    ] {
         if let Ok(plan) = plan_for(&state, target) {
             plans.push(plan);
         }
@@ -472,8 +322,18 @@ pub async fn bridge_status(State(state): State<Arc<AppState>>) -> impl IntoRespo
         "certDir": b.cert_dir,
         "rootCaPresent": cert_exists,
         "rootCaUrl": "/api/projectr/bridge/rootca.crt",
-        "targets": ["windows_pc_handheld", "linux_steam_deck", "mac_apple_silicon", "xbox_dev_mode", "ps4_ps5_jb", "ios", "android"],
+        "targets": [
+            "windows_pc_handheld",
+            "virtual_machine",
+            "linux_steam_deck",
+            "mac_apple_silicon",
+            "xbox_dev_mode",
+            "ps4_ps5_jb",
+            "ios",
+            "android"
+        ],
         "normalizeCheck": normalize_target("xbox").ok(),
+        "normalizeVmCheck": normalize_target("virtual_machine").ok(),
     }))
 }
 

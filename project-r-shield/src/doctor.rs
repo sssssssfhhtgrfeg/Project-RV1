@@ -1,9 +1,9 @@
 //! `ProjectR-Shield doctor`: preflight checks for a Project R install.
 //!
 //! The doctor checks config, build version, version pack, database folder,
-//! LAN bridge settings, anti-cheat config, Root CA, backend `/health` and the
-//! local ports. It prints `[PASS]`, `[WARN]` or `[FAIL]` lines and fails only
-//! on real blocking problems.
+//! LAN bridge settings, Root CA, backend `/health` and the local ports. It
+//! prints `[PASS]`, `[WARN]` or `[FAIL]` lines and fails only on real blocking
+//! problems. Project R has no anti-cheat checks.
 
 use crate::platform_bridge::ROOT_CA_FILE;
 use project_r_shared::version_packs;
@@ -258,17 +258,6 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
         }
     } else {
         report.push("lan_bridge", "pass", "loopback only (LAN bridge disabled)");
-    }
-
-    let ac_path = Path::new(&config.anticheat.config_file);
-    if ac_path.is_file() {
-        report.push("anticheat_config", "pass", format!("found {}", ac_path.display()));
-    } else {
-        report.push(
-            "anticheat_config",
-            "warn",
-            format!("{} not found; built-in Shield defaults are used", ac_path.display()),
-        );
     }
 
     let root_ca = opts.cert_dir.join(ROOT_CA_FILE);

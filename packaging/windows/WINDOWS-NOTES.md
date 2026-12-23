@@ -34,8 +34,8 @@ MSI Claw).
   `ProjectR_Hook.dll` (Rust cdylib from `project-r-hook`),
   `ProjectR_GS.dll` (MSVC, from `project-r-gameserver`), `ProjectR-E2E.exe`
   (optional test runner), `project-r-backporter.exe` (optional Backport Studio
-  helper), `ProjectR.toml`, `projectr_anticheat.toml`, `ProjectR_RootCA.crt`,
-  and `connection-plan.json`.
+  helper), `ProjectR.toml`, `ProjectR_RootCA.crt`, and
+  `connection-plan.json`.
 
 ## Files
 
@@ -49,12 +49,11 @@ MSI Claw).
   starting it to enable the 20 slash commands.
 - `ProjectR-Launcher.exe` — desktop launcher (build prep, DLL injection,
   account login, admin tools, updater).
-- `ProjectR-Shield.exe` — config check, Root CA generator, connection plans.
+- `ProjectR-Shield.exe` — Root CA generator, connection plans, diagnostics.
 - `ProjectR_Hook.dll`, `ProjectR_GS.dll` — native hook DLL (Rust) and game
   server DLL (C++). The launcher injects both into `ProjectRClient-Win64-Shipping.exe`
   when a session starts.
-- `ProjectR.toml`, `projectr_anticheat.toml`, `connection-plan.json`,
-  `ProjectR_RootCA.crt`.
+- `ProjectR.toml`, `connection-plan.json`, `ProjectR_RootCA.crt`.
 - `README-BUNDLE.txt` — exact list of what this zip contains.
 
 ## Self-test (optional)
@@ -77,10 +76,12 @@ The launcher and game server auto-scale for low-power handhelds:
 - `PROJECTR_PERF_PROFILE=auto` selects the profile from CPU count and connected
   client platforms.
 - Dynamic UDP ports start at 7777 for custom matches.
-- Vendor overlays (Armoury Crate, Legion Zone, MSI Center, Steam overlay, Xbox
-  Game Bar) are whitelisted by ProjectR-Shield.
+- No anti-cheat checks run, so vendor overlays (Armoury Crate, Legion Zone,
+  MSI Center, Steam overlay, Xbox Game Bar) work without restrictions.
 
 ## Admin dashboard
+
+Project R has no anti-cheat engine. The admin dashboard has manual moderation bans, crash reports, replays, grants, events, shop and quests.
 
 Open `http://127.0.0.1:3553/admin`. The bearer token comes from the
 `PROJECTR_ADMIN_TOKEN` environment variable, or from the backend's first-start

@@ -157,6 +157,26 @@
                 <li>Install scripts and config downloads</li>
               </ul>
             </article>
+            <article class="card">
+              <h3>No anti-cheat</h3>
+              <p>Project R has no anti-cheat engine. Module scans, heartbeats, suspicion scores, and automatic bans are removed.</p>
+              <ul>
+                <li>No <code>projectr_anticheat.toml</code> or <code>[anticheat]</code> config</li>
+                <li>No session, heartbeat, or suspicion endpoints</li>
+                <li>Manual moderation bans stay in the admin dashboard</li>
+                <li>Works in virtual machines</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Virtual machine support</h3>
+              <p>Select <strong>Virtual Machine</strong> as the target device for VMware, VirtualBox, Hyper-V, KVM, QEMU, Proxmox, or Parallels.</p>
+              <ul>
+                <li>DX11, 720p, dynamic resolution, 60 FPS profile</li>
+                <li>45 Hz VM game-server tier with lower cull and AI load</li>
+                <li><code>PROJECTR_PERF_PROFILE=vm</code> and bridge plan <code>virtual_machine</code></li>
+                <li>Bridged or host-only adapter for host-to-VM play</li>
+              </ul>
+            </article>
           </div>
         </div>
       </section>
@@ -434,6 +454,7 @@
               </thead>
               <tbody>
                 <tr><td>Windows PC, laptop, handheld</td><td>Windows</td><td>Full bundle with launcher, backend, hook, game server, and installer.</td></tr>
+                <tr><td>Virtual machine (VMware, VirtualBox, Hyper-V, KVM, QEMU, Proxmox, Parallels)</td><td>Windows host or guest</td><td>Select <strong>Virtual Machine</strong> for the DX11/720p VM profile and 45 Hz server tier. Use 3D acceleration, 4 GB RAM, and a bridged or host-only adapter for host-to-VM play.</td></tr>
                 <tr><td>Linux desktop, Steam Deck</td><td>Linux</td><td>Run the backend natively and the Win64 client through Proton or Wine.</td></tr>
                 <tr><td>Mac (Apple Silicon or Intel)</td><td>macOS</td><td>Native Mac builds up to v13.40, or Win64 builds through CrossOver or GPTK.</td></tr>
                 <tr><td>Xbox Dev Mode, PS4, PS5, Switch</td><td>PC or Mac on private LAN</td><td>Enable the private-LAN bridge and follow the bundle guide.</td></tr>
@@ -453,7 +474,7 @@
           </div>
           <ol class="steps">
             <li><strong>Get the files.</strong> Download a bundle from GitHub Releases, or build it with <code>build_release.ps1</code> on Windows or <code>build_release.sh</code> on Linux/macOS.</li>
-            <li><strong>Pick your build folder.</strong> Open the launcher Start Here tab, choose your legally obtained Fortnite build folder, and select a target device.</li>
+            <li><strong>Pick your build folder.</strong> Open the launcher Start Here tab, choose your legally obtained Fortnite build folder, and select a target device (including <strong>Virtual Machine</strong>). No anti-cheat runs.</li>
             <li><strong>Prepare and scan.</strong> Click Prepare and Clone Client. The launcher scans new build files and writes the auto-update manifest before the game starts.</li>
             <li><strong>Play offline and use the console.</strong> Click Play Offline Session. Open Console in the launcher or portal to queue a command. Stop the session when you finish.</li>
           </ol>

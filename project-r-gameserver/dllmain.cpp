@@ -8,6 +8,7 @@
 #include "version_pack.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace {
@@ -19,6 +20,18 @@ std::string ModuleDirectory(HMODULE module) {
     const std::string full(path, len);
     const size_t slash = full.find_last_of("\\/");
     return slash == std::string::npos ? "" : full.substr(0, slash);
+}
+
+bool ConstantTimeEquals(const char* a, const char* b) {
+    if (!a || !b) return false;
+    const size_t la = std::strlen(a);
+    const size_t lb = std::strlen(b);
+    if (la != lb || la == 0) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < la; ++i) {
+        diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
+    }
+    return diff == 0;
 }
 
 void ConfigureFromEnvironment() {
@@ -39,10 +52,6 @@ void ConfigureFromEnvironment() {
     length = GetEnvironmentVariableA("PROJECTR_CUSTOM_KEY", value, static_cast<DWORD>(sizeof(value)));
     if (length > 0 && length < static_cast<DWORD>(sizeof(value))) {
         ProjectR::Server::GameServerNet::Instance().SetMatchKey(value);
-    }
-    length = GetEnvironmentVariableA("PROJECTR_SHIELD_SECRET", value, static_cast<DWORD>(sizeof(value)));
-    if (length > 0 && length < static_cast<DWORD>(sizeof(value))) {
-        ProjectR::Server::ServerShield::Instance().SetTokenSecret(value);
     }
     // Hardware-adaptive profile: PROJECTR_PERF_PROFILE / TICK_RATE / CULL_DISTANCE / AI_HZ.
     ProjectR::Server::HardwareScaler::Instance().ConfigureFromEnvironment();
@@ -142,7 +151,10 @@ __declspec(dllexport) const char* ProjectR_GS_DiscoveryJson() {
 }
 
 __declspec(dllexport) bool ProjectR_GS_AuthorizeAdmin(const char* secret) {
-    return secret && ProjectR::Server::ServerShield::Instance().AuthorizeAdminSecret(secret);
+    char token[256]{};
+    const DWORD len = GetEnvironmentVariableA("PROJECTR_ADMIN_TOKEN", token, static_cast<DWORD>(sizeof(token)));
+    if (len == 0 || len >= static_cast<DWORD>(sizeof(token))) return false;
+    return secret && ConstantTimeEquals(secret, token);
 }
 
 __declspec(dllexport) int ProjectR_GS_NetPlayerCount() {

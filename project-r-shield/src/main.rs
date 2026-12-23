@@ -8,7 +8,6 @@
 //!   doctor [--config ProjectR.toml] [--packs-dir version-packs] [--cert-dir DIR] [--backend 127.0.0.1:3551] [--no-port-probe] [--json]
 //!   bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]
 
-use project_r_shield::anticheat::AnticheatConfig;
 use project_r_shield::doctor::{run_doctor, DoctorOptions};
 use project_r_shield::platform_bridge::{
     build_connection_plan, hosts_file_lines, start_bridge, CertAuthority, ROOT_CA_FILE,
@@ -24,19 +23,9 @@ fn main() {
     let command = args.first().map(String::as_str).unwrap_or("help");
     match command {
         "verify-config" => {
-            let path = args
-                .get(1)
-                .cloned()
-                .unwrap_or_else(|| "projectr_anticheat.toml".to_string());
-            let cfg = AnticheatConfig::load_or_default(std::path::Path::new(&path));
-            println!(
-                "ProjectR-Shield config OK: {} linux libs, {} macOS/CrossOver libs, {} blocked names, kick={} ban={}",
-                cfg.exemptions.linux_libs.len(),
-                cfg.exemptions.macos_libs.len(),
-                cfg.exemptions.blocked_names.len(),
-                cfg.scoring.kick_threshold,
-                cfg.scoring.ban_threshold
-            );
+            // Kept for compatibility with old scripts. Anti-cheat is removed
+            // from Project R, so there is no anti-cheat config to validate.
+            println!("ProjectR-Shield: anti-cheat checks are removed; no anti-cheat config is needed.");
         }
         "gen-ca" => {
             let dir = args.get(1).cloned().unwrap_or_else(|| ".".to_string());

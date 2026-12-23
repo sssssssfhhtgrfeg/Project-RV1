@@ -360,6 +360,14 @@ pub fn export_device_bridge_bundle(
                 cfg.network.http_eos_port
             )
         }
+        TargetDevicePlatform::VirtualMachine => format!(
+            "Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels) Setup\n\
+             1. Give the VM 3D acceleration and at least 4 GB RAM. Keep DX11, 720p, dynamic resolution and the VM performance profile.\n\
+             2. Browse to your Fortnite build folder, click Prepare & Clone Client to apply the VM-safe profile, then click Play Offline Session on 127.0.0.1:{}. The launcher sets PROJECTR_PLATFORM=virtual_machine and PROJECTR_PERF_PROFILE=vm.\n\
+             3. No anti-cheat checks run. For host-to-VM play, use a bridged or host-only network adapter.\n\
+             4. Optional: run ProjectR-Backend and the client inside the VM, or run the backend on the host and point the VM client to it on a private LAN IP.",
+            cfg.network.http_eos_port
+        ),
         TargetDevicePlatform::GamingLaptop | TargetDevicePlatform::WindowsDesktop => format!(
             "Windows Desktop / Gaming Laptop Setup\n\
              1. High-refresh DX12 profile exported to {}.\n\
@@ -463,6 +471,16 @@ pub fn launch_offline_session(
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
 
+    let target_device = cfg.platform.target_device;
+    if target_device == TargetDevicePlatform::VirtualMachine {
+        if std::env::var("PROJECTR_PERF_PROFILE").map(|v| v.trim().is_empty()).unwrap_or(true) {
+            std::env::set_var("PROJECTR_PERF_PROFILE", "vm");
+        }
+        if std::env::var("PROJECTR_PLATFORM").map(|v| v.trim().is_empty()).unwrap_or(true) {
+            std::env::set_var("PROJECTR_PLATFORM", "virtual_machine");
+        }
+    }
+
     let backend_exe = exe_dir.join(if cfg!(windows) {
         "ProjectR-Backend.exe"
     } else {
@@ -494,7 +512,6 @@ pub fn launch_offline_session(
         None
     };
 
-    let target_device = cfg.platform.target_device;
     if target_device.requires_lan_bridge() {
         return Ok((
             SessionChildren {

@@ -1,13 +1,14 @@
 //! Multi-platform connection and routing layer.
 //!
-//! * Builds per-platform connection plans (PC/handhelds, Linux/Steam Deck,
-//!   Apple Silicon CrossOver/GPTK, Xbox Dev Mode, PS4/PS5 JB, iOS, Android).
+//! * Builds per-platform connection plans (PC/handhelds, virtual machines,
+//!   Linux/Steam Deck, Apple Silicon CrossOver/GPTK, Xbox Dev Mode, PS4/PS5 JB,
+//!   iOS, Android).
 //! * Generates and serves a local Root CA (`ProjectR_RootCA.crt`) and leaf certs.
 //! * Runs a DNS override server for `*.ol.epicgames.com` / `*.epicgames.dev`
 //!   and a plain HTTP + TLS-terminating reverse proxy that forwards Epic API
 //!   traffic to the local Rust backend.
 
-use crate::anticheat::Platform;
+use crate::platform::Platform;
 use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -98,12 +99,15 @@ pub struct ConnectionPlan {
     pub steps: Vec<String>,
 }
 
-/// Normalize user-facing platform keys to the eight bridge targets.
+/// Normalize user-facing platform keys to the bridge targets.
 pub fn normalize_target(raw: &str) -> Result<&'static str, String> {
     let s = raw.trim().to_ascii_lowercase().replace('-', "_").replace(' ', "_");
     match s.as_str() {
         "windows" | "windows_pc" | "pc" | "handheld" | "windows_handheld" | "windows_pc_handheld"
         | "rog_ally" | "legion_go" | "msi_claw" => Ok("windows_pc_handheld"),
+        "vm" | "virtual_machine" | "virtualmachine" | "virtual" | "vmware" | "virtualbox"
+        | "hyperv" | "hyper_v" | "qemu" | "kvm" | "proxmox" | "parallels" | "cloud_vm"
+        | "guest_vm" => Ok("virtual_machine"),
         "linux" | "linux_steam_deck" | "steam_deck" | "steamdeck" | "proton" | "wine" => Ok("linux_steam_deck"),
         "mac" | "macos" | "apple_silicon" | "mac_apple_silicon" | "crossover" | "gptk" => Ok("mac_apple_silicon"),
         "xbox" | "xbox_dev_mode" | "xbox_one" | "xbox_series" => Ok("xbox_dev_mode"),
@@ -111,7 +115,7 @@ pub fn normalize_target(raw: &str) -> Result<&'static str, String> {
         "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone" | "ipad" => Ok("ios"),
         "android" | "android_apk" | "apk" => Ok("android"),
         _ => Err(format!(
-            "Unknown platform '{raw}'. Use windows_pc_handheld, linux_steam_deck, mac_apple_silicon, xbox_dev_mode, ps4_ps5_jb, ios, or android."
+            "Unknown platform '{raw}'. Use windows_pc_handheld, virtual_machine, linux_steam_deck, mac_apple_silicon, xbox_dev_mode, ps4_ps5_jb, ios, or android."
         )),
     }
 }
@@ -155,7 +159,7 @@ pub fn build_connection_plan(
 
     let (title, platform, mode, transport, steps) = match normalized {
         "windows_pc_handheld" => {
-            env.insert("PROJECTR_SHIELD_PLATFORM".into(), "windows_pc".into());
+            env.insert("PROJECTR_PLATFORM".into(), "windows_pc".into());
             env.insert("PROJECTR_BACKEND_URL".into(), backend_base.clone());
             (
                 "Project R — Windows PC & Handheld".to_string(),
@@ -169,12 +173,29 @@ pub fn build_connection_plan(
                 ],
             )
         }
+        "virtual_machine" => {
+            env.insert("PROJECTR_PLATFORM".into(), "virtual_machine".into());
+            env.insert("PROJECTR_BACKEND_URL".into(), backend_base.clone());
+            env.insert("PROJECTR_PERF_PROFILE".into(), "vm".into());
+            (
+                "Project R — Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels)".to_string(),
+                Platform::VirtualMachine.id().to_string(),
+                "pc".to_string(),
+                "native_dll_vm".to_string(),
+                vec![
+                    "Extract the bundle inside the VM and run ProjectR-Launcher.exe.".to_string(),
+                    "Select Virtual Machine as the target device, then click Prepare & Clone Client. The VM profile uses DX11, 720p, dynamic resolution and a 45 Hz server tick.".to_string(),
+                    "Keep ports 3551/3552/3553 and UDP 7777 on loopback. For host-to-VM play, use a bridged or host-only adapter with a private LAN IP.".to_string(),
+                    "No anti-cheat checks run. Give the VM 3D acceleration and at least 4 GB RAM.".to_string(),
+                ],
+            )
+        }
         "linux_steam_deck" => {
             env.insert(
                 "WINEDLLOVERRIDES".into(),
                 "ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b;winegstreamer=n,b".to_string(),
             );
-            env.insert("PROJECTR_SHIELD_PLATFORM".into(), "linux_steam_deck".to_string());
+            env.insert("PROJECTR_PLATFORM".into(), "linux_steam_deck".to_string());
             env.insert("PROJECTR_BACKEND_URL".into(), backend_base.clone());
             env.insert("PROTON_LOG".into(), "0".to_string());
             (
@@ -185,7 +206,7 @@ pub fn build_connection_plan(
                 vec![
                     "Extract the bundle and run ./launch-steamdeck.sh.".to_string(),
                     "For Steam: add launch option WINEDLLOVERRIDES=\"ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b\" %command%.".to_string(),
-                    "Shield whitelists winegstreamer, dxvk, vkd3d-proton and gamescope automatically.".to_string(),
+                    "No anti-cheat checks run; Proton/Wine, DXVK, VKD3D and gamescope layers are compatible.".to_string(),
                 ],
             )
         }
@@ -194,7 +215,7 @@ pub fn build_connection_plan(
                 "WINEDLLOVERRIDES".into(),
                 "ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b".to_string(),
             );
-            env.insert("PROJECTR_SHIELD_PLATFORM".into(), "mac_apple_silicon".to_string());
+            env.insert("PROJECTR_PLATFORM".into(), "mac_apple_silicon".to_string());
             env.insert("PROJECTR_BACKEND_URL".into(), backend_base.clone());
             env.insert("CX_BOTTLE".into(), "ProjectR".to_string());
             (
@@ -205,7 +226,7 @@ pub fn build_connection_plan(
                 vec![
                     "Extract the bundle and run ./patch-crossover-bottle.sh to set bottle env and trust the Root CA.".to_string(),
                     "Launch through ./launch-crossover.sh (uses CrossOver, GPTK or Rosetta 2 game binary).".to_string(),
-                    "Shield whitelists libMoltenVK, D3DMetal and wine64-preloader and normalizes Rosetta/CrossOver frame spikes.".to_string(),
+                    "No anti-cheat checks run; libMoltenVK, D3DMetal, wine64-preloader and Rosetta/CrossOver frame pacing are compatible.".to_string(),
                 ],
             )
         }
@@ -223,7 +244,7 @@ pub fn build_connection_plan(
                     "Install ProjectR_RootCA.crt in the Dev Mode certificate store or the console browser/trust store.".to_string(),
                     format!("Set the console DNS to {lan} and keep the LAN gateway unchanged."),
                     "Start the LAN/HTTPS bridge (backend bridge.enabled=true or ProjectR-Shield bridge) so *.ol.epicgames.com and *.epicgames.dev resolve to the backend.".to_string(),
-                    "Use the Dev Mode guide in DEV-MODE-GUIDE.md to deploy the UWP package; Shield uses Console Heartbeat Mode (no PE module list).".to_string(),
+                    "Use the Dev Mode guide in DEV-MODE-GUIDE.md to deploy the UWP package. No anti-cheat checks run.".to_string(),
                 ],
             )
         }
@@ -239,14 +260,14 @@ pub fn build_connection_plan(
                     "Run the Orbis/Prospero URL redirector payload (payload/url_redirector.elf) with the backend host.".to_string(),
                     format!("Set console DNS to {lan} or HTTP proxy to {lan}:{http_port}."),
                     "Install ProjectR_RootCA.crt into the custom trust store used by the redirector payload.".to_string(),
-                    "Start the LAN/HTTPS bridge; Shield uses Console Heartbeat Mode for PS4/PS5 User-Agents.".to_string(),
+                    "Start the LAN/HTTPS bridge. No anti-cheat checks run for PS4/PS5 clients.".to_string(),
                 ],
             )
         }
         "ios" => {
             env.insert("PROJECTR_BRIDGE_MODE".into(), "mobile".to_string());
             env.insert("PROJECTR_BRIDGE_DNS".into(), format!("{lan}:53"));
-            env.insert("PROJECTR_SHIELD_PLATFORM".into(), "ios".to_string());
+            env.insert("PROJECTR_PLATFORM".into(), "ios".to_string());
             launch_args.push(format!("-projectr-bridge={lan}"));
             (
                 "Project R — iOS (iPhone / iPad, any supported build)".to_string(),
@@ -258,14 +279,14 @@ pub fn build_connection_plan(
                     format!("Install ProjectR_RootCA.crt on the device (Settings > General > VPN & Device Management, then Certificate Trust Settings)."),
                     format!("Set the iPhone/iPad Wi-Fi proxy or DNS to {lan} so Epic domains reach the LAN/HTTPS bridge."),
                     "Install with Sideloadly, AltStore, SideStore, the OTA manifest.plist, or ideviceinstaller; see INSTALL-IOS.md.".to_string(),
-                    "Shield treats iOS clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list.".to_string(),
+                    "No anti-cheat checks run for iOS clients; the backend accepts the local session directly.".to_string(),
                 ],
             )
         }
         "android" => {
             env.insert("PROJECTR_BRIDGE_MODE".into(), "mobile".to_string());
             env.insert("PROJECTR_BRIDGE_DNS".into(), format!("{lan}:53"));
-            env.insert("PROJECTR_SHIELD_PLATFORM".into(), "android".to_string());
+            env.insert("PROJECTR_PLATFORM".into(), "android".to_string());
             launch_args.push(format!("-projectr-bridge={lan}"));
             (
                 "Project R — Android (Phone / Tablet / Chromebook, any supported build)".to_string(),
@@ -277,7 +298,7 @@ pub fn build_connection_plan(
                     "Align and re-sign the APK with your own key (zipalign + apksigner), then uninstall the old app and install the patched one.".to_string(),
                     format!("Install ProjectR_RootCA.crt as a user CA on Android, or use a proxy/DNS app that points Epic domains at {lan} (Wi-Fi or private Tailscale)."),
                     "Start the LAN/HTTPS bridge and open Fortnite while the phone stays on the same Wi-Fi or Tailscale network; see INSTALL-ANDROID.md.".to_string(),
-                    "Shield treats Android clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list.".to_string(),
+                    "No anti-cheat checks run for Android clients; the backend accepts the local session directly.".to_string(),
                 ],
             )
         }
@@ -902,7 +923,16 @@ mod tests {
         let win = build_connection_plan("windows_pc", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
         assert_eq!(win.transport, "native_dll");
         assert!(win.launch_args.iter().any(|a| a.contains("-saveddirsuffix=ProjectR")));
-        assert!(win.environment.contains_key("PROJECTR_SHIELD_PLATFORM"));
+        assert!(win.environment.contains_key("PROJECTR_PLATFORM"));
+
+        let vm = build_connection_plan("vm", "127.0.0.1", 3551, 3552, 3553, 7777, "127.0.0.1").unwrap();
+        assert_eq!(vm.target, "virtual_machine");
+        assert_eq!(vm.platform, "virtual_machine");
+        assert_eq!(vm.transport, "native_dll_vm");
+        assert_eq!(vm.environment.get("PROJECTR_PLATFORM").unwrap(), "virtual_machine");
+        assert_eq!(vm.environment.get("PROJECTR_PERF_PROFILE").unwrap(), "vm");
+        let vm_alias = build_connection_plan("virtualbox", "127.0.0.1", 3551, 3552, 3553, 7777, "127.0.0.1").unwrap();
+        assert_eq!(vm_alias.target, "virtual_machine");
 
         let linux = build_connection_plan("steam_deck", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
         assert!(linux.environment.get("WINEDLLOVERRIDES").unwrap().contains("ProjectR_Hook,ProjectR_GS=n,b"));
@@ -928,7 +958,7 @@ mod tests {
         assert_eq!(ios.platform, "ios");
         assert_eq!(ios.mode, "console");
         assert_eq!(ios.transport, "wifi_proxy_ipa");
-        assert_eq!(ios.environment.get("PROJECTR_SHIELD_PLATFORM").unwrap(), "ios");
+        assert_eq!(ios.environment.get("PROJECTR_PLATFORM").unwrap(), "ios");
         assert!(ios.dns_overrides.iter().any(|d| d.host == "ol.epicgames.com" && d.ip == "192.168.1.50"));
 
         let android = build_connection_plan("android", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
@@ -936,7 +966,7 @@ mod tests {
         assert_eq!(android.platform, "android");
         assert_eq!(android.mode, "console");
         assert_eq!(android.transport, "wifi_proxy_apk");
-        assert_eq!(android.environment.get("PROJECTR_SHIELD_PLATFORM").unwrap(), "android");
+        assert_eq!(android.environment.get("PROJECTR_PLATFORM").unwrap(), "android");
         assert!(!android.hosts_lines.is_empty());
 
         assert!(build_connection_plan("dreamcast", "127.0.0.1", 1, 2, 3, 4, "127.0.0.1").is_err());

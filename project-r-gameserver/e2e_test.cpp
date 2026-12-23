@@ -452,6 +452,20 @@ E2EResult RunE2ETest(const E2EOptions& options) {
                                          std::to_string(static_cast<int>(ps.Tier)));
         }
         scaler.ResetForTests();
+        scaler.RegisterClientPlatform("virtual_machine");
+        scaler.SetActivePlayerCount(2);
+        const PerformanceSettings vm = scaler.Current();
+        const bool vm_ok = vm.Tier == HardwareTier::VirtualMachine && vm.ProfileName == "vm" &&
+                           vm.TickRateHz <= 45.0 && vm.CullDistance > 0.0;
+        if (vm_ok) {
+            pass("hardware-scaling-vm", "virtual machine session uses profile '" + vm.ProfileName + "' at " +
+                                            std::to_string(static_cast<int>(vm.TickRateHz + 0.5)) + " Hz, cull " +
+                                            std::to_string(static_cast<int>(vm.CullDistance)));
+        } else {
+            fail("hardware-scaling-vm", "unexpected profile '" + vm.ProfileName + "' tier " +
+                                            std::to_string(static_cast<int>(vm.Tier)));
+        }
+        scaler.ResetForTests();
         scaler.ConfigureFromEnvironment();
     }
 
