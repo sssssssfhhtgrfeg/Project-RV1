@@ -113,10 +113,12 @@ jobs:
           EXE_OBJS=$(ls "$OUT"/*.o | grep -v '/dllmain\.o$')
           # shellcheck disable=SC2086
           "$CXX" -o "$OUT/ProjectR-E2E.exe" $EXE_OBJS -lwinhttp -lws2_32
-          COUNT=$(strings "$OUT/ProjectR_GS.dll" | grep -cE '^ProjectR_GS_[A-Za-z0-9]+$')
+          OBJDUMP="$(command -v x86_64-w64-mingw32-objdump || command -v objdump)"
+          EXPORTS=$("$OBJDUMP" -p "$OUT/ProjectR_GS.dll" | grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u)
+          COUNT=$(printf '%s\n' "$EXPORTS" | grep -c .)
           echo "ProjectR_GS_* exports: $COUNT (expected 23)"
           if [ "$COUNT" -ne 23 ]; then
-            echo "::error::Expected 23 ProjectR_GS_* exports, found $COUNT"
+            echo "::error::Expected 23 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
             exit 1
           fi
           echo "Windows cross-compile OK: DLL + E2E exe linked, 23 exports."
