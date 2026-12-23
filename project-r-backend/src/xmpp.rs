@@ -297,8 +297,19 @@ async fn handle_xmpp_connection(
                                 authenticated = ok;
                                 ok
                             } else {
-                                false
+                                authenticated
                             };
+                            // Stream open/close and auth are allowed before login; any
+                            // iq, presence or message stanza requires a valid auth first.
+                            if !authenticated
+                                && stanza.tag != "auth"
+                                && stanza.tag != "open"
+                                && stanza.tag != "stream:stream"
+                            {
+                                let failure = "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>".to_string();
+                                let _ = write.send(Message::Text(failure)).await;
+                                break;
+                            }
                             let _ = &tokens_snapshot;
                             let reply = build_reply(&stanza, auth_ok, resource, &tokens_snapshot, allow_private_lan);
                             if let Some(reply_text) = reply {
@@ -312,9 +323,14 @@ async fn handle_xmpp_connection(
                         }
                     }
                     Some(Ok(Message::Binary(bin))) => {
+                        if !authenticated {
+                            let failure = "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>".to_string();
+                            let _ = write.send(Message::Text(failure)).await;
+                            break;
+                        }
                         let txt = String::from_utf8_lossy(&bin).to_string();
                         if let Some(stanza) = parse_stanza(&txt) {
-                            if let Some(reply) = build_reply(&stanza, authenticated, resource, &HashMap::new(), allow_private_lan) {
+                            if let Some(reply) = build_reply(&stanza, true, resource, &HashMap::new(), allow_private_lan) {
                                 if write.send(Message::Text(reply)).await.is_err() {
                                     break;
                                 }

@@ -337,11 +337,7 @@ pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
-    let lan_ip = state
-        .lan_host_ip
-        .read()
-        .map(|ip| ip.clone())
-        .unwrap_or_else(|_| "127.0.0.1".to_string());
+    let lan_ip = crate::effective_advertised_host(&state);
     let default_url = format!(
         "http://{}:{}/downloads/{}",
         lan_ip, state.config.network.http_eos_port, DEFAULT_UPDATE_ARCHIVE

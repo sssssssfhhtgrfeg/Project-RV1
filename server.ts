@@ -619,7 +619,7 @@ interface RateBucket {
 const rateBuckets = new Map<string, RateBucket>();
 
 function rateLimit(req: express.Request, res: express.Response, maxHits: number, windowMs: number): boolean {
-  const address = req.socket.remoteAddress || req.ip || 'unknown';
+  const address = req.ip || req.socket.remoteAddress || 'unknown';
   const routeGroup =
     req.path === '/api/auth/url' || req.path === '/api/bot/invite-url'
       ? req.path
@@ -632,6 +632,11 @@ function rateLimit(req: express.Request, res: express.Response, maxHits: number,
   const now = Date.now();
   const bucket = rateBuckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
+    if (rateBuckets.size > 2048) {
+      for (const [bucketKey, entry] of rateBuckets) {
+        if (entry.resetAt <= now) rateBuckets.delete(bucketKey);
+      }
+    }
     rateBuckets.set(key, { hits: 1, resetAt: now + windowMs });
     return true;
   }
@@ -667,6 +672,15 @@ app.use((req, res, next) => {
     if (!rateLimit(req, res, 30, 60 * 1000)) return;
   } else if (req.path.startsWith('/api/')) {
     if (!rateLimit(req, res, 120, 60 * 1000)) return;
+  }
+
+  if (
+    (req.path === '/api/locker/cache-warm' || req.path === '/api/locker/render') &&
+    req.method !== 'GET' &&
+    !isAllowedRequestOrigin(req.headers.origin)
+  ) {
+    res.status(403).json({ error: 'Forbidden.' });
+    return;
   }
 
   if (!req.path.startsWith('/api/') || isPublicApiPath(req)) {
@@ -1977,7 +1991,11 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
       .map((p) => p.trim())
       .find((p) => p.startsWith(`${STATE_COOKIE_NAME}=`));
     if (match) {
-      stateNonce = decodeURIComponent(match.slice(STATE_COOKIE_NAME.length + 1));
+      try {
+        stateNonce = decodeURIComponent(match.slice(STATE_COOKIE_NAME.length + 1));
+      } catch {
+        stateNonce = undefined;
+      }
     }
   }
 

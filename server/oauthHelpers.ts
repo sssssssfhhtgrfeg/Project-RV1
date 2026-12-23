@@ -49,7 +49,26 @@ export function getExpectedOrigin(): string {
 }
 
 export function isAllowedRequestOrigin(originHeader: string | undefined): boolean {
-  return Boolean(originHeader && originHeader === getExpectedOrigin());
+  if (!originHeader) return false;
+  const expected = getExpectedOrigin();
+  if (originHeader === expected) return true;
+  // Without an explicit APP_URL, local users may open 127.0.0.1 or localhost.
+  if (!process.env['APP_URL']) {
+    try {
+      const want = new URL(expected);
+      const got = new URL(originHeader);
+      const loopback = (host: string) => host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
+      return (
+        loopback(want.hostname) &&
+        loopback(got.hostname) &&
+        got.protocol === want.protocol &&
+        got.port === want.port
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export function getRedirectUri(callbackPath = '/auth/callback'): string {

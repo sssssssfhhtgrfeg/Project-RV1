@@ -98,36 +98,41 @@ GameServerNet& GameServerNet::Instance() {
 }
 
 bool GameServerNet::Start(uint16_t udp_port) {
+    const uint16_t port = udp_port ? udp_port : 7777;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
         if (Running_) return true;
+    }
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
+    const SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock == INVALID_SOCKET) {
+        WSACleanup();
+        return false;
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY); // loopback and private LAN clients
+    if (bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
+        closesocket(sock);
+        WSACleanup();
+        return false;
+    }
+    unsigned long nonblocking = 1;
+    ioctlsocket(sock, FIONBIO, &nonblocking);
+    char key[96]{};
+    const DWORD key_len = GetEnvironmentVariableA("PROJECTR_MATCH_KEY", key, static_cast<DWORD>(sizeof(key)));
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        Port_ = port;
+        Socket_ = sock;
         Running_ = true;
-        Port_ = udp_port ? udp_port : 7777;
         Players_.clear();
         NextPlayerId_ = 1;
         DatagramsReceived_ = 0;
         DatagramsSent_ = 0;
-        char key[96]{};
-        const DWORD key_len = GetEnvironmentVariableA("PROJECTR_MATCH_KEY", key, static_cast<DWORD>(sizeof(key)));
         if (key_len > 0 && key_len < static_cast<DWORD>(sizeof(key))) MatchKey_ = key;
-    }
-    WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
-        const SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (sock != INVALID_SOCKET) {
-            sockaddr_in addr{};
-            addr.sin_family = AF_INET;
-            addr.sin_port = htons(Port_);
-            addr.sin_addr.s_addr = htonl(INADDR_ANY); // loopback and private LAN clients
-            if (bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
-                closesocket(sock);
-            } else {
-                unsigned long nonblocking = 1;
-                ioctlsocket(sock, FIONBIO, &nonblocking);
-                std::lock_guard<std::mutex> lock(Mutex_);
-                Socket_ = sock;
-            }
-        }
     }
     InstallReflectionHooks();
     return true;
@@ -145,8 +150,8 @@ void GameServerNet::Stop() {
     }
     if (sock != INVALID_SOCKET) {
         closesocket(sock);
-        WSACleanup();
     }
+    WSACleanup();
 }
 
 bool GameServerNet::IsRunning() const {
@@ -199,16 +204,27 @@ bool GameServerNet::SendTo(const sockaddr_in& addr, const std::vector<uint8_t>& 
 }
 
 void GameServerNet::SendMessage(NetPlayer& player, NetMessageType type, const std::string& body) {
+    uint32_t sequence = 0;
+    sockaddr_in addr = player.Addr;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (NetPlayer* stored = FindPlayerLocked(player.PlayerId)) {
+            sequence = ++stored->OutSequence;
+            addr = stored->Addr;
+        } else {
+            sequence = ++player.OutSequence;
+        }
+    }
     std::vector<uint8_t> packet;
     packet.reserve(kHeaderSize + body.size());
     packet.push_back('P');
     packet.push_back('R');
     packet.push_back(kProtocolVersion);
     packet.push_back(static_cast<uint8_t>(type));
-    AppendU32(packet, ++player.LastSequence);
+    AppendU32(packet, sequence);
     AppendU32(packet, player.PlayerId);
     packet.insert(packet.end(), body.begin(), body.end());
-    SendTo(player.Addr, packet);
+    SendTo(addr, packet);
 }
 
 void GameServerNet::Broadcast(NetMessageType type, const std::string& body, uint32_t except_player) {
@@ -220,7 +236,6 @@ void GameServerNet::Broadcast(NetMessageType type, const std::string& body, uint
         }
     }
     for (auto& target : targets) {
-        // Only update local sequence counter copy; SendMessage bumps the copy.
         SendMessage(target, type, body);
     }
 }
@@ -301,6 +316,7 @@ bool GameServerNet::HandleJoin(uint32_t player_id, const std::string& playlist_i
         NetPlayer* player = FindPlayerLocked(player_id);
         if (!player || !player->Connected) return false;
         if (!custom_key.empty()) {
+            if (MatchKey_ != "DEFAULT" && custom_key != MatchKey_) return false;
             player->CustomKey = custom_key;
             if (MatchKey_ == "DEFAULT") {
                 MatchKey_ = custom_key;
@@ -320,8 +336,6 @@ bool GameServerNet::HandleJoin(uint32_t player_id, const std::string& playlist_i
     }
     if (!playlist_id.empty()) {
         GameModeManager::Instance().SetPlaylist(playlist_id);
-        auto& rules = GameModeManager::Instance();
-        (void)rules;
     }
     std::ostringstream os;
     os << "Join\n" << copy.PlayerId << "\n" << copy.TeamIndex << "\n" << copy.SquadId << "\n"
@@ -352,6 +366,18 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
     }
     const std::vector<std::string> lines = SplitLines(body);
     const double now = ElapsedNow();
+
+    // Bind every post-Hello packet to the source IP that registered the player.
+    // This blocks spoofed State/HostCommand packets from other LAN devices.
+    if (type != static_cast<uint8_t>(NetMessageType::Hello)) {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        NetPlayer* player = FindPlayerLocked(player_id);
+        if (!player) return false;
+        if (from.sin_addr.s_addr != 0 && player->Addr.sin_addr.s_addr != 0 &&
+            from.sin_addr.s_addr != player->Addr.sin_addr.s_addr) {
+            return false;
+        }
+    }
 
     switch (static_cast<NetMessageType>(type)) {
         case NetMessageType::Hello: {
@@ -513,23 +539,23 @@ void GameServerNet::PumpSocket() {
     }
 }
 
-void GameServerNet::ReadTransformFromController(ProjectR::UE::UObject* controller, FVector& location,
-                                                FQuat& rotation, FVector& velocity) const {
+bool GameServerNet::ReadTransformFromController(ProjectR::UE::UObject* controller, FVector& location,
+                                                FVector& velocity) const {
     ProjectR::UE::UObject* pawn = ProjectR::UE::ControllerPawn(controller);
-    if (!pawn) return;
+    if (!pawn) return false;
+    bool ok = false;
     FVector loc{};
-    if (ProjectR::UE::ReadActorLocation(pawn, loc)) location = loc;
+    if (ProjectR::UE::ReadActorLocation(pawn, loc)) {
+        location = loc;
+        ok = true;
+    }
     auto& r = ProjectR::UE::ReflectionResolver::Instance();
     FVector vel{};
-    if (r.GetVectorProperty(pawn, "Velocity", vel)) velocity = vel;
-    ProjectR::UE::UObject* root = nullptr;
-    if (r.GetObjectProperty(pawn, "RootComponent", root) && root) {
-        FQuat rot{};
-        if (r.GetVectorProperty(root, "RelativeRotation", loc)) {
-            // Rotation stored as FRotator-like struct; read raw for availability only.
-        }
-        (void)rot;
+    if (r.GetVectorProperty(pawn, "Velocity", vel)) {
+        velocity = vel;
+        ok = true;
     }
+    return ok;
 }
 
 void GameServerNet::InstallReflectionHooks() {
@@ -590,13 +616,11 @@ void GameServerNet::RunHookTick(double delta_seconds) {
         }
         if (!controller) continue;
         FVector loc{};
-        FQuat rot{};
         FVector vel{};
-        ReadTransformFromController(controller, loc, rot, vel);
+        if (!ReadTransformFromController(controller, loc, vel)) continue;
         std::lock_guard<std::mutex> lock(Mutex_);
         if (NetPlayer* p = FindPlayerLocked(id)) {
             p->Location = loc;
-            p->Rotation = rot;
             p->Velocity = vel;
         }
     }

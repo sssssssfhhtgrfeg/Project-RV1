@@ -3,7 +3,7 @@ use project_r_shared::{AccountVault, ProgressionMode, ProjectRConfig, ShieldTele
 use redb::{Database, ReadableTable, TableDefinition};
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const ACCOUNTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("accounts");
 const SHOP_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shop_ai");
@@ -16,6 +16,7 @@ pub struct VaultStore {
     db: Database,
     cache: DashMap<String, AccountVault>,
     config: ProjectRConfig,
+    mutation_lock: Mutex<()>,
 }
 
 impl VaultStore {
@@ -54,6 +55,7 @@ impl VaultStore {
             db,
             cache: DashMap::new(),
             config: config.clone(),
+            mutation_lock: Mutex::new(()),
         });
 
         // Pre-warm default offline account if missing.
@@ -152,6 +154,9 @@ impl VaultStore {
     where
         F: FnOnce(&mut AccountVault) -> Result<(), String>,
     {
+        // Serialize read-modify-write mutations so concurrent requests cannot
+        // overwrite each other's vault edits.
+        let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut vault = self.get_or_create_account(account_id, "ProjectRUser")?;
         mutator(&mut vault)?;
         vault.updated_at = chrono::Utc::now();
@@ -164,6 +169,7 @@ impl VaultStore {
         account_id: &str,
         mode: ProgressionMode,
     ) -> Result<AccountVault, String> {
+        let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
         let existing = self.get_or_create_account(account_id, "ProjectRUser")?;
         let mut rebuilt = crate::catalog::build_default_vault(
             &existing.account_id,

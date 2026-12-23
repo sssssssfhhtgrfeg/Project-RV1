@@ -160,6 +160,32 @@ bool ReflectionResolver::IsReadable(const void* ptr, size_t size) const {
 #endif
 }
 
+bool ReflectionResolver::IsWritable(const void* ptr, size_t size) const {
+    const uintptr_t address = reinterpret_cast<uintptr_t>(ptr);
+    if (!ptr || address > kMaxReasonablePointer || size == 0) return false;
+    if (address + size < address) return false;
+#ifdef PROJECTR_SYNTAX_CHECK
+    return true; // stub harness for offline syntax checks
+#else
+    MEMORY_BASIC_INFORMATION mbi{};
+    uintptr_t cursor = address;
+    const uintptr_t end = address + size;
+    while (cursor < end) {
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(cursor), &mbi, sizeof(mbi)) == 0) return false;
+        if (mbi.State != MEM_COMMIT) return false;
+        const DWORD protect = mbi.Protect & 0xFF;
+        if (protect == PAGE_NOACCESS || protect == PAGE_READONLY || protect == PAGE_EXECUTE_READ ||
+            protect == PAGE_GUARD || (mbi.Protect & PAGE_GUARD) != 0) {
+            return false;
+        }
+        const uintptr_t region_end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (region_end <= cursor) return false;
+        cursor = region_end;
+    }
+    return true;
+#endif
+}
+
 // ---------------------------------------------------------------------------
 // Initialization and pattern scanning
 // ---------------------------------------------------------------------------
@@ -279,6 +305,7 @@ bool ReflectionResolver::ProbeNamePool(uintptr_t addr) {
         const bool has_indirect =
             Read(reinterpret_cast<const void*>(level1), entries_indirect) && entries_indirect > 0x10000;
         for (int mode = 0; mode < 2; ++mode) {
+            if (mode == 1 && !has_indirect) continue;
             uintptr_t entries = (mode == 0) ? entries_direct : entries_indirect;
             if (!entries || !IsReadable(reinterpret_cast<const void*>(entries), sizeof(void*))) continue;
             uintptr_t entry0 = 0;
@@ -474,11 +501,12 @@ bool ReflectionResolver::InitializeRuntime() {
         }
     }
 
-    Initialized_ = true;
-    if (GNamesAddr_ && ObjectLayout_ != EObjectArrayLayout::Unknown) {
+    const bool ready = ObjectLayout_ != EObjectArrayLayout::Unknown && NameLayout_ != ENamePoolLayout::Unknown;
+    Initialized_ = ready;
+    if (ready && GNamesAddr_) {
         ProbeVersionFamily();
     }
-    return ObjectLayout_ != EObjectArrayLayout::Unknown && NameLayout_ != ENamePoolLayout::Unknown;
+    return ready;
 }
 
 // ---------------------------------------------------------------------------
@@ -1102,7 +1130,7 @@ bool ReflectionResolver::SetVectorProperty(UObject* obj, const std::string& name
         return Write(reinterpret_cast<void*>(addr), value);
     }
     float f[3] = {static_cast<float>(value.X), static_cast<float>(value.Y), static_cast<float>(value.Z)};
-    return IsReadable(reinterpret_cast<const void*>(addr), sizeof(f)) &&
+    return IsWritable(reinterpret_cast<const void*>(addr), sizeof(f)) &&
            std::memcpy(reinterpret_cast<void*>(addr), f, sizeof(f)) != nullptr;
 }
 
@@ -1177,20 +1205,22 @@ bool ReflectionResolver::CallFunctionOn(UObject* obj, UObject* function, const s
         auto* dst = buffer.data() + target->Offset;
         switch (arg.ArgKind) {
             case FunctionArg::Kind::Pointer:
-                if (prop_size == 8 || prop_size == 0) {
+                if ((prop_size == 8 || prop_size == 0) && available >= sizeof(void*)) {
                     std::memcpy(dst, &arg.Pointer, sizeof(void*));
                 }
                 break;
             case FunctionArg::Kind::Int: {
-                const size_t width = std::min<size_t>(prop_size == 0 ? 8 : prop_size, 8);
-                std::memcpy(dst, &arg.Integer, width);
+                const size_t width = std::min<size_t>({prop_size == 0 ? 8 : prop_size, 8, available});
+                if (width > 0) std::memcpy(dst, &arg.Integer, width);
                 break;
             }
             case FunctionArg::Kind::Float:
                 if (prop_size == 8) {
-                    const double v = arg.Floating;
-                    std::memcpy(dst, &v, sizeof(double));
-                } else {
+                    if (available >= sizeof(double)) {
+                        const double v = arg.Floating;
+                        std::memcpy(dst, &v, sizeof(double));
+                    }
+                } else if (available >= sizeof(float)) {
                     const float v = static_cast<float>(arg.Floating);
                     std::memcpy(dst, &v, sizeof(float));
                 }

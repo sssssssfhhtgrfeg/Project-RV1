@@ -101,6 +101,7 @@ fi
 tar -C "$REPO_DIR" \
   --exclude=./target --exclude=./node_modules --exclude=./dist --exclude=./.git \
   --exclude=./ProjectR_Data --exclude=./cache --exclude=./ios-dist \
+  --exclude=./.env --exclude='./.env.*' --exclude='*.pem' --exclude='*.key' \
   -cf - . | tar -C "$INSTALL_DIR/src" -xf -
 chown -R "$SERVICE_USER":"$SERVICE_USER" "$INSTALL_DIR"
 runuser -u "$SERVICE_USER" -- env HOME="$INSTALL_DIR" CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" \

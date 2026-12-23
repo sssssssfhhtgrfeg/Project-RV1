@@ -1272,7 +1272,16 @@ impl ProjectRConfig {
             cfg.network.bind_address = "127.0.0.1".to_string();
             return cfg;
         };
-        let mut cfg: Self = toml::from_str(&raw).unwrap_or_default();
+        let mut cfg: Self = match toml::from_str(&raw) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                eprintln!(
+                    "[ProjectR] Could not parse {}: {err}. Using built-in defaults.",
+                    resolved.display()
+                );
+                Self::default()
+            }
+        };
         let allow_lan = cfg.platform.lan_bridge_enabled || cfg.platform.target_device.requires_lan_bridge();
         cfg.shield.enforce_loopback_only = !allow_lan;
         cfg.network.bind_address = if allow_lan && is_private_lan_ipv4(&cfg.platform.lan_host_ip) {

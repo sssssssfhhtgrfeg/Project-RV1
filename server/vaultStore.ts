@@ -525,14 +525,11 @@ export function isSupportedBuildVersion(version: string): boolean {
   const trimmed = version.trim();
   if (!trimmed) return false;
   if (isOtBuildVersion(trimmed)) return true;
-  const cleaned = trimmed.replace(/^v/i, '');
-  const parts = cleaned.split('.');
-  const major = Number.parseInt(parts[0] || '', 10);
-  const minor = Number.parseInt(parts[1] || '0', 10);
-  if (Number.isNaN(major) || major < 0 || Number.isNaN(minor) || minor < 0 || minor > 99) {
-    return false;
-  }
-  return major <= 44;
+  const match = /^v?(\d{1,2})(?:\.(\d{1,2}))?$/i.exec(trimmed);
+  if (!match) return false;
+  const major = Number.parseInt(match[1], 10);
+  const minor = match[2] === undefined ? 0 : Number.parseInt(match[2], 10);
+  return major <= 44 && minor <= 99;
 }
 
 export function isPrivateLanIpv4(ip: string): boolean {
@@ -647,6 +644,7 @@ function createDefaultVault(): PortalVaultState {
 }
 
 let vaultCache: PortalVaultState | null = null;
+let vaultCacheMtimeMs = 0;
 
 function persistVault(vault: PortalVaultState): PortalVaultState {
   vault.updatedAt = new Date().toISOString();
@@ -654,6 +652,7 @@ function persistVault(vault: PortalVaultState): PortalVaultState {
   try {
     fs.mkdirSync(VAULT_DIR, { recursive: true });
     fs.writeFileSync(VAULT_FILE, JSON.stringify(vault, null, 2), 'utf8');
+    vaultCacheMtimeMs = fs.statSync(VAULT_FILE).mtimeMs;
   } catch (err) {
     console.warn('Could not persist portal_vault.json:', err);
   }
@@ -666,9 +665,12 @@ function ensureShopLoaded(vault: PortalVaultState): PortalVaultState {
 }
 
 export function getVault(): PortalVaultState {
-  if (vaultCache) return ensureShopLoaded(vaultCache);
   try {
     if (fs.existsSync(VAULT_FILE)) {
+      const stat = fs.statSync(VAULT_FILE);
+      // Reuse the cache only when the file on disk has not changed. The Rust
+      // Discord bot writes this same file, so a stale cache would hide its edits.
+      if (vaultCache && stat.mtimeMs === vaultCacheMtimeMs) return ensureShopLoaded(vaultCache);
       const parsed = JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8')) as Partial<PortalVaultState>;
       const def = createDefaultVault();
       const legacyShopState = !parsed.shopMode || !parsed.shopSlotKey;
@@ -683,6 +685,7 @@ export function getVault(): PortalVaultState {
         shopOffers: Array.isArray(parsed.shopOffers) ? parsed.shopOffers : def.shopOffers,
       };
       vaultCache = merged;
+      vaultCacheMtimeMs = stat.mtimeMs;
       if (legacyShopState) {
         // Old vaults used a 24-hour in-memory counter. Move them to the 8 PM slot shop.
         applyAutoShopSlot(merged, getShopSlot(), 0);
@@ -690,6 +693,8 @@ export function getVault(): PortalVaultState {
       }
       return ensureShopLoaded(merged);
     }
+    vaultCache = null;
+    vaultCacheMtimeMs = 0;
   } catch {
     // Fallback to clean defaults
   }

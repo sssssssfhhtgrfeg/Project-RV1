@@ -92,6 +92,7 @@ struct NetPlayer {
     double LastMoveTime = 0.0;
     double ConnectedAt = 0.0;
     uint32_t LastSequence = 0;
+    uint32_t OutSequence = 0;
     uint32_t AcksSent = 0;
     std::string SelectedPlaylist;
     std::string PlatformId; // windows_pc, linux_steam_deck, mac_apple_silicon, xbox_series, ps5, ...
@@ -161,7 +162,7 @@ private:
     void Broadcast(NetMessageType type, const std::string& body, uint32_t except_player = 0);
     NetPlayer* FindPlayerLocked(uint32_t player_id);
     uint32_t AllocatePlayerIdLocked();
-    void ReadTransformFromController(ProjectR::UE::UObject* controller, FVector& location, FQuat& rotation,
+    bool ReadTransformFromController(ProjectR::UE::UObject* controller, FVector& location,
                                      FVector& velocity) const;
     void PumpSocket();
     void RunHookTick(double delta_seconds);

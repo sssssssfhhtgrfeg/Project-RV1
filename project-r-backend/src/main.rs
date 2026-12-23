@@ -164,7 +164,7 @@ async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     }))
 }
 
-fn effective_advertised_host(state: &AppState) -> String {
+pub(crate) fn effective_advertised_host(state: &AppState) -> String {
     let target = state
         .target_device
         .read()
@@ -2011,6 +2011,15 @@ async fn post_launcher_remote(
         if let Ok(mut dev_guard) = state.target_device.write() {
             *dev_guard = device;
         }
+        // An already-running backend must follow a target change (for example
+        // switching to Virtual Machine must switch the headless profile to vm).
+        state.orchestrator.set_profile_override(
+            if device == TargetDevicePlatform::VirtualMachine {
+                Some("vm")
+            } else {
+                None
+            },
+        );
     }
     if let Some(ref ip) = req.lan_host_ip {
         if is_private_lan_ipv4(ip) {

@@ -151,7 +151,8 @@ ProjectR::UE::UObject* FindClassCached(const std::string& class_name) {
     }
     auto& r = ProjectR::UE::ReflectionResolver::Instance();
     ProjectR::UE::UObject* cls = r.IsInitialized() ? r.FindClass(class_name) : nullptr;
-    {
+    if (cls) {
+        // Only cache hits; a miss early in startup must not poison later spawns.
         std::lock_guard<std::mutex> lock(mtx);
         cache[class_name] = cls;
     }
@@ -162,7 +163,7 @@ ProjectR::UE::UObject* FindClassCached(const std::string& class_name) {
 
 BotTier BotManager::TierForDefinition(const std::string& definition) {
     const std::string lower = Lower(definition);
-    if (Has(lower, "miniboss") || Has(lower, "miniboss") || Has(lower, "golem")) return BotTier::MiniBoss;
+    if (Has(lower, "miniboss") || Has(lower, "golem")) return BotTier::MiniBoss;
     if (Has(lower, "boss") || Has(lower, "stormking") || Has(lower, "midas") || Has(lower, "brutus") ||
         Has(lower, "skye") || Has(lower, "meowscles") || Has(lower, "deadpool") || Has(lower, "wolverine") ||
         Has(lower, "ironman") || Has(lower, "thor") || Has(lower, "mandalorian") || Has(lower, "predator") ||
@@ -525,7 +526,6 @@ void BotManager::OnBotKilled(uint32_t bot_id, ProjectR::UE::UObject* killer_cont
         for (const auto& drop : snapshot.DropItems) {
             ProjectR::UE::GiveItemToController(killer_controller, drop, 1, 0);
         }
-        auto& r = ProjectR::UE::ReflectionResolver::Instance();
         if (!snapshot.MedallionId.empty()) {
             std::string status;
             status = "ProjectR: boss " + snapshot.DisplayName + " dropped " + snapshot.MedallionId;

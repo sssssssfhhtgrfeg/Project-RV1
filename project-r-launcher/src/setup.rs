@@ -473,12 +473,9 @@ pub fn launch_offline_session(
 
     let target_device = cfg.platform.target_device;
     if target_device == TargetDevicePlatform::VirtualMachine {
-        if std::env::var("PROJECTR_PERF_PROFILE").map(|v| v.trim().is_empty()).unwrap_or(true) {
-            std::env::set_var("PROJECTR_PERF_PROFILE", "vm");
-        }
-        if std::env::var("PROJECTR_PLATFORM").map(|v| v.trim().is_empty()).unwrap_or(true) {
-            std::env::set_var("PROJECTR_PLATFORM", "virtual_machine");
-        }
+        // VM is a deliberate device choice: override inherited auto values.
+        std::env::set_var("PROJECTR_PERF_PROFILE", "vm");
+        std::env::set_var("PROJECTR_PLATFORM", "virtual_machine");
     }
 
     let backend_exe = exe_dir.join(if cfg!(windows) {
@@ -486,7 +483,15 @@ pub fn launch_offline_session(
     } else {
         "ProjectR-Backend"
     });
-    let backend_child = if backend_exe.exists() {
+    // Reuse a backend that is already healthy instead of spawning a second one
+    // that fails to bind and leaves the launcher tracking a dead process.
+    let backend_already_running = cfg
+        .admin_addr()
+        .parse()
+        .ok()
+        .map(|addr| std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250)).is_ok())
+        .unwrap_or(false);
+    let backend_child = if backend_exe.exists() && !backend_already_running {
         Some(
             Command::new(&backend_exe)
                 .spawn()

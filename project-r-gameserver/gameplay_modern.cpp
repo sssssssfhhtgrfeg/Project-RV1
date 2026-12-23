@@ -1053,10 +1053,10 @@ void GameplayModern::Tick(double delta_seconds) {
     // Storm / group reboots, overshield regeneration, DBNO timers, roll tumble recovery.
     struct Revive { std::string Account; };
     std::vector<std::string> to_revive;
+    const double now = GameModeManager::Instance().Runtime().Elapsed;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
         for (auto& [account, player] : Players_) {
-            const double now = GameModeManager::Instance().Runtime().Elapsed;
             if (player.OvershieldEnabled && !player.Dbno) {
                 const double since_damage = now - player.LastDamageTime;
                 if (since_damage >= player.OvershieldRegenDelay && player.Overshield < player.OvershieldMax) {
