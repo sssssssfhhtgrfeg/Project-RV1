@@ -185,7 +185,15 @@ interface AutoManifest {
   aesKeyCount: number;
   aesKeyFiles: string[];
   sourceDirs: string[];
-  files: { pak: number; utoc: number; ucas: number; total: number; scanned: number };
+  files: {
+    pak: number;
+    utoc: number;
+    ucas: number;
+    total: number;
+    scanned: number;
+    decryptedPak?: number;
+    decryptedUtoc?: number;
+  };
   cosmetics: AutoAsset[];
   passes: AutoAsset[];
   storefront: AutoAsset[];
@@ -1840,6 +1848,7 @@ export default function App() {
                   <div><dt>Files seen</dt><dd>{autoStatus?.manifest ? `${autoStatus.manifest.files.total} (${autoStatus.manifest.files.scanned} scanned)` : '—'}</dd></div>
                   <div><dt>PAK / UTOC / UCAS</dt><dd>{autoStatus?.manifest ? `${autoStatus.manifest.files.pak} / ${autoStatus.manifest.files.utoc} / ${autoStatus.manifest.files.ucas}` : '—'}</dd></div>
                   <div><dt>AES key files</dt><dd>{autoStatus?.manifest?.aesKeyCount ?? 0}</dd></div>
+                  <div><dt>Encrypted indexes opened</dt><dd>{autoStatus?.manifest ? `${autoStatus.manifest.files.decryptedPak ?? 0} PAK / ${autoStatus.manifest.files.decryptedUtoc ?? 0} UTOC` : '—'}</dd></div>
                 </dl>
                 {autoStatus?.manifest?.sourceDirs?.length ? (
                   <>
@@ -1890,7 +1899,7 @@ export default function App() {
                 {!autoStatus?.backendReachable ? (
                   <p className="pr-hint">The scan button needs the local backend on port 3551. Start ProjectR-Backend or launch an offline session.</p>
                 ) : null}
-                <p className="pr-hint">The scanner reads file names and embedded asset strings. It does not decrypt encrypted paks.</p>
+                <p className="pr-hint">The scanner opens encrypted PAK indexes with keys from <code>aes_keys.json</code> or <code>*.aes</code>. Encrypted UTOC indexes need the optional <code>retoc</code> tool on PATH or <code>PROJECTR_RETOC</code>. Keys stay in memory and are never saved to the manifest.</p>
               </article>
             </div>
 

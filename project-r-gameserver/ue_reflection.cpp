@@ -257,6 +257,20 @@ bool ReflectionResolver::IsObjectPointerPlausible(const UObject* obj) const {
     return true;
 }
 
+bool ReflectionResolver::IsValidObject(const UObject* obj) const {
+    if (!obj || !IsObjectPointerPlausible(obj)) return false;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(obj);
+    if (addr > kMaxReasonablePointer) return false;
+    // When GObjects is known, the object must also sit at its own InternalIndex.
+    if (GObjectsAddr_ && ObjectLayout_ != EObjectArrayLayout::Unknown) {
+        const int32_t idx = obj->InternalIndex;
+        if (idx < 0 || idx >= NumObjects()) return false;
+        UObject* by_index = ObjectAt(idx);
+        if (by_index && by_index != obj) return false;
+    }
+    return true;
+}
+
 bool ReflectionResolver::ProbeNamePool(uintptr_t addr) {
     if (!IsReadable(reinterpret_cast<const void*>(addr), 0x20)) return false;
 
@@ -644,19 +658,24 @@ UObject* ReflectionResolver::ObjectAt(int32_t index) const {
         if (!Read(reinterpret_cast<const void*>(base), chunks) || !chunks) return nullptr;
         const int32_t chunk_index = index / kChunkSize;
         const int32_t within = index % kChunkSize;
+        const uintptr_t table_entry = chunks + static_cast<uintptr_t>(chunk_index) * sizeof(void*);
+        if (!IsReadable(reinterpret_cast<const void*>(table_entry), sizeof(void*))) return nullptr;
         uintptr_t chunk = 0;
-        if (!Read(reinterpret_cast<const void*>(chunks + static_cast<uintptr_t>(chunk_index) * sizeof(void*)), chunk) ||
-            !chunk) {
+        if (!Read(reinterpret_cast<const void*>(table_entry), chunk) || !chunk) {
             return nullptr;
         }
+        const uintptr_t item_addr = chunk + static_cast<uintptr_t>(within) * sizeof(FUObjectItem);
+        if (!IsReadable(reinterpret_cast<const void*>(item_addr), sizeof(FUObjectItem))) return nullptr;
         UObject* obj = nullptr;
-        Read(reinterpret_cast<const void*>(chunk + static_cast<uintptr_t>(within) * sizeof(FUObjectItem)), obj);
+        Read(reinterpret_cast<const void*>(item_addr), obj);
         return obj;
     }
     uintptr_t items = 0;
     if (!Read(reinterpret_cast<const void*>(base), items) || !items) return nullptr;
+    const uintptr_t item_addr = items + static_cast<uintptr_t>(index) * sizeof(FUObjectItem);
+    if (!IsReadable(reinterpret_cast<const void*>(item_addr), sizeof(FUObjectItem))) return nullptr;
     UObject* obj = nullptr;
-    Read(reinterpret_cast<const void*>(items + static_cast<uintptr_t>(index) * sizeof(FUObjectItem)), obj);
+    Read(reinterpret_cast<const void*>(item_addr), obj);
     return obj;
 }
 
@@ -1151,7 +1170,9 @@ bool ReflectionResolver::GetNameProperty(const UObject* obj, const std::string& 
 // ---------------------------------------------------------------------------
 
 void ReflectionResolver::ProcessEvent(UObject* obj, UObject* function, void* params) const {
-    if (!obj || !function || !ProcessEventAddr_) return;
+    if (!obj || !function || !ProcessEventAddr_ || !Initialized_) return;
+    if (!IsValidObject(obj) || !IsValidObject(function)) return;
+    if (!EqualsIgnoreCase(GetClassName(function), "Function")) return;
     // Track the active object/function for the crash handler before entering
     // game code (GetObjectPath only performs safe reads).
     RecordReflectionOperation(GetObjectPath(obj), GetObjectPath(function));
@@ -1168,23 +1189,38 @@ bool ReflectionResolver::ResolveFunctionParams(const UObject* function, std::vec
     if (!function) return false;
     int32_t max_end = 0;
     for (const PropertyInfo& p : ListProperties(function)) {
-        if (p.Size <= 0 || p.Offset < 0 || p.Offset > 0x10000) continue;
+        if (p.Size <= 0 || p.Size > 0x10000 || p.Offset < 0 || p.Offset > 0x10000) continue;
+        if (p.Offset + p.Size > 0x10000) continue;
         out_params.push_back(p);
         max_end = std::max(max_end, p.Offset + p.Size);
         if (out_has_return && p.Name == "ReturnValue") *out_has_return = true;
     }
+    const int32_t declared = GetStructSize(function);
+    if (declared > 0 && declared <= 0x10000) {
+        max_end = std::max(max_end, declared);
+    }
     out_buffer_size = static_cast<int32_t>(AlignUp(std::max<int32_t>(max_end, 16), 16));
+    if (out_buffer_size > 0x10000) out_buffer_size = 0x10000;
     return !out_params.empty();
 }
 
 bool ReflectionResolver::CallFunctionOn(UObject* obj, UObject* function, const std::vector<FunctionArg>& args,
                                         std::vector<uint8_t>* out_params) const {
-    if (!obj || !function || !ProcessEventAddr_) return false;
+    if (!Initialized_ || !obj || !function || !ProcessEventAddr_) return false;
+    if (!IsValidObject(obj) || !IsValidObject(function)) return false;
+    if (!EqualsIgnoreCase(GetClassName(function), "Function")) return false;
     RecordReflectionOperation(GetObjectPath(obj), GetObjectPath(function));
     std::vector<PropertyInfo> params;
     int32_t buffer_size = 0;
     ResolveFunctionParams(function, params, buffer_size, nullptr);
-    std::vector<uint8_t> buffer(static_cast<size_t>(std::max(buffer_size, 16)), 0);
+    buffer_size = std::clamp(buffer_size, 16, 0x10000);
+    // A function with arguments needs a parsed parameter layout. If the layout
+    // cannot be resolved (new engine build or obfuscated names), skip the call
+    // instead of passing a zero-filled buffer that can crash ProcessEvent.
+    if (!args.empty() && params.empty()) return false;
+    if (buffer_size <= 0) return false;
+    std::vector<uint8_t> buffer(static_cast<size_t>(buffer_size), 0);
+    size_t matched_args = 0;
 
     for (size_t i = 0; i < args.size(); ++i) {
         const FunctionArg& arg = args[i];
@@ -1203,15 +1239,20 @@ bool ReflectionResolver::CallFunctionOn(UObject* obj, UObject* function, const s
         const size_t available = buffer.size() - static_cast<size_t>(target->Offset);
         const size_t prop_size = static_cast<size_t>(std::max(target->Size, 0));
         auto* dst = buffer.data() + target->Offset;
+        bool wrote = false;
         switch (arg.ArgKind) {
             case FunctionArg::Kind::Pointer:
                 if ((prop_size == 8 || prop_size == 0) && available >= sizeof(void*)) {
                     std::memcpy(dst, &arg.Pointer, sizeof(void*));
+                    wrote = true;
                 }
                 break;
             case FunctionArg::Kind::Int: {
                 const size_t width = std::min<size_t>({prop_size == 0 ? 8 : prop_size, 8, available});
-                if (width > 0) std::memcpy(dst, &arg.Integer, width);
+                if (width > 0) {
+                    std::memcpy(dst, &arg.Integer, width);
+                    wrote = true;
+                }
                 break;
             }
             case FunctionArg::Kind::Float:
@@ -1219,26 +1260,37 @@ bool ReflectionResolver::CallFunctionOn(UObject* obj, UObject* function, const s
                     if (available >= sizeof(double)) {
                         const double v = arg.Floating;
                         std::memcpy(dst, &v, sizeof(double));
+                        wrote = true;
                     }
                 } else if (available >= sizeof(float)) {
                     const float v = static_cast<float>(arg.Floating);
                     std::memcpy(dst, &v, sizeof(float));
+                    wrote = true;
                 }
                 break;
             case FunctionArg::Kind::Bool: {
-                const uint8_t v = arg.Boolean ? 1 : 0;
-                dst[0] = v;
+                if (prop_size >= 1 && available >= 1) {
+                    const uint8_t v = arg.Boolean ? 1 : 0;
+                    dst[0] = v;
+                    wrote = true;
+                }
                 break;
             }
             case FunctionArg::Kind::Raw: {
                 if (arg.RawData && arg.RawSize > 0) {
                     const size_t copy = std::min({arg.RawSize, prop_size == 0 ? arg.RawSize : prop_size, available});
-                    std::memcpy(dst, arg.RawData, copy);
+                    if (copy > 0) {
+                        std::memcpy(dst, arg.RawData, copy);
+                        wrote = true;
+                    }
                 }
                 break;
             }
         }
+        if (wrote) ++matched_args;
     }
+    // Refuse calls where none of the supplied arguments matched a real property.
+    if (!args.empty() && matched_args == 0) return false;
 
     ProcessEvent(obj, function, buffer.data());
     if (out_params) *out_params = buffer;

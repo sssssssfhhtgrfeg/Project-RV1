@@ -1523,7 +1523,20 @@ app.post('/api/vault/revoke', (req, res) => {
   res.json({ ok: true, vault });
 });
 
-app.post('/api/vault/equip', (req, res) => {
+async function syncBackendEquip(slot: string, templateId: string): Promise<boolean> {
+  const backend = await fetchBackendJson(
+    '/api/projectr/equip',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot, templateId }),
+    },
+    2500,
+  );
+  return backend.ok;
+}
+
+app.post('/api/vault/equip', async (req, res) => {
   if (!isAllowedRequestOrigin(req.headers.origin)) {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
@@ -1551,7 +1564,8 @@ app.post('/api/vault/equip', (req, res) => {
     return;
   }
   const vault = equipVaultItem(slot, templateId, 'Web Portal');
-  res.json({ ok: true, vault });
+  const backendSynced = await syncBackendEquip(slot, templateId);
+  res.json({ ok: true, vault, backendSynced });
 });
 
 app.get('/api/locker/cache-status', (_req, res) => {

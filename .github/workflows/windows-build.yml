@@ -371,9 +371,74 @@ jobs:
             exit 1
           }
 
+  bundles-linux:
+    name: Seven bundles on ubuntu-latest (real Linux binaries)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build tools and GUI libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev pkg-config zip python3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build all seven bundles (build_release.sh)
+        run: bash build_release.sh
+
+      - name: Upload Linux and utility bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-Linux-SteamDeck
+          path: |
+            dist/ProjectR-Linux-SteamDeck.tar.gz
+            dist/ProjectR-Xbox-DevMode.zip
+            dist/ProjectR-PS4-PS5-JB.zip
+            dist/ProjectR-iOS-iPhone-iPad.zip
+            dist/ProjectR-Android-APK.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  bundles-macos:
+    name: macOS bundle on macos-latest (Apple Silicon)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust (Apple Silicon)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build all seven bundles (build_release.sh)
+        env:
+          PROJECTR_MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          PROJECTR_MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          PROJECTR_MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          PROJECTR_MACOS_NOTARY_PROFILE: ${{ secrets.MACOS_NOTARY_PROFILE }}
+        run: bash build_release.sh
+
+      - name: Upload macOS bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-Mac-AppleSilicon
+          path: dist/ProjectR-Mac-AppleSilicon.zip
+          if-no-files-found: error
+          retention-days: 14
+
   release:
-    name: Publish GitHub Release (tag)
-    needs: build-windows
+    name: Publish GitHub Release (tag + latest)
+    needs: [ build-windows, bundles-linux, bundles-macos ]
     if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
@@ -395,6 +460,18 @@ jobs:
         with:
           name: windows-release-exes
           path: release-assets/exes
+
+      - name: Download Linux and utility bundle artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ProjectR-Linux-SteamDeck
+          path: release-assets
+
+      - name: Download macOS bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ProjectR-Mac-AppleSilicon
+          path: release-assets
 
       - name: Extract easy install files
         run: |
@@ -426,27 +503,63 @@ jobs:
             echo "::error::Missing release notes file $notes."
             exit 1
           fi
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            if [ "$tag" = "latest" ]; then
-              if ! gh release create latest --target "$GITHUB_SHA" --title "Project R (latest)" --notes-file "$notes" --latest; then
-                gh release view latest >/dev/null 2>&1 || { echo "::error::Could not create or find release latest."; exit 1; }
-              fi
-            elif ! gh release create "$tag" --verify-tag --title "Project R $tag" --notes-file "$notes"; then
-              gh release view "$tag" >/dev/null 2>&1 || { echo "::error::Could not create or find release $tag."; exit 1; }
-            fi
-          elif [ "$tag" = "latest" ]; then
-            gh release edit latest --notes-file "$notes" --latest
-          else
-            gh release edit "$tag" --notes-file "$notes"
-          fi
           shopt -s nullglob
           zip="release-assets/ProjectR-Windows-PC-Handheld.zip"
           exes=(release-assets/exes/*)
           easy=(release-assets/easy/*)
-          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ] || [ "${#easy[@]}" -lt 5 ]; then
-            echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]}, easy files: ${#easy[@]})."
+          unix_assets=(
+            release-assets/ProjectR-Linux-SteamDeck.tar.gz
+            release-assets/ProjectR-Mac-AppleSilicon.zip
+            release-assets/ProjectR-Xbox-DevMode.zip
+            release-assets/ProjectR-PS4-PS5-JB.zip
+            release-assets/ProjectR-iOS-iPhone-iPad.zip
+            release-assets/ProjectR-Android-APK.zip
+          )
+          missing=0
+          for f in "${unix_assets[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing release asset $f"
+              missing=1
+            fi
+          done
+          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ] || [ "${#easy[@]}" -lt 5 ] || [ "$missing" -ne 0 ]; then
+            echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]}, easy files: ${#easy[@]}, unix missing: $missing)."
             exit 1
           fi
-          files=("$zip" "${exes[@]}" "${easy[@]}")
-          gh release upload "$tag" "${files[@]}" --clobber
+          files=("$zip" "${exes[@]}" "${easy[@]}" "${unix_assets[@]}")
+          # This repository uses immutable releases: assets cannot be changed after
+          # publish, and an immutable tag name cannot be reused. Rolling builds
+          # therefore use a fresh version tag, become the Latest release, and the
+          # old empty "latest" tag release is retired. The stable download URL
+          # /releases/latest/download/<asset> follows the Latest flag.
+          if [ "$tag" = "latest" ]; then
+            base_version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
+            base_version="${base_version:-0.0.0}"
+            tag="v${base_version}-build.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Project R v${base_version} (build ${GITHUB_RUN_NUMBER})" --notes-file "$notes"
+            gh release upload "$tag" "${files[@]}" --clobber
+            asset_count=$(gh release view "$tag" --json assets --jq '.assets | length')
+            echo "Draft $tag asset count: $asset_count (expected ${#files[@]})."
+            if [ "$asset_count" -lt "${#files[@]}" ]; then
+              echo "::error::Draft release $tag is missing assets ($asset_count < ${#files[@]})."
+              exit 1
+            fi
+            gh release edit "$tag" --draft=false --latest
+            if gh release view latest >/dev/null 2>&1; then
+              gh release delete latest --yes --cleanup-tag || true
+            fi
+          else
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "::error::Release $tag already exists. Immutable release assets cannot be changed; push a new tag."
+              exit 1
+            fi
+            gh release create "$tag" --draft --verify-tag --target "$GITHUB_SHA" --title "Project R $tag" --notes-file "$notes"
+            gh release upload "$tag" "${files[@]}" --clobber
+            asset_count=$(gh release view "$tag" --json assets --jq '.assets | length')
+            if [ "$asset_count" -lt "${#files[@]}" ]; then
+              echo "::error::Draft release $tag is missing assets ($asset_count < ${#files[@]})."
+              exit 1
+            fi
+            gh release edit "$tag" --draft=false
+          fi
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"

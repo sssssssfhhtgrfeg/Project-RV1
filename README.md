@@ -28,7 +28,7 @@ No anti-cheat runs. Keep the backend on `127.0.0.1` unless you use the private-L
 4. Send `listassets weapons`. A `done` row with `Applied in ProjectR_GS: listassets weapons` means the command bridge works.
 5. Start or join a match. Try `god`, `infammo`, `spawnbot 10`, `spawnboss Boss_Titan`, `hirenpc`, `spawnvehicle <VehicleName>`, or `cheatscript god; infammo; timescale 1.5`.
 6. Read each result. A failed command shows `error`. Check the arguments and make sure both DLLs are loaded.
-7. Edit the locker and shop before launch. Restart the session if you change them while in game.
+7. Locker and shop edits send an XMPP `com.epicgames.mcp.profile_updated` refresh to the open lobby. If the lobby does not change, restart the session.
 
 See [When you load into Fortnite](#when-you-load-into-fortnite) for the full tutorial and [Console command bridge](#console-command-bridge) for the command list.
 
@@ -58,6 +58,21 @@ Project R has **no anti-cheat**. The anti-cheat engine, module scans, heartbeats
 - Old endpoints `POST /api/projectr/shield/session`, `POST /api/projectr/shield/heartbeat` and `GET /api/projectr/shield/scores` are removed. Manual moderation endpoints `POST /api/projectr/shield/ban`, `DELETE /api/projectr/shield/ban/:account_id`, `POST /api/projectr/shield/crash` and `GET /api/projectr/shield/crashes` remain.
 - The hook keeps the offline redirect, TLS and EOS session stubs and Pak/IoStore signature bypass. It does not block DLL loads or threads.
 - The admin bearer token comes from `PROJECTR_ADMIN_TOKEN` or a generated `pr_admin_*` token printed in the backend log. There is no default secret.
+
+## Multiplayer with friends (current status)
+
+**Not yet verified for a real two-player Fortnite session. Do not advertise friend multiplayer as finished.**
+
+What exists now:
+
+- Local friends, presence, party, invite, matchmaking ticket/session, and custom-match routes in the backend.
+- A C++ LAN UDP relay (`GameServerNet`) that shares party teams for connected relay players and test tools.
+
+Current limits:
+
+- `POST /account/api/oauth/token` always signs in as `ProjectR_OfflineUser`. Two clients on the same backend share one account. Separate backends do not share parties, friends, or matchmaking tickets.
+- No live test has joined two Fortnite clients through the backend, EOS party, or matchmaking. The C++ LAN relay is not a substitute for Fortnite replication.
+- Real friend sessions need per-client account mapping, shared session routing, and a live two-client test per Fortnite era. Until then, treat multiplayer as experimental and local-test only.
 
 ## Virtual machine support
 
@@ -94,7 +109,7 @@ Use this tutorial after the client reaches the lobby. The launcher has already s
    - `setgravity 0.5`, `timescale 1.5`, `skiptostorm 3`, `botsfreeze 1`.
    - `cheatscript god; infammo; timescale 1.5`: run several commands in one line.
 6. **Read the result.** Each command moves from `queued` to `dispatched` to `done` or `error`. If a command fails, check the arguments and make sure both DLLs are loaded in the game process.
-7. **Profile and shop changes.** Edit the locker and shop before launch. If you change them while in game, restart the session so the client loads the new profile.
+7. **Profile and shop changes.** Edit the locker and shop in the portal, Discord bot, or backend. The backend sends an XMPP `com.epicgames.mcp.profile_updated` refresh so the open lobby reloads the Athena profile. Live Fortnite hot-reload is not yet tested here; if the lobby does not change, restart the session.
 
 The live in-game call path needs a real Fortnite client with both DLLs. It was not tested in this build environment. See [Verification status and limits](#verification-status-and-limits).
 
@@ -107,7 +122,7 @@ New build files are indexed automatically. The scanner runs from the backend wat
 - `.pak`, `.utoc`, and `.ucas` files in `PROJECTR_FORTNITE_DIR`, `ProjectR_Data/builds`, `ProjectR_Data/paks`, `data/fortnite`, and any folder you pass explicitly.
 - AES key files such as `aes_keys.json`, `AESKeys.json`, and `*.aes`. Only the count and file names are stored; key values are never written to the manifest.
 
-The scanner reads file names and bounded printable ASCII/UTF-16LE strings inside the files. It does **not** decrypt encrypted containers. Provide key files with your build when the game needs them.
+The scanner reads file names, bounded printable ASCII/UTF-16LE strings, and decrypted directory indexes. Encrypted `.pak` indexes open with keys loaded from `aes_keys.json` / `*.aes` through the `unpak` reader. Encrypted `.utoc` directory indexes open when the optional [retoc](https://github.com/trumank/retoc) binary is on `PATH`, next to the backend, or set with `PROJECTR_RETOC`. Keys stay in memory only. Oodle-compressed chunk contents are not decoded for extra strings; asset names from the directory index are still indexed.
 
 **What it indexes**
 
@@ -346,7 +361,7 @@ PROJECTR_LAN_IP=127.0.0.1 bash build_release.sh
 - Rust workspace check and backend/shared tests pass locally. Launcher and hook tests pass locally.
 - The portal passes `npm run lint` and `npm run build`.
 - The C++ sources compile and link in the local cross-compile and stub test setup, and the E2E runner passes its offline checks. A real Windows MSVC build and a real Fortnite client were **not** run here.
-- The scanner extracts names from file names and embedded strings. It does not decrypt encrypted `.pak`, `.utoc`, or `.ucas` files.
+- The scanner extracts names from file names, embedded strings, decrypted `.pak` indexes (`unpak`), and `.utoc` indexes when the optional `retoc` sidecar is installed. Oodle-compressed contents are not decoded; add `retoc` when you need encrypted IoStore names.
 - Hook signature patterns, DLL injection, reflection commands, inventory changes, and the console bridge call into `ProjectR_GS.dll` were **not** tested in a live game. The bridge queue, hook poll parser, and result flow were tested on loopback. Check the live path with the build you supply.
 - The static site and portal were checked with local builds. No public release upload or signing step was run from this environment.
 

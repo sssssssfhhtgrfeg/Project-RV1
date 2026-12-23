@@ -144,6 +144,24 @@ function formatLockerCountLabel(v: ReturnType<typeof getVault>): string {
   return `${v.grantedItems.length.toLocaleString()} Locker Items`;
 }
 
+async function syncBackendEquip(slot: string, templateId: string): Promise<boolean> {
+  const base = (
+    process.env['PROJECTR_BACKEND_URL'] ||
+    `http://127.0.0.1:${process.env['PROJECTR_HTTP_PORT'] || '3551'}`
+  ).replace(/\/+$/, '');
+  try {
+    const resp = await fetch(`${base}/api/projectr/equip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot, templateId }),
+      signal: AbortSignal.timeout(2500),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function runCommandAgainstVault(
   commandName: string,
   options: InteractionOption[],
@@ -567,6 +585,7 @@ async function runCommandAgainstVault(
       let vault = getVault();
       if (slot && tid) {
         vault = equipVaultItem(slot, tid, actor);
+        await syncBackendEquip(slot, tid);
         return {
           title: `Equipped ${LOADOUT_SLOT_LABELS[slot]}: ${labelFor(tid, vault)}`,
           description: [
