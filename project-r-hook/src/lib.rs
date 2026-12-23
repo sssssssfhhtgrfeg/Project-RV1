@@ -48,6 +48,7 @@ pub extern "C" fn ProjectR_Hook_Init() -> bool {
 pub extern "C" fn ProjectR_Hook_Shutdown() {
     INITIALIZED.store(false, Ordering::SeqCst);
     ACTIVE_HOOK_COUNT.store(0, Ordering::SeqCst);
+    shield_guard::revoke_admin_bypass();
     #[cfg(windows)]
     {
         trainer::win::stop_hotkey_watcher();
@@ -62,7 +63,7 @@ pub extern "C" fn ProjectR_Hook_GetTargetUrl() -> *const c_char {
 
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_VerifyExports() -> u32 {
-    7 // Number of ProjectR_Hook_* exported symbols
+    9 // Number of ProjectR_Hook_* exported symbols
 }
 
 #[no_mangle]
@@ -70,20 +71,31 @@ pub extern "C" fn ProjectR_Hook_GetActiveCount() -> usize {
     ACTIVE_HOOK_COUNT.load(Ordering::Relaxed)
 }
 
+/// Pure admin token check. It never grants a bypass or changes guard state.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_VerifyAdminSecret(secret_ptr: *const c_char) -> bool {
     if secret_ptr.is_null() {
         return false;
     }
     let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
-    #[cfg(windows)]
-    {
-        return shield_guard::win::authorize_admin_secret(&secret);
+    shield_guard::verify_admin_secret(&secret)
+}
+
+/// Grant a 15-minute admin bypass after verifying the token. Kept separate
+/// from `ProjectR_Hook_VerifyAdminSecret` so a check has no side effect.
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_AuthorizeAdmin(secret_ptr: *const c_char) -> bool {
+    if secret_ptr.is_null() {
+        return false;
     }
-    #[cfg(not(windows))]
-    {
-        shield_guard::verify_admin_secret(&secret)
-    }
+    let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
+    shield_guard::authorize_admin_bypass(&secret)
+}
+
+/// Clear the in-process admin bypass immediately.
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_RevokeAdmin() {
+    shield_guard::revoke_admin_bypass();
 }
 
 #[no_mangle]

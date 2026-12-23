@@ -1,7 +1,9 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 static SHIELD_ACTIVE: AtomicBool = AtomicBool::new(true);
 static BLOCKED_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+static ADMIN_BYPASS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+const ADMIN_BYPASS_TTL_MS: u64 = 15 * 60 * 1000;
 
 const BLOCKED_MODULES: &[&str] = &[
     "cheatengine",
@@ -30,8 +32,8 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Authorized admin/trainer bypass uses the runtime admin token only. There is
-/// no hardcoded secret.
+/// Verify the runtime admin token. This is pure: a successful check never
+/// grants or extends a bypass.
 pub fn verify_admin_secret(secret: &str) -> bool {
     if secret.is_empty() {
         return false;
@@ -42,6 +44,43 @@ pub fn verify_admin_secret(secret: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Grant a short-lived admin bypass after a successful secret check. The
+/// bypass is bound to this process for at most 15 minutes and is cleared on
+/// shutdown or by `revoke_admin_bypass`.
+pub fn authorize_admin_bypass(secret: &str) -> bool {
+    if !verify_admin_secret(secret) {
+        return false;
+    }
+    ADMIN_BYPASS_UNTIL_MS.store(
+        now_unix_ms().saturating_add(ADMIN_BYPASS_TTL_MS),
+        Ordering::SeqCst,
+    );
+    true
+}
+
+pub fn revoke_admin_bypass() {
+    ADMIN_BYPASS_UNTIL_MS.store(0, Ordering::SeqCst);
+}
+
+pub fn admin_bypass_active() -> bool {
+    let until = ADMIN_BYPASS_UNTIL_MS.load(Ordering::Relaxed);
+    if until == 0 {
+        return false;
+    }
+    if now_unix_ms() >= until {
+        ADMIN_BYPASS_UNTIL_MS.store(0, Ordering::Relaxed);
+        return false;
+    }
+    true
 }
 
 /// Only known cheat/injector modules are blocked. OS, hardware, handheld,
@@ -62,6 +101,7 @@ pub fn set_shield_enabled(enabled: bool) {
 /// The automatic guard is on by default and can be turned off with
 /// `PROJECTR_ANTICHEAT_ENABLED=0/false/off/no`.
 pub fn init_from_env() {
+    revoke_admin_bypass();
     let enabled = match std::env::var("PROJECTR_ANTICHEAT_ENABLED") {
         Ok(raw) => !matches!(
             raw.trim().to_ascii_lowercase().as_str(),
@@ -93,6 +133,22 @@ mod tests {
     fn no_hardcoded_admin_secret() {
         assert!(!verify_admin_secret("projectr_v31_40_admin_secret"));
         assert!(!verify_admin_secret(""));
+        assert!(!authorize_admin_bypass("projectr_v31_40_admin_secret"));
+        assert!(!admin_bypass_active());
+    }
+
+    #[test]
+    fn admin_verification_is_pure_and_bypass_is_revocable() {
+        std::env::set_var("PROJECTR_ADMIN_TOKEN", "unit_test_admin_token");
+        assert!(verify_admin_secret("unit_test_admin_token"));
+        assert!(!admin_bypass_active(), "verification must not grant a bypass");
+        assert!(!authorize_admin_bypass("wrong"));
+        assert!(authorize_admin_bypass("unit_test_admin_token"));
+        assert!(admin_bypass_active());
+        revoke_admin_bypass();
+        assert!(!admin_bypass_active());
+        assert!(verify_admin_secret("unit_test_admin_token"));
+        std::env::remove_var("PROJECTR_ADMIN_TOKEN");
     }
 
     #[test]
@@ -106,7 +162,7 @@ mod tests {
 
 #[cfg(windows)]
 pub mod win {
-    use super::{is_blocked_module_name, verify_admin_secret, BLOCKED_ATTEMPTS, SHIELD_ACTIVE};
+    use super::{admin_bypass_active, is_blocked_module_name, BLOCKED_ATTEMPTS, SHIELD_ACTIVE};
     use retour::GenericDetour;
     use std::ffi::c_void;
     use std::sync::OnceLock;
@@ -131,18 +187,8 @@ pub mod win {
     /// Original LdrLoadDll target, set before the detour is enabled so a
     /// concurrent load during install can always pass through safely.
     static ORIGINAL_LDR_LOAD_DLL: OnceLock<LdrLoadDllFn> = OnceLock::new();
-    static ADMIN_WHITELISTED: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
 
     const STATUS_ACCESS_DENIED: i32 = -1073741790; // 0xC0000022
-
-    pub fn authorize_admin_secret(secret: &str) -> bool {
-        let ok = verify_admin_secret(secret);
-        if ok {
-            ADMIN_WHITELISTED.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        ok
-    }
 
     unsafe extern "system" fn hooked_ldr_load_dll(
         path_to_file: *const u16,
@@ -151,7 +197,7 @@ pub mod win {
         module_handle: *mut *mut c_void,
     ) -> i32 {
         if SHIELD_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
-            && !ADMIN_WHITELISTED.load(std::sync::atomic::Ordering::Relaxed)
+            && !admin_bypass_active()
             && !module_file_name.is_null()
         {
             let ustr = &*module_file_name;

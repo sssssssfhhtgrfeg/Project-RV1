@@ -1697,7 +1697,11 @@ pub fn scan_auto_update_manifest(
                 }
             }
         }
-        if let Some(fp) = fingerprint {
+        // A .utoc that did not index (missing retoc, key opt-in off, timeout,
+        // or exhausted budget) must not be cached as final. Leaving it out lets
+        // the next scan retry it with a fresh budget.
+        let skip_cache = lower.ends_with(".utoc") && !indexed;
+        if let (Some(fp), false) = (fingerprint, skip_cache) {
             new_cache.insert(
                 path_str.clone(),
                 AutoUpdateScanCacheEntry {
@@ -1760,9 +1764,10 @@ pub fn merge_manifests(previous: Option<&AutoUpdateManifest>, fresh: AutoUpdateM
     merge_category(&mut merged.gameplay.vehicles, fresh.gameplay.vehicles);
     merge_category(&mut merged.gameplay.sidekicks, fresh.gameplay.sidekicks);
     merge_category(&mut merged.gameplay.abilities, fresh.gameplay.abilities);
-    for (path, entry) in fresh.file_cache {
-        merged.file_cache.insert(path, entry);
-    }
+    // The fresh scan already carries forward every reusable entry. Replacing
+    // the cache drops entries for deleted files (for example a removed AES key
+    // file) so they cannot force rescans on every later scan.
+    merged.file_cache = fresh.file_cache;
     merged.aes_key_files.sort();
     merged.source_dirs.sort();
     recount_manifest(&mut merged);
@@ -2027,6 +2032,31 @@ mod tests {
         // Keep second used for clarity that merge_manifests preserves the cache.
         second = merge_manifests(Some(&first), second);
         assert!(second.file_cache.contains_key(&first_key));
+    }
+
+    #[test]
+    fn failed_utoc_is_rechecked_and_merge_drops_deleted_cache_entries() {
+        let dir = std::env::temp_dir().join(format!("projectr_auto_utoc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let utoc_path = dir.join("broken.utoc");
+        fs::write(&utoc_path, b"not a real container").unwrap();
+        let utoc_key = utoc_path.to_string_lossy().to_string();
+
+        let first = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        assert!(!first.file_cache.contains_key(&utoc_key), "failed .utoc must not be cached as final");
+        let second = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&first));
+        assert!(!second.file_cache.contains_key(&utoc_key));
+
+        let mut previous = first.clone();
+        previous.file_cache.insert(
+            "deleted-key-file.aes".to_string(),
+            AutoUpdateScanCacheEntry::default(),
+        );
+        let merged = merge_manifests(Some(&previous), second.clone());
+        assert!(!merged.file_cache.contains_key("deleted-key-file.aes"), "deleted cache entry must be dropped");
+        assert_eq!(merged.file_cache.len(), second.file_cache.len());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

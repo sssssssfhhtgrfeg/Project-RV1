@@ -183,8 +183,10 @@ impl Platform {
         if has("android") {
             return Self::Android;
         }
+        // Do not match a bare "apple": Chrome/Edge/Electron/WebView2 UAs on
+        // Windows and Linux contain "AppleWebKit".
         if has("crossover") || has("cxoffice") || has("gptk") || has("rosetta") || has("macintosh")
-            || has("mac os") || has("macos") || has("apple")
+            || has("mac os") || has("macos") || has("apple silicon")
         {
             return Self::MacAppleSilicon;
         }
@@ -816,6 +818,39 @@ impl ShieldEngine {
             self.verify_token(&report.session_token, &report.account_id, platform, now_unix, false)
         };
         let token_ok = token_result.is_ok();
+        if !token_ok {
+            // Reject before any module/heartbeat checks, scoring, last_move or
+            // other state mutation. An unauthenticated caller must not be able
+            // to add suspicion to an account by naming a blocked module.
+            let why = token_result.err().unwrap_or_default();
+            let suspicion = self
+                .players
+                .lock()
+                .unwrap()
+                .get(&report.account_id)
+                .map(|s| s.score)
+                .unwrap_or(0);
+            return Verdict {
+                allowed: false,
+                action: "reject".to_string(),
+                suspicion,
+                delta: 0,
+                flags: vec![Flag {
+                    code: "invalid_session_token".to_string(),
+                    weight: 0,
+                    detail: why.clone(),
+                }],
+                exemptions: Vec::new(),
+                flagged_modules: Vec::new(),
+                mode: platform.trust_mode().to_string(),
+                platform: platform.id().to_string(),
+                platform_icon: platform.icon().to_string(),
+                normalized_dt_ms: dt.normalized_total_ms,
+                spike_count: dt.spike_count,
+                token_ok: false,
+                message: why,
+            };
+        }
 
         // 2. Module inspection runs on every platform. Only names in
         // `blocked_names` can flag; unknown or platform/VM modules never do.
@@ -839,16 +874,7 @@ impl ShieldEngine {
         state.updated_at_ms = now_unix_ms;
         state.platform = platform;
         state.last_flags = flags.iter().map(|f| f.code.clone()).collect();
-        let (allowed, action, message) = if !token_ok {
-            // Token problems always reject the heartbeat, but do not add score:
-            // expired tokens are a normal reconnect case.
-            let why = token_result.err().unwrap_or_default();
-            flags.insert(
-                0,
-                Flag { code: "invalid_session_token".to_string(), weight: 0, detail: why.clone() },
-            );
-            (false, "reject".to_string(), why)
-        } else if state.score >= self.config.scoring.ban_threshold {
+        let (allowed, action, message) = if state.score >= self.config.scoring.ban_threshold {
             (false, "ban".to_string(), "Suspicion score reached the ban threshold.".to_string())
         } else if state.score >= self.config.scoring.kick_threshold {
             (false, "kick".to_string(), "Suspicion score reached the kick threshold.".to_string())
@@ -1041,7 +1067,8 @@ impl ShieldEngine {
                     }
                 }
             }
-            if mv.pos.iter().any(|c| !c.is_finite() || c.abs() > 600_000.0) {
+            let position_valid = mv.pos.iter().all(|c| c.is_finite() && c.abs() <= 600_000.0);
+            if !position_valid {
                 flags.push(Flag {
                     code: "world_bounds".to_string(),
                     weight: 70,
@@ -1049,9 +1076,13 @@ impl ShieldEngine {
                 });
             }
             let st = players.entry(report.account_id.clone()).or_default();
-            let grace = st.last_move.as_ref().map(|p| p.grace_until_unix_ms).unwrap_or(0);
-            let grace = if safe_flag { now_unix_ms + self.config.movement.teleport_grace_ms as i64 } else { grace };
-            st.last_move = Some(LastMove { pos: mv.pos, at_unix_ms: now_unix_ms, grace_until_unix_ms: grace });
+            // Only a finite in-bounds position becomes the next baseline. A NaN
+            // or Inf sample must never poison later movement comparisons.
+            if position_valid {
+                let grace = st.last_move.as_ref().map(|p| p.grace_until_unix_ms).unwrap_or(0);
+                let grace = if safe_flag { now_unix_ms + self.config.movement.teleport_grace_ms as i64 } else { grace };
+                st.last_move = Some(LastMove { pos: mv.pos, at_unix_ms: now_unix_ms, grace_until_unix_ms: grace });
+            }
         }
 
         // --- Combat traces ---
@@ -1669,6 +1700,68 @@ mod tests {
         assert!(normal.normalized_total_ms < normal.raw_total_ms);
         assert!(trans.normalized_total_ms >= normal.normalized_total_ms);
         assert!(trans.spike_ratio > normal.spike_ratio);
+    }
+
+    #[test]
+    fn webkit_user_agents_are_not_misdetected_as_macos() {
+        let win_chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+        let linux_chrome = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+        let mac_chrome = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+        assert_eq!(Platform::detect(win_chrome, None), Platform::WindowsPc);
+        assert_eq!(Platform::detect(linux_chrome, None), Platform::Linux);
+        assert_eq!(Platform::detect(mac_chrome, None), Platform::MacAppleSilicon);
+        assert_eq!(Platform::detect("Mozilla/5.0 AppleWebKit/537.36 Electron/33", None), Platform::Other);
+    }
+
+    #[test]
+    fn forged_token_does_not_add_suspicion_or_store_movement() {
+        let e = engine();
+        let mut forged = base_report("victim1", Platform::WindowsPc, "forged.token");
+        forged.source = "client".into();
+        forged.modules = vec![ModuleInfo { name: "CheatEngine70.dll".into(), ..Default::default() }];
+        forged.movement = Some(MovementSample { pos: [100.0, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
+        let bad = e.evaluate(&forged, NOW_MS);
+        assert_eq!(bad.action, "reject");
+        assert_eq!(bad.delta, 0);
+        assert_eq!(bad.suspicion, 0);
+        assert!(bad.flagged_modules.is_empty(), "unauthenticated module list must be ignored");
+        assert!(e.suspicion_snapshot().is_empty(), "reject must not create player state");
+
+        let tok = token(&e, "victim1", Platform::WindowsPc);
+        let mut clean = base_report("victim1", Platform::WindowsPc, &tok);
+        clean.source = "client".into();
+        clean.movement = Some(MovementSample { pos: [100.0, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
+        let ok = e.evaluate(&clean, NOW_MS + 1000);
+        assert!(ok.allowed, "{:?}", ok.flags);
+        assert_eq!(ok.suspicion, 0);
+    }
+
+    #[test]
+    fn non_finite_position_is_not_stored_as_last_move() {
+        let e = engine();
+        let tok = token(&e, "nanmove", Platform::WindowsPc);
+        let mut report = base_report("nanmove", Platform::WindowsPc, &tok);
+        report.source = "client".into();
+        report.movement = Some(MovementSample { pos: [0.0, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
+        let first = e.evaluate(&report, NOW_MS);
+        assert!(first.allowed, "{:?}", first.flags);
+
+        report.movement = Some(MovementSample { pos: [f64::NAN, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
+        let bad = e.evaluate(&report, NOW_MS + 1000);
+        assert!(bad.flags.iter().any(|f| f.code == "world_bounds"), "{:?}", bad.flags);
+        {
+            let players = e.players.lock().unwrap();
+            let stored = players.get("nanmove").and_then(|s| s.last_move.as_ref()).expect("finite baseline kept");
+            assert!(stored.pos.iter().all(|c| c.is_finite()));
+            assert_eq!(stored.pos, [0.0, 0.0, 0.0]);
+        }
+
+        // A later in-bounds position is measured against the last finite sample.
+        report.movement = Some(MovementSample { pos: [1000.0, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
+        let next = e.evaluate(&report, NOW_MS + 2000);
+        assert!(next.allowed, "{:?}", next.flags);
+        let players = e.players.lock().unwrap();
+        assert_eq!(players.get("nanmove").and_then(|s| s.last_move.as_ref()).map(|m| m.pos), Some([1000.0, 0.0, 0.0]));
     }
 
     #[test]

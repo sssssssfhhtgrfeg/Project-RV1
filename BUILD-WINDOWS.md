@@ -206,8 +206,9 @@ otherwise. Stop and fix on the first failure.
 - [ ] `target\release\ProjectR-Launcher.exe`, `ProjectR-Backend.exe`,
       `ProjectR-Bot.exe`, `ProjectR-Shield.exe`, `ProjectR_Hook.dll` exist.
 - [ ] `dumpbin /exports target\release\ProjectR_Hook.dll` lists
-      `ProjectR_Hook_VerifyExports`, `ProjectR_Hook_GetTargetUrl`, and
-      `ProjectR_Hook_Init` (among the 7 `ProjectR_Hook_*` exports).
+      `ProjectR_Hook_VerifyExports`, `ProjectR_Hook_GetTargetUrl`,
+      `ProjectR_Hook_AuthorizeAdmin`, `ProjectR_Hook_RevokeAdmin`, and
+      `ProjectR_Hook_Init` (among the 9 `ProjectR_Hook_*` exports).
 - [ ] Copy the five files above plus `ProjectR.toml` and `projectr_anticheat.toml` into one test folder
       (or use the extracted Windows zip), then run from that folder:
       ```powershell
