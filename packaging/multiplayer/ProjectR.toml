@@ -1,0 +1,92 @@
+# Project R Multiplayer edition config.
+# Separate ports and data folder from the offline edition, so both can run on one PC.
+[project]
+name = "Project R Multiplayer"
+edition = "OT1 (Alpha) - Current Season (v44.10) - Multiplayer"
+build_version = "44.10"
+supported_version_range = "OT1 - 44.10"
+auto_detect_client_version = true
+engine_version = "UE 4.10 - UE 5.6"
+mode = "multiplayer"
+progression_mode = "progression"
+
+[network]
+bind_address = "127.0.0.1"
+http_eos_port = 3651
+xmpp_ws_port = 3652
+admin_api_port = 3653
+gameserver_udp_port = 7778
+net_tick_rate = 60
+
+[storage]
+database_dir = "./multiplayer_data"
+database_file = "./multiplayer_data/projectr_vault.redb"
+pak_data_dir = "./multiplayer_data"
+
+[launcher]
+game_executable = "FortniteClient-Win64-Shipping.exe"
+hook_dll = "ProjectR_Hook.dll"
+gameserver_dll = "ProjectR_GS.dll"
+discord_bridge = "ProjectR-Bot.exe"
+backend_executable = "ProjectR-Backend.exe"
+
+[economy]
+starting_vbucks = 0
+starting_return_tickets = 3
+reward_per_elim = 50
+reward_per_win = 500
+reward_per_stw_mission = 200
+reward_per_creative_15m = 75
+
+[shop_ai]
+rotation_hours = 24
+rotation_hour = 20
+daily_slots = 12
+featured_slots = 8
+curated_bundle_slots = 4
+
+[shield]
+enabled = true
+enforce_loopback_only = true
+verify_dll_signatures = true
+telemetry_interval_secs = 15
+
+[anticheat]
+enabled = true
+config_file = "projectr_anticheat.toml"
+token_secret_env = "PROJECTR_SHIELD_SECRET"
+admin_token_env = "PROJECTR_ADMIN_TOKEN"
+
+[discord]
+enabled = false
+client_id = "1584899856286097502"
+guild_id = ""
+bot_token_env = "DISCORD_BOT_TOKEN"
+ipc_port = 3654
+presence_update_secs = 15
+
+[platform]
+target_device = "windows_desktop"
+lan_bridge_enabled = false
+lan_host_ip = "127.0.0.1"
+display_preset = "auto"
+
+[orchestrator]
+enabled = true
+headless_executable = "FortniteClient-Win64-Shipping.exe"
+headless_args = ["-nullrhi", "-nosound"]
+base_udp_port = 7780
+max_instances = 8
+health_interval_secs = 5
+startup_grace_secs = 20
+log_dir = "./multiplayer_data/orchestrator_logs"
+
+[bridge]
+enabled = false
+bind_address = "127.0.0.1"
+lan_ip = "127.0.0.1"
+dns_port = 53
+http_port = 80
+https_port = 443
+upstream_dns = "1.1.1.1:53"
+cert_dir = "./multiplayer_data/bridge"

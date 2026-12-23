@@ -20,6 +20,7 @@ mod social;
 mod stateful;
 mod xmpp;
 
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -239,19 +240,84 @@ async fn lightswitch_status() -> impl IntoResponse {
     )
 }
 
-async fn oauth_token(State(state): State<Arc<AppState>>) -> axum::response::Response {
-    let account_id = "ProjectR_OfflineUser";
+/// Pick the requested login name from a token request. Fortnite clients and
+/// the launcher may send JSON, form fields, or an explicit header. A missing
+/// name keeps the default offline account for single-player compatibility.
+fn oauth_requested_account(headers: &HeaderMap, body: &[u8]) -> Result<Option<String>, String> {
+    let mut requested: Option<String> = None;
+    let text = String::from_utf8_lossy(body);
+    if let Ok(payload) = serde_json::from_slice::<Value>(body) {
+        requested = ["username", "accountId", "account_id", "displayName"]
+            .iter()
+            .find_map(|key| payload.get(*key).and_then(Value::as_str))
+            .map(str::to_string);
+    }
+    if requested.is_none() && !text.trim().is_empty() {
+        for pair in text.trim().split('&') {
+            if let Some((key, value)) = pair.split_once('=') {
+                if matches!(key, "username" | "accountId" | "account_id") {
+                    requested = Some(value.replace('+', " "));
+                    break;
+                }
+            }
+        }
+    }
+    if requested.is_none() {
+        requested = headers
+            .get("x-projectr-auth-login")
+            .or_else(|| headers.get("x-projectr-account-id"))
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+    }
+    let Some(raw) = requested.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if let Ok(id) = accounts::validate_account_id(&raw) {
+        return Ok(Some(id));
+    }
+    // Emails (for example -AUTH_LOGIN=Player@example.com) are common. Map
+    // them to a stable, unique account id instead of rejecting or colliding.
+    if raw.len() > 128 || !raw.chars().all(|c| c.is_ascii_graphic()) {
+        return Err("Login name has unsupported characters or is too long.".to_string());
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in raw.to_ascii_lowercase().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut clean: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' })
+        .collect();
+    clean.truncate(39);
+    Ok(Some(format!("{clean}_{:08x}", hash as u32)))
+}
+
+async fn oauth_token(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> axum::response::Response {
+    let account_id = match oauth_requested_account(&headers, &body) {
+        Ok(Some(id)) => id,
+        Ok(None) => "ProjectR_OfflineUser".to_string(),
+        Err(msg) => return api_error(StatusCode::BAD_REQUEST, msg).into_response(),
+    };
     let oauth_manifest = manifest_snapshot(&state);
     let oauth_build = auto_update::active_build_version(&state);
+    if let Err(err) = state.store.get_or_create_account(&account_id, &account_id) {
+        error!("[ProjectR-Backend] Could not create OAuth vault for {account_id}: {err}");
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Account vault unavailable").into_response();
+    }
     let vault = state
         .store
-        .mutate_account_changed(account_id, |vault| {
+        .mutate_account_changed(&account_id, |vault| {
             Ok(catalog::sync_vault_to_build(vault, &oauth_build, Some(oauth_manifest.as_ref())))
         })
         .unwrap_or_else(|_| {
             let mut vault = catalog::build_default_vault(
-                account_id,
-                "ProjectRUser",
+                &account_id,
+                &account_id,
                 state.config.project.progression_mode,
                 state.config.economy.starting_vbucks,
                 state.config.economy.starting_return_tickets,
@@ -1302,10 +1368,12 @@ fn claim_offline_pass_tiers(
 async fn mcp_client_command(
     Path((account_id, operation)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     State(state): State<Arc<AppState>>,
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
+    let client_version = extract_client_version(&headers, &state);
+    let era = project_r_shared::eras::EraCapabilities::for_version(&client_version);
     let profile_key = query
         .get("profileId")
         .map(String::as_str)
@@ -1485,6 +1553,18 @@ async fn mcp_client_command(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            if !era.supports_slot(&category) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("Slot '{category}' is not supported on client build {}.", era.version),
+                );
+            }
+            if !item_to_slot.is_empty() && !era.supports_template_id(&item_to_slot) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("Item '{item_to_slot}' is not supported on client build {}.", era.version),
+                );
+            }
             let slot_idx = payload
                 .get("slotIndex")
                 .and_then(|v| v.as_i64())
@@ -1569,6 +1649,18 @@ async fn mcp_client_command(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0)
                 .max(0) as usize;
+            if !era.supports_slot(slot_name) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("Slot '{slot_name}' is not supported on client build {}.", era.version),
+                );
+            }
+            if !item_to_slot.is_empty() && !era.supports_template_id(&item_to_slot) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("Item '{item_to_slot}' is not supported on client build {}.", era.version),
+                );
+            }
 
             let updated = state.store.mutate_account(&account_id, |vault| {
                 apply_equip_to_vault(vault, slot_name, &item_to_slot, index, false)
@@ -1674,9 +1766,12 @@ async fn mcp_client_command(
                 Ok(v) => v,
                 Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
             };
-            let Some(profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
+            let Some(mut profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
                 return api_error(StatusCode::NOT_FOUND, "Profile not found");
             };
+            // Hide categories this client cannot load. The saved vault keeps
+            // every equipped item (for example Kicks equipped on v44.10).
+            project_r_shared::eras::filter_profile_for_version(&mut profile, &era);
             let resp = json!({
                 "profileRevision": profile.rvn,
                 "profileId": profile.profile_id,
@@ -2449,9 +2544,32 @@ async fn friends_list_empty() -> impl IntoResponse {
     Json(json!([]))
 }
 
+async fn system_hardware() -> impl IntoResponse {
+    static CACHE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let report = CACHE.get_or_init(|| {
+        serde_json::to_value(project_r_shared::hardware::detect_hardware_report())
+            .unwrap_or_else(|_| json!({"error": "hardware probe serialization failed"}))
+    });
+    (StatusCode::OK, Json(report.clone()))
+}
+
+async fn admin_reload_eras_config(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !state.shield.is_admin(&headers, None) {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin token required");
+    }
+    match project_r_shared::eras::reload_eras_config(None) {
+        Ok(count) => (StatusCode::OK, Json(json!({"ok": true, "eras": count}))),
+        Err(err) => api_error(StatusCode::BAD_REQUEST, err),
+    }
+}
+
 fn build_http_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/api/system/hardware", get(system_hardware))
         .route("/fortnite/api/versioncheck", get(version_check))
         .route("/fortnite/api/v2/versioncheck/:platform", get(version_check))
         .route("/lightswitch/api/service/bulk/status", get(lightswitch_status))
@@ -2709,6 +2827,7 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/versions/:version", get(stateful::get_version_pack))
         .route("/api/projectr/datarouter/events", get(stateful::list_datarouter_events))
         .route("/api/projectr/admin/queue", post(stateful::admin_set_queue))
+        .route("/api/projectr/admin/reload-config", post(admin_reload_eras_config))
         .route("/admin/api/diagnostics", get(admin::admin_diagnostics))
         .route("/admin/api/companion/pair/start", post(companion::pair_start))
         .route("/admin/api/companion/devices", get(companion::list_devices))
@@ -3074,6 +3193,37 @@ mod tests {
             0,
             0,
         )
+    }
+
+    #[test]
+    fn oauth_login_names_map_to_distinct_accounts() {
+        let no_headers = HeaderMap::new();
+        assert_eq!(oauth_requested_account(&no_headers, b"{}").unwrap(), None);
+        assert_eq!(
+            oauth_requested_account(&no_headers, br#"{"username":"PlayerOne"}"#).unwrap().as_deref(),
+            Some("PlayerOne")
+        );
+        assert_eq!(
+            oauth_requested_account(&no_headers, b"grant_type=password&username=PlayerTwo").unwrap().as_deref(),
+            Some("PlayerTwo")
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert("x-projectr-auth-login", "PlayerThree".parse().unwrap());
+        assert_eq!(
+            oauth_requested_account(&headers, b"").unwrap().as_deref(),
+            Some("PlayerThree")
+        );
+        let email_a = oauth_requested_account(&no_headers, br#"{"username":"alice@example.com"}"#).unwrap().unwrap();
+        let email_b = oauth_requested_account(&no_headers, br#"{"username":"bob@example.com"}"#).unwrap().unwrap();
+        assert_ne!(email_a, email_b);
+        assert!(email_a.len() <= 48);
+        assert!(accounts::validate_account_id(&email_a).is_ok());
+        // The same login always resolves to the same account.
+        let again = oauth_requested_account(&no_headers, br#"{"username":"alice@example.com"}"#).unwrap().unwrap();
+        assert_eq!(email_a, again);
+        let mut long_headers = HeaderMap::new();
+        long_headers.insert("x-projectr-auth-login", "a".repeat(130).parse().unwrap());
+        assert!(oauth_requested_account(&long_headers, b"").is_err());
     }
 
     #[test]

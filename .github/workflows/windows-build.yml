@@ -52,9 +52,8 @@ jobs:
       - name: Set up MSBuild (Visual Studio 2022)
         uses: microsoft/setup-msbuild@v2
 
-      - name: Set up .NET 10 SDK (optional, Backport Studio)
+      - name: Set up .NET 10 SDK (Backport Studio)
         uses: actions/setup-dotnet@v4
-        continue-on-error: true
         with:
           dotnet-version: '10.0.x'
 
@@ -101,14 +100,8 @@ jobs:
             exit $code
           }
 
-      - name: Build Backport Studio helper (.NET, optional)
-        continue-on-error: true
-        run: |
-          if (Get-Command dotnet -ErrorAction SilentlyContinue) {
-            dotnet publish project-r-backporter/project-r-backporter.csproj -c Release -r win-x64 --self-contained false -o target/release
-          } else {
-            Write-Host "dotnet is not available; skipping project-r-backporter.exe."
-          }
+      - name: Build Backport Studio helper (.NET, self-contained)
+        run: dotnet publish project-r-backporter/project-r-backporter.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o target/release
 
       - name: Build ProjectR_GS.dll and ProjectR-E2E.exe (MSVC)
         run: msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal "/flp:logfile=msvc-build.log;verbosity=normal;encoding=utf-8"
@@ -214,8 +207,9 @@ jobs:
           Write-Host "ISCC: $iscc"
           "Inno Setup: $iscc" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Build Windows release bundle (seven bundles in dist/)
+      - name: Build Windows release bundle
         env:
+          PROJECTR_BUNDLES_ONLY: windows
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: pwsh -NoProfile -File .\build_release.ps1 -SkipRust -LanIp "$env:PROJECTR_LAN_IP"
@@ -234,7 +228,7 @@ jobs:
             "Install-ProjectR.bat", "Launch-ProjectR.bat",
             "Install-ProjectR-Cert.bat", "install-root-ca.ps1",
             "ProjectR.toml", "ProjectR_RootCA.crt", "connection-plan.json",
-            "WINDOWS-NOTES.md", "README-BUNDLE.txt",
+            "WINDOWS-NOTES.md", "README-BUNDLE.txt", "Install-ProjectR-Prereqs.ps1",
             "version-packs/README.md", "version-packs/44.10.json", "version-packs/index.json"
           )
           $missing = @()
@@ -372,7 +366,7 @@ jobs:
           }
 
   bundles-linux:
-    name: Seven bundles on ubuntu-latest (real Linux binaries)
+    name: Linux + utility bundles on ubuntu-latest
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -390,7 +384,9 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Build all seven bundles (build_release.sh)
+      - name: Build Linux and utility bundles
+        env:
+          PROJECTR_BUNDLES_ONLY: linux
         run: bash build_release.sh
 
       - name: Upload Linux and utility bundles
@@ -420,8 +416,9 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Build all seven bundles (build_release.sh)
+      - name: Build macOS bundle
         env:
+          PROJECTR_BUNDLES_ONLY: macos
           PROJECTR_MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
           PROJECTR_MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           PROJECTR_MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -473,6 +470,14 @@ jobs:
           name: ProjectR-Mac-AppleSilicon
           path: release-assets
 
+      - name: Build multiplayer bundles
+        run: |
+          mkdir -p dist
+          unzip -q -o release-assets/ProjectR-Windows-PC-Handheld.zip -d dist
+          bash build_multiplayer.sh
+          cp dist/ProjectR-Multiplayer-Windows.zip release-assets/
+          cp dist/ProjectR-Multiplayer-Linux-Server.tar.gz release-assets/
+
       - name: Extract easy install files
         run: |
           mkdir -p release-assets/easy
@@ -481,6 +486,7 @@ jobs:
             "ProjectR-Windows-PC-Handheld/Launch-ProjectR.bat" \
             "ProjectR-Windows-PC-Handheld/Install-ProjectR-Cert.bat" \
             "ProjectR-Windows-PC-Handheld/install-root-ca.ps1" \
+            "ProjectR-Windows-PC-Handheld/Install-ProjectR-Prereqs.ps1" \
             "ProjectR-Windows-PC-Handheld/ProjectR.toml" \
             "ProjectR-Windows-PC-Handheld/WINDOWS-NOTES.md" \
             -d release-assets/easy
@@ -514,6 +520,8 @@ jobs:
             release-assets/ProjectR-PS4-PS5-JB.zip
             release-assets/ProjectR-iOS-iPhone-iPad.zip
             release-assets/ProjectR-Android-APK.zip
+            release-assets/ProjectR-Multiplayer-Windows.zip
+            release-assets/ProjectR-Multiplayer-Linux-Server.tar.gz
           )
           missing=0
           for f in "${unix_assets[@]}"; do
@@ -522,7 +530,7 @@ jobs:
               missing=1
             fi
           done
-          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ] || [ "${#easy[@]}" -lt 5 ] || [ "$missing" -ne 0 ]; then
+          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ] || [ "${#easy[@]}" -lt 7 ] || [ "$missing" -ne 0 ]; then
             echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]}, easy files: ${#easy[@]}, unix missing: $missing)."
             exit 1
           fi

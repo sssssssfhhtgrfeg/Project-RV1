@@ -126,3 +126,11 @@ Anti-cheat is enabled by default in `ProjectR.toml` `[anticheat]` and `projectr_
 Open `http://127.0.0.1:3553/admin`. The bearer token comes from the
 `PROJECTR_ADMIN_TOKEN` environment variable, or from the backend's first-start
 log line (`pr_admin_...`) when the variable is not set.
+
+## MSVC build, DirectX, and .NET
+
+- Build the C++ DLLs on Windows with Visual Studio Build Tools 2022 (`Desktop development with C++`, MSVC v143, Windows 10/11 SDK): open **Developer PowerShell for VS 2022**, then run `msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64`. `ProjectR_Hook.dll` and the launcher/backend/bot/shield are Rust crates; build them with `cargo build --release --workspace`.
+- Full copy-paste steps are in `BUILD-WINDOWS.md` section 9.
+- `Install-ProjectR-Prereqs.ps1` checks or installs the Microsoft VC++ x64 runtime, .NET Desktop Runtime 10, and DirectX End-User Runtime through `winget`. Pass `-CheckOnly` to inspect without installing.
+- `project-r-backporter.exe` is published as a self-contained single-file .NET app, so Backport Studio runs without a separate .NET install. Older Fortnite builds may still need the legacy DirectX runtime DLLs.
+- GitHub Actions builds the Windows MSVC binaries on `windows-latest`; Linux and macOS runners now build only their own bundles (`PROJECTR_BUNDLES_ONLY=linux` / `macos`), so the same bundle is not built three times.

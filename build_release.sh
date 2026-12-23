@@ -14,6 +14,8 @@
 #   PROJECTR_LAN_IP=192.168.1.50   LAN IP written into plans, hosts, proxy config
 #   PROJECTR_SKIP_RUST=1           skip cargo build, reuse target/release or target/debug
 #   PROJECTR_BUILD_LAUNCHER=1      also build the eframe/egui launcher (slow)
+#   PROJECTR_BUNDLES_ONLY=all|windows|linux|macos
+#                                  build only one platform set (linux includes utility bundles)
 #
 # Optional code signing (see installers/sign-macos-bundle.sh and
 # installers/sign-windows.ps1):
@@ -36,6 +38,17 @@ STAGING="$DIST/.staging"
 SKIP_RUST="${PROJECTR_SKIP_RUST:-0}"
 BUILD_LAUNCHER="${PROJECTR_BUILD_LAUNCHER:-0}"
 HOST_OS="$(uname -s)"
+# Optional platform filter so CI jobs build only their own bundles (no duplicates):
+# all (default), windows, linux (Linux + utility), macos.
+BUNDLES_ONLY="${PROJECTR_BUNDLES_ONLY:-all}"
+
+want_bundle() {
+    case "$BUNDLES_ONLY" in
+        all) return 0 ;;
+        linux) [ "$1" = "linux" ] || [ "$1" = "utilities" ] ;;
+        *) [ "$BUNDLES_ONLY" = "$1" ] ;;
+    esac
+}
 
 log() { printf '[build_release] %s\n' "$*"; }
 die() { printf '[build_release] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -286,6 +299,8 @@ write_readme() { # dir title target binaries_block extras_block
 # 4. Windows PC & Handheld bundle
 # ---------------------------------------------------------------------------
 
+if want_bundle windows; then
+
 WIN="$STAGING/ProjectR-Windows-PC-Handheld"
 bundle_common "$WIN" "windows_pc_handheld"
 win_bins=""
@@ -346,20 +361,26 @@ data = open(sys.argv[1], "rb").read().replace(b"\r\n", b"\n").replace(b"\n", b"\
 open(sys.argv[2], "wb").write(data)
 PY
 cp -f "$ROOT/installers/install-root-ca.ps1" "$WIN/install-root-ca.ps1"
+cp -f "$ROOT/installers/Install-ProjectR-Prereqs.ps1" "$WIN/Install-ProjectR-Prereqs.ps1"
 python3 - "$ROOT/installers/Install-ProjectR-Cert.bat" "$WIN/Install-ProjectR-Cert.bat" <<'PY'
 import sys
 data = open(sys.argv[1], "rb").read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
 open(sys.argv[2], "wb").write(data)
 PY
 cp -f "$ROOT/packaging/windows/WINDOWS-NOTES.md" "$WIN/WINDOWS-NOTES.md"
+cp -f "$ROOT/packaging/cloud/CLOUD-GAMING-PCS.md" "$WIN/CLOUD-GAMING-PCS.md"
 write_readme "$WIN" "Windows PC & Handheld (x86_64)" "windows_pc_handheld" "$win_bins" \
-"$(printf -- '- Easiest setup: extract this zip, then double-click Install-ProjectR.bat (installs to %%LOCALAPPDATA%%\\Programs\\Project R and creates Desktop + Start Menu shortcuts) or Launch-ProjectR.bat (runs in place).\n- Launch-ProjectR.bat checks for ProjectR-Backend.exe, starts it in the background, waits, then starts ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.\n- Install-ProjectR-Cert.bat (optional) trusts ProjectR_RootCA.crt for the LAN HTTPS bridge. Local loopback play does not need it.\n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).\n- A bundle built on Linux has no .exe or .dll files. On Windows run build_release.ps1 -LanIp <LAN IP> to produce ProjectR-Launcher.exe, ProjectR-Backend.exe, ProjectR-Bot.exe, ProjectR-Shield.exe, ProjectR_Hook.dll, ProjectR_GS.dll and ProjectR-E2E.exe, or copy those files from release_bin\\ into this bundle.\n- See WINDOWS-NOTES.md.\n')"
+"$(printf -- '- Easiest setup: extract this zip, then double-click Install-ProjectR.bat (installs to %%LOCALAPPDATA%%\\Programs\\Project R and creates Desktop + Start Menu shortcuts) or Launch-ProjectR.bat (runs in place).\n- Launch-ProjectR.bat checks for ProjectR-Backend.exe, starts it in the background, waits, then starts ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.\n- Install-ProjectR-Cert.bat (optional) trusts ProjectR_RootCA.crt for the LAN HTTPS bridge. Local loopback play does not need it.\n- Install-ProjectR-Prereqs.ps1 checks or installs the Microsoft VC++ runtime, .NET Desktop Runtime 10 and DirectX when present in the bundle.\n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).\n- A bundle built on Linux has no .exe or .dll files. On Windows run build_release.ps1 -LanIp <LAN IP> to produce ProjectR-Launcher.exe, ProjectR-Backend.exe, ProjectR-Bot.exe, ProjectR-Shield.exe, ProjectR_Hook.dll, ProjectR_GS.dll and ProjectR-E2E.exe, or copy those files from release_bin\\ into this bundle.\n- See WINDOWS-NOTES.md.\n')"
 (cd "$STAGING" && zip -qr "$DIST/ProjectR-Windows-PC-Handheld.zip" "ProjectR-Windows-PC-Handheld")
 log "Built dist/ProjectR-Windows-PC-Handheld.zip"
+
+fi # windows
 
 # ---------------------------------------------------------------------------
 # 5. Linux & Steam Deck bundle
 # ---------------------------------------------------------------------------
+
+if want_bundle linux; then
 
 LINUX="$STAGING/ProjectR-Linux-SteamDeck"
 bundle_common "$LINUX" "linux_steam_deck"
@@ -425,9 +446,13 @@ write_readme "$LINUX" "Linux & Steam Deck (x86_64, Proton/Wine)" "linux_steam_de
 tar -czf "$DIST/ProjectR-Linux-SteamDeck.tar.gz" -C "$STAGING" "ProjectR-Linux-SteamDeck"
 log "Built dist/ProjectR-Linux-SteamDeck.tar.gz"
 
+fi # linux
+
 # ---------------------------------------------------------------------------
 # 6. Apple Silicon Mac bundle
 # ---------------------------------------------------------------------------
+
+if want_bundle macos; then
 
 MAC="$STAGING/ProjectR-Mac-AppleSilicon"
 bundle_common "$MAC" "mac_apple_silicon"
@@ -564,6 +589,10 @@ log "Built dist/ProjectR-Mac-AppleSilicon.zip"
 if [ "$HOST_OS" = "Darwin" ]; then
     bash "$ROOT/installers/sign-macos-bundle.sh" "$DIST/ProjectR-Mac-AppleSilicon.zip" || die "macOS signing/notarization failed."
 fi
+
+fi # macos
+
+if want_bundle utilities; then
 
 # ---------------------------------------------------------------------------
 # 7. Xbox Dev Mode bundle
@@ -734,19 +763,24 @@ write_readme "$ANDROID" "Android (Phone / Tablet / Chromebook — all supported 
 (cd "$STAGING" && zip -qr "$DIST/ProjectR-Android-APK.zip" "ProjectR-Android-APK")
 log "Built dist/ProjectR-Android-APK.zip"
 
+fi # utilities
+
 # ---------------------------------------------------------------------------
 # 11. Summary
 # ---------------------------------------------------------------------------
 
-ARCHIVES=(
-    "$DIST/ProjectR-Windows-PC-Handheld.zip"
-    "$DIST/ProjectR-Linux-SteamDeck.tar.gz"
-    "$DIST/ProjectR-Mac-AppleSilicon.zip"
-    "$DIST/ProjectR-Xbox-DevMode.zip"
-    "$DIST/ProjectR-PS4-PS5-JB.zip"
-    "$DIST/ProjectR-iOS-iPhone-iPad.zip"
-    "$DIST/ProjectR-Android-APK.zip"
-)
+ARCHIVES=()
+if want_bundle windows; then ARCHIVES+=("$DIST/ProjectR-Windows-PC-Handheld.zip"); fi
+if want_bundle linux; then ARCHIVES+=("$DIST/ProjectR-Linux-SteamDeck.tar.gz"); fi
+if want_bundle macos; then ARCHIVES+=("$DIST/ProjectR-Mac-AppleSilicon.zip"); fi
+if want_bundle utilities; then
+    ARCHIVES+=(
+        "$DIST/ProjectR-Xbox-DevMode.zip"
+        "$DIST/ProjectR-PS4-PS5-JB.zip"
+        "$DIST/ProjectR-iOS-iPhone-iPad.zip"
+        "$DIST/ProjectR-Android-APK.zip"
+    )
+fi
 log "Release bundles written to $DIST:"
 for f in "${ARCHIVES[@]}"; do
     [ -f "$f" ] || die "Expected archive missing: $f"

@@ -22,6 +22,7 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   STW_MISSIONS,
+  applyItemStyleAction,
   applyUnlockAllMax,
   buyVaultShopOffer,
   clearCustomShop,
@@ -49,13 +50,18 @@ import {
   getCosmeticCacheStats,
   getCosmeticIndex,
   renderLockerCollage,
+  resolveItemStyleState,
   syncVaultAthenaFile,
+  warmReleasedSprites,
+  type CosmeticMetadata,
   type LockerCategoryFilter,
   type LockerSortMode,
   type LockerSource,
   type LockerTheme,
+  type ResolvedStyleChannel,
 } from './server/lockerChecker.ts';
 import { getBotGatewayStatus, startDiscordBotGateway } from './server/discordGateway.ts';
+import { IS_MULTIPLAYER, PROJECT_EDITION, athenaExportPath, cosmeticsMetaPath, dataPath } from './server/edition.ts';
 
 const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const DISCORD_TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -821,7 +827,7 @@ function autoUpdateManifestPaths(): string[] {
   return [
     process.env['PROJECTR_AUTO_UPDATE_MANIFEST'] || '',
     path.resolve('data', 'auto_update_manifest.json'),
-    path.resolve('ProjectR_Data', 'auto_update_manifest.json'),
+    dataPath('auto_update_manifest.json'),
   ].filter(Boolean);
 }
 
@@ -1012,13 +1018,15 @@ interface CatalogCosmetic {
   rarity?: string;
   iconUrl?: string | null;
   path?: string;
+  isReleased?: boolean;
+  styleChannels?: ResolvedStyleChannel[];
 }
 
 let athenaCatalogCache: { mtimeMs: number; items: CatalogCosmetic[] } | null = null;
 let cosmeticMetaCache: { mtimeMs: number; byTemplate: Map<string, { name?: string; rarity?: string; iconUrl?: string | null }> } | null = null;
 
 function readCosmeticMetaMap(): Map<string, { name?: string; rarity?: string; iconUrl?: string | null }> {
-  const file = path.resolve('cache', 'cosmetics', 'metadata_index.json');
+  const file = cosmeticsMetaPath();
   try {
     if (!fs.existsSync(file)) return new Map();
     const stat = fs.statSync(file);
@@ -1059,7 +1067,7 @@ function categoryForKind(kind: string, templateId: string): string {
 }
 
 function readAthenaCosmetics(): CatalogCosmetic[] {
-  const file = path.resolve('ProjectR_Data', 'athena.json');
+  const file = athenaExportPath();
   try {
     if (!fs.existsSync(file)) return [];
     const stat = fs.statSync(file);
@@ -1117,11 +1125,12 @@ function cosmeticsCatalogKey(vault: PortalVaultState, manifestStamp: string): st
   const equipped = Object.values(vault.equipped).join(',');
   return [
     manifestStamp,
-    fileFingerprint(path.resolve('ProjectR_Data', 'athena.json')),
-    fileFingerprint(path.resolve('cache', 'cosmetics', 'metadata_index.json')),
+    fileFingerprint(athenaExportPath()),
+    fileFingerprint(cosmeticsMetaPath()),
     vault.progressionMode,
     granted,
     equipped,
+    JSON.stringify(vault.itemStyles || {}),
   ].join('|');
 }
 
@@ -1134,6 +1143,21 @@ function buildCosmeticsCatalog(): CosmeticsCatalog {
   const catalog = buildCosmeticsCatalogUncached(vault, manifestInfo.manifest);
   cosmeticsCatalogCache = [{ key, catalog }, ...cosmeticsCatalogCache.filter((entry) => entry.key !== key)].slice(0, 4);
   return catalog;
+}
+
+function readReleasedCosmeticMetas(): CosmeticMetadata[] {
+  const file = cosmeticsMetaPath();
+  try {
+    if (!fs.existsSync(file)) return [];
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      schemaVersion?: number;
+      itemsById?: Record<string, CosmeticMetadata>;
+    };
+    if (parsed.schemaVersion !== 3 || !parsed.itemsById) return [];
+    return Object.values(parsed.itemsById).filter((m) => m && m.isReleased === true && m.templateId);
+  } catch {
+    return [];
+  }
 }
 
 function buildCosmeticsCatalogUncached(
@@ -1165,6 +1189,23 @@ function buildCosmeticsCatalogUncached(
   const manifestCosmetics = Array.isArray(manifest?.['cosmetics'])
     ? (manifest['cosmetics'] as Array<Record<string, unknown>>)
     : [];
+  const releasedMetas = readReleasedCosmeticMetas();
+  const unlockAll = vault.progressionMode === 'unlock_all';
+  for (const meta of releasedMetas) {
+    add({
+      id: meta.id,
+      templateId: meta.templateId,
+      name: meta.name,
+      kind: meta.backendType,
+      category: categoryForKind(meta.backendType, meta.templateId),
+      source: 'cosmetic-index',
+      owned: unlockAll,
+      rarity: meta.rarity,
+      iconUrl: meta.iconUrl,
+      isReleased: true,
+      styleChannels: resolveItemStyleState(meta, vault.itemStyles),
+    });
+  }
   for (const entry of manifestCosmetics) {
     const id = String(entry['id'] || entry['name'] || '');
     if (!id) continue;
@@ -1414,6 +1455,8 @@ app.get('/api/vault', (_req, res) => {
   const vault = getVault();
   res.json({
     vault,
+    edition: PROJECT_EDITION,
+    isMultiplayer: IS_MULTIPLAYER,
     stwMissions: STW_MISSIONS,
     gatewayStatus: getBotGatewayStatus(),
     cacheStats: getCosmeticCacheStats(),
@@ -1492,6 +1535,10 @@ app.post('/api/vault/mode', (req, res) => {
     return;
   }
   const mode = req.body?.progressionMode === 'progression' ? 'progression' : 'unlock_all';
+  if (IS_MULTIPLAYER && mode !== 'progression') {
+    res.status(403).json({ error: 'Unlock All is disabled in the multiplayer edition. Only progression mode is allowed.' });
+    return;
+  }
   const vault = updateVault((v) => {
     if (mode === 'unlock_all') {
       applyUnlockAllMax(v);
@@ -1684,19 +1731,68 @@ app.get('/api/locker/cache-status', (_req, res) => {
   res.json({ ok: true, cache: getCosmeticCacheStats() });
 });
 
-app.post('/api/locker/cache-warm', async (_req, res) => {
-  if (_req.body !== undefined && !hasExactJsonKeys(_req.body, [])) {
+app.post('/api/locker/cache-warm', async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (!hasExactJsonKeys(body, ['sprites', 'refresh'])) {
     res.status(400).json({ error: 'Invalid request payload.' });
     return;
   }
+  if (body.refresh !== undefined && typeof body.refresh !== 'boolean') {
+    res.status(400).json({ error: 'refresh must be true or false.' });
+    return;
+  }
+  if (body.sprites !== undefined && (typeof body.sprites !== 'number' || !Number.isFinite(body.sprites))) {
+    res.status(400).json({ error: 'sprites must be a number.' });
+    return;
+  }
+  const spriteLimit = typeof body.sprites === 'number' ? Math.max(1, Math.min(2000, Math.trunc(body.sprites))) : 250;
   try {
-    await getCosmeticIndex(true);
-    res.json({ ok: true, cache: getCosmeticCacheStats() });
+    await getCosmeticIndex(body.refresh === true);
+    const warm = await warmReleasedSprites(spriteLimit);
+    res.json({ ok: true, cache: getCosmeticCacheStats(), warm });
   } catch (err) {
     res.status(502).json({
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to refresh cosmetic index.',
     });
+  }
+});
+
+app.post('/api/vault/style', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  if (
+    !hasExactJsonKeys(req.body, ['templateId', 'action', 'channel', 'option', 'optionName']) ||
+    typeof req.body.templateId !== 'string' ||
+    typeof req.body.action !== 'string' ||
+    !['set', 'add', 'remove', 'reset'].includes(req.body.action) ||
+    (req.body.channel !== undefined && typeof req.body.channel !== 'string') ||
+    (req.body.option !== undefined && typeof req.body.option !== 'string') ||
+    (req.body.optionName !== undefined && typeof req.body.optionName !== 'string')
+  ) {
+    res.status(400).json({ error: 'Invalid style request payload.' });
+    return;
+  }
+  try {
+    const styleAction = req.body.action as 'set' | 'add' | 'remove' | 'reset';
+    const result = applyItemStyleAction(
+      req.body.templateId,
+      styleAction,
+      typeof req.body.channel === 'string' ? req.body.channel : undefined,
+      typeof req.body.option === 'string' ? req.body.option : undefined,
+      typeof req.body.optionName === 'string' ? req.body.optionName : undefined,
+      'Web Portal',
+    );
+    void syncVaultAthenaFile().catch(() => {});
+    res.json({
+      ok: true,
+      vault: result.vault,
+      style: { templateId: result.templateId, action: result.action, channel: result.channel, option: result.option },
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not save the style change.' });
   }
 });
 
@@ -2754,7 +2850,7 @@ export class ErrorOverlay extends HTMLElement {}
       startDiscordBotGateway(botToken);
     }
     if (isSnowflake(clientId) && botToken) {
-      const syncStateFile = path.resolve('ProjectR_Data', 'discord_sync_state.json');
+      const syncStateFile = dataPath('discord_sync_state.json');
       const commandHash = crypto
         .createHash('sha256')
         .update(`${clientId}:${JSON.stringify(DISCORD_SLASH_COMMANDS)}`)

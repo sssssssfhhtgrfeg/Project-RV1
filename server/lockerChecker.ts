@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp, { type OverlayOptions } from 'sharp';
+import { athenaExportPath, cosmeticsCacheDir } from './edition.ts';
 import { getVault, type LockerItem } from './vaultStore.ts';
 
 export type LockerSource = 'account' | 'fortnite_gg' | 'athena_json';
@@ -20,6 +21,37 @@ export type LockerCategoryFilter =
   | 'extras';
 export type LockerSortMode = 'rarity' | 'price' | 'season' | 'alphabetical';
 
+export interface CosmeticVariantOption {
+  tag: string;
+  name: string;
+  image: string | null;
+}
+
+export interface CosmeticVariantChannel {
+  channel: string;
+  options: CosmeticVariantOption[];
+}
+
+export interface ItemStyleOverride {
+  active?: Record<string, string>;
+  owned?: Record<string, string[]>;
+  hiddenChannels?: string[];
+}
+
+export interface ResolvedStyleOption {
+  tag: string;
+  name: string;
+  image: string | null;
+  owned: boolean;
+  active: boolean;
+}
+
+export interface ResolvedStyleChannel {
+  channel: string;
+  hidden: boolean;
+  options: ResolvedStyleOption[];
+}
+
 export interface CosmeticMetadata {
   id: string;
   templateId: string;
@@ -34,6 +66,7 @@ export interface CosmeticMetadata {
   introductionText: string;
   priceVbucks: number;
   styleCount: number;
+  variants: CosmeticVariantChannel[];
   exclusive: boolean;
   ogReason: string | null;
   isReleased: boolean;
@@ -110,10 +143,10 @@ export interface LockerRenderResult {
   summary: LockerSummary;
 }
 
-const CACHE_DIR = path.resolve('cache', 'cosmetics');
+const CACHE_DIR = cosmeticsCacheDir();
 const ICONS_DIR = path.join(CACHE_DIR, 'icons');
 const META_CACHE_FILE = path.join(CACHE_DIR, 'metadata_index.json');
-const ATHENA_EXPORT_FILE = path.resolve('ProjectR_Data', 'athena.json');
+const ATHENA_EXPORT_FILE = athenaExportPath();
 const MAX_DISCORD_BYTES = 7.8 * 1024 * 1024;
 const INDEX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -313,19 +346,44 @@ interface FortniteApiItem {
   series?: { value?: string; backendValue?: string };
   images?: { smallIcon?: string; icon?: string; featured?: string };
   introduction?: { chapter?: string; season?: string; text?: string; backendValue?: number };
-  variants?: Array<{ options?: unknown[] }>;
+  added?: string;
+  variants?: Array<{
+    channel?: string;
+    type?: string;
+    options?: Array<{ tag?: string; name?: string; image?: string | null }>;
+  }> | null;
 }
 
-function isCosmeticReleased(raw: FortniteApiItem): boolean {
-  if (!raw.introduction || !raw.introduction.text) return false;
+/**
+ * Public Fortnite databases do not expose a single "released" flag. We combine
+ * the reliable signals: valid name/description, a real sprite, no dev/NPC/TBD
+ * markers, no future "added" timestamp, and either an introduction block or a
+ * dated entry with artwork. Leaked/unreleased placeholders are excluded.
+ */
+export function isCosmeticReleased(raw: FortniteApiItem, nowMs = Date.now()): boolean {
   const name = (raw.name || '').trim().toLowerCase();
   const desc = (raw.description || '').trim().toLowerCase();
   const id = (raw.id || '').trim().toLowerCase();
-  if (!name || name === 'tbd' || name === 'null' || name === 'none') return false;
-  if (desc === 'tbd' || desc === 'placeholder' || desc === 'test') return false;
-  if (/\b(unreleased|placeholder|do not ship|debug)\b/i.test(`${name} ${desc}`)) return false;
-  if (/^(npc_|test_|dev_)/i.test(id)) return false;
-  return true;
+  if (!name || ['tbd', 'null', 'none', 'npc', 'unnamed'].includes(name)) return false;
+  if (['tbd', 'placeholder', 'test', 'unreleased', 'do not ship'].includes(desc)) return false;
+  if (/\b(unreleased|placeholder|do not ship|debug|coming soon)\b/i.test(`${name} ${desc}`)) return false;
+  if (/^(npc_|test_|dev_|debug_)/i.test(id) || /(_npc|_tbd|_placeholder|_test|_dev)$/i.test(id)) return false;
+  if (/\bnpc\b/i.test(name)) return false;
+  const images = raw.images || {};
+  if (!images.icon && !images.smallIcon && !images.featured) return false;
+  if (raw.added) {
+    const addedMs = Date.parse(raw.added);
+    if (Number.isFinite(addedMs) && addedMs > nowMs + 24 * 60 * 60 * 1000) return false;
+  }
+  const hasIntro = Boolean(raw.introduction && raw.introduction.text && String(raw.introduction.text).trim());
+  if (hasIntro) {
+    const intro = String(raw.introduction?.text || '').toLowerCase();
+    if (/\b(unreleased|coming soon|tbd)\b/.test(intro)) return false;
+    return true;
+  }
+  // Released shop-only items sometimes lack an introduction block. Keep them
+  // only when the database has a real added date and usable artwork.
+  return Boolean(raw.added && Number.isFinite(Date.parse(raw.added)));
 }
 
 export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMetaIndex> {
@@ -338,10 +396,10 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
       const parsed = JSON.parse(fs.readFileSync(META_CACHE_FILE, 'utf8')) as CompactMetaIndex;
       const sample = parsed?.itemsById ? Object.values(parsed.itemsById)[0] : undefined;
       if (
-        parsed?.schemaVersion === 2 &&
+        parsed?.schemaVersion === 3 &&
         parsed?.itemsById &&
         Object.keys(parsed.itemsById).length > 100 &&
-        typeof sample?.isReleased === 'boolean'
+        typeof sample?.isReleased === 'boolean' && Array.isArray(sample?.variants)
       ) {
         metaIndexMem = parsed;
         if (Date.now() - stat.mtimeMs < INDEX_MAX_AGE_MS) {
@@ -376,11 +434,26 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
             typeof raw.introduction?.backendValue === 'number'
               ? raw.introduction.backendValue
               : Number.parseInt(raw.introduction?.season || '1', 10) || 1;
-          const maxOpts = (raw.variants || []).reduce(
-            (acc, v) => acc + (Array.isArray(v.options) ? v.options.length : 0),
-            0,
-          );
-          const styleCount = maxOpts > 1 ? Math.min(24, maxOpts) : 0;
+          const variants: CosmeticVariantChannel[] = [];
+          for (const rawChannel of raw.variants || []) {
+            const channel = String(rawChannel?.channel || '').trim().slice(0, 64);
+            if (!channel) continue;
+            const seenTags = new Set<string>();
+            const options: CosmeticVariantOption[] = [];
+            for (const opt of rawChannel.options || []) {
+              const tag = String(opt?.tag || '').trim().slice(0, 64);
+              if (!tag || seenTags.has(tag.toLowerCase())) continue;
+              seenTags.add(tag.toLowerCase());
+              options.push({
+                tag,
+                name: String(opt?.name || tag).trim().slice(0, 80) || tag,
+                image: typeof opt?.image === 'string' && /^https:\/\//.test(opt.image) ? opt.image : null,
+              });
+            }
+            if (options.length > 0) variants.push({ channel, options });
+          }
+          const maxOpts = variants.reduce((acc, v) => Math.max(acc, v.options.length), 0);
+          const styleCount = maxOpts > 1 ? Math.min(64, maxOpts) : 0;
           const iconUrl = raw.images?.smallIcon || raw.images?.icon || raw.images?.featured || null;
           const lowerId = raw.id.toLowerCase();
 
@@ -394,11 +467,12 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
             rarity: rarityKey,
             series: raw.series?.value || null,
             iconUrl,
-            fallbackIconUrl: `https://fortnite.gg/img/items/${raw.id}/icon.png`,
+            fallbackIconUrl: `https://fortnite-api.com/images/cosmetics/br/${lowerId}/icon.png`,
             seasonNum,
             introductionText: raw.introduction?.text || `Season ${seasonNum}`,
             priceVbucks: inferPriceVbucks(category, rarityKey, excl.exclusive),
             styleCount,
+            variants,
             exclusive: excl.exclusive,
             ogReason: excl.reason,
             isReleased: released,
@@ -414,7 +488,7 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
     }
 
     const index: CompactMetaIndex = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       fetchedAt: new Date().toISOString(),
       itemsById,
       itemsByName,
@@ -476,7 +550,7 @@ export function getCosmeticCacheStats(): {
   if (fs.existsSync(META_CACHE_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(META_CACHE_FILE, 'utf8')) as CompactMetaIndex;
-      if (parsed?.schemaVersion === 2 && parsed?.itemsById) {
+      if (parsed?.schemaVersion === 3 && parsed?.itemsById) {
         metaIndexMem = parsed;
         return summarizeIndex(parsed);
       }
@@ -525,12 +599,13 @@ function buildFallbackMeta(templateId: string, vaultItem?: LockerItem): Cosmetic
     category,
     rarity: rarityKey,
     series: null,
-    iconUrl: `https://fortnite-api.com/images/cosmetics/br/${rawId.toLowerCase()}/smallicon.png`,
-    fallbackIconUrl: `https://fortnite.gg/img/items/${rawId}/icon.png`,
+    iconUrl: `https://fortnite-api.com/images/cosmetics/br/${rawId.toLowerCase()}/icon.png`,
+    fallbackIconUrl: `https://fortnite-api.com/images/cosmetics/br/${rawId.toLowerCase()}/smallicon.png`,
     seasonNum,
     introductionText: `S${seasonNum}`,
     priceVbucks: inferPriceVbucks(category, rarityKey, excl.exclusive),
     styleCount: 0,
+    variants: [],
     exclusive: excl.exclusive,
     ogReason: excl.reason,
     isReleased: true,
@@ -556,6 +631,114 @@ function lookupCosmetic(
   if (fuzzyKey && index.itemsById[fuzzyKey]) return index.itemsById[fuzzyKey];
 
   return fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Style (variant) resolution for every cosmetic, including custom additions.
+// ---------------------------------------------------------------------------
+
+export function styleKey(templateId: string): string {
+  return templateId.trim().toLowerCase();
+}
+
+export function getVariantChannels(meta: CosmeticMetadata): CosmeticVariantChannel[] {
+  if (Array.isArray(meta.variants) && meta.variants.length > 0) {
+    return meta.variants.filter((c) => c && c.channel && Array.isArray(c.options) && c.options.length > 0);
+  }
+  if (meta.styleCount > 1) {
+    const n = Math.min(64, meta.styleCount);
+    return [{
+      channel: 'Progressive',
+      options: Array.from({ length: n }, (_, i) => ({ tag: `Stage${i + 1}`, name: `Stage ${i + 1}`, image: null })),
+    }];
+  }
+  return [];
+}
+
+export function resolveItemStyleState(
+  meta: CosmeticMetadata,
+  styles: Record<string, ItemStyleOverride> | undefined,
+): ResolvedStyleChannel[] {
+  const override = styles?.[styleKey(meta.templateId)] || {};
+  const hidden = new Set((override.hiddenChannels || []).map((c) => c.toLowerCase()));
+  const channels: ResolvedStyleChannel[] = [];
+  const seenChannels = new Set<string>();
+  for (const base of getVariantChannels(meta)) {
+    seenChannels.add(base.channel.toLowerCase());
+    const overrideOwned = override.owned?.[base.channel];
+    const ownedSet = Array.isArray(overrideOwned)
+      ? new Set(overrideOwned.map((t) => t.toLowerCase()))
+      : null;
+    const options: CosmeticVariantOption[] = base.options.map((o) => ({ ...o }));
+    if (ownedSet) {
+      // Custom style tags added for this cosmetic are kept alongside API options.
+      const known = new Set(options.map((o) => o.tag.toLowerCase()));
+      for (const tag of overrideOwned || []) {
+        if (tag && !known.has(tag.toLowerCase())) {
+          options.push({ tag, name: tag, image: null });
+          known.add(tag.toLowerCase());
+        }
+      }
+    }
+    const activeTag = (override.active?.[base.channel] || '').toLowerCase();
+    const visible = !hidden.has(base.channel.toLowerCase());
+    const resolvedOptions: ResolvedStyleOption[] = options.map((o) => ({
+      tag: o.tag,
+      name: o.name,
+      image: o.image ?? null,
+      owned: ownedSet ? ownedSet.has(o.tag.toLowerCase()) : true,
+      active: false,
+    }));
+    const ownedOptions = resolvedOptions.filter((o) => o.owned);
+    if (ownedOptions.length > 0) {
+      const chosen = ownedOptions.find((o) => o.tag.toLowerCase() === activeTag) || ownedOptions[ownedOptions.length - 1];
+      chosen.active = true;
+    }
+    channels.push({ channel: base.channel, hidden: !visible || ownedOptions.length === 0, options: resolvedOptions });
+  }
+  // Custom channels added by the user that are not in the public metadata.
+  for (const [channel, tags] of Object.entries(override.owned || {})) {
+    if (seenChannels.has(channel.toLowerCase()) || !Array.isArray(tags) || tags.length === 0) continue;
+    const activeTag = (override.active?.[channel] || '').toLowerCase();
+    const options: ResolvedStyleOption[] = tags.map((tag) => ({ tag, name: tag, image: null, owned: true, active: false }));
+    const chosen = options.find((o) => o.tag.toLowerCase() === activeTag) || options[options.length - 1];
+    chosen.active = true;
+    channels.push({ channel, hidden: hidden.has(channel.toLowerCase()), options });
+  }
+  return channels;
+}
+
+export function buildProfileVariants(
+  meta: CosmeticMetadata,
+  styles: Record<string, ItemStyleOverride> | undefined,
+): Array<{ channel: string; active: string; owned: string[] }> {
+  const resolved = resolveItemStyleState(meta, styles);
+  const out: Array<{ channel: string; active: string; owned: string[] }> = [];
+  for (const ch of resolved) {
+    if (ch.hidden) continue;
+    const owned = ch.options.filter((o) => o.owned).map((o) => o.tag);
+    if (owned.length === 0) continue;
+    const active = ch.options.find((o) => o.active)?.tag || owned[owned.length - 1];
+    out.push({ channel: ch.channel, active, owned });
+  }
+  // Preserve the classic Skull/Ghoul style payloads when public metadata has no variants.
+  const key = meta.id.toLowerCase();
+  if (out.length === 0 && key.includes('cid_030') && key.includes('halloween')) {
+    out.push({ channel: 'ClothingColor', active: 'ClothingColor.Mat1', owned: ['ClothingColor.Mat0', 'ClothingColor.Mat1', 'ClothingColor.Mat2'] });
+  } else if (out.length === 0 && key.includes('cid_029') && key.includes('halloween')) {
+    out.push({ channel: 'Material', active: 'Material.Mat3', owned: ['Material.Mat1', 'Material.Mat2', 'Material.Mat3'] });
+  }
+  return out;
+}
+
+export function countResolvedStyles(
+  meta: CosmeticMetadata,
+  styles: Record<string, ItemStyleOverride> | undefined,
+): number {
+  return Math.max(
+    buildProfileVariants(meta, styles).reduce((sum, v) => sum + v.owned.length, 0),
+    meta.styleCount,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -652,7 +835,7 @@ async function importFromFortniteGg(
     return {
       displayName: `Fortnite.gg #${lockerId} (Synced Fallback)`,
       accountLevel: 1000,
-      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).slice(0, 300).map(m => ({ meta: m, unlockedStyles: m.styleCount, isExclusiveHighlight: m.exclusive })),
+      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).filter((m) => m.isReleased).map(m => ({ meta: m, unlockedStyles: countResolvedStyles(m, getVault().itemStyles), isExclusiveHighlight: m.exclusive })),
       warnings,
     };
   }
@@ -662,7 +845,7 @@ async function importFromFortniteGg(
     return {
       displayName: `Fortnite.gg #${lockerId} (Synced Fallback)`,
       accountLevel: 1000,
-      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).slice(0, 300).map(m => ({ meta: m, unlockedStyles: m.styleCount, isExclusiveHighlight: m.exclusive })),
+      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).filter((m) => m.isReleased).map(m => ({ meta: m, unlockedStyles: countResolvedStyles(m, getVault().itemStyles), isExclusiveHighlight: m.exclusive })),
       warnings: [`Fortnite.gg returned HTTP ${status}. Loaded via Project R Fallback Vault.`],
     };
   }
@@ -677,7 +860,7 @@ async function importFromFortniteGg(
     return {
       displayName: titleName || `Fortnite.gg #${lockerId} (Synced Fallback)`,
       accountLevel: 1000,
-      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).slice(0, 300).map(m => ({ meta: m, unlockedStyles: m.styleCount, isExclusiveHighlight: m.exclusive })),
+      entries: vaultEntries.entries.length > 0 ? vaultEntries.entries : Object.values(index.itemsById || {}).filter((m) => m.isReleased).map(m => ({ meta: m, unlockedStyles: countResolvedStyles(m, getVault().itemStyles), isExclusiveHighlight: m.exclusive })),
       warnings,
     };
   }
@@ -691,7 +874,7 @@ async function importFromFortniteGg(
     seen.add(key);
     entries.push({
       meta,
-      unlockedStyles: meta.styleCount,
+      unlockedStyles: countResolvedStyles(meta, getVault().itemStyles),
       isExclusiveHighlight: meta.exclusive,
     });
   }
@@ -735,26 +918,7 @@ export function buildVaultAthenaProfile(index: CompactMetaIndex): {
     if (seen.has(key)) return;
     seen.add(key);
 
-    const variants: Array<{ channel: string; active: string; owned: string[] }> = [];
-    if (key.includes('cid_030') && key.includes('halloween')) {
-      variants.push({
-        channel: 'ClothingColor',
-        active: 'ClothingColor.Mat1',
-        owned: ['ClothingColor.Mat0', 'ClothingColor.Mat1', 'ClothingColor.Mat2'],
-      });
-    } else if (key.includes('cid_029') && key.includes('halloween')) {
-      variants.push({
-        channel: 'Material',
-        active: 'Material.Mat3',
-        owned: ['Material.Mat1', 'Material.Mat2', 'Material.Mat3'],
-      });
-    } else if (meta.styleCount > 1) {
-      variants.push({
-        channel: 'Progressive',
-        active: `Stage${meta.styleCount}`,
-        owned: Array.from({ length: meta.styleCount }, (_, i) => `Stage${i + 1}`),
-      });
-    }
+    const variants = buildProfileVariants(meta, vault.itemStyles);
 
     items[meta.templateId] = {
       templateId: meta.templateId,
@@ -1007,7 +1171,7 @@ function importFromAccountVault(index: CompactMetaIndex): {
             ...meta,
             ogReason: hasPurpleSkull ? 'PURPLE' : hasPinkGhoul ? 'PINK' : meta.ogReason,
           },
-          unlockedStyles: meta.styleCount,
+          unlockedStyles: countResolvedStyles(meta, vault.itemStyles),
           isExclusiveHighlight: meta.exclusive || hasPurpleSkull || hasPinkGhoul,
           hasPurpleSkull,
           hasPinkGhoul,
@@ -1025,7 +1189,7 @@ function importFromAccountVault(index: CompactMetaIndex): {
           seen.add(key);
           entries.push({
             meta,
-            unlockedStyles: meta.styleCount,
+            unlockedStyles: countResolvedStyles(meta, vault.itemStyles),
             isExclusiveHighlight: meta.exclusive,
           });
         }
@@ -1150,6 +1314,50 @@ async function fetchIconsWithConcurrency(
 
   await Promise.all(workers);
   return { map, hits, misses };
+}
+
+export async function warmReleasedSprites(limit = 250): Promise<{
+  attempted: number;
+  cached: number;
+  failed: number;
+  remaining: number;
+  totalReleased: number;
+  iconFilesCached: number;
+  stalled: boolean;
+}> {
+  ensureCacheDirs();
+  const index = await getCosmeticIndex(false);
+  const released = Object.values(index.itemsById).filter((m) => m.isReleased);
+  const missing = released.filter((m) => !fs.existsSync(path.join(ICONS_DIR, safeIconFilename(m.id))));
+  const batchSize = Math.max(1, Math.min(2000, Math.trunc(limit) || 250));
+  const batch = missing.slice(0, batchSize);
+  let cached = 0;
+  let failed = 0;
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(12, batch.length) }, async () => {
+    while (cursor < batch.length) {
+      const meta = batch[cursor++];
+      const res = await fetchAndCacheIcon(meta);
+      if (res.buffer) cached += 1;
+      else failed += 1;
+    }
+  });
+  await Promise.all(workers);
+  let iconFilesCached = 0;
+  try {
+    iconFilesCached = fs.readdirSync(ICONS_DIR).filter((f) => f.endsWith('.png')).length;
+  } catch {
+    iconFilesCached = 0;
+  }
+  return {
+    attempted: batch.length,
+    cached,
+    failed,
+    remaining: Math.max(0, missing.length - cached),
+    totalReleased: released.length,
+    iconFilesCached,
+    stalled: batch.length > 0 && cached === 0,
+  };
 }
 
 // ---------------------------------------------------------------------------

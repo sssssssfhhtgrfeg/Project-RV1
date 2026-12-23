@@ -80,7 +80,7 @@ jobs:
 
       - name: Check shell scripts and Python patch tools
         run: |
-          bash -n build_release.sh installers/install-projectr.sh installers/setup-remote-backend.sh tools/ps-payload/build_payload.sh installers/sign-macos-bundle.sh
+          bash -n build_release.sh build_multiplayer.sh installers/install-projectr.sh installers/setup-remote-backend.sh installers/setup-multiplayer-server.sh packaging/multiplayer/Launch-ProjectR-Multiplayer.sh tools/ps-payload/build_payload.sh installers/sign-macos-bundle.sh
           python3 -m py_compile installers/patch_ios_ipa.py installers/patch_android_apk.py
           echo "scripts OK"
 

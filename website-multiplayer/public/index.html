@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Project R Multiplayer edition: separate installer, separate server, separate data, progression mode only." />
+    <title>Project R Multiplayer — separate edition</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main>
+      <section class="hero">
+        <p class="kicker">Separate edition · Progression mode only</p>
+        <h1>Project R <span>Multiplayer</span></h1>
+        <p class="lead">A separate multiplayer server and installer. It has its own data folder, its own ports, and its own site. Nothing syncs with offline Project R.</p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Windows.zip" target="_blank" rel="noopener noreferrer">Download Windows bundle</a>
+          <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Multiplayer-Linux-Server.tar.gz" target="_blank" rel="noopener noreferrer">Download Linux server</a>
+        </div>
+        <p class="note">These assets appear on GitHub after the new build workflow runs and the release is published.</p>
+      </section>
+
+      <section class="grid">
+        <article>
+          <h2>Separate from offline</h2>
+          <ul>
+            <li>Multiplayer uses <code>multiplayer_data/</code>. Offline uses <code>ProjectR_Data/</code>.</li>
+            <li>Multiplayer installs to <code>Project R Multiplayer</code>. Offline keeps <code>Project R</code>.</li>
+            <li>Multiplayer ports: portal 3100, backend 3651, XMPP 3652, admin 3653, game UDP 7778.</li>
+            <li>Offline stays on 3000, 3551, 3552, 3553, and 7777. Both can run on one PC.</li>
+          </ul>
+        </article>
+        <article>
+          <h2>Progression only</h2>
+          <ul>
+            <li>Unlock All is disabled in multiplayer.</li>
+            <li>The portal rejects Unlock All requests.</li>
+            <li>The multiplayer config starts in progression mode with 0 V-Bucks.</li>
+            <li>Anti-cheat is signal-only and never blocks a platform or VM.</li>
+          </ul>
+        </article>
+        <article>
+          <h2>Windows setup</h2>
+          <ol>
+            <li>Extract <code>ProjectR-Multiplayer-Windows.zip</code>.</li>
+            <li>Run <code>Install-ProjectR-Multiplayer.bat</code>.</li>
+            <li>Open the <strong>Project R Multiplayer</strong> shortcut.</li>
+            <li>Keep ports on loopback or a private network. Never expose them to the internet.</li>
+          </ol>
+        </article>
+        <article>
+          <h2>Linux server</h2>
+          <ol>
+            <li>Extract <code>ProjectR-Multiplayer-Linux-Server.tar.gz</code>.</li>
+            <li>Run <code>sudo ./setup-multiplayer-server.sh</code>.</li>
+            <li>Service: <code>projectr-multiplayer</code>, data: <code>/opt/projectr-multiplayer/multiplayer_data</code>.</li>
+            <li>Use <code>--bind &lt;private-ip&gt;</code> only for a private LAN or Tailscale address.</li>
+          </ol>
+        </article>
+      </section>
+
+      <section class="callout">
+        <h2>Status and limits</h2>
+        <p>This split is implemented in the portal, config, installer scripts, and build scripts. A live two-client match and a real Windows or systemd install were not tested in the build environment. Project R is not affiliated with Epic Games. It does not connect to live game services or bypass live anti-cheat.</p>
+        <p>Need the offline edition? <a href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">Open the Project R offline site</a> · <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/multiplayer/MULTIPLAYER.md" target="_blank" rel="noopener noreferrer">Multiplayer notes</a></p>
+      </section>
+    </main>
+    <footer>
+      <p>© 2026 Project R contributors · <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="/.well-known/security.txt">security.txt</a></p>
+    </footer>
+  </body>
+</html>

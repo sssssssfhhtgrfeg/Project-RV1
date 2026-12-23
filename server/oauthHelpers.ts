@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { dataDir } from './edition.ts';
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_PENDING_STATES = 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_SESSIONS = 5000;
-const STATE_STORE_DIR = path.resolve('ProjectR_Data');
+const STATE_STORE_DIR = dataDir();
 const STATE_STORE_FILE = path.join(STATE_STORE_DIR, 'oauth_states.json');
 
 export interface LinkedServerBinding {

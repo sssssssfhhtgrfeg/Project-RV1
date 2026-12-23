@@ -15,6 +15,7 @@ const COMMANDS = [
   { name: 'loadout', group: 'Locker', desc: 'View equipped items, or equip a cosmetic in a slot.', usage: '/loadout slot:outfit template_id:AthenaCharacter:CID_703_Athena_Commando_M_Cyclone' },
   { name: 'peely', group: 'Locker', desc: 'Set Solid Gold Peely or Scratched 8-Ball completion percent.', usage: '/peely skin:peely percent:100' },
   { name: 'shop', group: 'Shop', desc: "View or rotate today's shop (changes daily at 8 PM).", usage: '/shop rotate:True' },
+  { name: 'news', group: 'Diagnostics', desc: 'Preview or post the holiday / 12.41 Multiplayer teaser to the news channel.', usage: '/news post:True' },
   { name: 'buy', group: 'Shop', desc: 'Buy an offer from the current shop with offline V-Bucks.', usage: '/buy item:Star Wand' },
   { name: 'stw', group: 'Shop', desc: 'List playable Save the World missions from Stonewood to Twine Peaks.', usage: '/stw' },
   { name: 'shield', group: 'Diagnostics', desc: 'Check anti-cheat status, loopback isolation, and port bindings.', usage: '/shield' },

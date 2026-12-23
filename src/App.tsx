@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   Check,
@@ -114,6 +114,7 @@ interface VaultState {
   };
   equipped: EquippedLoadout;
   grantedItems: LockerItem[];
+  itemStyles?: Record<string, { active?: Record<string, string>; owned?: Record<string, string[]>; hiddenChannels?: string[] }>;
   shopRotationId: string;
   shopRotatedAt: string;
   shopMode?: 'auto' | 'custom';
@@ -121,6 +122,20 @@ interface VaultState {
   shopCustomName?: string | null;
   shopManualCounter?: number;
   shopOffers: ShopOffer[];
+}
+
+interface StyleOption {
+  tag: string;
+  name: string;
+  image: string | null;
+  owned: boolean;
+  active: boolean;
+}
+
+interface StyleChannel {
+  channel: string;
+  hidden: boolean;
+  options: StyleOption[];
 }
 
 interface Cosmetic {
@@ -132,6 +147,10 @@ interface Cosmetic {
   source: string;
   owned: boolean;
   path?: string;
+  rarity?: string;
+  iconUrl?: string | null;
+  isReleased?: boolean;
+  styleChannels?: StyleChannel[];
 }
 
 interface CosmeticCatalog {
@@ -344,10 +363,14 @@ async function copyToClipboard(text: string): Promise<boolean> {
 export default function App() {
   const [tab, setTab] = useState<TabId>('overview');
   const [vault, setVault] = useState<VaultState | null>(null);
+  const [isMultiplayerEdition, setIsMultiplayerEdition] = useState(false);
   const [stwMissions, setStwMissions] = useState<StwMission[]>([]);
   const [cosmetics, setCosmetics] = useState<CosmeticCatalog | null>(null);
   const [cosmeticSearch, setCosmeticSearch] = useState('');
   const [cosmeticCategory, setCosmeticCategory] = useState('All');
+  const [styleEditorFor, setStyleEditorFor] = useState<string | null>(null);
+  const [styleChannelInput, setStyleChannelInput] = useState('');
+  const [styleOptionInput, setStyleOptionInput] = useState('');
   const [autoStatus, setAutoStatus] = useState<AutoStatus | null>(null);
   const [autoLoading, setAutoLoading] = useState(false);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
@@ -403,6 +426,7 @@ export default function App() {
       const resp = await fetch('/api/vault');
       const data = (await resp.json()) as {
         vault?: VaultState;
+        isMultiplayer?: boolean;
         stwMissions?: StwMission[];
         shopSchedule?: ShopSchedule;
         shopPool?: ShopPoolOffer[];
@@ -410,6 +434,7 @@ export default function App() {
       };
       if (!resp.ok || !data.vault) throw new Error(errorText(data, 'Could not load vault.'));
       syncVaultFields(data.vault);
+      if (typeof data.isMultiplayer === 'boolean') setIsMultiplayerEdition(data.isMultiplayer);
       setStwMissions(data.stwMissions || []);
       if (data.shopSchedule) setShopSchedule(data.shopSchedule);
       if (Array.isArray(data.shopPool)) setShopPool(data.shopPool);
@@ -926,7 +951,7 @@ export default function App() {
               <article className="pr-card">
                 <span className="pr-label">Battle Pass level</span>
                 <strong className="pr-stat">{vault?.battlePassLevel ?? '—'}</strong>
-                <span className="pr-muted">{vault?.progressionMode === 'unlock_all' ? 'Unlock all mode' : 'Progression mode'}</span>
+                <span className="pr-muted">{vault?.progressionMode === 'unlock_all' ? 'Unlock all mode' : 'Progression mode'}{isMultiplayerEdition ? ' · Multiplayer edition (progression only)' : ''}</span>
               </article>
               <article className="pr-card">
                 <span className="pr-label">Auto-update index</span>
@@ -1095,6 +1120,7 @@ export default function App() {
                 <div className="pr-card-head">
                   <h2>Profile controls</h2>
                   <div className="pr-segmented" role="group" aria-label="Progression mode">
+                    {!isMultiplayerEdition ? (
                     <button
                       type="button"
                       className={vault?.progressionMode === 'unlock_all' ? 'is-active' : ''}
@@ -1108,6 +1134,7 @@ export default function App() {
                     >
                       Unlock all
                     </button>
+                    ) : null}
                     <button
                       type="button"
                       className={vault?.progressionMode === 'progression' ? 'is-active' : ''}
@@ -1311,10 +1338,25 @@ export default function App() {
                       const slot = SLOT_BY_CATEGORY[item.category];
                       const granted = Boolean(vault?.grantedItems.some((g) => g.templateId === item.templateId));
                       return (
-                        <tr key={item.templateId}>
+                        <Fragment key={item.templateId}>
+                        <tr>
                           <td>
-                            <strong>{item.name}</strong>
-                            {item.path ? <small className="pr-path">{item.path}</small> : null}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              {item.iconUrl ? (
+                                <img
+                                  src={item.iconUrl}
+                                  alt=""
+                                  width={28}
+                                  height={28}
+                                  loading="lazy"
+                                  style={{ borderRadius: 6, background: '#18181b', flexShrink: 0 }}
+                                />
+                              ) : null}
+                              <div>
+                                <strong>{item.name}</strong>
+                                {item.path ? <small className="pr-path">{item.path}</small> : null}
+                              </div>
+                            </div>
                           </td>
                           <td><code>{item.templateId}</code></td>
                           <td>{item.category}</td>
@@ -1364,6 +1406,17 @@ export default function App() {
                               <button
                                 type="button"
                                 className="pr-btn pr-btn-sm pr-btn-ghost"
+                                onClick={() => {
+                                  setStyleEditorFor((current) => (current === item.templateId ? null : item.templateId));
+                                  setStyleChannelInput('');
+                                  setStyleOptionInput('');
+                                }}
+                              >
+                                Styles{(item.styleChannels || []).length ? ` (${(item.styleChannels || []).reduce((n, ch) => n + ch.options.length, 0)})` : ''}
+                              </button>
+                              <button
+                                type="button"
+                                className="pr-btn pr-btn-sm pr-btn-ghost"
                                 onClick={() => void handleCopy(`cos-${item.templateId}`, item.templateId)}
                               >
                                 {copiedKey === `cos-${item.templateId}` ? <Check size={13} /> : <Copy size={13} />}
@@ -1371,6 +1424,97 @@ export default function App() {
                             </div>
                           </td>
                         </tr>
+                        {styleEditorFor === item.templateId ? (
+                          <tr>
+                            <td colSpan={6}>
+                              <div className="pr-card" style={{ padding: 12, margin: '4px 0' }}>
+                                <div className="pr-card-head-wrap" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                                  <strong>Styles for {item.name}</strong>
+                                  <button
+                                    type="button"
+                                    className="pr-btn pr-btn-sm pr-btn-ghost"
+                                    disabled={Boolean(busy)}
+                                    onClick={() =>
+                                      void runAction(`style-reset-${item.templateId}`, async () => {
+                                        const data = await postJson(
+                                          '/api/vault/style',
+                                          { templateId: item.templateId, action: 'reset' },
+                                          'Could not reset styles.',
+                                        );
+                                        await loadCosmetics(cosmeticSearch, cosmeticCategory);
+                                        return applyVaultResponse(data, `Reset styles for ${item.name}.`);
+                                      })
+                                    }
+                                  >
+                                    Reset to default
+                                  </button>
+                                </div>
+                                {(item.styleChannels || []).map((ch) => (
+                                  <div key={ch.channel} style={{ marginBottom: 10 }}>
+                                    <div className="pr-muted" style={{ fontSize: 12, marginBottom: 4 }}>
+                                      <strong>{ch.channel}</strong>{ch.hidden ? ' — hidden (no styles owned)' : ''}
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                      {ch.options.map((opt) => {
+                                        const keyBase = `style-${item.templateId}-${ch.channel}-${opt.tag}`;
+                                        const styleAction = (action: 'set' | 'add' | 'remove') =>
+                                          void runAction(`${keyBase}-${action}`, async () => {
+                                            const data = await postJson(
+                                              '/api/vault/style',
+                                              { templateId: item.templateId, action, channel: ch.channel, option: opt.tag },
+                                              `Could not ${action} style.`,
+                                            );
+                                            await loadCosmetics(cosmeticSearch, cosmeticCategory);
+                                            return applyVaultResponse(data, `${action === 'set' ? 'Active' : action === 'add' ? 'Added' : 'Removed'} style ${opt.name}.`);
+                                          });
+                                        return (
+                                          <span key={opt.tag} className="pr-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                            <span title={opt.tag}>{opt.name}{opt.active ? ' ✓' : ''}{!opt.owned ? ' (off)' : ''}</span>
+                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy)} onClick={() => styleAction('set')}>Use</button>
+                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy)} onClick={() => styleAction('add')}>Add</button>
+                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy)} onClick={() => styleAction('remove')}>Remove</button>
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                ))}
+                                {!(item.styleChannels || []).length ? (
+                                  <p className="pr-muted" style={{ fontSize: 12, margin: '0 0 8px' }}>No public style channels for this item. Add a custom channel and tag below.</p>
+                                ) : null}
+                                <form
+                                  className="pr-form-row"
+                                  onSubmit={(event) => {
+                                    event.preventDefault();
+                                    void runAction(`style-add-${item.templateId}`, async () => {
+                                      if (!styleChannelInput.trim() || !styleOptionInput.trim()) {
+                                        throw new Error('Enter a style channel and style tag.');
+                                      }
+                                      const data = await postJson(
+                                        '/api/vault/style',
+                                        { templateId: item.templateId, action: 'add', channel: styleChannelInput.trim(), option: styleOptionInput.trim() },
+                                        'Could not add style.',
+                                      );
+                                      await loadCosmetics(cosmeticSearch, cosmeticCategory);
+                                      return applyVaultResponse(data, `Added ${styleChannelInput.trim()} style ${styleOptionInput.trim()}.`);
+                                    });
+                                  }}
+                                >
+                                  <label>
+                                    Channel
+                                    <input value={styleChannelInput} onChange={(e) => setStyleChannelInput(e.target.value)} placeholder="e.g. Material" />
+                                  </label>
+                                  <label>
+                                    Style tag
+                                    <input value={styleOptionInput} onChange={(e) => setStyleOptionInput(e.target.value)} placeholder="e.g. Mat3" />
+                                  </label>
+                                  <button type="submit" className="pr-btn pr-btn-primary" disabled={Boolean(busy)}>Add custom style</button>
+                                </form>
+                              </div>
+                            </td>
+                          </tr>
+                        ) : null}
+                        </Fragment>
                       );
                     })}
                     {cosmetics && cosmetics.items.length === 0 ? (
