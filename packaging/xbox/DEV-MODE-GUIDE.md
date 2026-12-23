@@ -1,9 +1,9 @@
 # Project R — Xbox Dev Mode Guide (Xbox One / Xbox Series X|S)
 
 This guide connects an Xbox console in Developer Mode to a Project R backend on
-your private LAN. It covers DNS redirection, the local Root CA, and Console
-Heartbeat Mode. It does not include a UWP game package; the console still runs
-its own UWP/GDK client.
+your private LAN. It covers DNS redirection and the local Root CA. Project R
+has no anti-cheat. It does not include a UWP game package; the console still
+runs its own UWP/GDK client.
 
 ## What you need
 
@@ -77,16 +77,13 @@ curl --cacert ProjectR_RootCA.crt \
 A `200` response with the backend health JSON means the DNS and TLS bridge is
 working.
 
-## 5. Console Heartbeat Mode
+## 5. No anti-cheat
 
-Xbox User-Agents (`Xbox`, `UWP`, `GDK`, `Xbox One`, `Xbox Series`) are treated
-as consoles:
+Project R has no anti-cheat engine. Xbox User-Agents (`Xbox`, `UWP`, `GDK`,
+`Xbox One`, `Xbox Series`) connect directly:
 
-- The server never expects a Windows PE module list from the console.
-- Each session uses a signed token from `POST /api/projectr/shield/session`.
-- The server validates movement physics, combat traces, packet rates, and
-  inventory/build rates in `POST /api/projectr/shield/heartbeat`.
-- Suspicion scores, kicks, and bans are visible in the admin dashboard at
+- No session tokens, heartbeats, module scans, suspicion scores, or automatic bans.
+- Manual moderation bans and crash reports are visible in the admin dashboard at
   `http://127.0.0.1:3553/admin` (token from `PROJECTR_ADMIN_TOKEN`).
 
 ## Limits

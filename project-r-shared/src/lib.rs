@@ -28,8 +28,6 @@ pub struct ProjectRConfig {
     #[serde(default)]
     pub bridge: BridgeSection,
     #[serde(default)]
-    pub anticheat: AnticheatSection,
-    #[serde(default)]
     pub offline_shop: OfflineShopSection,
 }
 
@@ -562,6 +560,7 @@ pub enum TargetDevicePlatform {
     GamingLaptop,
     WorkstationDesktop,
     WorkstationLaptop,
+    VirtualMachine,
     HandheldWindows,
     LinuxDesktop,
     HandheldLinux,
@@ -588,6 +587,7 @@ impl TargetDevicePlatform {
             Self::GamingLaptop,
             Self::WorkstationDesktop,
             Self::WorkstationLaptop,
+            Self::VirtualMachine,
             Self::HandheldWindows,
             Self::LinuxDesktop,
             Self::HandheldLinux,
@@ -608,6 +608,7 @@ impl TargetDevicePlatform {
             Self::GamingLaptop => "gaming_laptop",
             Self::WorkstationDesktop => "workstation_desktop",
             Self::WorkstationLaptop => "workstation_laptop",
+            Self::VirtualMachine => "virtual_machine",
             Self::HandheldWindows => "handheld_windows",
             Self::LinuxDesktop => "linux_desktop",
             Self::HandheldLinux => "handheld_linux",
@@ -630,6 +631,9 @@ impl TargetDevicePlatform {
                 Some(Self::WorkstationDesktop)
             }
             "workstation_laptop" | "mobile_workstation" => Some(Self::WorkstationLaptop),
+            "vm" | "virtual_machine" | "virtualmachine" | "virtual" | "vmware" | "virtualbox"
+            | "hyper_v" | "hyper-v" | "hyperv" | "qemu" | "kvm" | "proxmox" | "parallels"
+            | "cloud_vm" | "guest_vm" => Some(Self::VirtualMachine),
             "handheld" | "handheld_windows" | "rog_ally" | "legion_go" | "msi_claw" => {
                 Some(Self::HandheldWindows)
             }
@@ -667,6 +671,7 @@ impl TargetDevicePlatform {
             Self::GamingLaptop => "Gaming Laptop (144Hz–240Hz DX12)",
             Self::WorkstationDesktop => "Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)",
             Self::WorkstationLaptop => "Workstation Laptop (Mobile Workstation)",
+            Self::VirtualMachine => "Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels)",
             Self::HandheldWindows => "Windows Handheld (ROG Ally / Legion Go / Claw)",
             Self::LinuxDesktop => "Linux Desktop (Ubuntu / Fedora / Arch / Proton)",
             Self::HandheldLinux => "Steam Deck / Linux Handheld (SteamOS / Proton)",
@@ -700,6 +705,9 @@ impl TargetDevicePlatform {
             }
             Self::WorkstationDesktop | Self::WorkstationLaptop => {
                 "Native Win64/Linux x64 backend + high-end DX12 workstation profile (127.0.0.1 loopback)"
+            }
+            Self::VirtualMachine => {
+                "Win64 client + ProjectR_Hook.dll + ProjectR_GS.dll with VM-safe DX11 profile (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels)"
             }
             Self::LinuxDesktop => {
                 "Native Linux x64 Backend/Launcher/Bot + Proton/Wine/Lutris Win64 client (127.0.0.1 loopback)"
@@ -883,27 +891,6 @@ impl Default for BridgeSection {
     }
 }
 
-/// Server-side anti-cheat settings (the engine reads `projectr_anticheat.toml`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AnticheatSection {
-    pub enabled: bool,
-    pub config_file: String,
-    pub token_secret_env: String,
-    pub admin_token_env: String,
-}
-
-impl Default for AnticheatSection {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            config_file: "projectr_anticheat.toml".to_string(),
-            token_secret_env: "PROJECTR_SHIELD_SECRET".to_string(),
-            admin_token_env: "PROJECTR_ADMIN_TOKEN".to_string(),
-        }
-    }
-}
-
 /// Returns true for loopback, RFC 1918 LAN addresses, and the 100.64.0.0/10
 /// range that Tailscale assigns to devices on a private tailnet.
 pub fn is_private_lan_ipv4(ip: &str) -> bool {
@@ -1069,6 +1056,20 @@ FullscreenMode=1
 ResolutionSizeX=2560
 ResolutionSizeY=1600
 FrameRateLimit=165.000000
+"
+        }
+        TargetDevicePlatform::VirtualMachine => {
+            "\
+[/Script/FortniteGame.FortGameUserSettings]
+PreferredRHI=DX11
+bPreferD3D12InGame=False
+bUseNanite=False
+bUseDynamicResolution=True
+bUseVSync=False
+FullscreenMode=1
+ResolutionSizeX=1280
+ResolutionSizeY=720
+FrameRateLimit=60.000000
 "
         }
         TargetDevicePlatform::HandheldWindows | TargetDevicePlatform::HandheldLinux => {
@@ -1248,7 +1249,6 @@ impl Default for ProjectRConfig {
             performance: PerformanceSection::default(),
             orchestrator: OrchestratorSection::default(),
             bridge: BridgeSection::default(),
-            anticheat: AnticheatSection::default(),
             offline_shop: OfflineShopSection::default(),
         }
     }
@@ -1858,6 +1858,15 @@ mod tests {
             ("switch_2", "switch_jailbroken"),
             ("workstation", "workstation_desktop"),
             ("mobile_workstation", "workstation_laptop"),
+            ("vm", "virtual_machine"),
+            ("virtual_machine", "virtual_machine"),
+            ("vmware", "virtual_machine"),
+            ("virtualbox", "virtual_machine"),
+            ("hyper-v", "virtual_machine"),
+            ("qemu", "virtual_machine"),
+            ("kvm", "virtual_machine"),
+            ("proxmox", "virtual_machine"),
+            ("parallels", "virtual_machine"),
         ] {
             let parsed = TargetDevicePlatform::parse(raw).unwrap_or_else(|| panic!("{raw}"));
             assert_eq!(parsed.id(), id, "{raw}");
@@ -1865,6 +1874,11 @@ mod tests {
         assert!(TargetDevicePlatform::parse("ps4_pro").unwrap().requires_lan_bridge());
         assert!(TargetDevicePlatform::parse("switch_oled").unwrap().requires_lan_bridge());
         assert!(!TargetDevicePlatform::parse("workstation").unwrap().requires_lan_bridge());
+        let vm = TargetDevicePlatform::parse("vm").unwrap();
+        assert!(!vm.requires_lan_bridge());
+        let vm_ini = super::generate_device_game_user_settings_ini(vm, super::UeGeneration::Ue4Late);
+        assert!(vm_ini.contains("PreferredRHI=DX11"));
+        assert!(vm_ini.contains("bUseDynamicResolution=True"));
     }
 
     #[test]

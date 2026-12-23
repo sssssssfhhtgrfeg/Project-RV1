@@ -412,12 +412,12 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "shield",
-            "description": "Inspect ProjectR-Shield integrity and loopback endpoint bindings",
+            "description": "Inspect loopback isolation and local endpoint bindings (no anti-cheat)",
             "type": 1
         },
         {
             "name": "platform",
-            "description": "Configure target device (PC, handheld, Linux, Mac, console, iOS, Android)",
+            "description": "Configure target device (PC, virtual machine, handheld, Linux, Mac, console, iOS, Android)",
             "type": 1,
             "options": [
                 {
@@ -430,6 +430,7 @@ fn slash_command_definitions() -> Value {
                         { "name": "Gaming Laptop (144Hz+ DX12)", "value": "gaming_laptop" },
                         { "name": "Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)", "value": "workstation_desktop" },
                         { "name": "Workstation Laptop (Mobile Workstation)", "value": "workstation_laptop" },
+                        { "name": "Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels)", "value": "virtual_machine" },
                         { "name": "Windows Handheld (ROG Ally / Legion Go / Claw)", "value": "handheld_windows" },
                         { "name": "Linux Desktop (Ubuntu / Fedora / Arch / Proton)", "value": "linux_desktop" },
                         { "name": "Steam Deck / Linux Handheld (SteamOS)", "value": "handheld_linux" },
@@ -1862,7 +1863,7 @@ async fn execute_slash_command(
                 (
                     ver.to_string(),
                     format!(
-                        "**Loopback Isolation:** `{isolated}`\n**Telemetry Events:** `{events}`\n**Latest:** {last}"
+                        "**Loopback Isolation:** `{isolated}`\n**Status Events:** `{events}`\n**Latest:** {last}\n**Anti-Cheat:** None (removed from Project R)"
                     ),
                     COLOR_GREEN,
                 )
@@ -1872,7 +1873,7 @@ async fn execute_slash_command(
                 (
                     "ProjectR-Shield Isolation Status".to_string(),
                     format!(
-                        "**Loopback Isolation:** `true` (`127.0.0.1:3553`)\n**Target Device:** `{}`\n**Vault Sync:** Active without launching Fortnite",
+                        "**Loopback Isolation:** `true` (`127.0.0.1:3553`)\n**Target Device:** `{}`\n**Anti-Cheat:** None (removed from Project R)\n**Vault Sync:** Active without launching Fortnite",
                         v["targetDevice"].as_str().unwrap_or("windows_desktop")
                     ),
                     COLOR_GREEN,

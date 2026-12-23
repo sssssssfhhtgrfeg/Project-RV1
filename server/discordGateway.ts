@@ -370,6 +370,7 @@ async function runCommandAgainstVault(
         description: [
           '**Loopback Isolation:** `true` (Admin API locked to `127.0.0.1:3553`)',
           `**Active Device:** \`${v.targetDevice}\` (LAN Host: \`${v.lanHostIp}\`)`,
+          '**Anti-Cheat:** None (removed from Project R)',
           '**Cloud Locker Sync:** Active without launching Fortnite client',
         ].join('\n'),
         color: COLOR_GREEN,

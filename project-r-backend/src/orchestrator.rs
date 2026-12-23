@@ -96,9 +96,20 @@ fn port_is_bound(port: u16) -> bool {
 
 impl Orchestrator {
     pub fn new(config: &ProjectRConfig) -> Arc<Self> {
+        let mut perf = config.performance.clone();
+        // A host/launcher PROJECTR_PERF_PROFILE (for example `vm`) overrides
+        // the default `auto` profile so spawned headless servers inherit it.
+        if perf.profile.trim().is_empty() || perf.profile.eq_ignore_ascii_case("auto") {
+            if let Ok(env_profile) = std::env::var("PROJECTR_PERF_PROFILE") {
+                let p = env_profile.trim().to_ascii_lowercase();
+                if !p.is_empty() && p != "auto" {
+                    perf.profile = p;
+                }
+            }
+        }
         Arc::new(Self {
             config: config.orchestrator.clone(),
-            perf: config.performance.clone(),
+            perf,
             http_port: config.network.http_eos_port,
             servers: Mutex::new(HashMap::new()),
             max_port_probe: AtomicU64::new(0),
@@ -112,6 +123,7 @@ impl Orchestrator {
 
     fn tick_rate_for_profile(&self) -> u32 {
         match self.perf.profile.as_str() {
+            "vm" | "virtual_machine" => 45,
             "low_end_handheld" | "handheld" => self.perf.handheld_tick_rate,
             "legacy_console" => self.perf.legacy_console_tick_rate,
             "current_console" => self.perf.current_console_tick_rate,
@@ -122,6 +134,7 @@ impl Orchestrator {
 
     fn cull_distance_for_profile(&self) -> f64 {
         match self.perf.profile.as_str() {
+            "vm" | "virtual_machine" => 200000.0,
             "low_end_handheld" | "handheld" => self.perf.cull_distance_handheld,
             "legacy_console" => self.perf.cull_distance_legacy_console,
             "current_console" => self.perf.cull_distance_current_console,
@@ -132,6 +145,7 @@ impl Orchestrator {
 
     fn ai_hz_for_profile(&self) -> f64 {
         match self.perf.profile.as_str() {
+            "vm" | "virtual_machine" => 12.0,
             "low_end_handheld" | "handheld" => self.perf.ai_hz_handheld,
             "legacy_console" => self.perf.ai_hz_legacy_console,
             "current_console" => self.perf.ai_hz_current_console,
@@ -187,10 +201,7 @@ impl Orchestrator {
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr));
-        // Forward the local shield/admin secrets only when configured by the host.
-        if let Ok(secret) = std::env::var("PROJECTR_SHIELD_SECRET") {
-            cmd.env("PROJECTR_SHIELD_SECRET", secret);
-        }
+        // Forward the admin token only when configured by the host.
         if let Ok(token) = std::env::var("PROJECTR_ADMIN_TOKEN") {
             cmd.env("PROJECTR_ADMIN_TOKEN", token);
         }

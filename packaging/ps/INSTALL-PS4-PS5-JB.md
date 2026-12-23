@@ -79,14 +79,12 @@ gcc -O2 -Wall -Wextra -o url_redirector.elf payload/url_redirector.c
 ./url_redirector.elf --rewrite "https://fortnite-public-service-prod11.ol.epicgames.com/fortnite/api/versioncheck" 192.168.1.50:3551
 ```
 
-## 5. Console Heartbeat Mode (PS4/PS5)
+## 5. No anti-cheat (PS4/PS5)
 
-PlayStation User-Agents (`PlayStation`, `PS4`, `PS5`, `Orbis`, `Prospero`,
-`libhttp`) are treated as consoles:
+Project R has no anti-cheat engine. PlayStation User-Agents (`PlayStation`,
+`PS4`, `PS5`, `Orbis`, `Prospero`, `libhttp`) connect directly:
 
-- No Windows PE module list is expected from the console.
-- The server validates signed session tokens, movement physics, combat traces,
-  packet rates, and inventory/build limits in the heartbeat endpoint.
+- No session tokens, heartbeats, module scans, suspicion scores, or automatic bans.
 - PS4/PS5 players use the same matchmaking, party, and custom match services
   as PC, Mac, Linux, and Xbox players.
 

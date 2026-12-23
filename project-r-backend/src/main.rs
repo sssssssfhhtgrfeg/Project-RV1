@@ -2382,9 +2382,6 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/admin", get(admin::admin_page))
         .route("/admin/api/overview", get(admin::admin_overview))
         .route("/admin/api/grant", post(admin::admin_grant))
-        .route("/api/projectr/shield/session", post(shield::post_session))
-        .route("/api/projectr/shield/heartbeat", post(shield::post_heartbeat))
-        .route("/api/projectr/shield/scores", get(shield::get_scores))
         .route("/api/projectr/shield/ban", post(shield::post_ban))
         .route("/api/projectr/shield/ban/:account_id", delete(shield::delete_ban))
         .route("/api/projectr/shield/crash", post(shield::post_crash))
@@ -2644,7 +2641,7 @@ async fn main() {
         }
     };
     let social = social::SocialService::new();
-    let shield = shield::ShieldRuntime::new(&config, registry.clone());
+    let shield = shield::ShieldRuntime::new(registry.clone());
     let orchestrator = orchestrator::Orchestrator::new(&config);
     let _ = replays::ensure_example_replay(&registry);
 

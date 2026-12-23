@@ -139,11 +139,11 @@ impl ProjectRLauncherApp {
                 .to_string(),
             admin_secret_input: String::new(),
             inject_gameserver: true,
-            status_log: "Ready. Select Desktop, Gaming Laptop, Handheld, Linux Desktop, Mac (M1–M6+), Xbox Dev Mode, PS5, or iOS."
+            status_log: "Ready. Select Desktop, Gaming Laptop, Virtual Machine, Handheld, Linux Desktop, Mac (M1–M6+), Xbox Dev Mode, PS5, or iOS."
                 .to_string(),
             shop_catalog_preview: "Click 'Refresh ShopAI Rotation' to inspect today's shop catalog (changes daily at 8 PM)."
                 .to_string(),
-            shield_status_preview: "Click 'Query Shield Integrity' to inspect ProjectR-Shield."
+            shield_status_preview: "Click 'Query Shield Status' to inspect loopback isolation and local ports."
                 .to_string(),
             backend_child: None,
             bot_child: None,
@@ -1089,8 +1089,8 @@ impl eframe::App for ProjectRLauncherApp {
             }
 
             LauncherTab::SecurityShield => {
-                ui.heading("ProjectR-Shield Security");
-                ui.label("Loopback Isolation: 127.0.0.1 (3551 HTTP, 3552 XMPP, 3553 Admin, 7777 GS UDP @ 60Hz)");
+                ui.heading("ProjectR-Shield Status");
+                ui.label("Loopback Isolation: 127.0.0.1 (3551 HTTP, 3552 XMPP, 3553 Admin, 7777 GS UDP @ 60Hz). No anti-cheat runs.");
                 ui.horizontal(|ui| {
                     ui.label("Admin Secret (PROJECTR_ADMIN_TOKEN):");
                     ui.add(egui::TextEdit::singleline(&mut self.admin_secret_input).password(true));
@@ -1099,17 +1099,17 @@ impl eframe::App for ProjectRLauncherApp {
                         let env_token = env::var("PROJECTR_ADMIN_TOKEN").unwrap_or_default();
                         let env_ok =
                             !env_token.trim().is_empty() && entered == env_token.trim();
-                        if entered == "projectr_v31_40_admin_secret" || env_ok {
+                        if env_ok {
                             self.post_admin(
                                 "/api/projectr/shield/telemetry",
-                                "{\"event_id\":\"\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"process_name\":\"ProjectR-Launcher.exe\",\"loopback_verified\":true,\"hook_integrity_ok\":true,\"gameserver_tick_rate\":60,\"status\":\"nominal\",\"message\":\"Admin secret whitelisted via launcher\"}",
+                                "{\"event_id\":\"\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"process_name\":\"ProjectR-Launcher.exe\",\"loopback_verified\":true,\"hook_integrity_ok\":true,\"gameserver_tick_rate\":60,\"status\":\"nominal\",\"message\":\"Admin token verified via launcher\"}",
                             );
                         } else {
                             self.status_log = "Invalid Admin Secret.".to_string();
                         }
                     }
                 });
-                if ui.button("Query Shield Integrity").clicked() {
+                if ui.button("Query Shield Status").clicked() {
                     let addr = self.config.admin_addr();
                     match http_request(&addr, "GET", "/api/projectr/shield/status", None) {
                         Ok(r) => self.shield_status_preview = r.body,

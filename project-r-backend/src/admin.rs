@@ -43,8 +43,6 @@ pub async fn admin_overview(
     if !is_authed(&state, &headers, &query) {
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
-    let players = state.shield.players_snapshot();
-    let suspicion = state.shield.engine.suspicion_snapshot();
     let bans = state.shield.bans();
     let presence: Vec<Value> = state
         .social
@@ -82,13 +80,8 @@ pub async fn admin_overview(
     let pack_sync_last = state.store.state_get("pack_sync_last").ok().flatten();
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "shield": {
-            "players": players,
-            "suspicion": suspicion,
+        "moderation": {
             "bans": bans,
-            "kickThreshold": state.shield.engine.config().scoring.kick_threshold,
-            "banThreshold": state.shield.engine.config().scoring.ban_threshold,
-            "totalBlocked": state.shield.bans().len(),
         },
         "presence": presence,
         "matches": matches,
@@ -440,7 +433,8 @@ pub async fn admin_diagnostics(
         "packSyncLast": state.store.state_get("pack_sync_last").ok().flatten(),
         "environment": {
             "PROJECTR_ADMIN_TOKEN": env_set("PROJECTR_ADMIN_TOKEN"),
-            "PROJECTR_SHIELD_SECRET": env_set("PROJECTR_SHIELD_SECRET"),
+            "PROJECTR_PLATFORM": env_set("PROJECTR_PLATFORM"),
+            "PROJECTR_PERF_PROFILE": env_set("PROJECTR_PERF_PROFILE"),
             "DISCORD_BOT_TOKEN": env_set("DISCORD_BOT_TOKEN"),
             "PROJECTR_ALLOW_PUBLIC_BIND": env_set("PROJECTR_ALLOW_PUBLIC_BIND"),
             "PROJECTR_VERSION_PACKS_DIR": env_set("PROJECTR_VERSION_PACKS_DIR"),

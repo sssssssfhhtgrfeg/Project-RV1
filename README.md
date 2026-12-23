@@ -24,6 +24,27 @@ Project R runs local Fortnite builds offline. It has a Rust backend, a C++ game 
 
 The launcher and backend stay on loopback unless you enable the private-LAN bridge in `ProjectR.toml` for a console or mobile device.
 
+## No anti-cheat
+
+Project R has **no anti-cheat**. The anti-cheat engine, module scans, heartbeats, session tokens, suspicion scores, movement rejection, speed/teleport checks and automatic kick/ban logic are removed from the game server, hook, backend, launcher and `ProjectR-Shield`.
+
+- There is no `projectr_anticheat.toml` and no `[anticheat]` section in `ProjectR.toml`.
+- `ProjectR-Shield` keeps the connection plans, Root CA, LAN bridge, doctor and version packs. The `verify-config` command is a compatibility no-op.
+- The admin dashboard keeps manual moderation bans (stored in redb) and crash reports. It has no Anti-Cheat tab, no heartbeat player list and no suspicion view.
+- Old endpoints `POST /api/projectr/shield/session`, `POST /api/projectr/shield/heartbeat` and `GET /api/projectr/shield/scores` are removed. Manual moderation endpoints `POST /api/projectr/shield/ban`, `DELETE /api/projectr/shield/ban/:account_id`, `POST /api/projectr/shield/crash` and `GET /api/projectr/shield/crashes` remain.
+- The hook keeps the offline redirect, TLS and EOS session stubs and Pak/IoStore signature bypass. It does not block DLL loads or threads.
+- The admin bearer token comes from `PROJECTR_ADMIN_TOKEN` or a generated `pr_admin_*` token printed in the backend log. There is no default secret.
+
+## Virtual machine support
+
+Select **Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels)** as the target device in the launcher, portal/Discord `/platform`, or `GET /api/projectr/platforms`. Platform id and aliases: `virtual_machine`, `vm`, `vmware`, `virtualbox`, `hyper_v`, `hyperv`, `qemu`, `kvm`, `proxmox`, `parallels`, `cloud_vm`.
+
+- The VM profile writes `PreferredRHI=DX11`, dynamic resolution, 1280×720, 60 FPS and fullscreen to `GameUserSettings.ini`.
+- The game server has a `vm` hardware tier between handheld and legacy console: 45 Hz tick, 200000 cull distance, 12 Hz AI, 8 Hz NPC, 120 replicated actors. `PROJECTR_PERF_PROFILE=vm` selects it; `virtual_machine` clients also select it automatically.
+- The launcher sets `PROJECTR_PLATFORM=virtual_machine` and `PROJECTR_PERF_PROFILE=vm` for a VM session when those variables are empty.
+- `ProjectR-Shield plan virtual_machine` (or `/api/projectr/bridge/plan/virtual_machine`) returns a plan with transport `native_dll_vm` and env `PROJECTR_PLATFORM=virtual_machine`, `PROJECTR_PERF_PROFILE=vm`, `PROJECTR_BACKEND_URL`.
+- Give the VM 3D acceleration and at least 4 GB RAM. For host-to-VM play, use a bridged or host-only adapter on a private network.
+
 ## When you load into Fortnite
 
 Use this tutorial after the client reaches the lobby. The launcher has already started the backend on `127.0.0.1` and injected `ProjectR_Hook.dll` and `ProjectR_GS.dll`.
@@ -238,7 +259,7 @@ The hook does three jobs:
 
 - **Redirect traffic.** WinHTTP and libcurl requests for `*.ol.epicgames.com`, `*.epicgames.dev`, `*.akamaized.net`, and the other Epic/Unreal hosts go to `http://127.0.0.1:<backend_port>`. XMPP and WebSocket URLs go to the local XMPP port. The port comes from `ProjectR.toml` or the launcher environment.
 - **Disable TLS checks.** libcurl gets `CURLOPT_SSL_VERIFYPEER=0` and `CURLOPT_SSL_VERIFYHOST=0`. OpenSSL verify hooks are disabled. Redirected WinHTTP requests drop the secure flag.
-- **Patch signature checks.** EOS anti-cheat session hooks return success. Pak and IoStore signature check exports and byte patterns are patched to return true, so modified or auto-updated seasonal files can mount locally.
+- **Patch signature checks.** Offline EOS session stubs return success. Pak and IoStore signature check exports and byte patterns are patched to return true, so modified or auto-updated seasonal files can mount locally. These are offline compatibility stubs, not an anti-cheat system.
 - **Bridge console commands.** A background thread polls the local backend console queue and calls `ProjectR_GS_ApplyHostCommand` in `ProjectR_GS.dll` (see [Console command bridge](#console-command-bridge)).
 
 Launcher CLI helpers:
@@ -306,7 +327,7 @@ PROJECTR_LAN_IP=127.0.0.1 bash build_release.sh
 | `project-r-launcher/` | Desktop launcher, build prep, pre-launch auto-update sync, launch flags and DLL injection |
 | `project-r-hook/` | In-process network redirect, TLS bypass, pak/IoStore signature patches, trainer, console bridge poll |
 | `project-r-bot/`, `project-r-discord/` | Rust Discord bot and shared bot types |
-| `project-r-shield/`, `project-r-backporter/` | Shield checks and optional backport helper |
+| `project-r-shield/`, `project-r-backporter/` | Connection plans, Root CA, LAN bridge, doctor and version packs (no anti-cheat); optional backport helper |
 | `src/`, `server.ts`, `website/` | React portal, local portal server, static site |
 | `public/shop/`, `website/public/shop/`, `scripts/generate-shop-pngs.ts` | Shop PNG tiles and their generator |
 | `installers/`, `build_release.*`, `.github/workflows/` | Installers, release bundles, CI |

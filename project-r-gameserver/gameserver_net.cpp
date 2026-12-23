@@ -6,7 +6,6 @@
 
 #include "gameserver_net.h"
 
-#include "anticheat.h"
 #include "bots.h"
 #include "creative.h"
 #include "events.h"
@@ -272,8 +271,6 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
         }
         if (MatchKey_ == "DEFAULT" && !custom_key.empty()) MatchKey_ = custom_key;
     }
-    // Tell the shield layer which platform (and translation layer) this client uses.
-    ServerShield::Instance().SetClientPlatform(account, platform_id);
     std::ostringstream os;
     os << "Welcome\n" << welcome.PlayerId << "\n" << MatchKey() << "\n"
        << GameModeManager::Instance().CurrentPlaylist() << "\n" << (welcome.Host ? 1 : 0) << "\n"
@@ -388,28 +385,17 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
             rotation.W = std::atof(lines[6].c_str());
             FVector velocity(std::atof(lines[7].c_str()), std::atof(lines[8].c_str()),
                              std::atof(lines[9].c_str()));
-            NetPlayer copy;
-            bool found = false;
             {
                 std::lock_guard<std::mutex> lock(Mutex_);
                 NetPlayer* player = FindPlayerLocked(player_id);
                 if (!player || !player->Connected) return false;
-                const double delta = std::max(0.001, now - player->LastMoveTime);
-                if (!ServerShield::Instance().ValidatePlayerMovement(player->AccountId, player->Location,
-                                                                     position, delta)) {
-                    // Rejected by the anticheat layer: keep the previous position.
-                    copy = *player;
-                    found = true;
-                } else {
-                    player->Location = position;
-                    player->Rotation = rotation;
-                    player->Velocity = velocity;
-                    player->LastMoveTime = now;
-                    player->LastPacketTime = now;
-                    player->LastSequence = sequence;
-                }
+                player->Location = position;
+                player->Rotation = rotation;
+                player->Velocity = velocity;
+                player->LastMoveTime = now;
+                player->LastPacketTime = now;
+                player->LastSequence = sequence;
             }
-            (void)found;
             return true;
         }
         case NetMessageType::Ack:

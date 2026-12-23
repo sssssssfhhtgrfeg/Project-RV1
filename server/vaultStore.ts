@@ -559,6 +559,7 @@ const VALID_DEVICES = new Set([
   'mac_apple',
   'workstation_desktop',
   'workstation_laptop',
+  'virtual_machine',
   'xbox_dev_mode',
   'ps4_jailbroken',
   'ps5_jailbroken',
@@ -579,6 +580,7 @@ export function normalizeDeviceId(raw: string): string | null {
   if (v === 'mac' || v === 'macos') return 'mac_apple';
   if (v === 'workstation' || v === 'workstation_pc' || v === 'xeon' || v === 'threadripper') return 'workstation_desktop';
   if (v === 'mobile_workstation') return 'workstation_laptop';
+  if (v === 'vm' || v === 'virtual_machine' || v === 'virtualmachine' || v === 'virtual' || v === 'vmware' || v === 'virtualbox' || v === 'hyper_v' || v === 'hyperv' || v === 'hyper-v' || v === 'qemu' || v === 'kvm' || v === 'proxmox' || v === 'parallels' || v === 'cloud_vm' || v === 'guest_vm') return 'virtual_machine';
   if (v === 'xbox' || v === 'xbox_dev' || v === 'xbox_one' || v === 'xbox_one_x' || v === 'xbox_one_s' || v === 'xbox_series' || v === 'xbox_series_x' || v === 'xbox_series_s') return 'xbox_dev_mode';
   if (v === 'ps4' || v === 'ps4_pro' || v === 'ps4_slim' || v === 'ps4_fat') return 'ps4_jailbroken';
   if (v === 'ps5' || v === 'ps5_slim' || v === 'ps5_pro') return 'ps5_jailbroken';
