@@ -12,15 +12,18 @@ and the seven release bundles.
 
 ## 0. Get the right code
 
-The current work is on branch `freebuff/7594475e4c013e5a38ca830f` (PR #3,
-commit `3bd87d1` at the time this guide was written). `main` may be behind.
+`main` contains the current code: commit `3bd87d1` (merged from PR #3) has the
+Windows build fixes, installers, iOS/Android support, and the bot fix. This
+file, `BUILD-WINDOWS.md`, is in branch `freebuff/7594475e4c013e5a38ca830f`
+until its own PR is merged into `main`.
 
 ```powershell
 git clone https://github.com/sssssssfhhtgrfeg/Project-RV1.git
 cd Project-RV1
+git checkout main
+# If BUILD-WINDOWS.md is not in your checkout yet, get the branch that adds it:
 git fetch origin freebuff/7594475e4c013e5a38ca830f
 git checkout freebuff/7594475e4c013e5a38ca830f
-# or use: gh pr checkout 3
 ```
 
 ## 1. Required tools (Windows 10/11 x64)
@@ -301,7 +304,8 @@ otherwise. Stop and fix on the first failure.
 - Deliver the built files by attaching the `dist\` archives to a GitHub
   Release, or use `git add -f` only if the user asks for binaries in the repo.
 - Never commit secrets, the Root CA private key, or `.pdb` files.
-- PR #3 is open; no GitHub Release assets exist yet.
+- No GitHub Release assets exist yet. If `BUILD-WINDOWS.md` is not on `main`
+  yet, merge the docs PR (or use the branch) so other people can read it.
 
 ## 9. Short version (copy-paste)
 
