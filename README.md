@@ -107,7 +107,7 @@ New build files are indexed automatically. The scanner runs from the backend wat
 - `.pak`, `.utoc`, and `.ucas` files in `PROJECTR_FORTNITE_DIR`, `ProjectR_Data/builds`, `ProjectR_Data/paks`, `data/fortnite`, and any folder you pass explicitly.
 - AES key files such as `aes_keys.json`, `AESKeys.json`, and `*.aes`. Only the count and file names are stored; key values are never written to the manifest.
 
-The scanner reads file names and bounded printable ASCII/UTF-16LE strings inside the files. It does **not** decrypt encrypted containers. Provide key files with your build when the game needs them.
+The scanner reads file names, bounded printable ASCII/UTF-16LE strings, and decrypted directory indexes. Encrypted `.pak` indexes open with keys loaded from `aes_keys.json` / `*.aes` through the `unpak` reader. Encrypted `.utoc` directory indexes open when the optional [retoc](https://github.com/trumank/retoc) binary is on `PATH`, next to the backend, or set with `PROJECTR_RETOC`. Keys stay in memory only. Oodle-compressed chunk contents are not decoded for extra strings; asset names from the directory index are still indexed.
 
 **What it indexes**
 
@@ -346,7 +346,7 @@ PROJECTR_LAN_IP=127.0.0.1 bash build_release.sh
 - Rust workspace check and backend/shared tests pass locally. Launcher and hook tests pass locally.
 - The portal passes `npm run lint` and `npm run build`.
 - The C++ sources compile and link in the local cross-compile and stub test setup, and the E2E runner passes its offline checks. A real Windows MSVC build and a real Fortnite client were **not** run here.
-- The scanner extracts names from file names and embedded strings. It does not decrypt encrypted `.pak`, `.utoc`, or `.ucas` files.
+- The scanner extracts names from file names, embedded strings, decrypted `.pak` indexes (`unpak`), and `.utoc` indexes when the optional `retoc` sidecar is installed. Oodle-compressed contents are not decoded; add `retoc` when you need encrypted IoStore names.
 - Hook signature patterns, DLL injection, reflection commands, inventory changes, and the console bridge call into `ProjectR_GS.dll` were **not** tested in a live game. The bridge queue, hook poll parser, and result flow were tested on loopback. Check the live path with the build you supply.
 - The static site and portal were checked with local builds. No public release upload or signing step was run from this environment.
 

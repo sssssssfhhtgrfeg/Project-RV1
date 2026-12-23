@@ -9,15 +9,35 @@ use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 
-/// Build the profile-refresh message pushed after vault or reward changes.
+fn xml_escape_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn xml_escape_attr(value: &str) -> String {
+    xml_escape_text(value)
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Build the MCP profile-update message pushed after locker, shop, vault or
+/// reward changes. The client sees `com.epicgames.mcp.profile_updated` and
+/// refreshes the Athena profile without restarting the session.
 pub fn build_profile_refresh_stanza(account_id: &str, reason: &str) -> String {
-    let body = format!(
-        "{{\"type\":\"com.epicgames.gift.received\",\"payload\":{{\"reason\":\"{reason}\",\"refreshProfile\":true}},\"timestamp\":\"{}\"}}",
-        chrono::Utc::now().to_rfc3339()
-    );
+    let body = serde_json::json!({
+        "type": "com.epicgames.mcp.profile_updated",
+        "profileId": "athena",
+        "reason": reason,
+        "refreshProfile": true,
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+    })
+    .to_string();
     format!(
-        "<message from=\"xmpp-admin@projectr.local\" to=\"{}@projectr.local\" type=\"chat\"><body>{}</body></message>",
-        account_id, body
+        "<message from=\"xmpp-admin@projectr.local\" to=\"{}@projectr.local\" type=\"com.epicgames.mcp.profile_updated\"><body>{}</body></message>",
+        xml_escape_attr(account_id),
+        xml_escape_text(&body)
     )
 }
 
@@ -487,6 +507,22 @@ mod tests {
         let reply = build_reply(&stanza, true, "V31_40", &HashMap::new(), false).unwrap();
         assert!(reply.contains("<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>"));
         assert!(reply.contains("ProjectR_OfflineUser@projectr.local/V31_40"));
+    }
+
+    #[test]
+    fn builds_mcp_profile_updated_refresh_stanza() {
+        let stanza = build_profile_refresh_stanza("acct_1", "CustomShop_Updated");
+        assert!(stanza.contains("type=\"com.epicgames.mcp.profile_updated\""));
+        assert!(stanza.contains("to=\"acct_1@projectr.local\""));
+        let body = stanza
+            .split_once("<body>")
+            .and_then(|(_, rest)| rest.split_once("</body>"))
+            .map(|(body, _)| body.replace("&quot;", "\""))
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["profileId"], "athena");
+        assert_eq!(parsed["refreshProfile"], true);
+        assert_eq!(parsed["reason"], "CustomShop_Updated");
     }
 
     #[test]

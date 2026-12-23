@@ -33,7 +33,7 @@ use project_r_shared::{
     generate_device_engine_ini, is_private_lan_ipv4,
     season_num_from_version, supported_season_presets, AccountVault, AdminLockerCommand,
     AdminModeToggleRequest, AdminSeasonRequest, LauncherRemoteRequest, LauncherRemoteState,
-    LockerV4Loadout, MatchRewardRequest, McpItem, McpProfileId,
+    LockerV4Loadout, LockerV4SlotEntry, MatchRewardRequest, McpItem, McpProfileId,
     ProjectRConfig, PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
     ShieldTelemetryEvent, TargetDevicePlatform, VariantSelection,
 };
@@ -664,6 +664,7 @@ async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoRespons
     if let Err(e) = shop::rotate_shop(&state, now, true) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
+    broadcast_profile_refresh(&state, "Shop_Rotated");
     (StatusCode::OK, Json(serde_json::to_value(fresh).unwrap_or_default()))
 }
 
@@ -808,6 +809,7 @@ async fn set_custom_shop(
     let _ = state
         .store
         .state_put(STOREFRONT_CUSTOM_NAME_KEY, &json!(name));
+    broadcast_profile_refresh(&state, "CustomShop_Updated");
     (
         StatusCode::OK,
         Json(json!({
@@ -842,6 +844,7 @@ async fn reset_custom_shop(State(state): State<Arc<AppState>>) -> impl IntoRespo
     if let Err(e) = save_storefront_shop(&state, &catalog) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
+    broadcast_profile_refresh(&state, "Shop_ResetAuto");
     (
         StatusCode::OK,
         Json(json!({
@@ -852,6 +855,71 @@ async fn reset_custom_shop(State(state): State<Arc<AppState>>) -> impl IntoRespo
         })),
     )
         .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PortalEquipRequest {
+    #[serde(default)]
+    slot: String,
+    #[serde(default)]
+    template_id: String,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+/// `POST /api/projectr/equip` — portal/Discord locker equip. Updates the backend
+/// Athena profile and sends an XMPP profile refresh so the live lobby updates.
+async fn portal_equip(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PortalEquipRequest>,
+) -> impl IntoResponse {
+    let Some(mcp_slot) = portal_slot_to_mcp_slot(&req.slot) else {
+        return api_error(StatusCode::BAD_REQUEST, "Unknown loadout slot.").into_response();
+    };
+    let template_id = req.template_id.trim();
+    if !template_id.is_empty() && !is_valid_custom_template_id(template_id) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid template ID.").into_response();
+    }
+    let account_id = req
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
+        .unwrap_or("ProjectR_OfflineUser")
+        .to_string();
+    let updated = state
+        .store
+        .mutate_account(&account_id, |vault| {
+            apply_equip_to_vault(vault, mcp_slot, template_id, 0)
+        });
+    match updated {
+        Ok(vault) => {
+            send_profile_refresh(&state, &account_id, "PortalEquip_Updated");
+            let profile_revision = vault
+                .profiles
+                .get("athena")
+                .map(|p| p.rvn)
+                .unwrap_or(0);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "accountId": account_id,
+                    "slot": mcp_slot,
+                    "templateId": template_id,
+                    "profileRevision": profile_revision,
+                    "refresh": "com.epicgames.mcp.profile_updated",
+                })),
+            )
+                .into_response()
+        }
+        Err(e) => api_error(StatusCode::BAD_REQUEST, e).into_response(),
+    }
 }
 
 fn parse_equip_payload(payload: &Value) -> Option<(String, String, usize)> {
@@ -877,6 +945,11 @@ fn parse_equip_payload(payload: &Value) -> Option<(String, String, usize)> {
 }
 
 fn apply_equip_slot(attrs: &mut serde_json::Map<String, Value>, slot: &str, item: &str, index: usize) {
+    let index = match slot {
+        "Dance" => index.min(5),
+        "ItemWrap" => index.min(6),
+        _ => index,
+    };
     match slot {
         "Character" => { attrs.insert("favorite_character".to_string(), json!(item)); }
         "Backpack" => { attrs.insert("favorite_backpack".to_string(), json!(item)); }
@@ -906,6 +979,157 @@ fn apply_equip_slot(attrs: &mut serde_json::Map<String, Value>, slot: &str, item
             }
         }
         _ => {}
+    }
+}
+
+/// Map portal / Discord loadout slot names to MCP `EquipBattleRoyaleCustomization`
+/// slot names.
+fn portal_slot_to_mcp_slot(slot: &str) -> Option<&'static str> {
+    match slot.trim().to_ascii_lowercase().as_str() {
+        "character" | "outfit" | "skin" => Some("Character"),
+        "backpack" | "back_bling" | "backbling" => Some("Backpack"),
+        "pickaxe" | "harvesting_tool" => Some("Pickaxe"),
+        "glider" => Some("Glider"),
+        "emote" | "dance" => Some("Dance"),
+        "wrap" | "itemwrap" => Some("ItemWrap"),
+        "shoes" | "kicks" => Some("Kicks"),
+        "vehicle" | "car" => Some("Vehicle"),
+        "skydivecontrail" | "contrail" => Some("SkyDiveContrail"),
+        "musicpack" => Some("MusicPack"),
+        "loadingscreen" => Some("LoadingScreen"),
+        "sidekick" => Some("Sidekick"),
+        "jamtrack" => Some("JamTrack"),
+        "instrument" => Some("Instrument"),
+        "legokit" => Some("LEGOKit"),
+        _ => None,
+    }
+}
+
+fn locker_v4_entry(template_id: &str) -> Option<LockerV4SlotEntry> {
+    if template_id.is_empty() {
+        return None;
+    }
+    Some(LockerV4SlotEntry {
+        item_id: template_id.to_string(),
+        template_id: template_id.to_string(),
+        variants: Vec::new(),
+        lego_style_id: None,
+    })
+}
+
+/// Apply one equipped item to every Athena view the client reads: favorite
+/// stats, the legacy CosmeticLocker item, and the active Locker V4 loadout.
+fn apply_equip_to_vault(
+    vault: &mut AccountVault,
+    slot: &str,
+    template_id: &str,
+    index: usize,
+) -> Result<(), String> {
+    let loadout_id = vault.active_locker_v4_id.clone();
+    if let Some(loadout) = vault.locker_v4_loadouts.get_mut(&loadout_id) {
+        let single = locker_v4_entry(template_id);
+        match slot {
+            "Character" => loadout.slots.character = single,
+            "Backpack" => loadout.slots.backpack = single,
+            "Pickaxe" => loadout.slots.pickaxe = single,
+            "Glider" => loadout.slots.glider = single,
+            "SkyDiveContrail" => loadout.slots.skydive_contrail = single,
+            "MusicPack" => loadout.slots.music_pack = single,
+            "LoadingScreen" => loadout.slots.loading_screen = single,
+            "Vehicle" => loadout.slots.vehicle_body = single,
+            "Dance" => {
+                while loadout.slots.dance.len() < 6 {
+                    loadout.slots.dance.push(None);
+                }
+                let idx = index.min(5);
+                loadout.slots.dance[idx] = single;
+            }
+            "ItemWrap" => {
+                while loadout.slots.item_wrap.len() < 7 {
+                    loadout.slots.item_wrap.push(None);
+                }
+                let idx = index.min(6);
+                loadout.slots.item_wrap[idx] = single;
+            }
+            _ => {}
+        }
+        loadout.updated_at = Utc::now();
+    }
+
+    let athena = vault
+        .profiles
+        .get_mut("athena")
+        .ok_or_else(|| "athena profile missing".to_string())?;
+    if !template_id.is_empty() {
+        athena
+            .items
+            .entry(template_id.to_string())
+            .or_insert_with(|| McpItem {
+                template_id: template_id.to_string(),
+                attributes: json!({
+                    "item_seen": false,
+                    "purchased_via": "ProjectR-PortalEquip"
+                }),
+                quantity: 1,
+            });
+    }
+    if let Some(attrs) = athena
+        .stats
+        .get_mut("attributes")
+        .and_then(Value::as_object_mut)
+    {
+        apply_equip_slot(attrs, slot, template_id, index);
+    }
+    if let Some(locker) = athena
+        .items
+        .get_mut("CosmeticLocker:cosmeticlocker_athena")
+    {
+        if let Some(slots) = locker
+            .attributes
+            .get_mut("locker_slots_data")
+            .and_then(|value| value.get_mut("slots"))
+            .and_then(Value::as_object_mut)
+        {
+            let len = match slot {
+                "Dance" => 6,
+                "ItemWrap" => 7,
+                _ => 1,
+            };
+            if let Some(slot_obj) = slots.get_mut(slot).and_then(Value::as_object_mut) {
+                let items = slot_obj
+                    .entry("items".to_string())
+                    .or_insert_with(|| json!(vec![String::new(); len]));
+                if let Some(list) = items.as_array_mut() {
+                    while list.len() < len {
+                        list.push(json!(""));
+                    }
+                    let idx = if len == 1 { 0 } else { index.min(len - 1) };
+                    list[idx] = json!(template_id);
+                }
+            }
+        }
+    }
+    athena.rvn += 1;
+    athena.command_revision += 1;
+    athena.updated = Utc::now();
+    vault.updated_at = Utc::now();
+    Ok(())
+}
+
+fn send_profile_refresh(state: &AppState, account_id: &str, reason: &str) {
+    let _ = state
+        .xmpp_tx
+        .send(xmpp::build_profile_refresh_stanza(account_id, reason));
+}
+
+/// Push a profile refresh to every known account (or the offline default).
+fn broadcast_profile_refresh(state: &AppState, reason: &str) {
+    let mut accounts = state.store.list_account_ids().unwrap_or_default();
+    if accounts.is_empty() {
+        accounts.push("ProjectR_OfflineUser".to_string());
+    }
+    for account_id in accounts {
+        send_profile_refresh(state, &account_id, reason);
     }
 }
 
@@ -1193,6 +1417,11 @@ async fn mcp_client_command(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0)
                 .max(0) as usize;
+            let slot_idx = match category.as_str() {
+                "Dance" => slot_idx.min(5),
+                "ItemWrap" => slot_idx.min(6),
+                _ => 0,
+            };
             let locker_id = payload
                 .get("lockerItem")
                 .and_then(|v| v.as_str())
@@ -1215,7 +1444,12 @@ async fn mcp_client_command(
                             .entry(category.clone())
                             .or_insert_with(|| json!({ "items": [""], "activeVariants": [] }));
                         if let Some(arr) = entry.get_mut("items").and_then(|i| i.as_array_mut()) {
-                            while arr.len() <= slot_idx {
+                            let max_len = match category.as_str() {
+                                "Dance" => 6,
+                                "ItemWrap" => 7,
+                                _ => 1,
+                            };
+                            while arr.len() < max_len {
                                 arr.push(json!(""));
                             }
                             arr[slot_idx] = json!(item_to_slot);
@@ -1228,6 +1462,7 @@ async fn mcp_client_command(
             });
             match updated {
                 Ok(vault) => {
+                    send_profile_refresh(&state, &account_id, "SetCosmeticLockerSlot_Updated");
                     let profile = vault.profiles.get(parsed_profile.as_str()).cloned().unwrap();
                     (
                         StatusCode::OK,
@@ -1263,48 +1498,11 @@ async fn mcp_client_command(
                 .max(0) as usize;
 
             let updated = state.store.mutate_account(&account_id, |vault| {
-                let athena = vault
-                    .profiles
-                    .get_mut("athena")
-                    .ok_or_else(|| "athena profile missing".to_string())?;
-                if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
-                    match slot_name {
-                        "Character" => { attrs.insert("favorite_character".to_string(), json!(item_to_slot)); }
-                        "Backpack" => { attrs.insert("favorite_backpack".to_string(), json!(item_to_slot)); }
-                        "Pickaxe" => { attrs.insert("favorite_pickaxe".to_string(), json!(item_to_slot)); }
-                        "Glider" => { attrs.insert("favorite_glider".to_string(), json!(item_to_slot)); }
-                        "SkyDiveContrail" => { attrs.insert("favorite_skydivecontrail".to_string(), json!(item_to_slot)); }
-                        "MusicPack" => { attrs.insert("favorite_musicpack".to_string(), json!(item_to_slot)); }
-                        "LoadingScreen" => { attrs.insert("favorite_loadingscreen".to_string(), json!(item_to_slot)); }
-                        "Kicks" => { attrs.insert("favorite_kicks".to_string(), json!(item_to_slot)); }
-                        "Sidekick" => { attrs.insert("favorite_sidekick".to_string(), json!(item_to_slot)); }
-                        "JamTrack" => { attrs.insert("favorite_jamtrack".to_string(), json!(item_to_slot)); }
-                        "Instrument" => { attrs.insert("favorite_instrument".to_string(), json!(item_to_slot)); }
-                        "Vehicle" => { attrs.insert("favorite_vehicle".to_string(), json!(item_to_slot)); }
-                        "LEGOKit" => { attrs.insert("favorite_legokit".to_string(), json!(item_to_slot)); }
-                        "Dance" => {
-                            let arr = attrs.entry("favorite_dance").or_insert_with(|| json!(vec![""; 6]));
-                            if let Some(list) = arr.as_array_mut() {
-                                while list.len() <= index { list.push(json!("")); }
-                                list[index] = json!(item_to_slot);
-                            }
-                        }
-                        "ItemWrap" => {
-                            let arr = attrs.entry("favorite_itemwraps").or_insert_with(|| json!(vec![""; 7]));
-                            if let Some(list) = arr.as_array_mut() {
-                                while list.len() <= index { list.push(json!("")); }
-                                list[index] = json!(item_to_slot);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                athena.rvn += 1;
-                athena.command_revision += 1;
-                Ok(())
+                apply_equip_to_vault(vault, slot_name, &item_to_slot, index)
             });
             match updated {
                 Ok(vault) => {
+                    send_profile_refresh(&state, &account_id, "EquipBattleRoyaleCustomization_Updated");
                     let profile = vault.profiles.get(parsed_profile.as_str()).cloned().unwrap();
                     (
                         StatusCode::OK,
@@ -2355,6 +2553,7 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/shop/rotate", post(rotate_shop_now))
         .route("/api/projectr/shop/custom", post(set_custom_shop))
         .route("/api/projectr/shop/auto", post(reset_custom_shop))
+        .route("/api/projectr/equip", post(portal_equip))
         .route(
             "/fortnite/api/game/v2/profile/:account_id/client/:operation",
             post(mcp_client_command),

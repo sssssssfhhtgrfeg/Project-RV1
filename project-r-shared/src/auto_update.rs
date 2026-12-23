@@ -1,10 +1,11 @@
 //! Automatic Fortnite build / pak / AES-key scanner and versioned asset manifest.
 //!
-//! The scanner does **not** decrypt `.pak`, `.utoc` or `.ucas` containers. It
-//! indexes candidates from file names and from bounded printable ASCII /
-//! UTF-16LE string regions inside the files. This works without keys for
-//! unencrypted directory tables and embedded names, and never exposes AES key
-//! material in the manifest (only the count and file list are stored).
+//! The scanner indexes candidates from file names, from bounded printable ASCII
+//! and UTF-16LE string regions, from decrypted `.pak` directory indexes (through
+//! the `unpak` reader with AES-256 keys loaded from `aes_keys.json` / `*.aes`),
+//! and from `.utoc` directory indexes through an optional `retoc` sidecar.
+//! AES key material stays in memory and is never written to the manifest (only
+//! the count and key file paths are stored).
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MANIFEST_ENV: &str = "PROJECTR_AUTO_UPDATE_MANIFEST";
@@ -47,6 +50,10 @@ pub struct AutoUpdateFileStats {
     pub ucas: usize,
     pub total: usize,
     pub scanned: usize,
+    /// Pak files whose encrypted index was opened with a loaded AES key.
+    pub decrypted_pak: usize,
+    /// IoStore containers whose directory index was opened by `retoc` with a key.
+    pub decrypted_utoc: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -292,6 +299,111 @@ pub fn is_aes_key_file(name: &str) -> bool {
 
 fn is_hex_byte(b: u8) -> bool {
     b.is_ascii_hexdigit()
+}
+
+/// Decode one base64 AES-256 key (43 or 44 chars) into 32 bytes.
+fn decode_base64_key(text: &str) -> Option<[u8; 32]> {
+    let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() < 43 || clean.len() > 44 {
+        return None;
+    }
+    let mut values = Vec::with_capacity(44);
+    for (index, &byte) in clean.iter().enumerate() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' if index >= 43 => 0,
+            _ => return None,
+        };
+        values.push(value);
+    }
+    while values.len() < 44 {
+        values.push(0);
+    }
+    let mut out = [0u8; 32];
+    let mut written = 0usize;
+    for chunk in values.chunks_exact(4) {
+        let triple = ((chunk[0] as u32) << 18)
+            | ((chunk[1] as u32) << 12)
+            | ((chunk[2] as u32) << 6)
+            | (chunk[3] as u32);
+        for byte in [(triple >> 16) as u8, (triple >> 8) as u8, triple as u8] {
+            if written < out.len() {
+                out[written] = byte;
+                written += 1;
+            }
+        }
+    }
+    (written == out.len()).then_some(out)
+}
+
+/// Extract usable AES-256 keys from key-file bytes. Keys stay in memory only.
+pub fn extract_aes_keys(bytes: &[u8]) -> Vec<[u8; 32]> {
+    let mut keys: Vec<[u8; 32]> = Vec::new();
+    let push_hex = |hex: &[u8], keys: &mut Vec<[u8; 32]>| {
+        if hex.len() >= 64 && hex.len() % 64 == 0 {
+            for chunk in hex.chunks_exact(64) {
+                let mut key = [0u8; 32];
+                let mut ok = true;
+                for (i, pair) in chunk.chunks_exact(2).enumerate() {
+                    let hi = (pair[0] as char).to_digit(16);
+                    let lo = (pair[1] as char).to_digit(16);
+                    match (hi, lo) {
+                        (Some(h), Some(l)) => key[i] = ((h << 4) | l) as u8,
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok && !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+    };
+    let lower: Vec<u8> = bytes.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let mut i = 0usize;
+    while i < lower.len() {
+        if lower[i].is_ascii_hexdigit() {
+            let start = i;
+            while i < lower.len() && lower[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            let run = &lower[start..i];
+            if run.len() >= 64 {
+                push_hex(run, &mut keys);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let is_b64 = |b: u8| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=';
+        if is_b64(bytes[i]) {
+            let start = i;
+            while i < bytes.len() && is_b64(bytes[i]) {
+                i += 1;
+            }
+            let run = &bytes[start..i];
+            if (43..=44).contains(&run.len()) && !run.iter().all(|b| b.is_ascii_hexdigit()) {
+                if let Ok(text) = std::str::from_utf8(run) {
+                    if let Some(key) = decode_base64_key(text) {
+                        if !keys.contains(&key) {
+                            keys.push(key);
+                        }
+                    }
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    keys
 }
 
 /// Count hex key candidates (>= 32 hex chars, even length) without storing them.
@@ -933,6 +1045,166 @@ impl ScanCollector {
     }
 }
 
+fn hex_key(key: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &byte in key {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Open a `.pak` with `unpak` (all UE4/UE5 index versions, AES-256 encrypted
+/// index supported). Returns the entry paths and whether an AES key was used.
+fn scan_pak_index(path: &Path, keys: &[[u8; 32]]) -> (Vec<String>, bool) {
+    for (key, uses_key) in keys
+        .iter()
+        .map(|k| (Some(k), true))
+        .chain(std::iter::once((None, false)))
+    {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unpak::Pak::new_any(path, key.map(|k| k.as_slice()))
+        }));
+        if let Ok(Ok(pak)) = result {
+            let mut entries = pak.entries();
+            entries.sort();
+            entries.dedup();
+            return (entries, uses_key);
+        }
+    }
+    (Vec::new(), false)
+}
+
+fn retoc_binary() -> Option<PathBuf> {
+    static BIN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    BIN.get_or_init(|| {
+        if let Ok(configured) = std::env::var("PROJECTR_RETOC") {
+            let trimmed = configured.trim();
+            if !trimmed.is_empty() {
+                let path = PathBuf::from(trimmed);
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                for name in ["retoc", "retoc.exe"] {
+                    let candidate = parent.join(name);
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        for name in ["retoc", "retoc.exe"] {
+            let ok = Command::new(name)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                return Some(PathBuf::from(name));
+            }
+        }
+        None
+    })
+    .clone()
+}
+
+fn run_retoc_list(bin: &Path, utoc: &Path, key: Option<&[u8; 32]>) -> Option<Vec<String>> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let out_path = std::env::temp_dir().join(format!(
+        "projectr_retoc_{}_{}.out",
+        std::process::id(),
+        stamp
+    ));
+    let err_path = std::env::temp_dir().join(format!(
+        "projectr_retoc_{}_{}.err",
+        std::process::id(),
+        stamp
+    ));
+    let out_file = fs::File::create(&out_path).ok()?;
+    let err_file = fs::File::create(&err_path).ok()?;
+    let mut cmd = Command::new(bin);
+    if let Some(key) = key {
+        cmd.arg("--aes-key").arg(hex_key(key));
+    }
+    cmd.arg("list")
+        .arg("--path")
+        .arg(utoc)
+        .stdout(Stdio::from(out_file))
+        .stderr(Stdio::from(err_file));
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => {
+            let _ = fs::remove_file(&out_path);
+            let _ = fs::remove_file(&err_path);
+            return None;
+        }
+    };
+    let start = Instant::now();
+    let mut status = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(done)) => {
+                status = Some(done);
+                break;
+            }
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        if start.elapsed() > Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let stdout = fs::read_to_string(&out_path).unwrap_or_default();
+    let _ = fs::remove_file(&out_path);
+    let _ = fs::remove_file(&err_path);
+    if status.is_some_and(|s| s.success()) {
+        Some(
+            stdout
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    } else {
+        None
+    }
+}
+
+/// List a `.utoc` directory index with the optional `retoc` sidecar.
+/// Returns `(Some(paths), used_key)` on success, `(None, false)` when `retoc`
+/// is missing or cannot open the container.
+fn scan_utoc_index(path: &Path, keys: &[[u8; 32]]) -> (Option<Vec<String>>, bool) {
+    let Some(bin) = retoc_binary() else {
+        return (None, false);
+    };
+    for (key, uses_key) in keys
+        .iter()
+        .map(|k| (Some(k), true))
+        .chain(std::iter::once((None, false)))
+    {
+        if let Some(mut lines) = run_retoc_list(&bin, path, key) {
+            lines.sort();
+            lines.dedup();
+            return (Some(lines), uses_key);
+        }
+    }
+    (None, false)
+}
+
 fn filename_tokens(path: &Path) -> Vec<String> {
     let mut tokens = Vec::new();
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -974,31 +1246,46 @@ pub fn scan_auto_update_manifest(
     collector.manifest.files = AutoUpdateFileStats::default();
 
     let files = collect_source_files(source_dirs, MAX_FILES);
+
+    // Pass 1: collect AES-256 keys from `aes_keys.json` / `*.aes` in memory.
+    let mut aes_keys: Vec<[u8; 32]> = Vec::new();
+    for path in &files {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if !is_aes_key_file(&name) {
+            continue;
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let sample = read_scan_sample(path, size.min(MAX_SCAN_BYTES_PER_FILE));
+        let count = count_aes_keys(&sample);
+        if count > 0 {
+            collector.manifest.aes_key_count = collector.manifest.aes_key_count.max(count);
+        } else if name.to_ascii_lowercase().ends_with(".aes") && size > 0 {
+            collector.manifest.aes_key_count = collector.manifest.aes_key_count.max(1);
+        }
+        for key in extract_aes_keys(&sample) {
+            if !aes_keys.contains(&key) {
+                aes_keys.push(key);
+            }
+        }
+        if !collector.manifest.aes_key_files.contains(&path_str) {
+            collector.manifest.aes_key_files.push(path_str.clone());
+        }
+    }
+
+    // Pass 2: scan containers (decrypted directory indexes first) and text files.
     for path in &files {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         let path_str = path.to_string_lossy().to_string();
-
-        if is_aes_key_file(&name) {
-            let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-            let sample = read_scan_sample(path, size.min(MAX_SCAN_BYTES_PER_FILE));
-            let count = count_aes_keys(&sample);
-            if count > 0 {
-                collector.manifest.aes_key_count =
-                    collector.manifest.aes_key_count.max(count);
-            } else if name.to_ascii_lowercase().ends_with(".aes") && size > 0 {
-                collector.manifest.aes_key_count =
-                    collector.manifest.aes_key_count.max(1);
-            }
-            if !collector.manifest.aes_key_files.contains(&path_str) {
-                collector.manifest.aes_key_files.push(path_str.clone());
-            }
-        }
+        let lower = name.to_ascii_lowercase();
 
         if is_scan_container(&name) {
-            let lower = name.to_ascii_lowercase();
             collector.manifest.files.total += 1;
             if lower.ends_with(".pak") {
                 collector.manifest.files.pak += 1;
@@ -1015,28 +1302,62 @@ pub fn scan_auto_update_manifest(
             }
         }
 
-        let scan_body = is_scan_container(&name) || is_scan_text(&name) || is_aes_key_file(&name);
+        let scan_body = is_scan_container(&name) || is_scan_text(&name);
         if !scan_body || collector.total >= MAX_ASSETS {
             continue;
         }
         let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        if size == 0 || size > 2 * 1024 * 1024 * 1024 {
-            // Skip empty files and absurdly large containers beyond the scan budget.
-            if size > 2 * 1024 * 1024 * 1024 {
-                continue;
+        if size > 2 * 1024 * 1024 * 1024 {
+            // Skip absurdly large containers beyond the scan budget.
+            continue;
+        }
+
+        let mut indexed = false;
+        if lower.ends_with(".pak") {
+            let (entries, used_key) = scan_pak_index(path, &aes_keys);
+            if !entries.is_empty() {
+                indexed = true;
+                if used_key {
+                    collector.manifest.files.decrypted_pak += 1;
+                }
+                for entry in entries {
+                    collector.feed_text(&entry, &path_str, "pak-index");
+                    if collector.total >= MAX_ASSETS {
+                        break;
+                    }
+                }
             }
+        } else if lower.ends_with(".utoc") {
+            let (entries, used_key) = scan_utoc_index(path, &aes_keys);
+            if let Some(entries) = entries {
+                indexed = true;
+                if used_key {
+                    collector.manifest.files.decrypted_utoc += 1;
+                }
+                for entry in entries {
+                    collector.feed_text(&entry, &path_str, "utoc-index");
+                    if collector.total >= MAX_ASSETS {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if size == 0 {
+            continue;
         }
         let sample = read_scan_sample(path, size);
         if sample.is_empty() {
+            if is_scan_container(&name) && !indexed {
+                collector.manifest.files.scanned += 1;
+            }
             continue;
         }
-        if is_scan_container(&name) {
+        if is_scan_container(&name) && !indexed {
             collector.manifest.files.scanned += 1;
         }
         let source = if is_scan_container(&name) {
             "pak-strings"
-        } else if is_aes_key_file(&name) {
-            "key-file"
         } else {
             "file-strings"
         };
@@ -1191,6 +1512,111 @@ mod tests {
         assert!(second.cosmetics.iter().any(|a| a.id == "CID_777_NewHero"));
         assert!(second.cosmetics.iter().any(|a| a.id == "CID_888_SecondHero"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_hex_and_base64_aes_keys() {
+        let hex = "42".repeat(32);
+        let from_hex = extract_aes_keys(format!("0x{hex}").as_bytes());
+        assert_eq!(from_hex, vec![[0x42u8; 32]]);
+        let b64 = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=";
+        let from_b64 = extract_aes_keys(format!("{{\"mainKey\":\"{b64}\"}}").as_bytes());
+        assert_eq!(from_b64, vec![[0x42u8; 32]]);
+    }
+
+    fn build_test_pak(entries: &[&str], key: Option<[u8; 32]>) -> Vec<u8> {
+        let mut index = Vec::new();
+        let mount = b"C:/test/\0";
+        index.extend_from_slice(&(mount.len() as i32).to_le_bytes());
+        index.extend_from_slice(mount);
+        index.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for entry in entries {
+            let mut name = entry.as_bytes().to_vec();
+            name.push(0);
+            index.extend_from_slice(&(name.len() as i32).to_le_bytes());
+            index.extend_from_slice(&name);
+            index.extend_from_slice(&0u64.to_le_bytes());
+            index.extend_from_slice(&1u64.to_le_bytes());
+            index.extend_from_slice(&1u64.to_le_bytes());
+            index.extend_from_slice(&0u32.to_le_bytes());
+            index.extend_from_slice(&[0u8; 20]);
+            index.push(0);
+            index.extend_from_slice(&0u32.to_le_bytes());
+        }
+        while index.len() % 16 != 0 {
+            index.push(0);
+        }
+        let index_size = index.len() as u64;
+        let payload = if let Some(key) = key {
+            use aes::cipher::{BlockEncrypt, KeyInit};
+            let cipher = aes::Aes256::new_from_slice(&key).unwrap();
+            for chunk in index.chunks_mut(16) {
+                cipher.encrypt_block(aes::Block::from_mut_slice(chunk));
+            }
+            index
+        } else {
+            index
+        };
+        let mut pak = vec![0u8; 16];
+        pak.extend_from_slice(&payload);
+        pak.push(u8::from(key.is_some()));
+        pak.extend_from_slice(&0x5A6F12E1u32.to_le_bytes());
+        pak.extend_from_slice(&4u32.to_le_bytes());
+        pak.extend_from_slice(&16u64.to_le_bytes());
+        pak.extend_from_slice(&index_size.to_le_bytes());
+        pak.extend_from_slice(&[0u8; 20]);
+        pak
+    }
+
+    #[test]
+    fn decrypts_encrypted_pak_index_with_aes_key_file() {
+        let dir = std::env::temp_dir().join(format!("projectr_auto_enc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Paks")).unwrap();
+        let key = [0x42u8; 32];
+        let key_hex = "42".repeat(32);
+        let pak = build_test_pak(
+            &[
+                "../../../FortniteGame/Content/Items/Cosmetics/Characters/CID_4242_EncryptedHero.uasset",
+                "../../../FortniteGame/Content/Weapons/WID_EncryptedRifle.uasset",
+            ],
+            Some(key),
+        );
+        fs::write(dir.join("Paks").join("pakchunk0-WindowsClient.pak"), pak).unwrap();
+        fs::write(
+            dir.join("aes_keys.json"),
+            format!("{{\"mainKey\":\"{key_hex}\"}}"),
+        )
+        .unwrap();
+
+        let manifest = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        assert_eq!(manifest.files.decrypted_pak, 1);
+        assert!(manifest
+            .cosmetics
+            .iter()
+            .any(|a| a.id == "CID_4242_EncryptedHero" && a.source == "pak-index"));
+        assert!(manifest
+            .gameplay
+            .weapons
+            .iter()
+            .any(|a| a.id == "WID_EncryptedRifle" && a.source == "pak-index"));
+        let serialized = serde_json::to_string(&manifest).unwrap();
+        assert!(!serialized.contains(&key_hex));
+
+        // Without any key file the encrypted index must stay closed.
+        let no_key_dir = std::env::temp_dir().join(format!("projectr_auto_nokey_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&no_key_dir);
+        fs::create_dir_all(no_key_dir.join("Paks")).unwrap();
+        fs::write(
+            no_key_dir.join("Paks").join("pakchunk0-WindowsClient.pak"),
+            build_test_pak(&["../../../FortniteGame/Content/Items/CID_4243_LockedHero.uasset"], Some(key)),
+        )
+        .unwrap();
+        let locked = scan_auto_update_manifest("45.00", &[no_key_dir.clone()], None);
+        assert_eq!(locked.files.decrypted_pak, 0);
+        assert!(!locked.cosmetics.iter().any(|a| a.id == "CID_4243_LockedHero"));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&no_key_dir);
     }
 
     #[test]

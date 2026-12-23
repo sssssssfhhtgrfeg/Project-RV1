@@ -10,3 +10,7 @@ serde_json.workspace = true
 toml.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+unpak = { version = "1.0.5", default-features = false, features = ["encryption", "compression"] }
+
+[dev-dependencies]
+aes = "0.8"
