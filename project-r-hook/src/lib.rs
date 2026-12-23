@@ -4,6 +4,7 @@ pub mod hooks_bypass;
 pub mod hooks_console;
 pub mod hooks_isolation;
 pub mod hooks_network;
+pub mod reflection_bridge;
 pub mod shield_guard;
 pub mod trainer;
 
@@ -65,7 +66,7 @@ pub extern "C" fn ProjectR_Hook_GetTargetUrl() -> *const c_char {
 
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_VerifyExports() -> u32 {
-    9 // Number of ProjectR_Hook_* exported symbols
+    10 // Number of ProjectR_Hook_* exported symbols
 }
 
 #[no_mangle]

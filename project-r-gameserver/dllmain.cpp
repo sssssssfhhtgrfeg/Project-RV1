@@ -130,6 +130,32 @@ __declspec(dllexport) int ProjectR_GS_RescanUniverse() {
     return static_cast<int>(registry.PlaylistCount());
 }
 
+__declspec(dllexport) const char* ProjectR_GS_ReflectionStatusJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::UE::ReflectionResolver::Instance().ReflectionStatusJson();
+    return cached.c_str();
+}
+
+__declspec(dllexport) int ProjectR_GS_ProbeReflection() {
+    auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
+    if (!resolver.Rescan()) return 0;
+    return resolver.IsInitialized() ? 1 : 0;
+}
+
+// SEH memory-guard self check: bad pointers must be rejected, and stack reads/
+// writes through the guarded helpers must round-trip without touching game code.
+__declspec(dllexport) bool ProjectR_GS_SelfTestMemoryGuard() {
+    auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
+    int local = 0x5A17;
+    int out = 0;
+    if (resolver.IsReadable(reinterpret_cast<const void*>(0x10), sizeof(int))) return false;
+    if (resolver.ReadBytes(reinterpret_cast<const void*>(0x10), &out, sizeof(out))) return false;
+    if (!resolver.ReadBytes(&local, &out, sizeof(out)) || out != 0x5A17) return false;
+    int next = 0x1357;
+    if (!resolver.WriteBytes(&local, &next, sizeof(next))) return false;
+    return local == 0x1357 && !resolver.ReflectionStatusJson().empty();
+}
+
 __declspec(dllexport) int ProjectR_GS_PushDiscovery() {
     auto& registry = ProjectR::Server::PlaylistRegistry::Instance();
     const bool ok = registry.PushDiscoveryToBackend(

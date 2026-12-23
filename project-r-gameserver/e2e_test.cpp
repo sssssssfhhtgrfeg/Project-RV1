@@ -17,6 +17,7 @@
 #include "hardware_scaler.h"
 #include "playlist_registry.h"
 #include "sandbox.h"
+#include "ue_reflection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -603,6 +604,38 @@ E2EResult RunE2ETest(const E2EOptions& options) {
         sandbox.ResetForMatch();
         manager.ResetMatchRuntime();
         manifest_store.Clear();
+    }
+
+    // ---- 4d. Reflection memory guard and live probe status ------------------
+    {
+        auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
+        int local = 0x2468;
+        int out = 0;
+        const bool rejects_bad = !resolver.IsReadable(reinterpret_cast<const void*>(0x10), sizeof(int)) &&
+                                 !resolver.ReadBytes(reinterpret_cast<const void*>(0x10), &out, sizeof(out));
+        const bool reads_stack = resolver.ReadBytes(&local, &out, sizeof(out)) && out == 0x2468;
+        const int next = 0x1357;
+        const bool writes_stack = resolver.WriteBytes(&out, &next, sizeof(next)) && out == 0x1357;
+        const std::string status = resolver.ReflectionStatusJson();
+        const bool status_ok = status.find("\"initialized\"") != std::string::npos &&
+                               status.find("\"gObjects\"") != std::string::npos &&
+                               status.find("\"gNames\"") != std::string::npos &&
+                               status.find("\"processEvent\"") != std::string::npos &&
+                               status.find("\"objectLayout\"") != std::string::npos;
+        if (rejects_bad && reads_stack && writes_stack && status_ok) {
+            pass("memory-guard", "SEH-safe reads reject bad pointers, round-trip stack memory, reflection status JSON present");
+        } else {
+            fail("memory-guard", std::string("reject=") + (rejects_bad ? "yes" : "no") +
+                                       " read=" + (reads_stack ? "yes" : "no") +
+                                       " write=" + (writes_stack ? "yes" : "no") +
+                                       " status=" + (status_ok ? "yes" : "no"));
+        }
+        const bool initialized = resolver.IsInitialized();
+        if (initialized) {
+            pass("reflection-runtime", "GObjects=" + status);
+        } else {
+            skip("reflection-runtime", "no live UE process image in this harness; probes stay safely uninitialized");
+        }
     }
 
     // ---- 5. Match connection: server + 2 clients -----------------------------

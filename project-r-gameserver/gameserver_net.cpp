@@ -43,7 +43,7 @@ std::string Lower(std::string s) {
 int HydrateControllersForAccount(const std::string& account_id, const std::string& display_name) {
     if (account_id.empty() || display_name.empty()) return 0;
     auto& r = ProjectR::UE::ReflectionResolver::Instance();
-    if (!r.IsInitialized()) return 0;
+    if (!r.IsInitialized() && !r.InitializeRuntime()) return 0;
     const std::string wanted = Lower(account_id);
     int hydrated = 0;
     for (const char* cls_name : {"FortPlayerControllerAthena", "FortPlayerController"}) {
@@ -681,6 +681,16 @@ void GameServerNet::InstallReflectionHooks() {
 }
 
 void GameServerNet::RunHookTick(double delta_seconds) {
+    // GObjects/FName may become ready only after the engine finishes booting.
+    auto& reflection = ProjectR::UE::ReflectionResolver::Instance();
+    if (!reflection.IsInitialized()) {
+        static auto last_probe = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_probe >= std::chrono::seconds(2)) {
+            last_probe = now;
+            if (reflection.InitializeRuntime()) InstallReflectionHooks();
+        }
+    }
     HookAccumulator_ += delta_seconds;
     if (HookAccumulator_ < 0.05) return;
     const double step = HookAccumulator_;

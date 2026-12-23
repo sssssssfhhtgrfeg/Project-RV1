@@ -52,5 +52,14 @@ CREATE TABLE IF NOT EXISTS admin_pack_claims (
     created_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS registry_kv (
+    table_name TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (table_name, key)
+);
+
 CREATE INDEX IF NOT EXISTS idx_discord_links_account ON discord_links(account_id);
 CREATE INDEX IF NOT EXISTS idx_admin_pack_claims_account ON admin_pack_claims(account_id);
+CREATE INDEX IF NOT EXISTS idx_registry_kv_table_key ON registry_kv(table_name, key);

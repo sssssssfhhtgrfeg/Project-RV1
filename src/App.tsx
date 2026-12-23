@@ -1213,7 +1213,7 @@ export default function App() {
                       if (Number.isFinite(battlePassLevel)) body.battlePassLevel = battlePassLevel;
                       if (Object.keys(body).length === 0) throw new Error('Enter at least one number.');
                       const data = await postJson('/api/vault/stats', body, 'Could not save stats.');
-                      return applyVaultResponse(data, 'Stats saved.');
+                      return applyVaultResponse(data, 'Stats saved to the Rust vault.');
                     });
                   }}
                 >
@@ -1462,7 +1462,7 @@ export default function App() {
                                   </button>
                                 </div>
                                 <p className="pr-muted" style={{ fontSize: 12, margin: '0 0 8px' }}>
-                                  Use makes a style active. Add unlocks it. Remove takes it out. Changes save to the vault and athena.json.
+                                  Use makes a style active. Add unlocks it. Remove takes it out. Changes save to the Rust vault (SQLite WAL) and sync to the active Athena profile.
                                 </p>
                                 {(item.styleChannels || []).map((ch) => (
                                   <div key={ch.channel} style={{ marginBottom: 10 }}>

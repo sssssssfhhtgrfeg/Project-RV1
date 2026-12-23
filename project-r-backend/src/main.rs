@@ -14,6 +14,7 @@ mod fortforge;
 mod matches;
 mod orchestrator;
 mod passes;
+mod portal_profile;
 mod progression;
 mod registry;
 mod replays;
@@ -3917,6 +3918,14 @@ fn admin_protected_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             post(admin_locker_named_action),
         )
         .route("/api/projectr/admin/mode", post(admin_toggle_progression))
+        .route(
+            "/api/projectr/admin/style",
+            post(portal_profile::post_style),
+        )
+        .route(
+            "/api/projectr/admin/stats",
+            post(portal_profile::post_stats),
+        )
         .route("/api/projectr/admin/vault", get(admin_vault_snapshot))
         .route("/api/projectr/admin/queue", post(stateful::admin_set_queue))
         .route(

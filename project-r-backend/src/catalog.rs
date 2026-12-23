@@ -1,8 +1,9 @@
 use chrono::Utc;
 use project_r_shared::auto_update::AutoUpdateManifest;
 use project_r_shared::{
-    AccountVault, LockerV4Loadout, LockerV4SlotEntry, LockerV4Slots, McpItem, McpProfile,
-    McpProfileId, ProgressionMode, QuestCategory, QuestProgress, StwMissionNode, VariantSelection,
+    AccountVault, ItemStyleOverride, LockerV4Loadout, LockerV4SlotEntry, LockerV4Slots, McpItem,
+    McpProfile, McpProfileId, ProgressionMode, QuestCategory, QuestProgress, StwMissionNode,
+    VariantSelection,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -440,7 +441,103 @@ pub fn sync_vault_to_build(
             changed = true;
         }
     }
+    // Re-apply saved portal style overrides so build upgrades do not drop them.
+    let style_keys: Vec<String> = vault.item_styles.keys().cloned().collect();
+    for key in style_keys {
+        if apply_style_override_to_athena(vault, &key) {
+            changed = true;
+        }
+    }
     changed
+}
+
+/// Build profile `variants` from a stored portal style override.
+pub fn variants_from_style_override(entry: &ItemStyleOverride) -> Vec<VariantSelection> {
+    let hidden: Vec<String> = entry
+        .hidden_channels
+        .iter()
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let mut out = Vec::new();
+    for (channel, owned) in &entry.owned {
+        let channel_lower = channel.to_ascii_lowercase();
+        if hidden.contains(&channel_lower) || owned.is_empty() {
+            continue;
+        }
+        let owned: Vec<String> = owned.iter().take(64).cloned().collect();
+        let active = entry
+            .active
+            .get(channel)
+            .filter(|a| owned.iter().any(|o| o.eq_ignore_ascii_case(a)))
+            .cloned()
+            .unwrap_or_else(|| owned.last().cloned().unwrap_or_default());
+        if active.is_empty() {
+            continue;
+        }
+        out.push(VariantSelection {
+            channel: channel.clone(),
+            active,
+            owned,
+        });
+    }
+    out
+}
+
+/// Default variants for a preseeded cosmetic when no portal override exists.
+pub fn default_variants_for_template(template_id: &str) -> Vec<VariantSelection> {
+    preseeded_cosmetic_catalog()
+        .into_iter()
+        .find(|seed| seed.template_id.eq_ignore_ascii_case(template_id.trim()))
+        .map(|seed| {
+            seed.variants
+                .iter()
+                .map(|(ch, active, owned)| VariantSelection {
+                    channel: (*ch).to_string(),
+                    active: (*active).to_string(),
+                    owned: owned.iter().map(|s| (*s).to_string()).collect(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Sync one cosmetic's `attributes.variants` in the Athena profile from the
+/// saved override (or restore the seeded default). Returns true when changed.
+pub fn apply_style_override_to_athena(vault: &mut AccountVault, template_key: &str) -> bool {
+    let template = template_key.trim();
+    let key = template.to_ascii_lowercase();
+    let variants = match vault.item_styles.get(&key) {
+        Some(entry) => variants_from_style_override(entry),
+        None => default_variants_for_template(template),
+    };
+    let desired = json!(variants);
+    let Some(athena) = vault.profiles.get_mut("athena") else {
+        return false;
+    };
+    let Some(item_key) = athena
+        .items
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(template))
+        .cloned()
+    else {
+        return false;
+    };
+    let Some(item) = athena.items.get_mut(&item_key) else {
+        return false;
+    };
+    if item.attributes.get("variants") == Some(&desired) {
+        return false;
+    }
+    if !item.attributes.is_object() {
+        item.attributes = json!({});
+    }
+    if let Some(obj) = item.attributes.as_object_mut() {
+        obj.insert("variants".to_string(), desired);
+    }
+    athena.rvn += 1;
+    athena.command_revision += 1;
+    athena.updated = Utc::now();
+    true
 }
 
 pub fn build_default_vault(
@@ -735,6 +832,7 @@ pub fn build_default_vault(
         },
         stw_power_level: 145,
         stw_twine_peaks_unlocked: true,
+        item_styles: BTreeMap::new(),
         claimed_special_packs: BTreeMap::new(),
         profiles,
         locker_v4_loadouts,

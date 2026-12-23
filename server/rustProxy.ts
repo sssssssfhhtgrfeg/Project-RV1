@@ -8,6 +8,7 @@ import {
   getShopPoolOffers,
   getShopSchedule,
   STW_MISSIONS,
+  type ItemStyleOverride,
   type LockerItem,
   type PortalVaultState,
 } from './vaultStore.ts';
@@ -113,6 +114,14 @@ interface RustVault {
   scratched_8ball_percent?: number;
   stw_power_level?: number;
   stw_twine_peaks_unlocked?: boolean;
+  item_styles?: Record<
+    string,
+    {
+      active?: Record<string, string>;
+      owned?: Record<string, string[]>;
+      hidden_channels?: string[];
+    }
+  >;
   updated_at?: string;
   profiles?: Record<string, RustProfile>;
 }
@@ -214,6 +223,16 @@ export function adaptRustVault(
     vehicle: str(attrs['favorite_vehicle']),
   };
 
+  const itemStyles: Record<string, ItemStyleOverride> = {};
+  for (const [key, entry] of Object.entries(core.item_styles || {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    itemStyles[key.toLowerCase()] = {
+      active: entry.active && typeof entry.active === 'object' ? entry.active : {},
+      owned: entry.owned && typeof entry.owned === 'object' ? entry.owned : {},
+      hiddenChannels: Array.isArray(entry.hidden_channels) ? entry.hidden_channels : [],
+    };
+  }
+
   const adapter: PortalVaultState = {
     accountId: str(core.account_id, 'ProjectR_OfflineUser'),
     displayName: str(core.display_name, 'ProjectRUser'),
@@ -244,7 +263,7 @@ export function adaptRustVault(
     },
     equipped,
     grantedItems,
-    itemStyles: {},
+    itemStyles,
     shopRotationId: 'rust_storefront',
     shopRotatedAt: updatedAt,
     shopMode: 'auto',

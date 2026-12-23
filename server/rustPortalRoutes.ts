@@ -293,13 +293,33 @@ router.post('/api/vault/equip', async (req, res) => {
   }
 });
 
-// No Rust style-override endpoint exists yet. The legacy Node writer is gone.
-router.post('/api/vault/style', (req, res) => {
+router.post('/api/vault/style', async (req, res) => {
   if (!requireOrigin(req, res)) return;
-  res.status(501).json({
-    ok: false,
-    error: 'Style overrides are disabled in the Node portal. Rust has no style-override endpoint yet; no local files were written.',
-  });
+  if (
+    !hasExactJsonKeys(req.body, ['templateId', 'action', 'channel', 'option', 'optionName']) ||
+    typeof req.body.templateId !== 'string' ||
+    typeof req.body.action !== 'string' ||
+    !['set', 'add', 'remove', 'reset'].includes(req.body.action) ||
+    (req.body.channel !== undefined && typeof req.body.channel !== 'string') ||
+    (req.body.option !== undefined && typeof req.body.option !== 'string') ||
+    (req.body.optionName !== undefined && typeof req.body.optionName !== 'string')
+  ) {
+    res.status(400).json({ error: 'Invalid style request payload.' });
+    return;
+  }
+  try {
+    const rust = await rustJson<{ style?: unknown }>('/api/projectr/admin/style', {
+      method: 'POST',
+      body: JSON.stringify(req.body),
+    });
+    if (!rust.ok) {
+      sendRustError(res, rust.status, rust.data);
+      return;
+    }
+    res.json({ ok: true, ...(await vaultEnvelope()), style: rust.data.style ?? null, backendSynced: true });
+  } catch (err) {
+    sendRustUnavailable(res, err);
+  }
 });
 
 router.post('/api/vault/progressive', async (req, res) => {
@@ -353,13 +373,30 @@ router.post('/api/vault/progressive', async (req, res) => {
   }
 });
 
-// No unsafe stat-write endpoint exists in Rust. No local files are written.
-router.post('/api/vault/stats', (req, res) => {
+router.post('/api/vault/stats', async (req, res) => {
   if (!requireOrigin(req, res)) return;
-  res.status(501).json({
-    ok: false,
-    error: 'Career stats are read-only from the Node portal. Rust owns profile/reward state; no local files were written.',
-  });
+  const allowed = ['wins', 'eliminations', 'matchesPlayed', 'battlePassLevel', 'stwPowerLevel'];
+  if (
+    !hasExactJsonKeys(req.body, allowed) ||
+    Object.keys(req.body).length === 0 ||
+    Object.values(req.body).some((value) => typeof value !== 'number' || !Number.isFinite(value))
+  ) {
+    res.status(400).json({ error: 'Invalid request payload.' });
+    return;
+  }
+  try {
+    const rust = await rustJson<{ stats?: unknown }>('/api/projectr/admin/stats', {
+      method: 'POST',
+      body: JSON.stringify(req.body),
+    });
+    if (!rust.ok) {
+      sendRustError(res, rust.status, rust.data);
+      return;
+    }
+    res.json({ ok: true, ...(await vaultEnvelope()), stats: rust.data.stats ?? null, backendSynced: true });
+  } catch (err) {
+    sendRustUnavailable(res, err);
+  }
 });
 
 router.post('/api/vault/shop/rotate', async (req, res) => {

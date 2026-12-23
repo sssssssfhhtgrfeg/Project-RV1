@@ -1697,6 +1697,16 @@ pub struct LockerV4Loadout {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ItemStyleOverride {
+    #[serde(default)]
+    pub active: BTreeMap<String, String>,
+    #[serde(default)]
+    pub owned: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub hidden_channels: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountVault {
     pub account_id: String,
@@ -1711,6 +1721,9 @@ pub struct AccountVault {
     pub scratched_8ball_percent: u8,
     pub stw_power_level: u32,
     pub stw_twine_peaks_unlocked: bool,
+    /// Per-cosmetic style (variant) overrides keyed by lowercase template id.
+    #[serde(default)]
+    pub item_styles: BTreeMap<String, ItemStyleOverride>,
     /// One-time special pack claims (pack_id -> claimed_at UTC). Persisted in
     /// the same redb account record as the profile so a claim and its rewards
     /// commit in one transaction.

@@ -3,12 +3,14 @@
 //! reflection, and exposes the playlist selector used by discovery surfaces
 //! and matchmaking.
 //!
-//! Storage note: accounts, profiles, Discord links, shop rotations, admin
-//! state and replay nonces live in `project_r.sqlite` (SQLite WAL). This
-//! registry, plus friends/parties/quests/campaign data keyed through
-//! `RegistryStore` (`KvTable`), still lives in `project_r_universe.redb` as a
-//! documented second store. Migrating those KV tables to SQLite is a follow-up.
+//! Storage note: the registry KV tables (`KvTable`), discovered snapshot,
+//! friends/parties/quests/campaign data, shield metadata and runtime admin
+//! token live in the `registry_kv` table of `project_r.sqlite` (SQLite WAL),
+//! the same database as accounts and profiles. On first start after upgrade, an
+//! existing `project_r_universe.redb` is imported once (`INSERT OR IGNORE`) and
+//! renamed to `project_r_universe.redb.migrated`. There is no second live store.
 
+use crate::db::DbPool;
 use crate::{api_error, extract_client_version, AppState};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -20,6 +22,7 @@ use project_r_shared::universe::{
     DiscoveredRegistry, PlaylistDefinition,
 };
 use redb::{Database, ReadableTable, TableDefinition};
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path as StdPath, PathBuf};
@@ -101,7 +104,7 @@ fn table_def(name: &'static str) -> TableDefinition<'static, &'static str, &'sta
 }
 
 pub struct RegistryStore {
-    db: Database,
+    pool: DbPool,
     database_dir: PathBuf,
     discovered: RwLock<DiscoveredRegistry>,
 }
@@ -110,26 +113,14 @@ impl RegistryStore {
     pub fn open(database_dir: &str) -> Result<Arc<Self>, String> {
         let dir = PathBuf::from(database_dir);
         fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
-        let db_path = dir.join("project_r_universe.redb");
-        let db = Database::create(&db_path)
-            .map_err(|e| format!("Failed to open redb {}: {e}", db_path.display()))?;
-        let write_txn = db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        for table in KvTable::all() {
-            write_txn
-                .open_table(table_def(table.name()))
-                .map_err(|e| format!("Failed to init table {}: {e}", table.name()))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-
+        let sqlite_path = dir.join("project_r.sqlite");
+        let pool = DbPool::open(&sqlite_path)?;
         let store = Arc::new(Self {
-            db,
-            database_dir: dir,
+            pool,
+            database_dir: dir.clone(),
             discovered: RwLock::new(DiscoveredRegistry::default()),
         });
+        store.import_legacy_redb(&dir)?;
         if let Ok(Some(raw)) = store.kv_get(KvTable::Discovered, "snapshot") {
             if let Ok(parsed) = serde_json::from_str::<DiscoveredRegistry>(&raw) {
                 if let Ok(mut guard) = store.discovered.write() {
@@ -140,62 +131,104 @@ impl RegistryStore {
         Ok(store)
     }
 
+    /// One-time import of the old `project_r_universe.redb` KV tables into the
+    /// `registry_kv` table of `project_r.sqlite`. Existing SQLite rows win, so
+    /// restarting after a partial import is safe. The redb file is renamed so
+    /// no process reads or writes it again.
+    fn import_legacy_redb(&self, dir: &StdPath) -> Result<(), String> {
+        let legacy_path = dir.join("project_r_universe.redb");
+        if !legacy_path.is_file() {
+            return Ok(());
+        }
+        let db = Database::open(&legacy_path)
+            .map_err(|e| format!("Failed to open legacy redb {}: {e}", legacy_path.display()))?;
+        let mut rows: Vec<(KvTable, String, String)> = Vec::new();
+        {
+            let read_txn = db
+                .begin_read()
+                .map_err(|e| format!("Legacy redb begin_read failed: {e}"))?;
+            for table in KvTable::all() {
+                let Ok(tbl) = read_txn.open_table(table_def(table.name())) else {
+                    continue;
+                };
+                let Ok(iter) = tbl.iter() else {
+                    continue;
+                };
+                for entry in iter {
+                    let Ok((key, value)) = entry else {
+                        continue;
+                    };
+                    rows.push((table, key.value().to_string(), value.value().to_string()));
+                }
+            }
+        }
+        drop(db);
+        let imported = rows.len();
+        if imported > 0 {
+            self.pool.with_tx(|tx| {
+                for (table, key, value) in &rows {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO registry_kv (table_name, key, value, updated_at)\n\
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![table.name(), key, value, Utc::now().to_rfc3339()],
+                    )
+                    .map_err(|e| format!("SQLite legacy KV import failed: {e}"))?;
+                }
+                Ok(())
+            })?;
+        }
+        let migrated_path = dir.join("project_r_universe.redb.migrated");
+        if let Err(err) = fs::rename(&legacy_path, &migrated_path) {
+            tracing::warn!(
+                "[ProjectR-Backend] Could not rename migrated legacy redb {}: {err}",
+                legacy_path.display()
+            );
+        }
+        tracing::info!(
+            "[ProjectR-Backend] Imported {imported} legacy redb records into SQLite WAL registry_kv"
+        );
+        Ok(())
+    }
+
     pub fn database_dir(&self) -> &StdPath {
         &self.database_dir
     }
 
     pub fn kv_get(&self, table: KvTable, key: &str) -> Result<Option<String>, String> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let tbl = read_txn
-            .open_table(table_def(table.name()))
-            .map_err(|e| format!("redb open_table {} failed: {e}", table.name()))?;
-        match tbl.get(key).map_err(|e| format!("redb get failed: {e}"))? {
-            Some(value) => Ok(Some(value.value().to_string())),
-            None => Ok(None),
-        }
+        self.pool.with_read(|conn| {
+            conn.query_row(
+                "SELECT value FROM registry_kv WHERE table_name = ?1 AND key = ?2",
+                params![table.name(), key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| format!("SQLite registry KV read failed: {e}"))
+        })
     }
 
     pub fn kv_put(&self, table: KvTable, key: &str, value: &str) -> Result<(), String> {
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        {
-            let mut tbl = write_txn
-                .open_table(table_def(table.name()))
-                .map_err(|e| format!("redb open_table {} failed: {e}", table.name()))?;
-            tbl.insert(key, value)
-                .map_err(|e| format!("redb insert failed: {e}"))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-        Ok(())
+        self.pool.with_tx(|tx| {
+            tx.execute(
+                "INSERT INTO registry_kv (table_name, key, value, updated_at)\n\
+                 VALUES (?1, ?2, ?3, ?4)\n\
+                 ON CONFLICT(table_name, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![table.name(), key, value, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite registry KV write failed: {e}"))?;
+            Ok(())
+        })
     }
 
     pub fn kv_delete(&self, table: KvTable, key: &str) -> Result<bool, String> {
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        let removed = {
-            let mut tbl = write_txn
-                .open_table(table_def(table.name()))
-                .map_err(|e| format!("redb open_table {} failed: {e}", table.name()))?;
-            let guard = tbl
-                .remove(key)
-                .map_err(|e| format!("redb remove failed: {e}"))?;
-            let existed = guard.is_some();
-            drop(guard);
-            existed
-        };
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-        Ok(removed)
+        self.pool.with_tx(|tx| {
+            let changed = tx
+                .execute(
+                    "DELETE FROM registry_kv WHERE table_name = ?1 AND key = ?2",
+                    params![table.name(), key],
+                )
+                .map_err(|e| format!("SQLite registry KV delete failed: {e}"))?;
+            Ok(changed > 0)
+        })
     }
 
     /// List `(key, value)` pairs whose key starts with `prefix`.
@@ -204,24 +237,25 @@ impl RegistryStore {
         table: KvTable,
         prefix: &str,
     ) -> Result<Vec<(String, String)>, String> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let tbl = read_txn
-            .open_table(table_def(table.name()))
-            .map_err(|e| format!("redb open_table {} failed: {e}", table.name()))?;
-        let mut out = Vec::new();
-        let iter = tbl.iter().map_err(|e| format!("redb iter failed: {e}"))?;
-        for entry in iter {
-            let (k, v) = entry.map_err(|e| format!("redb iter entry failed: {e}"))?;
-            let key = k.value().to_string();
-            if key.starts_with(prefix) {
-                out.push((key, v.value().to_string()));
+        self.pool.with_read(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT key, value FROM registry_kv WHERE table_name = ?1 ORDER BY key")
+                .map_err(|e| format!("SQLite registry KV prepare failed: {e}"))?;
+            let rows = stmt
+                .query_map(params![table.name()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| format!("SQLite registry KV query failed: {e}"))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (key, value) =
+                    row.map_err(|e| format!("SQLite registry KV row failed: {e}"))?;
+                if key.starts_with(prefix) {
+                    out.push((key, value));
+                }
             }
-        }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(out)
+            Ok(out)
+        })
     }
 
     pub fn kv_list(&self, table: KvTable) -> Result<Vec<(String, String)>, String> {
@@ -470,4 +504,177 @@ pub async fn enabled_features(
         "activeBuildVersion": version,
         "era": detect_client_era(&version).as_str(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use project_r_shared::universe::{DiscoveredAsset, DiscoveredRegistry};
+
+    fn temp_dir() -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("projectr-registry-test-{}", uuid::Uuid::new_v4()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn registry_kv_persists_in_sqlite_and_lists_prefix() {
+        let dir = temp_dir();
+        let store = RegistryStore::open(dir.to_str().expect("utf8 temp dir")).expect("open");
+        store
+            .kv_put(KvTable::Friends, "friend:b", "{\"id\":\"b\"}")
+            .unwrap();
+        store
+            .kv_put(KvTable::Friends, "friend:a", "{\"id\":\"a\"}")
+            .unwrap();
+        store
+            .kv_put(KvTable::Parties, "party:1", "{\"id\":\"1\"}")
+            .unwrap();
+        store
+            .kv_put(KvTable::RuntimeMeta, "admin_token", "pr_admin_sqlite")
+            .unwrap();
+
+        let friends = store.kv_list_prefix(KvTable::Friends, "friend:").unwrap();
+        assert_eq!(
+            friends.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            vec!["friend:a", "friend:b"]
+        );
+        assert!(store.kv_delete(KvTable::Friends, "friend:a").unwrap());
+        assert!(!store.kv_delete(KvTable::Friends, "friend:a").unwrap());
+
+        let snapshot = DiscoveredRegistry {
+            build_version: "44.10".to_string(),
+            source: "test".to_string(),
+            playlists: vec![DiscoveredAsset::simple(
+                "Playlist_Test",
+                "FortPlaylistAthena",
+            )],
+            ..Default::default()
+        };
+        store.merge_discovered(snapshot).unwrap();
+        drop(store);
+
+        // One database file holds both account vault and registry KV rows.
+        let conn = rusqlite::Connection::open(dir.join("project_r.sqlite")).unwrap();
+        let kv_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM registry_kv", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kv_rows, 4);
+        drop(conn);
+
+        let reopened = RegistryStore::open(dir.to_str().expect("utf8 temp dir")).expect("reopen");
+        assert_eq!(
+            reopened
+                .kv_get(KvTable::RuntimeMeta, "admin_token")
+                .unwrap()
+                .as_deref(),
+            Some("pr_admin_sqlite")
+        );
+        assert_eq!(
+            reopened
+                .kv_get(KvTable::Friends, "friend:b")
+                .unwrap()
+                .as_deref(),
+            Some("{\"id\":\"b\"}")
+        );
+        assert!(reopened
+            .kv_get(KvTable::Friends, "friend:a")
+            .unwrap()
+            .is_none());
+        let discovered = reopened.discovered_snapshot();
+        assert_eq!(discovered.build_version, "44.10");
+        assert_eq!(discovered.playlists.len(), 1);
+    }
+
+    #[test]
+    fn legacy_redb_is_imported_once_and_renamed() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let legacy_path = dir.join("project_r_universe.redb");
+        let snapshot = DiscoveredRegistry {
+            build_version: "44.10".to_string(),
+            source: "legacy-redb".to_string(),
+            playlists: vec![DiscoveredAsset::simple(
+                "Playlist_Legacy",
+                "FortPlaylistAthena",
+            )],
+            ..Default::default()
+        };
+        let snapshot_json = serde_json::to_string(&snapshot).unwrap();
+        {
+            let db = Database::create(&legacy_path).expect("create legacy redb");
+            let write = db.begin_write().unwrap();
+            {
+                let mut meta = write
+                    .open_table(TableDefinition::<&str, &str>::new(
+                        KvTable::RuntimeMeta.name(),
+                    ))
+                    .unwrap();
+                meta.insert("admin_token", "pr_admin_legacy").unwrap();
+                let mut friends = write
+                    .open_table(TableDefinition::<&str, &str>::new(KvTable::Friends.name()))
+                    .unwrap();
+                friends
+                    .insert("friend:legacy", "{\"id\":\"legacy\"}")
+                    .unwrap();
+                let mut parties = write
+                    .open_table(TableDefinition::<&str, &str>::new(KvTable::Parties.name()))
+                    .unwrap();
+                parties
+                    .insert("party:legacy", "{\"id\":\"legacy\"}")
+                    .unwrap();
+                let mut discovered = write
+                    .open_table(TableDefinition::<&str, &str>::new(
+                        KvTable::Discovered.name(),
+                    ))
+                    .unwrap();
+                discovered
+                    .insert("snapshot", snapshot_json.as_str())
+                    .unwrap();
+            }
+            write.commit().unwrap();
+        }
+
+        let store = RegistryStore::open(dir.to_str().expect("utf8 temp dir")).expect("open");
+        assert_eq!(
+            store
+                .kv_get(KvTable::RuntimeMeta, "admin_token")
+                .unwrap()
+                .as_deref(),
+            Some("pr_admin_legacy")
+        );
+        assert_eq!(
+            store
+                .kv_get(KvTable::Friends, "friend:legacy")
+                .unwrap()
+                .as_deref(),
+            Some("{\"id\":\"legacy\"}")
+        );
+        assert_eq!(
+            store
+                .kv_get(KvTable::Parties, "party:legacy")
+                .unwrap()
+                .as_deref(),
+            Some("{\"id\":\"legacy\"}")
+        );
+        assert_eq!(store.discovered_snapshot().source, "legacy-redb");
+        assert!(!legacy_path.exists());
+        assert!(dir.join("project_r_universe.redb.migrated").is_file());
+
+        // Existing SQLite rows survive and win over a second import attempt.
+        store
+            .kv_put(KvTable::RuntimeMeta, "admin_token", "pr_admin_sqlite_new")
+            .unwrap();
+        drop(store);
+        let reopened = RegistryStore::open(dir.to_str().expect("utf8 temp dir")).expect("reopen");
+        assert_eq!(
+            reopened
+                .kv_get(KvTable::RuntimeMeta, "admin_token")
+                .unwrap()
+                .as_deref(),
+            Some("pr_admin_sqlite_new")
+        );
+        assert!(dir.join("project_r_universe.redb.migrated").is_file());
+    }
 }
