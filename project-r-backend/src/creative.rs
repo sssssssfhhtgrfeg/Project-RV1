@@ -141,16 +141,76 @@ fn valid_island_code(code: &str) -> bool {
 pub fn curated_islands() -> Vec<IslandRecord> {
     let now = Utc::now().to_rfc3339();
     let seeds = [
-        ("0001-0001-0001", "Project R Sandbox", "Flat grass island with full device gallery and Creative Phone tools.", vec!["sandbox", "devices"], 16),
-        ("0002-0002-0002", "Boxfight Arena", "Tiered 1v1 to 4v4 boxfight arena with reset buttons.", vec!["boxfight", "pvp", "competitive"], 8),
-        ("0003-0003-0003", "Zone Wars Classic", "Shrinking zone survival with randomly rolled loadouts.", vec!["zonewars", "pvp"], 16),
-        ("0004-0004-0004", "Prop Hunt HQ", "Hunters versus props across a compact town.", vec!["parody", "party"], 12),
-        ("0005-0005-0005", "Deathrun Gauntlet", "Timed trap corridors with checkpoints.", vec!["deathrun", "parkour"], 8),
-        ("0006-0006-0006", "Red vs Blue", "Team deathmatch with capture points and respawns.", vec!["pvp", "team"], 16),
-        ("0007-0007-0007", "Tilted Free For All", "Open city free-for-all with respawns and loot chests.", vec!["pvp", "city"], 12),
-        ("0008-0008-0008", "STW Endurance Sim", "Wave survival arena inspired by Save the World endurance.", vec!["survival", "waves"], 4),
-        ("0009-0009-0009", "Rocket Race Loop", "Boost pad circuit with checkpoints and laps.", vec!["racing", "vehicles"], 12),
-        ("0010-0010-0010", "Jam Stage Lounge", "Music lounge with instrument props and stage lights.", vec!["music", "social"], 16),
+        (
+            "0001-0001-0001",
+            "Project R Sandbox",
+            "Flat grass island with full device gallery and Creative Phone tools.",
+            vec!["sandbox", "devices"],
+            16,
+        ),
+        (
+            "0002-0002-0002",
+            "Boxfight Arena",
+            "Tiered 1v1 to 4v4 boxfight arena with reset buttons.",
+            vec!["boxfight", "pvp", "competitive"],
+            8,
+        ),
+        (
+            "0003-0003-0003",
+            "Zone Wars Classic",
+            "Shrinking zone survival with randomly rolled loadouts.",
+            vec!["zonewars", "pvp"],
+            16,
+        ),
+        (
+            "0004-0004-0004",
+            "Prop Hunt HQ",
+            "Hunters versus props across a compact town.",
+            vec!["parody", "party"],
+            12,
+        ),
+        (
+            "0005-0005-0005",
+            "Deathrun Gauntlet",
+            "Timed trap corridors with checkpoints.",
+            vec!["deathrun", "parkour"],
+            8,
+        ),
+        (
+            "0006-0006-0006",
+            "Red vs Blue",
+            "Team deathmatch with capture points and respawns.",
+            vec!["pvp", "team"],
+            16,
+        ),
+        (
+            "0007-0007-0007",
+            "Tilted Free For All",
+            "Open city free-for-all with respawns and loot chests.",
+            vec!["pvp", "city"],
+            12,
+        ),
+        (
+            "0008-0008-0008",
+            "STW Endurance Sim",
+            "Wave survival arena inspired by Save the World endurance.",
+            vec!["survival", "waves"],
+            4,
+        ),
+        (
+            "0009-0009-0009",
+            "Rocket Race Loop",
+            "Boost pad circuit with checkpoints and laps.",
+            vec!["racing", "vehicles"],
+            12,
+        ),
+        (
+            "0010-0010-0010",
+            "Jam Stage Lounge",
+            "Music lounge with instrument props and stage lights.",
+            vec!["music", "social"],
+            16,
+        ),
     ];
     seeds
         .into_iter()
@@ -234,7 +294,12 @@ fn surface_panels(islands: &[IslandRecord]) -> Vec<Value> {
 }
 
 /// Build an era-appropriate Discovery payload for the client version.
-fn build_surface(era: ClientEra, surface: &str, account_id: &str, islands: &[IslandRecord]) -> Value {
+fn build_surface(
+    era: ClientEra,
+    surface: &str,
+    account_id: &str,
+    islands: &[IslandRecord],
+) -> Value {
     let items: Vec<Value> = islands.iter().map(|i| i.to_item()).collect();
     let panels = surface_panels(islands);
     match era {
@@ -312,8 +377,14 @@ pub async fn discovery_surface(
     let islands = all_islands(&state);
     let mut out = build_surface(era, &surface, &account_id, &islands);
     if let Some(obj) = out.as_object_mut() {
-        obj.insert("favorites".to_string(), json!(favorites_for(&state, &account_id)));
-        obj.insert("history".to_string(), json!(history_for(&state, &account_id)));
+        obj.insert(
+            "favorites".to_string(),
+            json!(favorites_for(&state, &account_id)),
+        );
+        obj.insert(
+            "history".to_string(),
+            json!(history_for(&state, &account_id)),
+        );
     }
     (StatusCode::OK, Json(out))
 }
@@ -361,18 +432,18 @@ pub async fn creative_favorites(
             "addedAt": Utc::now().to_rfc3339(),
         });
         let key = format!("{account_id}|{code}");
-        if let Err(e) = state.registry.kv_put(
-            KvTable::CreativeFavorites,
-            &key,
-            &entry.to_string(),
-        ) {
+        if let Err(e) = state
+            .registry
+            .kv_put(KvTable::CreativeFavorites, &key, &entry.to_string())
+        {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
         }
     }
     Json(json!({
         "accountId": account_id,
         "favorites": favorites_for(&state, &account_id),
-    })).into_response()
+    }))
+    .into_response()
 }
 
 pub async fn creative_favorite_remove(
@@ -414,18 +485,18 @@ pub async fn creative_history(
             "playedAt": Utc::now().to_rfc3339(),
         });
         let key = format!("{account_id}|{code}");
-        if let Err(e) = state.registry.kv_put(
-            KvTable::CreativeHistory,
-            &key,
-            &entry.to_string(),
-        ) {
+        if let Err(e) = state
+            .registry
+            .kv_put(KvTable::CreativeHistory, &key, &entry.to_string())
+        {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
         }
     }
     Json(json!({
         "accountId": account_id,
         "history": history_for(&state, &account_id),
-    })).into_response()
+    }))
+    .into_response()
 }
 
 /// `POST /fortnite/api/game/v2/creative/island/:island_code/save`
@@ -463,7 +534,10 @@ pub async fn creative_island_save(
     if let Err(e) = fs::create_dir_all(&dir).and_then(|_| fs::write(&file_path, raw.as_bytes())) {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Saved to redb, but failed to write {}: {e}", file_path.display()),
+            format!(
+                "Saved to redb, but failed to write {}: {e}",
+                file_path.display()
+            ),
         );
     }
     (
@@ -649,7 +723,9 @@ pub async fn create_1v1_island(
     };
     let description = req
         .description
-        .unwrap_or_else(|| "Project R 1v1 creative island. First to the round limit wins.".to_string())
+        .unwrap_or_else(|| {
+            "Project R 1v1 creative island. First to the round limit wins.".to_string()
+        })
         .trim()
         .chars()
         .take(280)
@@ -796,10 +872,11 @@ pub async fn mnemonic_related(
             if other.island_code.eq_ignore_ascii_case(&record.island_code) {
                 continue;
             }
-            if other.creator.eq_ignore_ascii_case(&anchor_creator) || other.mode.eq_ignore_ascii_case(&anchor_mode) {
-                if entries.len() < 13 {
-                    entries.push(mnemonic_entry(&other));
-                }
+            if (other.creator.eq_ignore_ascii_case(&anchor_creator)
+                || other.mode.eq_ignore_ascii_case(&anchor_mode))
+                && entries.len() < 13
+            {
+                entries.push(mnemonic_entry(&other));
             }
         }
         anchor = Some(record);
@@ -828,4 +905,3 @@ pub async fn mnemonic_related(
         "hasMore": false,
     }))).into_response()
 }
-

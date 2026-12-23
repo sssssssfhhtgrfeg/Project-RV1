@@ -137,6 +137,36 @@ inline bool GiveItemToController(UObject* controller, const std::string& item_id
     return false;
 }
 
+// Hydrates the backend-verified display name on a player controller/state.
+// Sets `PlayerNamePrivate` (and `PlayerName` as a legacy fallback) and invokes
+// `OnRep_PlayerName` so lobby, party/voice, elimination feed and scoreboard
+// surfaces refresh immediately. Safe to call repeatedly.
+inline bool HydratePlayerDisplayName(UObject* controller_or_state, const std::string& display_name) {
+    if (!controller_or_state || display_name.empty() || display_name.size() > 64) return false;
+    auto& r = ReflectionResolver::Instance();
+    UObject* target = controller_or_state;
+    // Prefer the PlayerState when called with a controller.
+    for (const char* state_prop : {"PlayerState", "MyPlayerState"}) {
+        UObject* player_state = nullptr;
+        if (r.GetObjectProperty(controller_or_state, state_prop, player_state) && player_state) {
+            target = player_state;
+            break;
+        }
+    }
+    bool wrote = false;
+    for (const char* prop : {"PlayerNamePrivate", "PlayerName"}) {
+        if (r.SetStringProperty(target, prop, display_name)) wrote = true;
+    }
+    if (!wrote) return false;
+    for (const char* rep : {"OnRep_PlayerName", "OnRep_PlayerNamePrivate"}) {
+        if (r.HasFunction(target, rep)) {
+            r.CallFunction(target, rep);
+            break;
+        }
+    }
+    return true;
+}
+
 inline std::string ControllerAccountId(const UObject* controller) {
     if (!controller) return "";
     auto& r = ReflectionResolver::Instance();

@@ -29,24 +29,131 @@ pub struct LiveEventDef {
 
 /// (id, display name, kind, min build, max build, modifier)
 const EVENT_TABLE: &[(&str, &str, &str, &str, &str, &str)] = &[
-    ("storm_surge", "Storm Surge", "ltm", "OT1", "44.10+", "storm_surge"),
-    ("supply_drop", "Supply Drop", "ltm", "OT1", "44.10+", "supply_drop"),
-    ("meteor_shower", "Meteor Shower", "ltm", "OT5", "44.10+", "meteor_shower"),
-    ("gold_rush", "Gold Rush", "ltm", "OT1", "44.10+", "gold_rush"),
-    ("zero_point", "Zero Point", "live", "13.00", "44.10+", "low_gravity"),
-    ("doomsday", "Doomsday Device", "live", "12.00", "44.10+", "storm_surge"),
-    ("galactus", "Galactus Event", "live", "14.00", "44.10+", "low_gravity"),
-    ("travis_scott", "Astronomical", "live", "12.50", "44.10+", "low_gravity"),
-    ("rift_tour", "Rift Tour", "live", "17.40", "44.10+", "sky_fire"),
-    ("collision", "Collision", "live", "20.40", "44.10+", "meteor_shower"),
+    (
+        "storm_surge",
+        "Storm Surge",
+        "ltm",
+        "OT1",
+        "44.10+",
+        "storm_surge",
+    ),
+    (
+        "supply_drop",
+        "Supply Drop",
+        "ltm",
+        "OT1",
+        "44.10+",
+        "supply_drop",
+    ),
+    (
+        "meteor_shower",
+        "Meteor Shower",
+        "ltm",
+        "OT5",
+        "44.10+",
+        "meteor_shower",
+    ),
+    (
+        "gold_rush",
+        "Gold Rush",
+        "ltm",
+        "OT1",
+        "44.10+",
+        "gold_rush",
+    ),
+    (
+        "zero_point",
+        "Zero Point",
+        "live",
+        "13.00",
+        "44.10+",
+        "low_gravity",
+    ),
+    (
+        "doomsday",
+        "Doomsday Device",
+        "live",
+        "12.00",
+        "44.10+",
+        "storm_surge",
+    ),
+    (
+        "galactus",
+        "Galactus Event",
+        "live",
+        "14.00",
+        "44.10+",
+        "low_gravity",
+    ),
+    (
+        "travis_scott",
+        "Astronomical",
+        "live",
+        "12.50",
+        "44.10+",
+        "low_gravity",
+    ),
+    (
+        "rift_tour",
+        "Rift Tour",
+        "live",
+        "17.40",
+        "44.10+",
+        "sky_fire",
+    ),
+    (
+        "collision",
+        "Collision",
+        "live",
+        "20.40",
+        "44.10+",
+        "meteor_shower",
+    ),
     ("fracture", "Fracture", "live", "22.30", "44.10+", "the_end"),
     ("the_end", "The End", "live", "OT11", "14.10", "the_end"),
-    ("butter_barn", "Butter Barn Live", "live", "OT1", "44.10+", "supply_drop"),
-    ("device", "The Device", "live", "12.00", "44.10+", "storm_surge"),
-    ("sky_fire", "Sky Fire", "live", "19.00", "44.10+", "sky_fire"),
-    ("ice_storm", "Ice Storm", "ltm", "7.20", "44.10+", "ice_storm"),
-    ("kamehameha", "Kamehameha", "live", "21.40", "44.10+", "gold_rush"),
-    ("star_wars", "Star Wars Awakening", "live", "OT1", "44.10+", "supply_drop"),
+    (
+        "butter_barn",
+        "Butter Barn Live",
+        "live",
+        "OT1",
+        "44.10+",
+        "supply_drop",
+    ),
+    (
+        "device",
+        "The Device",
+        "live",
+        "12.00",
+        "44.10+",
+        "storm_surge",
+    ),
+    (
+        "sky_fire", "Sky Fire", "live", "19.00", "44.10+", "sky_fire",
+    ),
+    (
+        "ice_storm",
+        "Ice Storm",
+        "ltm",
+        "7.20",
+        "44.10+",
+        "ice_storm",
+    ),
+    (
+        "kamehameha",
+        "Kamehameha",
+        "live",
+        "21.40",
+        "44.10+",
+        "gold_rush",
+    ),
+    (
+        "star_wars",
+        "Star Wars Awakening",
+        "live",
+        "OT1",
+        "44.10+",
+        "supply_drop",
+    ),
 ];
 
 pub fn catalog() -> Vec<LiveEventDef> {
@@ -59,7 +166,9 @@ pub fn catalog() -> Vec<LiveEventDef> {
             min_version: (*min).to_string(),
             max_version: (*max).to_string(),
             modifier: (*modifier).to_string(),
-            description: format!("{name}: triggers the {modifier} gameplay modifier and its reflected world actors."),
+            description: format!(
+                "{name}: triggers the {modifier} gameplay modifier and its reflected world actors."
+            ),
         })
         .collect()
 }
@@ -79,7 +188,9 @@ pub fn normalize_event(raw: &str) -> String {
 
 pub fn find_event(raw: &str) -> Option<LiveEventDef> {
     let wanted = normalize_event(raw);
-    catalog().into_iter().find(|def| def.id == wanted || normalize_event(&def.name) == wanted)
+    catalog()
+        .into_iter()
+        .find(|def| def.id == wanted || normalize_event(&def.name) == wanted)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -105,13 +216,27 @@ fn load_active(state: &AppState) -> BTreeMap<String, ActiveEvent> {
 
 fn save_active(state: &AppState, active: &BTreeMap<String, ActiveEvent>) -> Result<(), String> {
     let raw = serde_json::to_string(active).map_err(|e| e.to_string())?;
-    state.registry.kv_put(KvTable::RuntimeMeta, "active_events", &raw)
+    state
+        .registry
+        .kv_put(KvTable::RuntimeMeta, "active_events", &raw)
 }
 
 /// Trigger a live event globally or on one custom match key.
-pub fn trigger_event(state: &AppState, key: Option<&str>, raw_event: &str, triggered_by: &str) -> Result<ActiveEvent, String> {
+pub fn trigger_event(
+    state: &AppState,
+    key: Option<&str>,
+    raw_event: &str,
+    triggered_by: &str,
+) -> Result<ActiveEvent, String> {
     let def = find_event(raw_event).ok_or_else(|| {
-        format!("Unknown live event '{raw_event}'. Use one of: {}", catalog().iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(", "))
+        format!(
+            "Unknown live event '{raw_event}'. Use one of: {}",
+            catalog()
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     })?;
     let scope = key
         .map(|k| matches::normalize_key(k).unwrap_or_else(|_| k.trim().to_ascii_uppercase()))
@@ -180,9 +305,16 @@ pub async fn post_event_trigger(
     if event.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "event is required.").into_response();
     }
-    let key = payload.get("key").and_then(|v| v.as_str()).filter(|k| !k.trim().is_empty());
+    let key = payload
+        .get("key")
+        .and_then(|v| v.as_str())
+        .filter(|k| !k.trim().is_empty());
     match trigger_event(&state, key, event, "admin") {
-        Ok(active) => (StatusCode::OK, Json(json!({ "ok": true, "active": active, "events": snapshot(&state) }))).into_response(),
+        Ok(active) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "active": active, "events": snapshot(&state) })),
+        )
+            .into_response(),
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
     }
 }
@@ -199,7 +331,11 @@ pub async fn post_event_clear(
     let payload: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let key = payload.get("key").and_then(|v| v.as_str()).unwrap_or("ALL");
     match clear_event(&state, key) {
-        Ok(removed) => (StatusCode::OK, Json(json!({ "ok": true, "removed": removed, "events": snapshot(&state) }))).into_response(),
+        Ok(removed) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "removed": removed, "events": snapshot(&state) })),
+        )
+            .into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }
@@ -216,7 +352,16 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), events.len());
-        for expected in ["storm_surge", "zero_point", "galactus", "rift_tour", "fracture", "the_end", "sky_fire", "ice_storm"] {
+        for expected in [
+            "storm_surge",
+            "zero_point",
+            "galactus",
+            "rift_tour",
+            "fracture",
+            "the_end",
+            "sky_fire",
+            "ice_storm",
+        ] {
             assert!(find_event(expected).is_some(), "missing {expected}");
         }
     }

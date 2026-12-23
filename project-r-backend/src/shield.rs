@@ -13,10 +13,10 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
+use project_r_shield::anticheat::Platform;
 use project_r_shield::platform_bridge::{
     build_connection_plan, hosts_file_lines, normalize_target, CertAuthority, ConnectionPlan,
 };
-use project_r_shield::anticheat::Platform;
 use project_r_shield::{AnticheatConfig, HeartbeatReport, IssuedToken, ShieldEngine, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -164,7 +164,11 @@ impl ShieldRuntime {
                     mode: verdict.mode.clone(),
                     playlist: report.mode.clone(),
                     build_version: report.build_version.clone(),
-                    source: if report.source.is_empty() { "client".to_string() } else { report.source.clone() },
+                    source: if report.source.is_empty() {
+                        "client".to_string()
+                    } else {
+                        report.source.clone()
+                    },
                     allowed: verdict.allowed,
                     action: verdict.action.clone(),
                     suspicion: verdict.suspicion,
@@ -190,8 +194,9 @@ impl ShieldRuntime {
     }
 
     pub fn players_snapshot(&self) -> Vec<PlayerHeartbeat> {
-        let mut players: Vec<PlayerHeartbeat> = self.heartbeats.lock().unwrap().values().cloned().collect();
-        players.sort_by(|a, b| b.last_seen_unix_ms.cmp(&a.last_seen_unix_ms));
+        let mut players: Vec<PlayerHeartbeat> =
+            self.heartbeats.lock().unwrap().values().cloned().collect();
+        players.sort_by_key(|a| std::cmp::Reverse(a.last_seen_unix_ms));
         players
     }
 
@@ -226,7 +231,7 @@ impl ShieldRuntime {
 
     pub fn bans(&self) -> Vec<BanEntry> {
         let mut list: Vec<BanEntry> = self.bans.lock().unwrap().values().cloned().collect();
-        list.sort_by(|a, b| b.banned_at_unix.cmp(&a.banned_at_unix));
+        list.sort_by_key(|a| std::cmp::Reverse(a.banned_at_unix));
         list
     }
 
@@ -277,7 +282,9 @@ fn valid_account_id(raw: &str) -> bool {
     let trimmed = raw.trim();
     !trimmed.is_empty()
         && trimmed.len() <= 64
-        && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// `POST /api/projectr/shield/session` — issue a signed session token.
@@ -320,31 +327,41 @@ pub async fn post_session(
                 .into_response();
             }
             None => {
-                return api_error(StatusCode::UNAUTHORIZED, "Invalid or expired account session token.")
-                    .into_response();
+                return api_error(
+                    StatusCode::UNAUTHORIZED,
+                    "Invalid or expired account session token.",
+                )
+                .into_response();
             }
         }
     }
     if state.shield.is_banned(&account_id) {
-        return api_error(StatusCode::FORBIDDEN, "Account is banned by ProjectR-Shield.").into_response();
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "Account is banned by ProjectR-Shield.",
+        )
+        .into_response();
     }
     let explicit = payload.get("platform").and_then(|v| v.as_str());
     let platform = detect_platform(&headers, explicit);
     let now = Utc::now().timestamp();
     let issued: IssuedToken = state.shield.engine.issue_token(&account_id, platform, now);
     let _ = state.store.get_or_create_account(&account_id, &account_id);
-    (StatusCode::OK, Json(json!({
-        "accountId": account_id,
-        "platform": issued.platform,
-        "platformName": platform.display_name(),
-        "platformIcon": platform.icon(),
-        "mode": issued.mode,
-        "token": issued.token,
-        "expiresAtUnix": issued.expires_at_unix,
-        "ttlSeconds": state.shield.engine.config().token_ttl_secs,
-        "anticheatEnabled": state.shield.anticheat_enabled(),
-    })))
-    .into_response()
+    (
+        StatusCode::OK,
+        Json(json!({
+            "accountId": account_id,
+            "platform": issued.platform,
+            "platformName": platform.display_name(),
+            "platformIcon": platform.icon(),
+            "mode": issued.mode,
+            "token": issued.token,
+            "expiresAtUnix": issued.expires_at_unix,
+            "ttlSeconds": state.shield.engine.config().token_ttl_secs,
+            "anticheatEnabled": state.shield.anticheat_enabled(),
+        })),
+    )
+        .into_response()
 }
 
 /// `POST /api/projectr/shield/heartbeat` — evaluate one client/console heartbeat
@@ -355,12 +372,20 @@ pub async fn post_heartbeat(
     body: Bytes,
 ) -> impl IntoResponse {
     if body.len() > 256 * 1024 {
-        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "Heartbeat payload is too large.").into_response();
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Heartbeat payload is too large.",
+        )
+        .into_response();
     }
     let mut report: HeartbeatReport = match serde_json::from_slice(&body) {
         Ok(r) => r,
         Err(err) => {
-            return api_error(StatusCode::BAD_REQUEST, format!("Invalid heartbeat JSON: {err}")).into_response()
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid heartbeat JSON: {err}"),
+            )
+            .into_response()
         }
     };
     report.account_id = report.account_id.trim().to_string();
@@ -393,11 +418,13 @@ pub async fn post_heartbeat(
         )
             .into_response();
     }
-    if let Err(why) = state
-        .shield
-        .engine
-        .verify_token(&report.session_token, &report.account_id, platform, now_unix, false)
-    {
+    if let Err(why) = state.shield.engine.verify_token(
+        &report.session_token,
+        &report.account_id,
+        platform,
+        now_unix,
+        false,
+    ) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({
@@ -415,7 +442,10 @@ pub async fn post_heartbeat(
 
 /// `GET /api/projectr/shield/scores` — admin-only suspicion snapshot,
 /// heartbeats and bans.
-pub async fn get_scores(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+pub async fn get_scores(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     if !state.shield.is_admin(&headers, None) {
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
@@ -455,7 +485,11 @@ pub async fn post_ban(
     if req.account_id.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "accountId is required.").into_response();
     }
-    let reason = if req.reason.trim().is_empty() { "Banned by admin".to_string() } else { req.reason.clone() };
+    let reason = if req.reason.trim().is_empty() {
+        "Banned by admin".to_string()
+    } else {
+        req.reason.clone()
+    };
     let entry = state.shield.ban(req.account_id.trim(), &reason);
     (StatusCode::OK, Json(json!({ "ok": true, "ban": entry }))).into_response()
 }
@@ -470,18 +504,26 @@ pub async fn delete_ban(
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
     let removed = state.shield.unban(&account_id);
-    (StatusCode::OK, Json(json!({ "ok": true, "removed": removed, "accountId": account_id }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "removed": removed, "accountId": account_id })),
+    )
+        .into_response()
 }
 
 /// `POST /api/projectr/shield/crash` — game server crash reports.
 pub async fn post_crash(State(state): State<Arc<AppState>>, body: Bytes) -> impl IntoResponse {
-    let payload: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&body) }));
+    let payload: Value = serde_json::from_slice(&body)
+        .unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&body) }));
     let id = state.shield.record_crash(payload);
     (StatusCode::OK, Json(json!({ "ok": true, "id": id }))).into_response()
 }
 
 /// `GET /api/projectr/shield/crashes` — admin only.
-pub async fn get_crashes(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+pub async fn get_crashes(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     if !state.shield.is_admin(&headers, None) {
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
@@ -501,7 +543,11 @@ fn bridge_inputs(state: &AppState) -> (String, String) {
         .map(|g| g.clone())
         .filter(|ip| !ip.trim().is_empty())
         .unwrap_or_else(|| state.config.bridge.lan_ip.clone());
-    let lan_ip = if lan_ip.trim().is_empty() { "127.0.0.1".to_string() } else { lan_ip };
+    let lan_ip = if lan_ip.trim().is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        lan_ip
+    };
     (host, lan_ip)
 }
 
@@ -519,7 +565,10 @@ fn plan_for(state: &AppState, platform: &str) -> Result<ConnectionPlan, String> 
 }
 
 /// `GET /api/projectr/bridge/plan/:platform`
-pub async fn bridge_plan(Path(platform): Path<String>, State(state): State<Arc<AppState>>) -> impl IntoResponse {
+pub async fn bridge_plan(
+    Path(platform): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
     match plan_for(&state, &platform) {
         Ok(plan) => (StatusCode::OK, Json(json!(plan))).into_response(),
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
@@ -553,7 +602,10 @@ pub async fn bridge_root_ca(State(state): State<Arc<AppState>>) -> Response {
         Ok(ca) => (
             StatusCode::OK,
             [
-                (header::CONTENT_TYPE, "application/x-x509-ca-cert".to_string()),
+                (
+                    header::CONTENT_TYPE,
+                    "application/x-x509-ca-cert".to_string(),
+                ),
                 (
                     header::CONTENT_DISPOSITION,
                     "attachment; filename=\"ProjectR_RootCA.crt\"".to_string(),
@@ -574,15 +626,25 @@ pub async fn bridge_hosts(State(state): State<Arc<AppState>>) -> impl IntoRespon
         body.push_str(&line);
         body.push('\n');
     }
-    (StatusCode::OK, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body).into_response()
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        body,
+    )
+        .into_response()
 }
 
 /// `GET /api/projectr/bridge/status`
 pub async fn bridge_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let (host, lan_ip) = bridge_inputs(&state);
     let b = &state.config.bridge;
-    let cert_exists = std::path::Path::new(&b.cert_dir).join(project_r_shield::platform_bridge::ROOT_CA_FILE).exists();
-    let bridge_enabled = b.enabled || state.bridge_active.load(std::sync::atomic::Ordering::Relaxed);
+    let cert_exists = std::path::Path::new(&b.cert_dir)
+        .join(project_r_shield::platform_bridge::ROOT_CA_FILE)
+        .exists();
+    let bridge_enabled = b.enabled
+        || state
+            .bridge_active
+            .load(std::sync::atomic::Ordering::Relaxed);
     Json(json!({
         "enabled": bridge_enabled,
         "runtimeActive": state.bridge_active.load(std::sync::atomic::Ordering::Relaxed),
@@ -617,15 +679,22 @@ pub async fn maybe_start_bridge(state: Arc<AppState>) {
     if !b.enabled {
         return;
     }
-    let bind: std::net::IpAddr = b.bind_address.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let bind: std::net::IpAddr = b
+        .bind_address
+        .parse()
+        .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
     let lan_ip: std::net::IpAddr = {
         let (_, lan) = bridge_inputs(&state);
-        lan.parse().unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]))
+        lan.parse()
+            .unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]))
     };
     let backend: std::net::SocketAddr = format!("127.0.0.1:{}", state.config.network.http_eos_port)
         .parse()
         .expect("backend addr");
-    let upstream: std::net::SocketAddr = b.upstream_dns.parse().unwrap_or_else(|_| "1.1.1.1:53".parse().unwrap());
+    let upstream: std::net::SocketAddr = b
+        .upstream_dns
+        .parse()
+        .unwrap_or_else(|_| "1.1.1.1:53".parse().unwrap());
     match project_r_shield::platform_bridge::start_bridge(
         lan_ip,
         std::net::SocketAddr::new(bind, b.dns_port),
@@ -638,10 +707,18 @@ pub async fn maybe_start_bridge(state: Arc<AppState>) {
     .await
     {
         Ok(handles) => {
-            state.bridge_active.store(true, std::sync::atomic::Ordering::Relaxed);
+            state
+                .bridge_active
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             info!(
                 "[ProjectR-Bridge] DNS {}:{} -> {}, HTTP :{}, HTTPS :{} -> {} (Root CA in {})",
-                bind, b.dns_port, lan_ip, b.http_port, b.https_port, backend, handles.ca.cert_dir().display()
+                bind,
+                b.dns_port,
+                lan_ip,
+                b.http_port,
+                b.https_port,
+                backend,
+                handles.ca.cert_dir().display()
             );
             // Keep handles alive for the life of the process.
             std::mem::forget(handles);

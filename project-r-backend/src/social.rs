@@ -151,7 +151,10 @@ fn save_friends(state: &AppState, friends: &FriendsState) -> Result<(), String> 
 }
 
 fn add_link(list: &mut Vec<FriendLink>, account_id: &str) {
-    if list.iter().any(|f| f.account_id.eq_ignore_ascii_case(account_id)) {
+    if list
+        .iter()
+        .any(|f| f.account_id.eq_ignore_ascii_case(account_id))
+    {
         return;
     }
     list.push(FriendLink {
@@ -168,13 +171,32 @@ fn remove_link(list: &mut Vec<FriendLink>, account_id: &str) {
     list.retain(|f| !f.account_id.eq_ignore_ascii_case(account_id));
 }
 
+/// Resolve the SQLite-backed display name for an account without creating a
+/// new vault. Linked Discord accounts and dev names like `[EPIC] carmiela`
+/// appear exactly as stored.
+pub fn display_name_for(state: &AppState, account_id: &str) -> String {
+    if let Ok(Some(link)) = state.store.discord_get_by_account_id(account_id) {
+        if !link.display_name.trim().is_empty() {
+            return link.display_name;
+        }
+    }
+    state
+        .store
+        .get_account(account_id)
+        .ok()
+        .flatten()
+        .map(|vault| vault.display_name)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| account_id.to_string())
+}
+
 fn friend_entry_view(state: &AppState, link: &FriendLink) -> Value {
     let presence = state.social.presence.get(&link.account_id);
     let online = presence.is_some();
     json!({
         "accountId": link.account_id,
         "alias": link.alias,
-        "displayName": link.account_id,
+        "displayName": display_name_for(state, &link.account_id),
         "direction": "OUTGOING",
         "status": link.direction,
         "created": link.created_at,
@@ -196,9 +218,21 @@ pub async fn friends_summary(
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
     let fs = load_friends(&state, &account_id);
-    let friends: Vec<Value> = fs.friends.iter().map(|f| friend_entry_view(&state, f)).collect();
-    let incoming: Vec<Value> = fs.incoming.iter().map(|f| friend_entry_view(&state, f)).collect();
-    let outgoing: Vec<Value> = fs.outgoing.iter().map(|f| friend_entry_view(&state, f)).collect();
+    let friends: Vec<Value> = fs
+        .friends
+        .iter()
+        .map(|f| friend_entry_view(&state, f))
+        .collect();
+    let incoming: Vec<Value> = fs
+        .incoming
+        .iter()
+        .map(|f| friend_entry_view(&state, f))
+        .collect();
+    let outgoing: Vec<Value> = fs
+        .outgoing
+        .iter()
+        .map(|f| friend_entry_view(&state, f))
+        .collect();
     Json(json!({
         "friends": friends,
         "incoming": incoming,
@@ -221,6 +255,7 @@ pub async fn friends_list(
         .map(|f| json!({
             "accountId": f.account_id,
             "alias": f.alias,
+            "displayName": display_name_for(&state, &f.account_id),
             "created": f.created_at,
             "favorite": f.favorite,
             "direction": "OUTGOING",
@@ -246,7 +281,7 @@ pub async fn friends_recent(
     Json(json!(fs
         .recent
         .iter()
-        .map(|f| json!({ "accountId": f.account_id, "displayName": f.account_id, "lastSeen": f.last_seen }))
+        .map(|f| json!({ "accountId": f.account_id, "displayName": display_name_for(&state, &f.account_id), "lastSeen": f.last_seen }))
         .collect::<Vec<_>>()))
 }
 
@@ -256,12 +291,19 @@ pub async fn friends_add(
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
     if account_id.eq_ignore_ascii_case(&friend_id) {
-        return api_error(StatusCode::BAD_REQUEST, "You cannot add yourself as a friend.").into_response();
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "You cannot add yourself as a friend.",
+        )
+        .into_response();
     }
     let mut mine = load_friends(&state, &account_id);
-    mine.blocklist.retain(|b| !b.eq_ignore_ascii_case(&friend_id));
-    mine.incoming.retain(|f| !f.account_id.eq_ignore_ascii_case(&friend_id));
-    mine.outgoing.retain(|f| !f.account_id.eq_ignore_ascii_case(&friend_id));
+    mine.blocklist
+        .retain(|b| !b.eq_ignore_ascii_case(&friend_id));
+    mine.incoming
+        .retain(|f| !f.account_id.eq_ignore_ascii_case(&friend_id));
+    mine.outgoing
+        .retain(|f| !f.account_id.eq_ignore_ascii_case(&friend_id));
     add_link(&mut mine.friends, &friend_id);
     let mut theirs = load_friends(&state, &friend_id);
     add_link(&mut theirs.friends, &account_id);
@@ -313,7 +355,11 @@ pub async fn friends_block(
     remove_link(&mut mine.friends, &target_id);
     remove_link(&mut mine.incoming, &target_id);
     remove_link(&mut mine.outgoing, &target_id);
-    if !mine.blocklist.iter().any(|b| b.eq_ignore_ascii_case(&target_id)) {
+    if !mine
+        .blocklist
+        .iter()
+        .any(|b| b.eq_ignore_ascii_case(&target_id))
+    {
         mine.blocklist.push(target_id.clone());
     }
     if let Err(e) = save_friends(&state, &mine) {
@@ -328,7 +374,8 @@ pub async fn friends_unblock(
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
     let mut mine = load_friends(&state, &account_id);
-    mine.blocklist.retain(|b| !b.eq_ignore_ascii_case(&target_id));
+    mine.blocklist
+        .retain(|b| !b.eq_ignore_ascii_case(&target_id));
     if let Err(e) = save_friends(&state, &mine) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
@@ -343,6 +390,8 @@ pub async fn friends_unblock(
 #[serde(rename_all = "camelCase")]
 pub struct PartyMember {
     pub account_id: String,
+    #[serde(default)]
+    pub display_name: String,
     #[serde(default)]
     pub role: String,
     #[serde(default)]
@@ -462,8 +511,8 @@ fn load_party(state: &AppState, party_id: &str) -> Option<Party> {
 }
 
 fn save_party(state: &AppState, party: &Party) -> Result<(), String> {
-    let raw = serde_json::to_string(party)
-        .map_err(|e| format!("Failed to serialize party: {e}"))?;
+    let raw =
+        serde_json::to_string(party).map_err(|e| format!("Failed to serialize party: {e}"))?;
     state.registry.kv_put(KvTable::Parties, &party.id, &raw)
 }
 
@@ -484,14 +533,20 @@ fn detach_from_other_parties(state: &AppState, account_id: &str, keep_party: &st
             continue;
         }
         if party.member(account_id).is_some() {
-            party.members.retain(|m| !m.account_id.eq_ignore_ascii_case(account_id));
+            party
+                .members
+                .retain(|m| !m.account_id.eq_ignore_ascii_case(account_id));
             if party.leader_id.eq_ignore_ascii_case(account_id) {
                 party.leader_id = party
                     .members
                     .first()
                     .map(|m| m.account_id.clone())
                     .unwrap_or_default();
-                if let Some(next) = party.members.iter_mut().find(|m| m.account_id == party.leader_id) {
+                if let Some(next) = party
+                    .members
+                    .iter_mut()
+                    .find(|m| m.account_id == party.leader_id)
+                {
                     next.role = "Leader".to_string();
                 }
             }
@@ -528,7 +583,10 @@ fn notify_party_members(state: &AppState, kind: &str, party: &Party, extra: Valu
 fn new_party(leader: &str, config: Option<Value>, meta: Option<Value>) -> Party {
     let now = Utc::now().to_rfc3339();
     let mut cfg = default_party_config();
-    if let (Some(obj), Some(patch)) = (cfg.as_object_mut(), config.as_ref().and_then(|c| c.as_object())) {
+    if let (Some(obj), Some(patch)) = (
+        cfg.as_object_mut(),
+        config.as_ref().and_then(|c| c.as_object()),
+    ) {
         for (k, v) in patch {
             obj.insert(k.clone(), v.clone());
         }
@@ -542,6 +600,7 @@ fn new_party(leader: &str, config: Option<Value>, meta: Option<Value>) -> Party 
         leader_id: leader.to_string(),
         members: vec![PartyMember {
             account_id: leader.to_string(),
+            display_name: String::new(),
             role: "Leader".to_string(),
             joined_at: now,
             ready: true,
@@ -554,6 +613,12 @@ fn new_party(leader: &str, config: Option<Value>, meta: Option<Value>) -> Party 
         }],
         invites: Vec::new(),
         chat: Vec::new(),
+    }
+}
+
+fn refresh_party_display_names(state: &AppState, party: &mut Party) {
+    for member in &mut party.members {
+        member.display_name = display_name_for(state, &member.account_id);
     }
 }
 
@@ -572,6 +637,7 @@ fn attach_member(party: &mut Party, account_id: &str) {
     let (squad_id, team_index) = next_squad_slot(party);
     party.members.push(PartyMember {
         account_id: account_id.to_string(),
+        display_name: String::new(),
         role: "Member".to_string(),
         joined_at: Utc::now().to_rfc3339(),
         ready: false,
@@ -586,7 +652,9 @@ fn attach_member(party: &mut Party, account_id: &str) {
         loadout: Value::Null,
         in_matchmaking: false,
     });
-    party.invites.retain(|i| !i.account_id.eq_ignore_ascii_case(account_id));
+    party
+        .invites
+        .retain(|i| !i.account_id.eq_ignore_ascii_case(account_id));
     party.updated_at = Utc::now().to_rfc3339();
 }
 
@@ -598,14 +666,14 @@ fn parse_body(body: &Bytes) -> Value {
 }
 
 fn party_not_found() -> (StatusCode, Json<Value>) {
-    api_error(StatusCode::NOT_FOUND, "Party not found. It may have been disbanded.")
+    api_error(
+        StatusCode::NOT_FOUND,
+        "Party not found. It may have been disbanded.",
+    )
 }
 
 /// `POST /party/api/v1/Fortnite/parties`
-pub async fn party_create(
-    State(state): State<Arc<AppState>>,
-    body: Bytes,
-) -> impl IntoResponse {
+pub async fn party_create(State(state): State<Arc<AppState>>, body: Bytes) -> impl IntoResponse {
     let payload = parse_body(&body);
     let config = payload.get("config").cloned();
     let meta = payload.get("meta").cloned();
@@ -626,6 +694,7 @@ pub async fn party_create(
 
     detach_from_other_parties(&state, &leader, "");
     let mut party = new_party(&leader, config, meta);
+    refresh_party_display_names(&state, &mut party);
     // Extra members sent at creation time are joined right away.
     if let Some(arr) = payload.get("members").and_then(|m| m.as_array()) {
         for m in arr {
@@ -636,6 +705,7 @@ pub async fn party_create(
             {
                 if !id.eq_ignore_ascii_case(&leader) {
                     attach_member(&mut party, id);
+                    refresh_party_display_names(&state, &mut party);
                 }
             }
         }
@@ -708,7 +778,11 @@ pub async fn party_patch(
                 if let Some(emote) = patch.get("emote").and_then(|v| v.as_str()) {
                     member.emotes.push(emote.to_string());
                 }
-                if let Some(squad) = patch.get("squadId").or_else(|| patch.get("teamIndex")).and_then(|v| v.as_u64()) {
+                if let Some(squad) = patch
+                    .get("squadId")
+                    .or_else(|| patch.get("teamIndex"))
+                    .and_then(|v| v.as_u64())
+                {
                     member.squad_id = squad.min(255) as u8;
                     member.team_index = squad.min(255) as u8;
                 }
@@ -725,7 +799,11 @@ pub async fn party_patch(
             }
         }
     }
-    if let Some(leader) = payload.get("leaderId").or_else(|| payload.get("leader_id")).and_then(|v| v.as_str()) {
+    if let Some(leader) = payload
+        .get("leaderId")
+        .or_else(|| payload.get("leader_id"))
+        .and_then(|v| v.as_str())
+    {
         if party.member(leader).is_some() {
             for m in &mut party.members {
                 m.role = if m.account_id.eq_ignore_ascii_case(leader) {
@@ -754,8 +832,14 @@ pub async fn party_join(
         return party_not_found().into_response();
     };
     let fs = load_friends(&state, &account_id);
-    if fs.blocklist.iter().any(|b| party.members.iter().any(|m| m.account_id.eq_ignore_ascii_case(b))) {
-        return api_error(StatusCode::FORBIDDEN, "You blocked a member of this party.").into_response();
+    if fs.blocklist.iter().any(|b| {
+        party
+            .members
+            .iter()
+            .any(|m| m.account_id.eq_ignore_ascii_case(b))
+    }) {
+        return api_error(StatusCode::FORBIDDEN, "You blocked a member of this party.")
+            .into_response();
     }
     let max_size = party
         .config
@@ -767,25 +851,46 @@ pub async fn party_join(
     }
     detach_from_other_parties(&state, &account_id, &party_id);
     attach_member(&mut party, &account_id);
+    refresh_party_display_names(&state, &mut party);
     party.updated_at = Utc::now().to_rfc3339();
     if let Err(e) = save_party(&state, &party) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
-    notify_party_members(&state, "MEMBER_JOINED", &party, json!({ "accountId": account_id }));
+    notify_party_members(
+        &state,
+        "MEMBER_JOINED",
+        &party,
+        json!({ "accountId": account_id }),
+    );
     (StatusCode::OK, Json(party.view())).into_response()
 }
 
-fn remove_party_member(state: &AppState, party_id: &str, account_id: &str, kind: &str) -> Result<Party, (StatusCode, Json<Value>)> {
+fn remove_party_member(
+    state: &AppState,
+    party_id: &str,
+    account_id: &str,
+    kind: &str,
+) -> Result<Party, (StatusCode, Json<Value>)> {
     let Some(mut party) = load_party(state, party_id) else {
         return Err(party_not_found());
     };
     if party.member(account_id).is_none() {
-        return Err(api_error(StatusCode::NOT_FOUND, "Account is not in this party."));
+        return Err(api_error(
+            StatusCode::NOT_FOUND,
+            "Account is not in this party.",
+        ));
     }
-    party.members.retain(|m| !m.account_id.eq_ignore_ascii_case(account_id));
+    party
+        .members
+        .retain(|m| !m.account_id.eq_ignore_ascii_case(account_id));
     if party.members.is_empty() {
         let _ = state.registry.kv_delete(KvTable::Parties, party_id);
-        notify_party_members(state, kind, &party, json!({ "accountId": account_id, "disbanded": true }));
+        notify_party_members(
+            state,
+            kind,
+            &party,
+            json!({ "accountId": account_id, "disbanded": true }),
+        );
         return Ok(party);
     }
     if party.leader_id.eq_ignore_ascii_case(account_id) {
@@ -845,7 +950,12 @@ pub async fn party_promote(
     if let Err(e) = save_party(&state, &party) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
-    notify_party_members(&state, "MEMBER_PROMOTED", &party, json!({ "accountId": account_id }));
+    notify_party_members(
+        &state,
+        "MEMBER_PROMOTED",
+        &party,
+        json!({ "accountId": account_id }),
+    );
     (StatusCode::OK, Json(party.view())).into_response()
 }
 
@@ -866,7 +976,8 @@ pub async fn party_invite(
         .map(ToString::to_string)
         .unwrap_or_else(|| party.leader_id.clone());
     if party.member(&account_id).is_some() {
-        return api_error(StatusCode::CONFLICT, "Account is already in this party.").into_response();
+        return api_error(StatusCode::CONFLICT, "Account is already in this party.")
+            .into_response();
     }
     if let Some(existing) = party
         .invites
@@ -901,7 +1012,12 @@ pub async fn party_invite(
             }),
         ),
     );
-    notify_party_members(&state, "PARTY_UPDATED", &party, json!({ "invited": account_id }));
+    notify_party_members(
+        &state,
+        "PARTY_UPDATED",
+        &party,
+        json!({ "invited": account_id }),
+    );
     (StatusCode::OK, Json(party.view())).into_response()
 }
 
@@ -913,12 +1029,19 @@ pub async fn party_invite_delete(
     let Some(mut party) = load_party(&state, &party_id) else {
         return party_not_found().into_response();
     };
-    party.invites.retain(|i| !i.account_id.eq_ignore_ascii_case(&account_id));
+    party
+        .invites
+        .retain(|i| !i.account_id.eq_ignore_ascii_case(&account_id));
     party.updated_at = Utc::now().to_rfc3339();
     if let Err(e) = save_party(&state, &party) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
-    notify_party_members(&state, "PARTY_UPDATED", &party, json!({ "inviteRemoved": account_id }));
+    notify_party_members(
+        &state,
+        "PARTY_UPDATED",
+        &party,
+        json!({ "inviteRemoved": account_id }),
+    );
     (StatusCode::OK, Json(party.view())).into_response()
 }
 
@@ -936,16 +1059,24 @@ pub async fn party_invite_confirm(
         .find(|i| i.account_id.eq_ignore_ascii_case(&account_id));
     match invite {
         Some(inv) if inv.status == "pending" => inv.status = "accepted".to_string(),
-        Some(_) => return api_error(StatusCode::CONFLICT, "Invite is not pending.").into_response(),
+        Some(_) => {
+            return api_error(StatusCode::CONFLICT, "Invite is not pending.").into_response()
+        }
         None => return api_error(StatusCode::NOT_FOUND, "Invite not found.").into_response(),
     }
     detach_from_other_parties(&state, &account_id, &party_id);
     attach_member(&mut party, &account_id);
+    refresh_party_display_names(&state, &mut party);
     party.updated_at = Utc::now().to_rfc3339();
     if let Err(e) = save_party(&state, &party) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
-    notify_party_members(&state, "MEMBER_JOINED", &party, json!({ "accountId": account_id }));
+    notify_party_members(
+        &state,
+        "MEMBER_JOINED",
+        &party,
+        json!({ "accountId": account_id }),
+    );
     (StatusCode::OK, Json(party.view())).into_response()
 }
 
@@ -993,7 +1124,13 @@ pub async fn party_user_state(
 // Lobby sync endpoints (used by the C++ game server, portal, and bot)
 // ---------------------------------------------------------------------------
 
-fn with_party_member<F>(state: &AppState, party_id: &str, account_id: &str, kind: &str, f: F) -> Result<Party, (StatusCode, Json<Value>)>
+fn with_party_member<F>(
+    state: &AppState,
+    party_id: &str,
+    account_id: &str,
+    kind: &str,
+    f: F,
+) -> Result<Party, (StatusCode, Json<Value>)>
 where
     F: FnOnce(&mut PartyMember),
 {
@@ -1001,7 +1138,10 @@ where
         return Err(party_not_found());
     };
     if party.member(account_id).is_none() {
-        return Err(api_error(StatusCode::NOT_FOUND, "Account is not in this party."));
+        return Err(api_error(
+            StatusCode::NOT_FOUND,
+            "Account is not in this party.",
+        ));
     }
     let mut extra = Value::Null;
     if let Some(member) = party.member_mut(account_id) {
@@ -1023,8 +1163,17 @@ pub async fn party_ready(
     body: Bytes,
 ) -> impl IntoResponse {
     let payload = parse_body(&body);
-    let ready = payload.get("ready").and_then(|v| v.as_bool()).unwrap_or(true);
-    match with_party_member(&state, &party_id, &account_id, "MEMBER_STATE_UPDATED", |m| m.ready = ready) {
+    let ready = payload
+        .get("ready")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    match with_party_member(
+        &state,
+        &party_id,
+        &account_id,
+        "MEMBER_STATE_UPDATED",
+        |m| m.ready = ready,
+    ) {
         Ok(party) => (StatusCode::OK, Json(party.view())).into_response(),
         Err(e) => e.into_response(),
     }
@@ -1043,13 +1192,19 @@ pub async fn party_emote(
         .and_then(|v| v.as_str())
         .unwrap_or("AthenaDance:EID_Floss")
         .to_string();
-    match with_party_member(&state, &party_id, &account_id, "MEMBER_STATE_UPDATED", |m| {
-        m.emotes.push(emote.clone());
-        if m.emotes.len() > 16 {
-            let drop = m.emotes.len() - 16;
-            m.emotes.drain(0..drop);
-        }
-    }) {
+    match with_party_member(
+        &state,
+        &party_id,
+        &account_id,
+        "MEMBER_STATE_UPDATED",
+        |m| {
+            m.emotes.push(emote.clone());
+            if m.emotes.len() > 16 {
+                let drop = m.emotes.len() - 16;
+                m.emotes.drain(0..drop);
+            }
+        },
+    ) {
         Ok(party) => (StatusCode::OK, Json(party.view())).into_response(),
         Err(e) => e.into_response(),
     }
@@ -1068,10 +1223,16 @@ pub async fn party_squad(
         .and_then(|v| v.as_u64())
         .unwrap_or(0)
         .min(255) as u8;
-    match with_party_member(&state, &party_id, &account_id, "MEMBER_STATE_UPDATED", |m| {
-        m.squad_id = squad;
-        m.team_index = squad;
-    }) {
+    match with_party_member(
+        &state,
+        &party_id,
+        &account_id,
+        "MEMBER_STATE_UPDATED",
+        |m| {
+            m.squad_id = squad;
+            m.team_index = squad;
+        },
+    ) {
         Ok(party) => (StatusCode::OK, Json(party.view())).into_response(),
         Err(e) => e.into_response(),
     }
@@ -1115,7 +1276,10 @@ pub async fn party_playlist(
         }
         if let Some(def) = &rules {
             obj.insert("playlistFamily".to_string(), json!(def.family));
-            obj.insert("maxPlayers".to_string(), json!((u16::from(def.rules.max_teams) * u16::from(def.rules.team_size)).max(1)));
+            obj.insert(
+                "maxPlayers".to_string(),
+                json!((def.rules.max_teams * u16::from(def.rules.team_size)).max(1)),
+            );
         }
     }
     for m in &mut party.members {
@@ -1129,7 +1293,12 @@ pub async fn party_playlist(
     if let Err(e) = save_party(&state, &party) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
-    notify_party_members(&state, "PARTY_UPDATED", &party, json!({ "playlistId": playlist, "customKey": custom_key }));
+    notify_party_members(
+        &state,
+        "PARTY_UPDATED",
+        &party,
+        json!({ "playlistId": playlist, "customKey": custom_key }),
+    );
     (
         StatusCode::OK,
         Json(json!({
@@ -1216,10 +1385,17 @@ pub async fn set_presence(
         &account_id,
         &serde_json::to_string(&entry).unwrap_or_default(),
     );
-    state.social.presence.insert(account_id.clone(), entry.clone());
+    state
+        .social
+        .presence
+        .insert(account_id.clone(), entry.clone());
     broadcast_notification(
         &state,
-        build_friend_notification("PRESENCE_UPDATED", &account_id, serde_json::to_value(&entry).unwrap_or_default()),
+        build_friend_notification(
+            "PRESENCE_UPDATED",
+            &account_id,
+            serde_json::to_value(&entry).unwrap_or_default(),
+        ),
     );
     (StatusCode::OK, Json(json!(entry)))
 }
@@ -1255,7 +1431,8 @@ mod tests {
 
     #[test]
     fn xmpp_notification_contains_epic_type_and_escapes_body() {
-        let stanza = build_xmpp_notification("PARTY_UPDATED", "alice", json!({"note": "<hi & bye>"}));
+        let stanza =
+            build_xmpp_notification("PARTY_UPDATED", "alice", json!({"note": "<hi & bye>"}));
         assert!(stanza.contains("com.epicgames.social.party.notification.v0.PARTY_UPDATED"));
         assert!(stanza.contains("&lt;hi &amp; bye&gt;"));
         assert!(!stanza.contains("<hi & bye>"));
@@ -1286,7 +1463,11 @@ mod tests {
 
     #[test]
     fn party_view_exposes_count_and_max_size() {
-        let mut party = new_party("alice", Some(json!({"max_size": 8})), Some(json!({"playlist": "Playlist_NoBuildBR_Solo"})));
+        let mut party = new_party(
+            "alice",
+            Some(json!({"max_size": 8})),
+            Some(json!({"playlist": "Playlist_NoBuildBR_Solo"})),
+        );
         attach_member(&mut party, "bob");
         let view = party.view();
         assert_eq!(view["memberCount"], 2);

@@ -72,7 +72,11 @@ pub async fn admin_overview(
             })
         })
         .collect();
-    let replay_count = state.registry.kv_list(KvTable::Replays).map(|r| r.len()).unwrap_or(0);
+    let replay_count = state
+        .registry
+        .kv_list(KvTable::Replays)
+        .map(|r| r.len())
+        .unwrap_or(0);
     let crashes = state.shield.crashes();
     let crash_groups = group_crashes(&crashes);
     let companion_devices = companion::list_registered_devices(&state.store)
@@ -145,7 +149,13 @@ pub async fn admin_grant(
     }
     let req: GrantRequest = match serde_json::from_slice(&body) {
         Ok(r) => r,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid grant JSON: {err}")).into_response(),
+        Err(err) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid grant JSON: {err}"),
+            )
+            .into_response()
+        }
     };
     let account_id = if req.account_id.trim().is_empty() {
         "ProjectR_OfflineUser".to_string()
@@ -242,14 +252,25 @@ fn normalize_crash_text(raw: &str) -> String {
 /// of the message or stack. Hex addresses are masked so the same fault groups
 /// together across runs.
 pub fn crash_signature(crash: &Value) -> String {
-    if let Some(sig) = crash_field(crash, &["signature", "fingerprint", "crashSignature", "crash_signature"]) {
+    if let Some(sig) = crash_field(
+        crash,
+        &[
+            "signature",
+            "fingerprint",
+            "crashSignature",
+            "crash_signature",
+        ],
+    ) {
         return normalize_crash_text(&sig);
     }
     let parts: Vec<String> = ["module", "function"]
         .iter()
         .filter_map(|key| crash_field(crash, &[key]))
         .collect();
-    let code = crash_field(crash, &["exceptionCode", "exception_code", "errorCode", "crashType"]);
+    let code = crash_field(
+        crash,
+        &["exceptionCode", "exception_code", "errorCode", "crashType"],
+    );
     let mut signature = if parts.is_empty() {
         String::new()
     } else {
@@ -266,7 +287,15 @@ pub fn crash_signature(crash: &Value) -> String {
     }
     let message = crash_field(
         crash,
-        &["message", "error", "reason", "stack", "stackTrace", "stack_trace", "report"],
+        &[
+            "message",
+            "error",
+            "reason",
+            "stack",
+            "stackTrace",
+            "stack_trace",
+            "report",
+        ],
     )
     .unwrap_or_else(|| "unknown crash".to_string());
     let first_line = message.lines().next().unwrap_or("unknown crash");
@@ -465,7 +494,9 @@ pub async fn admin_diagnostics(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_static("attachment; filename=\"projectr-diagnostics.json\""),
     );
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
@@ -484,7 +515,10 @@ mod tests {
         assert_eq!(crash_signature(&explicit), "abort|RenderThread");
 
         let fields = json!({ "module": "FortniteClient-Win64-Shipping.exe", "function": "FScene::Tick", "exceptionCode": "0xC0000005" });
-        assert_eq!(crash_signature(&fields), "FortniteClient-Win64-Shipping.exe | FScene::Tick | 0xC0000005");
+        assert_eq!(
+            crash_signature(&fields),
+            "FortniteClient-Win64-Shipping.exe | FScene::Tick | 0xC0000005"
+        );
     }
 
     #[test]

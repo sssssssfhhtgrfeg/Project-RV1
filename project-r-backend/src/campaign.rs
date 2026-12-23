@@ -258,12 +258,20 @@ impl CampaignProfile {
             let same_set = self
                 .survivors
                 .iter()
-                .filter(|o| !o.is_lead && o.squad.eq_ignore_ascii_case(&s.squad) && o.set_bonus.eq_ignore_ascii_case(&s.set_bonus))
+                .filter(|o| {
+                    !o.is_lead
+                        && o.squad.eq_ignore_ascii_case(&s.squad)
+                        && o.set_bonus.eq_ignore_ascii_case(&s.set_bonus)
+                })
                 .count();
             let same_personality = self
                 .survivors
                 .iter()
-                .filter(|o| !o.is_lead && o.squad.eq_ignore_ascii_case(&s.squad) && o.personality.eq_ignore_ascii_case(&s.personality))
+                .filter(|o| {
+                    !o.is_lead
+                        && o.squad.eq_ignore_ascii_case(&s.squad)
+                        && o.personality.eq_ignore_ascii_case(&s.personality)
+                })
                 .count();
             if same_set >= 2 {
                 set_bonus[idx] += 1.5;
@@ -350,7 +358,10 @@ impl CampaignProfile {
                             ss.completed = true;
                         }
                     } else if ss.defense_level >= ss.max_defense {
-                        notes.push(format!("{} Storm Shield is already at defense 10/10.", ss.zone));
+                        notes.push(format!(
+                            "{} Storm Shield is already at defense 10/10.",
+                            ss.zone
+                        ));
                     } else {
                         notes.push(format!("{} Storm Shield is still locked.", ss.zone));
                     }
@@ -385,19 +396,46 @@ impl CampaignProfile {
                 let xp = u64::from(power_level.max(20)) * 1_500;
                 self.ventures.xp += xp;
                 self.ventures.level = ventures_level_from_xp(self.ventures.xp);
-                notes.push(format!("Ventures XP +{xp} (level {}).", self.ventures.level));
+                notes.push(format!(
+                    "Ventures XP +{xp} (level {}).",
+                    self.ventures.level
+                ));
             }
             if kind_key.contains("stormking") || kind_key.contains("storm_king") {
-                notes.push("Mythic Storm King defeated. A Mythic schematic cache is available.".to_string());
+                notes.push(
+                    "Mythic Storm King defeated. A Mythic schematic cache is available."
+                        .to_string(),
+                );
             }
             if kind_key.contains("dungeon") {
                 notes.push("Dungeon cleared. Gold and evolution materials awarded.".to_string());
             }
             self.xp += xp_gain;
             // Materials go into backpack storage as stacks.
-            add_stack(&mut self.backpack, "Item:BluGlo", "BluGlo", "resource", "rare", 25);
-            add_stack(&mut self.backpack, "Item:OreCopper", "Copper Ore", "resource", "common", 120);
-            add_stack(&mut self.backpack, "Item:Powder", "Blast Powder", "resource", "uncommon", 60);
+            add_stack(
+                &mut self.backpack,
+                "Item:BluGlo",
+                "BluGlo",
+                "resource",
+                "rare",
+                25,
+            );
+            add_stack(
+                &mut self.backpack,
+                "Item:OreCopper",
+                "Copper Ore",
+                "resource",
+                "common",
+                120,
+            );
+            add_stack(
+                &mut self.backpack,
+                "Item:Powder",
+                "Blast Powder",
+                "resource",
+                "uncommon",
+                60,
+            );
         } else {
             notes.push("Mission failed. No rewards granted; progress kept.".to_string());
         }
@@ -433,7 +471,9 @@ impl CampaignProfile {
             .find(|s| s.id.eq_ignore_ascii_case(schematic_id))
             .cloned()
         else {
-            return Err(format!("Schematic {schematic_id} is not in your campaign profile."));
+            return Err(format!(
+                "Schematic {schematic_id} is not in your campaign profile."
+            ));
         };
         // Simple material check: one stack of Blast Powder per craft.
         let powder = self
@@ -463,7 +503,11 @@ impl CampaignProfile {
             found.crafted_count += 1;
         }
         let stack_id = format!("Crafted:{}", schematic.id);
-        let kind = if schematic.kind == "trap" { "trap" } else { "weapon" };
+        let kind = if schematic.kind == "trap" {
+            "trap"
+        } else {
+            "weapon"
+        };
         add_stack(
             &mut self.backpack,
             &stack_id,
@@ -508,16 +552,24 @@ pub fn ventures_level_from_xp(xp: u64) -> u32 {
 }
 
 pub fn default_campaign_profile(account_id: &str) -> CampaignProfile {
-    let hero = |id: &str, name: &str, class: &str, rarity: &str, level: u32, ability: &str| HeroEntry {
-        id: id.to_string(),
-        name: name.to_string(),
-        class: class.to_string(),
-        rarity: rarity.to_string(),
-        level,
-        ability: ability.to_string(),
-        owned: true,
-    };
-    let survivor = |id: &str, name: &str, rarity: &str, level: u32, personality: &str, set_bonus: &str, squad: &str, is_lead: bool| SurvivorEntry {
+    let hero =
+        |id: &str, name: &str, class: &str, rarity: &str, level: u32, ability: &str| HeroEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            class: class.to_string(),
+            rarity: rarity.to_string(),
+            level,
+            ability: ability.to_string(),
+            owned: true,
+        };
+    let survivor = |id: &str,
+                    name: &str,
+                    rarity: &str,
+                    level: u32,
+                    personality: &str,
+                    set_bonus: &str,
+                    squad: &str,
+                    is_lead: bool| SurvivorEntry {
         id: id.to_string(),
         name: name.to_string(),
         rarity: rarity.to_string(),
@@ -535,62 +587,381 @@ pub fn default_campaign_profile(account_id: &str) -> CampaignProfile {
         research_points: 250_000,
         xp: 1_500_000,
         heroes: vec![
-            hero("Hero_Outlander_EnforcerGrizzly", "Enforcer Grizzly", "Outlander", "legendary", 130, "Teddy"),
-            hero("Hero_Soldier_SergeantWinter", "Sergeant Winter", "Soldier", "legendary", 130, "Shockwave"),
-            hero("Hero_Ninja_DragonScorch", "Dragon Scorch", "Ninja", "legendary", 130, "Dragon Slash"),
-            hero("Hero_Soldier_Centurion", "Centurion", "Soldier", "epic", 106, "Going Commando"),
-            hero("Hero_Constructor_PowerBASEKnox", "Power BASE Knox", "Constructor", "legendary", 130, "BASE"),
-            hero("Hero_Outlander_FragmentFlurryJess", "Fragment Flurry Jess", "Outlander", "legendary", 106, "Teddy"),
+            hero(
+                "Hero_Outlander_EnforcerGrizzly",
+                "Enforcer Grizzly",
+                "Outlander",
+                "legendary",
+                130,
+                "Teddy",
+            ),
+            hero(
+                "Hero_Soldier_SergeantWinter",
+                "Sergeant Winter",
+                "Soldier",
+                "legendary",
+                130,
+                "Shockwave",
+            ),
+            hero(
+                "Hero_Ninja_DragonScorch",
+                "Dragon Scorch",
+                "Ninja",
+                "legendary",
+                130,
+                "Dragon Slash",
+            ),
+            hero(
+                "Hero_Soldier_Centurion",
+                "Centurion",
+                "Soldier",
+                "epic",
+                106,
+                "Going Commando",
+            ),
+            hero(
+                "Hero_Constructor_PowerBASEKnox",
+                "Power BASE Knox",
+                "Constructor",
+                "legendary",
+                130,
+                "BASE",
+            ),
+            hero(
+                "Hero_Outlander_FragmentFlurryJess",
+                "Fragment Flurry Jess",
+                "Outlander",
+                "legendary",
+                106,
+                "Teddy",
+            ),
         ],
         survivors: vec![
             // Fortitude
-            survivor("Survivor_Fortitude_Lead", "Izza", "mythic", 130, "Analytical", "Trap Durability", "Fortitude", true),
-            survivor("Survivor_Fortitude_1", "Kyle", "legendary", 130, "Cooperative", "Trap Durability", "Fortitude", false),
-            survivor("Survivor_Fortitude_2", "Jill", "legendary", 130, "Cooperative", "Trap Durability", "Fortitude", false),
-            survivor("Survivor_Fortitude_3", "Marcus", "epic", 106, "Pragmatic", "Health", "Fortitude", false),
+            survivor(
+                "Survivor_Fortitude_Lead",
+                "Izza",
+                "mythic",
+                130,
+                "Analytical",
+                "Trap Durability",
+                "Fortitude",
+                true,
+            ),
+            survivor(
+                "Survivor_Fortitude_1",
+                "Kyle",
+                "legendary",
+                130,
+                "Cooperative",
+                "Trap Durability",
+                "Fortitude",
+                false,
+            ),
+            survivor(
+                "Survivor_Fortitude_2",
+                "Jill",
+                "legendary",
+                130,
+                "Cooperative",
+                "Trap Durability",
+                "Fortitude",
+                false,
+            ),
+            survivor(
+                "Survivor_Fortitude_3",
+                "Marcus",
+                "epic",
+                106,
+                "Pragmatic",
+                "Health",
+                "Fortitude",
+                false,
+            ),
             // Offense
-            survivor("Survivor_Offense_Lead", "Rex", "mythic", 130, "Competitive", "Ranged Damage", "Offense", true),
-            survivor("Survivor_Offense_1", "Alisha", "legendary", 130, "Competitive", "Ranged Damage", "Offense", false),
-            survivor("Survivor_Offense_2", "Dennis", "legendary", 130, "Competitive", "Ranged Damage", "Offense", false),
-            survivor("Survivor_Offense_3", "Eve", "epic", 106, "Adventurous", "Melee Damage", "Offense", false),
+            survivor(
+                "Survivor_Offense_Lead",
+                "Rex",
+                "mythic",
+                130,
+                "Competitive",
+                "Ranged Damage",
+                "Offense",
+                true,
+            ),
+            survivor(
+                "Survivor_Offense_1",
+                "Alisha",
+                "legendary",
+                130,
+                "Competitive",
+                "Ranged Damage",
+                "Offense",
+                false,
+            ),
+            survivor(
+                "Survivor_Offense_2",
+                "Dennis",
+                "legendary",
+                130,
+                "Competitive",
+                "Ranged Damage",
+                "Offense",
+                false,
+            ),
+            survivor(
+                "Survivor_Offense_3",
+                "Eve",
+                "epic",
+                106,
+                "Adventurous",
+                "Melee Damage",
+                "Offense",
+                false,
+            ),
             // Resistance
-            survivor("Survivor_Resistance_Lead", "Penny", "mythic", 130, "Dependable", "Shield Regeneration", "Resistance", true),
-            survivor("Survivor_Resistance_1", "Jess", "legendary", 130, "Dependable", "Shield Regeneration", "Resistance", false),
-            survivor("Survivor_Resistance_2", "Aiden", "legendary", 130, "Dependable", "Shield Regeneration", "Resistance", false),
-            survivor("Survivor_Resistance_3", "Sarah", "epic", 106, "Dreamer", "Health", "Resistance", false),
+            survivor(
+                "Survivor_Resistance_Lead",
+                "Penny",
+                "mythic",
+                130,
+                "Dependable",
+                "Shield Regeneration",
+                "Resistance",
+                true,
+            ),
+            survivor(
+                "Survivor_Resistance_1",
+                "Jess",
+                "legendary",
+                130,
+                "Dependable",
+                "Shield Regeneration",
+                "Resistance",
+                false,
+            ),
+            survivor(
+                "Survivor_Resistance_2",
+                "Aiden",
+                "legendary",
+                130,
+                "Dependable",
+                "Shield Regeneration",
+                "Resistance",
+                false,
+            ),
+            survivor(
+                "Survivor_Resistance_3",
+                "Sarah",
+                "epic",
+                106,
+                "Dreamer",
+                "Health",
+                "Resistance",
+                false,
+            ),
             // Tech
-            survivor("Survivor_Tech_Lead", "Loki", "mythic", 130, "Inventive", "Ability Damage", "Tech", true),
-            survivor("Survivor_Tech_1", "Harper", "legendary", 130, "Inventive", "Ability Damage", "Tech", false),
-            survivor("Survivor_Tech_2", "AC", "legendary", 130, "Inventive", "Ability Damage", "Tech", false),
-            survivor("Survivor_Tech_3", "Southie", "epic", 106, "Curious", "Trap Damage", "Tech", false),
+            survivor(
+                "Survivor_Tech_Lead",
+                "Loki",
+                "mythic",
+                130,
+                "Inventive",
+                "Ability Damage",
+                "Tech",
+                true,
+            ),
+            survivor(
+                "Survivor_Tech_1",
+                "Harper",
+                "legendary",
+                130,
+                "Inventive",
+                "Ability Damage",
+                "Tech",
+                false,
+            ),
+            survivor(
+                "Survivor_Tech_2",
+                "AC",
+                "legendary",
+                130,
+                "Inventive",
+                "Ability Damage",
+                "Tech",
+                false,
+            ),
+            survivor(
+                "Survivor_Tech_3",
+                "Southie",
+                "epic",
+                106,
+                "Curious",
+                "Trap Damage",
+                "Tech",
+                false,
+            ),
         ],
         defenders: vec![
-            DefenderEntry { id: "Defender_Bruiser_1".to_string(), name: "Bruiser Defender".to_string(), defender_type: "Bruiser".to_string(), rarity: "legendary".to_string(), level: 130, active: false },
-            DefenderEntry { id: "Defender_Rifleman_1".to_string(), name: "Rifleman Defender".to_string(), defender_type: "Marksman".to_string(), rarity: "legendary".to_string(), level: 130, active: false },
-            DefenderEntry { id: "Defender_Pistol_1".to_string(), name: "Pistol Defender".to_string(), defender_type: "Gunslinger".to_string(), rarity: "epic".to_string(), level: 106, active: false },
-            DefenderEntry { id: "Defender_Shotgun_1".to_string(), name: "Shotgun Defender".to_string(), defender_type: "Guardian".to_string(), rarity: "epic".to_string(), level: 106, active: false },
-            DefenderEntry { id: "Defender_Sniper_1".to_string(), name: "Sniper Defender".to_string(), defender_type: "Sentinel".to_string(), rarity: "legendary".to_string(), level: 130, active: false },
+            DefenderEntry {
+                id: "Defender_Bruiser_1".to_string(),
+                name: "Bruiser Defender".to_string(),
+                defender_type: "Bruiser".to_string(),
+                rarity: "legendary".to_string(),
+                level: 130,
+                active: false,
+            },
+            DefenderEntry {
+                id: "Defender_Rifleman_1".to_string(),
+                name: "Rifleman Defender".to_string(),
+                defender_type: "Marksman".to_string(),
+                rarity: "legendary".to_string(),
+                level: 130,
+                active: false,
+            },
+            DefenderEntry {
+                id: "Defender_Pistol_1".to_string(),
+                name: "Pistol Defender".to_string(),
+                defender_type: "Gunslinger".to_string(),
+                rarity: "epic".to_string(),
+                level: 106,
+                active: false,
+            },
+            DefenderEntry {
+                id: "Defender_Shotgun_1".to_string(),
+                name: "Shotgun Defender".to_string(),
+                defender_type: "Guardian".to_string(),
+                rarity: "epic".to_string(),
+                level: 106,
+                active: false,
+            },
+            DefenderEntry {
+                id: "Defender_Sniper_1".to_string(),
+                name: "Sniper Defender".to_string(),
+                defender_type: "Sentinel".to_string(),
+                rarity: "legendary".to_string(),
+                level: 130,
+                active: false,
+            },
         ],
         schematics: vec![
-            SchematicEntry { id: "Schematic_WID_Assault_Nocturno".to_string(), name: "Nocturno".to_string(), kind: "weapon".to_string(), rarity: "mythic".to_string(), level: 50, power_level: 144, perks: vec!["Crit Damage".into(), "Crit Rating".into(), "Elemental: Energy".into()], crafted_count: 0 },
-            SchematicEntry { id: "Schematic_WID_Sword_SpectralBlade".to_string(), name: "Spectral Blade".to_string(), kind: "weapon".to_string(), rarity: "mythic".to_string(), level: 50, power_level: 144, perks: vec!["Attack Speed".into(), "Life Leech".into()], crafted_count: 0 },
-            SchematicEntry { id: "Schematic_TID_Trap_WallDarts".to_string(), name: "Wall Darts".to_string(), kind: "trap".to_string(), rarity: "legendary".to_string(), level: 50, power_level: 144, perks: vec!["Reload Speed".into(), "Durability".into()], crafted_count: 0 },
-            SchematicEntry { id: "Schematic_TID_Trap_CeilingZapper".to_string(), name: "Ceiling Zapper".to_string(), kind: "trap".to_string(), rarity: "legendary".to_string(), level: 50, power_level: 144, perks: vec!["Damage".into(), "Crit Rating".into()], crafted_count: 0 },
+            SchematicEntry {
+                id: "Schematic_WID_Assault_Nocturno".to_string(),
+                name: "Nocturno".to_string(),
+                kind: "weapon".to_string(),
+                rarity: "mythic".to_string(),
+                level: 50,
+                power_level: 144,
+                perks: vec![
+                    "Crit Damage".into(),
+                    "Crit Rating".into(),
+                    "Elemental: Energy".into(),
+                ],
+                crafted_count: 0,
+            },
+            SchematicEntry {
+                id: "Schematic_WID_Sword_SpectralBlade".to_string(),
+                name: "Spectral Blade".to_string(),
+                kind: "weapon".to_string(),
+                rarity: "mythic".to_string(),
+                level: 50,
+                power_level: 144,
+                perks: vec!["Attack Speed".into(), "Life Leech".into()],
+                crafted_count: 0,
+            },
+            SchematicEntry {
+                id: "Schematic_TID_Trap_WallDarts".to_string(),
+                name: "Wall Darts".to_string(),
+                kind: "trap".to_string(),
+                rarity: "legendary".to_string(),
+                level: 50,
+                power_level: 144,
+                perks: vec!["Reload Speed".into(), "Durability".into()],
+                crafted_count: 0,
+            },
+            SchematicEntry {
+                id: "Schematic_TID_Trap_CeilingZapper".to_string(),
+                name: "Ceiling Zapper".to_string(),
+                kind: "trap".to_string(),
+                rarity: "legendary".to_string(),
+                level: 50,
+                power_level: 144,
+                perks: vec!["Damage".into(), "Crit Rating".into()],
+                crafted_count: 0,
+            },
         ],
         backpack: vec![
-            InventoryStack { item_id: "Item:Powder".to_string(), name: "Blast Powder".to_string().to_string(), kind: "resource".to_string(), rarity: "uncommon".to_string(), quantity: 200 },
-            InventoryStack { item_id: "Item:BluGlo".to_string(), name: "BluGlo".to_string().to_string(), kind: "resource".to_string(), rarity: "rare".to_string(), quantity: 40 },
-            InventoryStack { item_id: "Item:OreCopper".to_string(), name: "Copper Ore".to_string().to_string(), kind: "resource".to_string(), rarity: "common".to_string(), quantity: 500 },
+            InventoryStack {
+                item_id: "Item:Powder".to_string(),
+                name: "Blast Powder".to_string().to_string(),
+                kind: "resource".to_string(),
+                rarity: "uncommon".to_string(),
+                quantity: 200,
+            },
+            InventoryStack {
+                item_id: "Item:BluGlo".to_string(),
+                name: "BluGlo".to_string().to_string(),
+                kind: "resource".to_string(),
+                rarity: "rare".to_string(),
+                quantity: 40,
+            },
+            InventoryStack {
+                item_id: "Item:OreCopper".to_string(),
+                name: "Copper Ore".to_string().to_string(),
+                kind: "resource".to_string(),
+                rarity: "common".to_string(),
+                quantity: 500,
+            },
         ],
         storage: vec![
-            InventoryStack { item_id: "Item:OreSunbeam".to_string(), name: "Sunbeam Crystal".to_string().to_string(), kind: "resource".to_string(), rarity: "legendary".to_string(), quantity: 999 },
-            InventoryStack { item_id: "Item:OreBrightcore".to_string(), name: "Brightcore".to_string().to_string(), kind: "resource".to_string(), rarity: "legendary".to_string(), quantity: 999 },
+            InventoryStack {
+                item_id: "Item:OreSunbeam".to_string(),
+                name: "Sunbeam Crystal".to_string().to_string(),
+                kind: "resource".to_string(),
+                rarity: "legendary".to_string(),
+                quantity: 999,
+            },
+            InventoryStack {
+                item_id: "Item:OreBrightcore".to_string(),
+                name: "Brightcore".to_string().to_string(),
+                kind: "resource".to_string(),
+                rarity: "legendary".to_string(),
+                quantity: 999,
+            },
         ],
         storm_shield: vec![
-            StormShieldProgress { zone: "Stonewood".to_string(), playlists: vec!["Playlist_Campaign_Stonewood".to_string()], defense_level: 10, max_defense: 10, unlocked: true, completed: true },
-            StormShieldProgress { zone: "Plankerton".to_string(), playlists: vec!["Playlist_Campaign_Plankerton".to_string()], defense_level: 10, max_defense: 10, unlocked: true, completed: true },
-            StormShieldProgress { zone: "CannyValley".to_string(), playlists: vec!["Playlist_Campaign_CannyValley".to_string()], defense_level: 6, max_defense: 10, unlocked: true, completed: false },
-            StormShieldProgress { zone: "TwinePeaks".to_string(), playlists: vec!["Playlist_Campaign_TwinePeaks".to_string()], defense_level: 0, max_defense: 10, unlocked: true, completed: false },
+            StormShieldProgress {
+                zone: "Stonewood".to_string(),
+                playlists: vec!["Playlist_Campaign_Stonewood".to_string()],
+                defense_level: 10,
+                max_defense: 10,
+                unlocked: true,
+                completed: true,
+            },
+            StormShieldProgress {
+                zone: "Plankerton".to_string(),
+                playlists: vec!["Playlist_Campaign_Plankerton".to_string()],
+                defense_level: 10,
+                max_defense: 10,
+                unlocked: true,
+                completed: true,
+            },
+            StormShieldProgress {
+                zone: "CannyValley".to_string(),
+                playlists: vec!["Playlist_Campaign_CannyValley".to_string()],
+                defense_level: 6,
+                max_defense: 10,
+                unlocked: true,
+                completed: false,
+            },
+            StormShieldProgress {
+                zone: "TwinePeaks".to_string(),
+                playlists: vec!["Playlist_Campaign_TwinePeaks".to_string()],
+                defense_level: 0,
+                max_defense: 10,
+                unlocked: true,
+                completed: false,
+            },
         ],
         ventures: VenturesProgress {
             season: "current".to_string(),
@@ -601,10 +972,38 @@ pub fn default_campaign_profile(account_id: &str) -> CampaignProfile {
             unlocked_zones: vec!["Stonewood".into(), "Plankerton".into()],
         },
         expeditions: vec![
-            ExpeditionState { id: "Expedition_People_Wooden".to_string(), name: "Wooden Supply Cache".to_string(), duration_hours: 1, heroes_assigned: Vec::new(), ready_at: None, completed: false },
-            ExpeditionState { id: "Expedition_People_Stone".to_string(), name: "Stone Supply Cache".to_string(), duration_hours: 4, heroes_assigned: Vec::new(), ready_at: None, completed: false },
-            ExpeditionState { id: "Expedition_People_Metal".to_string(), name: "Metal Supply Cache".to_string(), duration_hours: 8, heroes_assigned: Vec::new(), ready_at: None, completed: false },
-            ExpeditionState { id: "Expedition_People_Crafting".to_string(), name: "Crafting Supply Cache".to_string(), duration_hours: 12, heroes_assigned: Vec::new(), ready_at: None, completed: false },
+            ExpeditionState {
+                id: "Expedition_People_Wooden".to_string(),
+                name: "Wooden Supply Cache".to_string(),
+                duration_hours: 1,
+                heroes_assigned: Vec::new(),
+                ready_at: None,
+                completed: false,
+            },
+            ExpeditionState {
+                id: "Expedition_People_Stone".to_string(),
+                name: "Stone Supply Cache".to_string(),
+                duration_hours: 4,
+                heroes_assigned: Vec::new(),
+                ready_at: None,
+                completed: false,
+            },
+            ExpeditionState {
+                id: "Expedition_People_Metal".to_string(),
+                name: "Metal Supply Cache".to_string(),
+                duration_hours: 8,
+                heroes_assigned: Vec::new(),
+                ready_at: None,
+                completed: false,
+            },
+            ExpeditionState {
+                id: "Expedition_People_Crafting".to_string(),
+                name: "Crafting Supply Cache".to_string(),
+                duration_hours: 12,
+                heroes_assigned: Vec::new(),
+                ready_at: None,
+                completed: false,
+            },
         ],
         mission_history: Vec::new(),
     };
@@ -626,7 +1025,9 @@ pub fn load_campaign(state: &AppState, account_id: &str) -> CampaignProfile {
 pub fn save_campaign(state: &AppState, profile: &CampaignProfile) -> Result<(), String> {
     let raw = serde_json::to_string(profile)
         .map_err(|e| format!("Failed to serialize campaign profile: {e}"))?;
-    state.registry.kv_put(KvTable::Campaign, &profile.account_id, &raw)
+    state
+        .registry
+        .kv_put(KvTable::Campaign, &profile.account_id, &raw)
 }
 
 fn campaign_response(profile: &CampaignProfile) -> Value {
@@ -740,12 +1141,8 @@ pub async fn post_mission_complete(
     }
     let mut profile = load_campaign(&state, &account_id);
     let power = req.power_level.unwrap_or(profile.power_level);
-    let rewards = profile.apply_mission(
-        req.zone.trim(),
-        req.mission_type.trim(),
-        power,
-        req.victory,
-    );
+    let rewards =
+        profile.apply_mission(req.zone.trim(), req.mission_type.trim(), power, req.victory);
     profile.updated_at = Utc::now().to_rfc3339();
     if let Err(e) = save_campaign(&state, &profile) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
@@ -855,18 +1252,48 @@ pub async fn post_expedition(
         // Collect: grant materials to backpack.
         exp.completed = true;
         exp.ready_at = None;
-        add_stack(&mut profile.backpack, "Item:OreSunbeam", "Sunbeam Crystal", "resource", "legendary", 40);
-        add_stack(&mut profile.backpack, "Item:OreBrightcore", "Brightcore", "resource", "legendary", 40);
-        add_stack(&mut profile.backpack, "Item:Powder", "Blast Powder", "resource", "uncommon", 120);
+        add_stack(
+            &mut profile.backpack,
+            "Item:OreSunbeam",
+            "Sunbeam Crystal",
+            "resource",
+            "legendary",
+            40,
+        );
+        add_stack(
+            &mut profile.backpack,
+            "Item:OreBrightcore",
+            "Brightcore",
+            "resource",
+            "legendary",
+            40,
+        );
+        add_stack(
+            &mut profile.backpack,
+            "Item:Powder",
+            "Blast Powder",
+            "resource",
+            "uncommon",
+            120,
+        );
         let result = json!({ "collected": true, "expedition": exp.clone() });
         profile.updated_at = Utc::now().to_rfc3339();
         let _ = save_campaign(&state, &profile);
-        return (StatusCode::OK, Json(json!({ "accountId": account_id, "result": result })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "accountId": account_id, "result": result })),
+        );
     }
     if req.heroes.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "Assign at least one hero to launch an expedition.");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Assign at least one hero to launch an expedition.",
+        );
     }
-    let hours = req.duration_hours.unwrap_or(exp.duration_hours).clamp(1, 24);
+    let hours = req
+        .duration_hours
+        .unwrap_or(exp.duration_hours)
+        .clamp(1, 24);
     exp.duration_hours = hours;
     exp.heroes_assigned = req.heroes;
     exp.completed = false;
@@ -876,7 +1303,10 @@ pub async fn post_expedition(
     if let Err(e) = save_campaign(&state, &profile) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
-    (StatusCode::OK, Json(json!({ "accountId": account_id, "result": result })))
+    (
+        StatusCode::OK,
+        Json(json!({ "accountId": account_id, "result": result })),
+    )
 }
 
 #[cfg(test)]
@@ -899,12 +1329,20 @@ mod tests {
         for _ in 0..4 {
             p.apply_mission("CannyValley", "StormShieldDefense", 120, true);
         }
-        let canny = p.storm_shield.iter().find(|s| s.zone == "CannyValley").unwrap();
+        let canny = p
+            .storm_shield
+            .iter()
+            .find(|s| s.zone == "CannyValley")
+            .unwrap();
         assert_eq!(canny.defense_level, 10);
         assert!(canny.completed);
         // A failed defense does not change progress.
         p.apply_mission("TwinePeaks", "StormShieldDefense", 130, false);
-        let twine = p.storm_shield.iter().find(|s| s.zone == "TwinePeaks").unwrap();
+        let twine = p
+            .storm_shield
+            .iter()
+            .find(|s| s.zone == "TwinePeaks")
+            .unwrap();
         assert_eq!(twine.defense_level, 0);
     }
 
@@ -913,9 +1351,16 @@ mod tests {
         let mut p = default_campaign_profile("tester");
         let out = p.craft_schematic("Schematic_WID_Assault_Nocturno").unwrap();
         assert_eq!(out["name"], "Nocturno");
-        let powder = p.backpack.iter().find(|s| s.item_id == "Item:Powder").unwrap();
+        let powder = p
+            .backpack
+            .iter()
+            .find(|s| s.item_id == "Item:Powder")
+            .unwrap();
         assert_eq!(powder.quantity, 190);
-        assert!(p.backpack.iter().any(|s| s.item_id == "Crafted:Schematic_WID_Assault_Nocturno"));
+        assert!(p
+            .backpack
+            .iter()
+            .any(|s| s.item_id == "Crafted:Schematic_WID_Assault_Nocturno"));
     }
 
     #[test]

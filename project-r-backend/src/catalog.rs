@@ -161,7 +161,11 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
         // Rocket Racing / Cars
         CatalogEntrySeed {
             template_id: "VehicleCosmetics_Body:CarBody_Octane_Classic",
-            variants: vec![("Paint", "TitaniumWhite", vec!["Stock", "TitaniumWhite", "Gold"])],
+            variants: vec![(
+                "Paint",
+                "TitaniumWhite",
+                vec!["Stock", "TitaniumWhite", "Gold"],
+            )],
             extra_attributes: json!({ "vehicle_class": "SportsCar" }),
         },
         CatalogEntrySeed {
@@ -211,19 +215,49 @@ pub fn preseeded_cosmetic_catalog() -> Vec<CatalogEntrySeed> {
 pub fn preseeded_stw_144_schematics() -> Vec<(&'static str, &'static str)> {
     vec![
         ("Schematic:SID_Assault_Nocturno_R_Ore_T05", "Nocturno"),
-        ("Schematic:SID_Assault_GraveDigger_R_Ore_T05", "Grave Digger"),
-        ("Schematic:SID_Launcher_StormKing_WRATH_T05", "Storm King's Wrath"),
-        ("Schematic:SID_Sword_StormKing_RAVAGER_T05", "Storm King's Ravager"),
-        ("Schematic:SID_Pistol_StormKing_ONSLAUGHT_T05", "Storm King's Onslaught"),
-        ("Schematic:SID_Hardware_StormKing_FURY_T05", "Storm King's Fury"),
-        ("Schematic:SID_Launcher_StormKing_SCOURGE_T05", "Storm King's Scourge"),
+        (
+            "Schematic:SID_Assault_GraveDigger_R_Ore_T05",
+            "Grave Digger",
+        ),
+        (
+            "Schematic:SID_Launcher_StormKing_WRATH_T05",
+            "Storm King's Wrath",
+        ),
+        (
+            "Schematic:SID_Sword_StormKing_RAVAGER_T05",
+            "Storm King's Ravager",
+        ),
+        (
+            "Schematic:SID_Pistol_StormKing_ONSLAUGHT_T05",
+            "Storm King's Onslaught",
+        ),
+        (
+            "Schematic:SID_Hardware_StormKing_FURY_T05",
+            "Storm King's Fury",
+        ),
+        (
+            "Schematic:SID_Launcher_StormKing_SCOURGE_T05",
+            "Storm King's Scourge",
+        ),
         ("Schematic:SID_Sniper_XenonBow_Crystal_T05", "Xenon Bow"),
-        ("Schematic:SID_Sniper_VacuumTubeBow_Crystal_T05", "Vacuum Tube Bow"),
-        ("Schematic:SID_Shotgun_PlasmaticDischarger_T05", "Plasmatic Discharger"),
-        ("Schematic:SID_Trap_Floor_CeilingElectricField_T05", "Ceiling Electric Field"),
+        (
+            "Schematic:SID_Sniper_VacuumTubeBow_Crystal_T05",
+            "Vacuum Tube Bow",
+        ),
+        (
+            "Schematic:SID_Shotgun_PlasmaticDischarger_T05",
+            "Plasmatic Discharger",
+        ),
+        (
+            "Schematic:SID_Trap_Floor_CeilingElectricField_T05",
+            "Ceiling Electric Field",
+        ),
         ("Schematic:SID_Trap_Wall_Broadside_T05", "Broadside"),
         ("Schematic:SID_Trap_Floor_AntiAir_T05", "Anti-Air Trap"),
-        ("Schematic:SID_Trap_Ceiling_DropTrap_T05", "Ceiling Drop Trap"),
+        (
+            "Schematic:SID_Trap_Ceiling_DropTrap_T05",
+            "Ceiling Drop Trap",
+        ),
     ]
 }
 
@@ -320,7 +354,8 @@ pub fn sync_vault_to_build(
     manifest: Option<&AutoUpdateManifest>,
 ) -> bool {
     let build = build_version.trim();
-    let season = project_r_shared::season_num_from_version(if build.is_empty() { "44.10" } else { build });
+    let season =
+        project_r_shared::season_num_from_version(if build.is_empty() { "44.10" } else { build });
     let mut changed = false;
     for profile in vault.profiles.values_mut() {
         if profile.version != build && !build.is_empty() {
@@ -333,19 +368,32 @@ pub fn sync_vault_to_build(
     }
     if let Some(athena) = vault.profiles.get_mut("athena") {
         let mut profile_changed = false;
-        if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+        if let Some(attrs) = athena
+            .stats
+            .get_mut("attributes")
+            .and_then(|v| v.as_object_mut())
+        {
             let desired_book_level = vault.battle_pass_level.max(1);
-            let current_season = attrs.get("season_num").and_then(|v| v.as_u64()).unwrap_or(0);
+            let current_season = attrs
+                .get("season_num")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
             if current_season != u64::from(season) {
                 attrs.insert("season_num".to_string(), json!(season));
                 profile_changed = true;
             }
-            let purchased = attrs.get("book_purchased").and_then(|v| v.as_bool()).unwrap_or(false);
+            let purchased = attrs
+                .get("book_purchased")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if !purchased {
                 attrs.insert("book_purchased".to_string(), json!(true));
                 profile_changed = true;
             }
-            let current_book_level = attrs.get("book_level").and_then(|v| v.as_u64()).unwrap_or(0);
+            let current_book_level = attrs
+                .get("book_level")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
             if current_book_level < u64::from(desired_book_level) {
                 attrs.insert("book_level".to_string(), json!(desired_book_level));
                 profile_changed = true;

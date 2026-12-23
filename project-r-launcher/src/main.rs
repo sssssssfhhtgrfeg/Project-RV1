@@ -169,7 +169,11 @@ impl ProjectRLauncherApp {
     }
 
     fn stop_session(&mut self) {
-        for child_opt in [&mut self.client_child, &mut self.bot_child, &mut self.backend_child] {
+        for child_opt in [
+            &mut self.client_child,
+            &mut self.bot_child,
+            &mut self.backend_child,
+        ] {
             if let Some(ref mut child) = child_opt {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -230,7 +234,12 @@ impl ProjectRLauncherApp {
                 })
                 .to_string();
                 let addr = self.config.admin_addr();
-                let _ = http_request(&addr, "POST", "/api/projectr/launcher/remote", Some(&remote_sync));
+                let _ = http_request(
+                    &addr,
+                    "POST",
+                    "/api/projectr/launcher/remote",
+                    Some(&remote_sync),
+                );
                 self.status_log = msg;
             }
             Err(err) => self.status_log = err,
@@ -252,7 +261,11 @@ impl ProjectRLauncherApp {
                 self.bot_count = (bots as u32).min(99);
             }
             if let Some(pl) = val["playlist_id"].as_str() {
-                if let Some(found) = PlaylistOption::all().iter().copied().find(|p| p.playlist_id() == pl) {
+                if let Some(found) = PlaylistOption::all()
+                    .iter()
+                    .copied()
+                    .find(|p| p.playlist_id() == pl)
+                {
                     self.selected_playlist = found;
                 }
             }
@@ -277,7 +290,12 @@ impl ProjectRLauncherApp {
                         Ok(m) => format!("[Discord /launcher prepare] {m}"),
                         Err(e) => format!("[Discord /launcher prepare error] {e}"),
                     };
-                    let _ = http_request(&addr, "POST", "/api/projectr/launcher/remote", Some("{\"action\":\"clear\"}"));
+                    let _ = http_request(
+                        &addr,
+                        "POST",
+                        "/api/projectr/launcher/remote",
+                        Some("{\"action\":\"clear\"}"),
+                    );
                 }
                 "launch" => {
                     self.start_session_with_current();
@@ -308,9 +326,8 @@ impl ProjectRLauncherApp {
                 );
             }
             Err(err) => {
-                self.console_history_preview = format!(
-                    "Console bridge offline: {err}. Start the local backend first."
-                );
+                self.console_history_preview =
+                    format!("Console bridge offline: {err}. Start the local backend first.");
             }
         }
     }
@@ -351,9 +368,8 @@ impl ProjectRLauncherApp {
                 );
             }
             Err(err) => {
-                self.console_last_result = format!(
-                    "Console bridge offline: {err}. Start the local backend first."
-                );
+                self.console_last_result =
+                    format!("Console bridge offline: {err}. Start the local backend first.");
             }
         }
         self.status_log = self.console_last_result.clone();
@@ -367,7 +383,11 @@ impl ProjectRLauncherApp {
         env::var("PROJECTR_ADMIN_API_KEY")
             .ok()
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| env::var("PROJECTR_ADMIN_TOKEN").ok().filter(|v| !v.trim().is_empty()))
+            .or_else(|| {
+                env::var("PROJECTR_ADMIN_TOKEN")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            })
             .map(|v| v.trim().to_string())
     }
 
@@ -408,7 +428,11 @@ impl eframe::App for ProjectRLauncherApp {
                 ui.selectable_value(&mut self.active_tab, LauncherTab::ConsoleBridge, "Console");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::AdminLocker, "Locker");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::ShopAiStudio, "ShopAI");
-                ui.selectable_value(&mut self.active_tab, LauncherTab::BackportStudio, "Backport");
+                ui.selectable_value(
+                    &mut self.active_tab,
+                    LauncherTab::BackportStudio,
+                    "Backport",
+                );
                 ui.selectable_value(&mut self.active_tab, LauncherTab::FortForge, "FortForge");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::SecurityShield, "Shield");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::Account, "Account");
@@ -1343,7 +1367,11 @@ fn cli_arg_value(args: &[String], flag: &str) -> Option<String> {
 
 fn resolve_scan_target(args: &[String], cfg: &ProjectRConfig) -> (Option<PathBuf>, String) {
     let explicit_folder = cli_arg_value(args, "--build-folder")
-        .or_else(|| env::var("PROJECTR_FORTNITE_DIR").ok().filter(|v| !v.trim().is_empty()))
+        .or_else(|| {
+            env::var("PROJECTR_FORTNITE_DIR")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
         .map(PathBuf::from);
     let detected = scan_build_folders(&[]);
     let build_folder = explicit_folder.or_else(|| {
@@ -1540,7 +1568,11 @@ fn format_console_history(body: &str) -> String {
     let pending = value.get("pending").and_then(|v| v.as_u64()).unwrap_or(0);
     let mut out = format!(
         "Hook bridge: {} | Pending: {}\n",
-        if hook_connected { "connected" } else { "waiting" },
+        if hook_connected {
+            "connected"
+        } else {
+            "waiting"
+        },
         pending
     );
     let mut count = 0usize;
@@ -1548,7 +1580,10 @@ fn format_console_history(body: &str) -> String {
         for record in records {
             let seq = record.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
             let status = record.get("status").and_then(|v| v.as_str()).unwrap_or("?");
-            let source = record.get("source").and_then(|v| v.as_str()).unwrap_or("api");
+            let source = record
+                .get("source")
+                .and_then(|v| v.as_str())
+                .unwrap_or("api");
             let command = record.get("command").and_then(|v| v.as_str()).unwrap_or("");
             let message = record.get("message").and_then(|v| v.as_str()).unwrap_or("");
             out.push_str(&format!("#{seq} [{status}] ({source}) {command}"));
@@ -1565,6 +1600,7 @@ fn format_console_history(body: &str) -> String {
     out
 }
 
+#[allow(clippy::items_after_test_module)] // main() stays at the bottom of the binary entry file.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1592,7 +1628,10 @@ mod tests {
 
     #[test]
     fn backend_errors_are_extracted() {
-        assert_eq!(backend_error_text(r#"{"error":"Unknown command"}"#), "Unknown command");
+        assert_eq!(
+            backend_error_text(r#"{"error":"Unknown command"}"#),
+            "Unknown command"
+        );
         assert_eq!(backend_error_text("  "), "No response body.");
         assert!(backend_error_text("plain text").contains("plain text"));
     }

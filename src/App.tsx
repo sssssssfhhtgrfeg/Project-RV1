@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Island1v1Creator from './components/Island1v1Creator.tsx';
+import SpecialPacksManager from './components/SpecialPacksManager.tsx';
 import {
   ArrowRight,
   Check,
@@ -16,7 +17,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
-type TabId = 'overview' | 'locker' | 'shop' | 'creative1v1' | 'console' | 'bot' | 'updates' | 'downloads';
+type TabId = 'overview' | 'locker' | 'shop' | 'packs' | 'creative1v1' | 'console' | 'bot' | 'updates' | 'downloads';
 
 interface LockerItem {
   templateId: string;
@@ -278,6 +279,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'locker', label: 'Locker' },
   { id: 'shop', label: 'Shop' },
+  { id: 'packs', label: 'Special Packs Manager' },
   { id: 'creative1v1', label: '1v1 Creator' },
   { id: 'console', label: 'Console' },
   { id: 'bot', label: 'Discord bot' },
@@ -2341,6 +2343,7 @@ export default function App() {
           </section>
         ) : null}
 
+        {tab === 'packs' ? <SpecialPacksManager /> : null}
         {tab === 'creative1v1' ? <Island1v1Creator /> : null}
       </main>
 

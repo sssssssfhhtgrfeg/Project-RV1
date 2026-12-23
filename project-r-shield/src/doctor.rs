@@ -7,7 +7,10 @@
 
 use crate::platform_bridge::ROOT_CA_FILE;
 use project_r_shared::version_packs;
-use project_r_shared::{env_allow_public_bind, guarded_bind_host, is_private_lan_ipv4, is_supported_build_version, ProjectRConfig};
+use project_r_shared::{
+    env_allow_public_bind, guarded_bind_host, is_private_lan_ipv4, is_supported_build_version,
+    ProjectRConfig,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
@@ -120,7 +123,11 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
     let config_exists = opts.config_path.is_file();
     let config = ProjectRConfig::load_or_default(&opts.config_path);
     if config_exists {
-        report.push("config", "pass", format!("loaded {}", opts.config_path.display()));
+        report.push(
+            "config",
+            "pass",
+            format!("loaded {}", opts.config_path.display()),
+        );
     } else {
         report.push(
             "config",
@@ -208,13 +215,22 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
         report.push(
             "version_packs_dir",
             "warn",
-            format!("{} pack file error(s): {}", dir_errors.len(), dir_errors.join("; ")),
+            format!(
+                "{} pack file error(s): {}",
+                dir_errors.len(),
+                dir_errors.join("; ")
+            ),
         );
     } else {
         report.push(
             "version_packs_dir",
             "pass",
-            format!("packs loaded from {}", dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default()),
+            format!(
+                "packs loaded from {}",
+                dir.as_ref()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default()
+            ),
         );
     }
 
@@ -238,7 +254,8 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
     }
 
     // LAN bridge settings.
-    let lan_enabled = config.platform.lan_bridge_enabled || config.platform.target_device.requires_lan_bridge();
+    let lan_enabled =
+        config.platform.lan_bridge_enabled || config.platform.target_device.requires_lan_bridge();
     if lan_enabled {
         let ip = config.platform.lan_host_ip.trim();
         if ip == "127.0.0.1" || ip == "localhost" {
@@ -248,7 +265,11 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
                 "LAN bridge is enabled but lan_host_ip is loopback; phones and consoles on the LAN cannot connect. Set a private LAN IP (for example 192.168.1.50).",
             );
         } else if is_private_lan_ipv4(ip) {
-            report.push("lan_bridge", "pass", format!("LAN bridge uses private address {ip}"));
+            report.push(
+                "lan_bridge",
+                "pass",
+                format!("LAN bridge uses private address {ip}"),
+            );
         } else {
             report.push(
                 "lan_bridge",
@@ -356,7 +377,13 @@ mod tests {
         let report = run_doctor(&opts);
         assert!(report.ok(), "unexpected failures: {:?}", report.checks);
         assert!(report.failures == 0);
-        let check = |id: &str| report.checks.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("missing {id}"));
+        let check = |id: &str| {
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap_or_else(|| panic!("missing {id}"))
+        };
         assert_eq!(check("config").status, "pass");
         assert_eq!(check("build_version").status, "pass");
         assert_eq!(check("version_pack").status, "pass");
@@ -403,7 +430,8 @@ mod tests {
 
     #[test]
     fn future_build_with_auto_packs_warns_instead_of_failing() {
-        let dir = std::env::temp_dir().join(format!("projectr_doctor_future_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_doctor_future_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let config_path = write_config(&dir, |cfg| {
@@ -420,9 +448,18 @@ mod tests {
             auto_packs: true,
         };
         let report = run_doctor(&opts);
-        assert!(report.ok(), "future build should not fail with auto packs: {:?}", report.checks);
+        assert!(
+            report.ok(),
+            "future build should not fail with auto packs: {:?}",
+            report.checks
+        );
         let status = |id: &str| {
-            report.checks.iter().find(|c| c.id == id).map(|c| c.status.clone()).unwrap_or_default()
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.status.clone())
+                .unwrap_or_default()
         };
         assert_eq!(status("build_version"), "warn");
         assert_eq!(status("version_pack"), "pass");

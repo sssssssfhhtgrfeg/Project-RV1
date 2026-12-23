@@ -21,6 +21,18 @@
 
 > **Fan-made, non-commercial, educational preservation project.** Not affiliated with or endorsed by Epic Games or any console vendor. No game files, keys, binaries, or proprietary assets are hosted here — bring your own legally obtained build. No live-service attacks or live anti-cheat bypass. See [DISCLAIMER.md](DISCLAIMER.md).
 
+## 🔐 Architecture & security hardening (December 2026)
+
+- **Discord OAuth2 + dev identity** — Rust backend routes `GET /api/auth/discord/login`, `GET /api/auth/discord/callback` and `GET /api/auth/discord/me` implement the authorization-code flow (`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_REDIRECT_URI`). Bot owner detection compares the logged-in user against the Discord application owner (`DISCORD_BOT_TOKEN` → `GET /api/applications/@me`) or `DEV_DISCORD_IDS`. Owners automatically get `role = 'dev'`, `is_bot_owner = true`, default display name `[EPIC] carmiela`, and a signed HS256 session JWT usable in-game and on `/api/admin/*`.
+- **Display-name validation** — `3..=32` chars after control/HTML stripping. Bracketed tags (`[EPIC] …`) are dev/admin only: regular players get `403 Forbidden`; devs can change names via `POST /api/admin/account/display-name` or Discord `/devname`. Names propagate into OAuth, account lookup (`/account/api/public/account/displayName/{displayName}`), friends, parties, XMPP refresh stanzas, and the C++ reflection helper `HydratePlayerDisplayName` (`PlayerNamePrivate` + `OnRep_PlayerName`).
+- **SQLite WAL single source of truth** — accounts, profiles, shop rotations, shield telemetry, backend state, Discord links and replay nonces live in `ProjectR_Data/project_r.sqlite` (`project-r-backend/migrations/20261224_sqlite_wal.sql`). `DbPool` uses WAL, `synchronous=NORMAL`, `busy_timeout=5000`, one serialized connection and `BEGIN IMMEDIATE` transactions; `mutate_account` reads/modifies/writes in one transaction with no in-memory vault cache. Concurrency stress test covers 200 concurrent mutations with zero `SQLITE_BUSY` and matching `rvn`/`commandRevision`.
+- **Admin Special Packs Manager** — `GET /api/admin/packs`, `GET /api/admin/packs/claims`, `POST /api/admin/packs/grant`, `POST /api/admin/packs/revoke` return exact `itemGrants` counts, claims with Discord tags and mode, and grant/revoke/reset claim locks with XMPP refresh. The React portal has a **Special Packs Manager** tab. Discord bot adds `/link`, `/profile`, `/pack`, `/devname` (28 slash commands).
+- **RBAC, replay & reward checks** — `/api/admin/*` returns `401` unauthenticated, `403` for valid player tokens, and accepts raw admin keys, admin JWTs, or dev bot-owner JWTs. `POST /api/projectr/match/reward` requires a valid HMAC signature plus unique `x-projectr-nonce` (`409` on replay, `400` malformed), and blocks client unlock-all flags in Online Progression.
+- **Era-accurate storefront counts** — catalog offers are filtered by `EraCapabilities` and the local manifest before serialization; `itemGrants` is deduplicated, offers with empty grants are dropped, and `itemCount`/`item_count` equals `itemGrants.len()` 1:1.
+- **Portal isolation** — the Node portal on `:3000` now proxies `/api/vault/*` and Discord player OAuth routes to Rust on `:3551` through `server/rustProxy.ts` and `server/rustPortalRoutes.ts`. Legacy `athena.json`/`common_core.json` writers and flat-file `portal_vault.json` persistence were removed. `POST /api/vault/style` and `POST /api/vault/stats` return `501` until Rust endpoints exist.
+- **Storage map (second store documented)** — the vault/accounts/discord/admin SQLite WAL database (`ProjectR_Data/project_r.sqlite`) is the single source of truth for profiles, packs, claims, links and nonces. The universe registry and social/party/quest/campaign KV tables still live in `ProjectR_Data/project_r_universe.redb` (`RegistryStore`); this is an explicit second store and migration to SQLite is a follow-up.
+- **Known limits** — no real `PostLogin`/`QueryProfile` engine hook exists in the repository; C++ display-name hydration is wired to the net login/join, possession, spawn and elimination hooks plus a PartySync roster broadcast. Live two-client and MSVC `/W4` verification are still pending. Real Discord OAuth network login and live game-client rendering were not tested here.
+
 ## 🎄 Holiday update — what's new
 
 - **12.41 Multiplayer teaser** on the [Christmas-themed site](https://project-r-b6qqdc.freebuff.site) — target window **Late January 2027**, built with [FortForge](https://fortforge.co.uk). Not live-tested yet; treat it as a roadmap date.
@@ -28,7 +40,7 @@
 - **Era-aware locker gating** — `config/eras.toml` + `project-r-shared/src/eras.rs`. `v12.41` only serializes legacy categories; Kicks (`AthenaShoe`/`CosmeticShoes`) start at `>= 32.10`; `Sparks*` and `VehicleCosmetics*` start at `>= 28.00`; `v44.10+` is open-ended. Invalid MCP equip requests return `400`. Hot-reload with `POST /api/projectr/admin/reload-config`.
 - **Universal hardware auto-tuning** — `project-r-shared/src/hardware.rs` probes CPU cores/NUMA/AVX, GPU vendor/VRAM (consumer + RTX PRO/Radeon PRO), RAM, and NVMe/SATA/HDD, then picks low / standard / high / workstation budgets and CVars. Try `ProjectR-Launcher.exe --hardware-report` or `GET /api/system/hardware`.
 - **Real shop art** — all 24 tiles in `public/shop/` and `website/public/shop/` now use real fetched Fortnite cosmetic artwork via `node scripts/fetch-shop-pngs.mjs` (sources in `public/shop/sources.json`).
-- **Discord `/news`** — previews or posts the holiday / 12.41 teaser to `DISCORD_NEWS_CHANNEL_ID` (now 24 slash commands).
+- **Discord `/news`** — previews or posts the holiday / 12.41 teaser to `DISCORD_NEWS_CHANNEL_ID` (28 slash commands after OAuth/link commands).
 - **MSVC + .NET + DirectX packaging** — Windows CI builds Release|x64 with MSVC, publishes the Backport Studio helper as a self-contained .NET single-file exe, ships `Install-ProjectR-Prereqs.ps1`, and Linux/macOS runners no longer rebuild Windows bundles.
 - **Cloud gaming PCs** — Shadow PC, Stim.io, AirGPU, Paperspace, and other Windows cloud VMs use the VM preset. Aliases `cloud_pc`, `shadow`, `stim`, `stim.io`, `airgpu`, `paperspace` map to `virtual_machine`; see [packaging/cloud/CLOUD-GAMING-PCS.md](packaging/cloud/CLOUD-GAMING-PCS.md). Not live-tested on a cloud subscription.
 - **Unlock All styles and sprites** — the cosmetic catalog is now based on the full Fortnite-API `/v2/cosmetics` dataset merged with Fortnite.GG `/api/items.json` + `/api/bundles.json`. It indexes 20,835 items (20,259 released; 576 unreleased) across Outfits 3,127, Back Blings 2,813, Pickaxes 2,441, Gliders 772, Emotes 2,231, Wraps 1,261, Kicks 431, Instruments 377, Jam Tracks 800, Vehicles 1,968 and Extras 4,614. Styles include 4,394 Fortnite-API variant entries plus 2,573 LEGO and 1,748 Fall Guys channels on matching outfits; 19,986 items map to a Fortnite.GG id for sprite fallback (`https://fortnite.gg/img/items/{ggId}/icon.png`). The portal sync button warms released sprite PNGs, `POST /api/vault/style` adds/removes/activates/resets styles, and releases ship `ProjectR-Released-Sprites.zip` (16,717 PNGs from the previous pack; rebuild with `node scripts/build-sprite-pack.mjs` to include the new catalog).
@@ -67,11 +79,11 @@ flowchart LR
     G --> H["🪝 ProjectR_Hook.dll<br/>loopback redirect · TLS · bridge"]
     G --> GS["⚙️ ProjectR_GS.dll<br/>C++20 reflection"]
     H --> B
-    B --> A["🧱 Accounts + vaults<br/>redb"]
+    B --> A["🧱 Accounts + vaults<br/>SQLite WAL"]
     B --> E["📜 eras.toml<br/>EraCapabilities"]
     B --> X["💬 XMPP 3552<br/>presence · parties"]
     P["🖥️ Portal + site<br/>React/Vite"] --> B
-    D["🤖 ProjectR-Bot<br/>24 slash commands"] --> B
+    D["🤖 ProjectR-Bot<br/>28 slash commands"] --> B
     S["🛡️ ProjectR-Shield<br/>anti-cheat signals"] --> B
     H --> GS
     style B fill:#0f6b43,color:#fff7dd
@@ -91,7 +103,7 @@ flowchart LR
 
 | Area | What works today | Honest limit |
 | --- | --- | --- |
-| 🔐 Accounts | Launcher register/login, per-login OAuth account mapping, per-account redb vault, admin routes | Live two-client party flow not verified on real clients |
+| 🔐 Accounts | Discord OAuth2 bot-owner login, per-login OAuth mapping, SQLite WAL vaults, admin routes | Real Discord OAuth network login and live two-client party flow not verified here |
 | 🧥 Locker | `SetCosmeticLockerSlot`, `EquipBattleRoyaleCustomization`, era filtering, backported catalog gating | Backport needs matching cooked `.pak`/`.utoc` entries supplied by you |
 | 🛒 Shop | Daily 8 PM rotation + custom/auto shops, real PNG art, V-Bucks purchases in vault | Art fetched from public Fortnite databases; refresh with the script |
 | 🎮 Game server | Bots, sandbox commands, gameplay systems, reflection helpers, E2E runner, telemetry stubs | Reflection/hook offsets are **not** verified inside a live Fortnite binary |
@@ -100,7 +112,7 @@ flowchart LR
 | 🖥️ Portal & site | React portal (typecheck/build pass), 1v1 Creator tab, Fortnite-API + Fortnite.GG cosmetic catalog, holiday site with teaser and FortForge | New 1v1 tab and site visuals not manually reviewed in this environment |
 | 🧱 FortForge | Launcher FortForge tab (public catalog, version pick), backend public proxy, admin partner import (`FORTFORGE_API_KEY`) | Partner endpoints and AES/mapping imports need your own FortForge partner key; live import not tested here |
 | 🛡️ Shield | Signal-only anti-cheat for every OS, hardware, VM, console/mobile heartbeat | Never blocks platform/hardware; no live enforce test |
-| 🤖 Discord bot | 24 slash commands incl. `/news` channel posting | Needs `DISCORD_BOT_TOKEN` (+ `DISCORD_NEWS_CHANNEL_ID` for news) |
+| 🤖 Discord bot | 28 slash commands incl. `/link`, `/profile`, `/pack`, `/devname`, `/news` | Needs `DISCORD_BOT_TOKEN` and `PROJECTR_ADMIN_API_KEY`; real gateway login not tested here |
 
 <details>
 <summary>🛠️ Under the hood — builds, tests, and CI</summary>
@@ -110,7 +122,11 @@ flowchart LR
 cargo test --workspace --locked
 
 # Portal: typecheck + production build
-npm run lint && npm run build
+npm run typecheck && npm run build
+
+# Rust formatting + lints
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 
 # Refresh real shop artwork
 node scripts/fetch-shop-pngs.mjs

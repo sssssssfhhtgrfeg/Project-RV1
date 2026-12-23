@@ -15,7 +15,10 @@ use project_r_shield::platform_bridge::{
 use std::net::{IpAddr, SocketAddr};
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn main() {
@@ -61,7 +64,10 @@ fn main() {
             let lan_ip = arg_value(&args, "--lan-ip").unwrap_or_else(|| "127.0.0.1".to_string());
             let backend = arg_value(&args, "--backend-host").unwrap_or_else(|| lan_ip.clone());
             match build_connection_plan(target, &backend, 3551, 3552, 3553, 7777, &lan_ip) {
-                Ok(plan) => println!("{}", serde_json::to_string_pretty(&plan).unwrap_or_default()),
+                Ok(plan) => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&plan).unwrap_or_default()
+                ),
                 Err(err) => {
                     eprintln!("{err}");
                     std::process::exit(1);
@@ -79,11 +85,18 @@ fn main() {
                 .map(std::path::PathBuf::from)
                 .or_else(project_r_shared::version_packs::default_version_packs_dir);
             let version = arg_value(&args, "--version").unwrap_or_else(|| "44.10".to_string());
-            let catalog = project_r_shared::version_packs::versions_catalog(dir.as_deref(), &version);
-            println!("{}", serde_json::to_string_pretty(&catalog).unwrap_or_default());
+            let catalog =
+                project_r_shared::version_packs::versions_catalog(dir.as_deref(), &version);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&catalog).unwrap_or_default()
+            );
         }
         "export-version-packs" => {
-            let dir = args.get(1).cloned().unwrap_or_else(|| "version-packs".to_string());
+            let dir = args
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| "version-packs".to_string());
             if let Err(err) = std::fs::create_dir_all(&dir) {
                 eprintln!("cannot create {dir}: {err}");
                 std::process::exit(1);
@@ -137,7 +150,10 @@ fn main() {
             }
             println!("Wrote auto pack {} to {}", pack.version, path.display());
             println!("Label: {}", pack.label);
-            println!("Engine: {} | default playlist: {}", pack.engine_label, pack.default_playlist);
+            println!(
+                "Engine: {} | default playlist: {}",
+                pack.engine_label, pack.default_playlist
+            );
             println!("Note: auto pack, not tested on real hardware.");
         }
         "sync-packs" => {
@@ -177,14 +193,18 @@ fn main() {
                 cert_dir: arg_value(&args, "--cert-dir")
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(|| std::path::PathBuf::from("./ProjectR_Data/bridge")),
-                backend_addr: arg_value(&args, "--backend").and_then(|v| v.parse::<SocketAddr>().ok()),
+                backend_addr: arg_value(&args, "--backend")
+                    .and_then(|v| v.parse::<SocketAddr>().ok()),
                 probe_ports: !args.iter().any(|a| a == "--no-port-probe"),
                 auto_packs: !args.iter().any(|a| a == "--no-auto-packs")
                     && project_r_shared::version_packs::auto_packs_enabled(),
             };
             let report = run_doctor(&opts);
             if args.iter().any(|a| a == "--json") {
-                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_default()
+                );
             } else {
                 for check in &report.checks {
                     let tag = match check.status.as_str() {
@@ -212,10 +232,17 @@ fn main() {
                 .unwrap_or_else(|| "127.0.0.1".to_string())
                 .parse()
                 .expect("--lan-ip must be an IP address");
-            let dns_port: u16 = arg_value(&args, "--dns-port").and_then(|v| v.parse().ok()).unwrap_or(53);
-            let http_port: u16 = arg_value(&args, "--http-port").and_then(|v| v.parse().ok()).unwrap_or(80);
-            let https_port: u16 = arg_value(&args, "--https-port").and_then(|v| v.parse().ok()).unwrap_or(443);
-            let cert_dir = arg_value(&args, "--cert-dir").unwrap_or_else(|| "./ProjectR_Data/bridge".to_string());
+            let dns_port: u16 = arg_value(&args, "--dns-port")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(53);
+            let http_port: u16 = arg_value(&args, "--http-port")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(80);
+            let https_port: u16 = arg_value(&args, "--https-port")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(443);
+            let cert_dir = arg_value(&args, "--cert-dir")
+                .unwrap_or_else(|| "./ProjectR_Data/bridge".to_string());
             let bind: IpAddr = arg_value(&args, "--bind")
                 .unwrap_or_else(|| "0.0.0.0".to_string())
                 .parse()

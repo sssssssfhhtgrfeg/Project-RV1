@@ -9,6 +9,7 @@
 #include "anticheat.h"
 #include "bots.h"
 #include "creative.h"
+#include "display_name_roster.h"
 #include "events.h"
 #include "hardware_scaler.h"
 #include "gameplay_modern.h"
@@ -35,6 +36,24 @@ constexpr size_t kHeaderSize = 12; // 'P' 'R' + version + type + u32 sequence + 
 std::string Lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+// Pushes the backend-verified display name into every live PlayerController /
+// PlayerState for an account. Used on Hello/Login/Join, possession and spawn.
+int HydrateControllersForAccount(const std::string& account_id, const std::string& display_name) {
+    if (account_id.empty() || display_name.empty()) return 0;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return 0;
+    const std::string wanted = Lower(account_id);
+    int hydrated = 0;
+    for (const char* cls_name : {"FortPlayerControllerAthena", "FortPlayerController"}) {
+        for (ProjectR::UE::UObject* pc : r.FindObjectsByClass(cls_name, 128)) {
+            if (!pc) continue;
+            if (Lower(ProjectR::UE::ControllerAccountId(pc)) != wanted) continue;
+            if (ProjectR::UE::HydratePlayerDisplayName(pc, display_name)) ++hydrated;
+        }
+    }
+    return hydrated;
 }
 
 std::string Trim(const std::string& s) {
@@ -290,6 +309,7 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
                 break;
             }
         }
+        const std::string verified_display = SanitizeDisplayName(display_name, account);
         if (existing) {
             // Never let a different source take over an existing account id.
             // Legitimate re-registration from the same IP and port still works.
@@ -299,7 +319,7 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
             existing->Connected = true;
             existing->LastPacketTime = ElapsedNow();
             existing->PlatformId = platform_id;
-            if (!display_name.empty()) existing->DisplayName = display_name;
+            if (!display_name.empty()) existing->DisplayName = verified_display;
             if (!custom_key.empty()) existing->CustomKey = custom_key;
             id = existing->PlayerId;
             welcome = *existing;
@@ -307,7 +327,7 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
             NetPlayer player;
             player.PlayerId = AllocatePlayerIdLocked();
             player.AccountId = account;
-            player.DisplayName = display_name.empty() ? account : display_name;
+            player.DisplayName = verified_display;
             player.CustomKey = custom_key;
             player.Addr = from;
             player.Connected = true;
@@ -331,6 +351,10 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
        << GameModeManager::Instance().CurrentPlaylist() << "\n" << (welcome.Host ? 1 : 0) << "\n"
        << welcome.TeamIndex << "\n" << welcome.SquadId;
     SendMessage(welcome, NetMessageType::Welcome, os.str());
+    // Party/lobby roster and any already-spawned controller receive the exact
+    // verified name (for example "[EPIC] carmiela").
+    HydrateControllersForAccount(account, welcome.DisplayName);
+    BroadcastPartyRoster();
     return id;
 }
 
@@ -346,6 +370,8 @@ bool GameServerNet::HandleLogin(uint32_t player_id, const std::string& access_to
         copy = *player;
     }
     SendMessage(copy, NetMessageType::Ack, "Login\n" + std::to_string(player_id));
+    HydrateControllersForAccount(copy.AccountId, copy.DisplayName);
+    BroadcastPartyRoster();
     return true;
 }
 
@@ -382,6 +408,8 @@ bool GameServerNet::HandleJoin(uint32_t player_id, const std::string& playlist_i
     os << "Join\n" << copy.PlayerId << "\n" << copy.TeamIndex << "\n" << copy.SquadId << "\n"
        << MatchKey() << "\n" << copy.SelectedPlaylist;
     SendMessage(copy, NetMessageType::Ack, os.str());
+    HydrateControllersForAccount(copy.AccountId, copy.DisplayName);
+    BroadcastPartyRoster();
     return true;
 }
 
@@ -392,6 +420,25 @@ bool GameServerNet::HandleDisconnect(uint32_t player_id) {
     if (it == Players_.end()) return false;
     Players_.erase(it, Players_.end());
     return true;
+}
+
+// Sends the connected-player roster (playerId|account|displayName) to every
+// client so lobby, party chat, voice and scoreboard UIs share one name source.
+void GameServerNet::BroadcastPartyRoster() {
+    std::vector<NetPlayer> targets;
+    std::string body = "Roster";
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (const auto& p : Players_) {
+            if (!p.Connected) continue;
+            body += "\n" + RosterLine(p.PlayerId, p.AccountId, p.DisplayName);
+            targets.push_back(p);
+        }
+    }
+    if (targets.empty()) return;
+    for (auto& target : targets) {
+        SendMessage(target, NetMessageType::PartySync, body);
+    }
 }
 
 bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, const sockaddr_in& from) {
@@ -1065,6 +1112,7 @@ void GameServerNet::HookServerAcknowledgePossession(ProjectR::UE::UObject* playe
     const std::string account = ProjectR::UE::ControllerAccountId(player_controller);
     FVector location{};
     if (pawn) ProjectR::UE::ReadActorLocation(pawn, location);
+    std::string display = account;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
         NetPlayer* existing = nullptr;
@@ -1093,7 +1141,13 @@ void GameServerNet::HookServerAcknowledgePossession(ProjectR::UE::UObject* playe
         existing->Pawn = pawn;
         existing->Location = location;
         existing->LastPacketTime = ElapsedNow();
+        display = SanitizeDisplayName(existing->DisplayName, account);
+        existing->DisplayName = display;
     }
+    // PostLogin / possession: set PlayerState.PlayerNamePrivate and call
+    // OnRep_PlayerName before the gameplay spawn hooks inspect the player.
+    ProjectR::UE::HydratePlayerDisplayName(player_controller, display);
+    HydrateControllersForAccount(account, display);
     GameplayModern::Instance().HookOnPlayerSpawned(player_controller);
     const PlaylistRules rules = GameModeManager::Instance().CurrentRules();
     if (rules.Creative) {
@@ -1107,6 +1161,7 @@ void GameServerNet::HookHandleStartingNewPlayer(ProjectR::UE::UObject* player_co
     const std::string account = ProjectR::UE::ControllerAccountId(player_controller);
     ProjectR::UE::UObject* pawn = ProjectR::UE::ControllerPawn(player_controller);
     HookServerAcknowledgePossession(player_controller, pawn);
+    std::string display = account;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
         if (NetPlayer* player = FindPlayerLocked(
@@ -1118,8 +1173,12 @@ void GameServerNet::HookHandleStartingNewPlayer(ProjectR::UE::UObject* player_co
                 }())) {
             player->Authorized = true;
             player->LastPacketTime = ElapsedNow();
+            display = SanitizeDisplayName(player->DisplayName, account);
         }
     }
+    ProjectR::UE::HydratePlayerDisplayName(player_controller, display);
+    HydrateControllersForAccount(account, display);
+    BroadcastPartyRoster();
     GameModeManager::Instance().StartMatch();
 }
 

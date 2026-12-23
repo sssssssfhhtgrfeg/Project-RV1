@@ -8,45 +8,24 @@ import cookieParser from 'cookie-parser';
 import { createServer as createViteServer } from 'vite';
 import {
   SESSION_COOKIE_NAME,
-  STATE_COOKIE_NAME,
-  consumeOAuthStateDetailed,
-  createOAuthState,
-  deleteSessionToken,
   getRedirectUri,
   getSessionEntry,
-  getSessionToken,
   isAllowedRequestOrigin,
-  renderOAuthCallbackHtml,
-  saveSessionToken,
-  setSessionBinding,
 } from './server/oauthHelpers.ts';
 import {
   STW_MISSIONS,
-  applyItemStyleAction,
-  applyUnlockAllMax,
-  buyVaultShopOffer,
-  clearCustomShop,
-  equipVaultItem,
   getShopPoolOffers,
   getShopRotationHour,
   getShopSchedule,
   getVault,
-  grantVaultItem,
   isPrivateLanIpv4,
   isSupportedBuildVersion,
   normalizeDeviceId,
   prettifyTemplateName,
-  revokeVaultItem,
-  rotateVaultShop,
-  saveCustomShop,
-  updateVault,
-  type CustomShopItemInput,
-  type EquippedLoadout,
   type PortalVaultState,
 } from './server/vaultStore.ts';
 import { renderShopTilePng } from './server/shopImage.ts';
 import {
-  buildVaultAthenaProfile,
   getCosmeticCacheStats,
   getCosmeticIndex,
   renderLockerCollage,
@@ -62,11 +41,9 @@ import {
 } from './server/lockerChecker.ts';
 import { getBotGatewayStatus, startDiscordBotGateway } from './server/discordGateway.ts';
 import { IS_MULTIPLAYER, PROJECT_EDITION, athenaExportPath, cosmeticsMetaPath, dataPath } from './server/edition.ts';
+import rustPortalRouter from './server/rustPortalRoutes.ts';
 
-const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
-const DISCORD_TOKEN_URL = 'https://discord.com/api/oauth2/token';
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
-const DISCORD_SCOPES = 'identify guilds';
 
 interface DiscordUserResponse {
   id: string;
@@ -657,6 +634,9 @@ const PUBLIC_API_PATHS = new Set([
   '/api/bot/invite-url',
   '/api/auth/status',
   '/api/auth/logout',
+  '/api/bot/register-commands',
+  '/api/bot/guilds',
+  '/api/discord/link',
 ]);
 
 function isLoopbackAddress(address: string | undefined): boolean {
@@ -762,6 +742,9 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// Rust-backed vault and Discord OAuth routes (no local profile writers).
+app.use(rustPortalRouter);
 
 function hasExactJsonKeys(body: unknown, allowedKeys: string[]): body is Record<string, unknown> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
@@ -1500,19 +1483,6 @@ app.get('/api/ios/manifest.plist', (req, res) => {
 app.use('/ios', express.static(IOS_DIST_DIR, { index: false, dotfiles: 'deny' }));
 
 // Persistent Cloud/Portal Locker & Stats API (works without launching the game)
-app.get('/api/vault', (_req, res) => {
-  const vault = getVault();
-  res.json({
-    vault,
-    edition: PROJECT_EDITION,
-    isMultiplayer: IS_MULTIPLAYER,
-    stwMissions: STW_MISSIONS,
-    gatewayStatus: getBotGatewayStatus(),
-    cacheStats: getCosmeticCacheStats(),
-    shopSchedule: getShopSchedule(vault),
-    shopPool: getShopPoolOffers(),
-  });
-});
 
 async function syncBackendShop(
   kind: 'rotate' | 'auto' | 'custom',
@@ -1535,13 +1505,7 @@ async function syncBackendShop(
   return backend.ok;
 }
 
-app.get('/api/vault/shop/status', (_req, res) => {
-  res.json({ ok: true, ...getShopSchedule(), rotationHourLocal: getShopRotationHour() });
-});
 
-app.get('/api/vault/shop/pool', (_req, res) => {
-  res.json({ ok: true, pool: getShopPoolOffers(), rotationHourLocal: getShopRotationHour() });
-});
 
 app.get('/api/shop/tile.png', async (req, res) => {
   const query = req.query as Record<string, unknown>;
@@ -1569,163 +1533,12 @@ app.get('/api/shop/tile.png', async (req, res) => {
   }
 });
 
-app.post('/api/vault/mode', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['progressionMode']) ||
-      typeof req.body.progressionMode !== 'string') {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  if (!['unlock_all', 'progression'].includes(req.body.progressionMode)) {
-    res.status(400).json({ error: 'Invalid progression mode.' });
-    return;
-  }
-  const mode = req.body?.progressionMode === 'progression' ? 'progression' : 'unlock_all';
-  if (IS_MULTIPLAYER && mode !== 'progression') {
-    res.status(403).json({ error: 'Unlock All is disabled in the multiplayer edition. Only progression mode is allowed.' });
-    return;
-  }
-  const vault = updateVault((v) => {
-    if (mode === 'unlock_all') {
-      applyUnlockAllMax(v);
-    } else {
-      v.progressionMode = 'progression';
-    }
-  }, 'Web Portal');
-  void syncVaultAthenaFile().catch(() => {});
-  res.json({ ok: true, vault });
-});
 
-app.get('/api/vault/athena', async (req, res) => {
-  try {
-    const index = await getCosmeticIndex(false);
-    const built = buildVaultAthenaProfile(index);
-    if (req.query['download'] === '1') {
-      res.setHeader('Content-Disposition', 'attachment; filename="athena.json"');
-    }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.send(JSON.stringify(built.profile));
-  } catch (err) {
-    res.status(500).json({
-      ok: false,
-      error: err instanceof Error ? err.message : 'Failed to build athena.json profile.',
-    });
-  }
-});
 
-app.post('/api/vault/vbucks', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['amount']) || typeof req.body.amount !== 'number') {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const raw = Number(req.body?.amount);
-  if (Number.isNaN(raw)) {
-    res.status(400).json({ error: 'Provide a numeric V-Bucks amount.' });
-    return;
-  }
-  const amount = Math.max(0, Math.min(1_000_000, Math.trunc(raw)));
-  const vault = updateVault((v) => {
-    v.vbucks = amount;
-  }, 'Web Portal');
-  res.json({ ok: true, vault });
-});
 
-app.post('/api/vault/season', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['buildVersion']) ||
-      typeof req.body.buildVersion !== 'string') {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const ver = String(req.body?.buildVersion || '').trim().replace(/^v/i, '');
-  if (!isSupportedBuildVersion(ver)) {
-    res.status(400).json({ error: 'Supported versions are OT1 (Alpha) through 44.10 (Current Season).' });
-    return;
-  }
-  const vault = updateVault((v) => {
-    v.buildVersion = ver;
-  }, 'Web Portal');
-  res.json({ ok: true, vault });
-});
 
-app.post('/api/vault/platform', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['targetDevice', 'lanHostIp']) ||
-      typeof req.body.targetDevice !== 'string' ||
-      typeof req.body.lanHostIp !== 'string') {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const device = normalizeDeviceId(String(req.body?.targetDevice || ''));
-  if (!device) {
-    res.status(400).json({ error: 'Unsupported target device.' });
-    return;
-  }
-  const hostIp = String(req.body?.lanHostIp || '').trim();
-  if (hostIp && !isPrivateLanIpv4(hostIp)) {
-    res.status(400).json({ error: 'Use a private IPv4 LAN address or 127.0.0.1.' });
-    return;
-  }
-  const vault = updateVault((v) => {
-    v.targetDevice = device;
-    if (hostIp) v.lanHostIp = hostIp;
-  }, 'Web Portal');
-  res.json({ ok: true, vault });
-});
 
-app.post('/api/vault/grant', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['templateId', 'name']) ||
-      typeof req.body.templateId !== 'string' ||
-      (req.body.name !== undefined && typeof req.body.name !== 'string')) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const templateId = String(req.body.templateId || '').trim();
-  if (!templateId || templateId.length > 160) {
-    res.status(400).json({ error: 'Provide a valid Template ID (1 - 160 chars).' });
-    return;
-  }
-  const { vault, item } = grantVaultItem(templateId, 'Web Portal', {
-    name: typeof req.body?.name === 'string' ? req.body.name : undefined,
-  });
-  res.json({ ok: true, item, vault });
-});
 
-app.post('/api/vault/revoke', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['templateId']) ||
-      typeof req.body.templateId !== 'string') {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const templateId = String(req.body.templateId || '').trim();
-  if (!templateId) {
-    res.status(400).json({ error: 'Missing templateId.' });
-    return;
-  }
-  const vault = revokeVaultItem(templateId, 'Web Portal');
-  res.json({ ok: true, vault });
-});
 
 async function syncBackendEquip(slot: string, templateId: string): Promise<boolean> {
   const adminToken = process.env['PROJECTR_ADMIN_TOKEN']?.trim();
@@ -1744,37 +1557,6 @@ async function syncBackendEquip(slot: string, templateId: string): Promise<boole
   return backend.ok;
 }
 
-app.post('/api/vault/equip', async (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['slot', 'templateId']) ||
-      typeof req.body.slot !== 'string' ||
-      typeof req.body.templateId !== 'string') {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const slot = String(req.body.slot || '') as keyof EquippedLoadout;
-  const templateId = String(req.body.templateId || '').trim();
-  const validSlots: Array<keyof EquippedLoadout> = [
-    'character',
-    'backpack',
-    'pickaxe',
-    'glider',
-    'emote',
-    'wrap',
-    'shoes',
-    'vehicle',
-  ];
-  if (!validSlots.includes(slot) || !templateId) {
-    res.status(400).json({ error: 'Invalid loadout slot or templateId.' });
-    return;
-  }
-  const vault = equipVaultItem(slot, templateId, 'Web Portal');
-  const backendSynced = await syncBackendEquip(slot, templateId);
-  res.json({ ok: true, vault, backendSynced });
-});
 
 app.get('/api/locker/cache-status', (_req, res) => {
   res.json({ ok: true, cache: getCosmeticCacheStats() });
@@ -1807,43 +1589,6 @@ app.post('/api/locker/cache-warm', async (req, res) => {
   }
 });
 
-app.post('/api/vault/style', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (
-    !hasExactJsonKeys(req.body, ['templateId', 'action', 'channel', 'option', 'optionName']) ||
-    typeof req.body.templateId !== 'string' ||
-    typeof req.body.action !== 'string' ||
-    !['set', 'add', 'remove', 'reset'].includes(req.body.action) ||
-    (req.body.channel !== undefined && typeof req.body.channel !== 'string') ||
-    (req.body.option !== undefined && typeof req.body.option !== 'string') ||
-    (req.body.optionName !== undefined && typeof req.body.optionName !== 'string')
-  ) {
-    res.status(400).json({ error: 'Invalid style request payload.' });
-    return;
-  }
-  try {
-    const styleAction = req.body.action as 'set' | 'add' | 'remove' | 'reset';
-    const result = applyItemStyleAction(
-      req.body.templateId,
-      styleAction,
-      typeof req.body.channel === 'string' ? req.body.channel : undefined,
-      typeof req.body.option === 'string' ? req.body.option : undefined,
-      typeof req.body.optionName === 'string' ? req.body.optionName : undefined,
-      'Web Portal',
-    );
-    void syncVaultAthenaFile().catch(() => {});
-    res.json({
-      ok: true,
-      vault: result.vault,
-      style: { templateId: result.templateId, action: result.action, channel: result.channel, option: result.option },
-    });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not save the style change.' });
-  }
-});
 
 app.post('/api/locker/render', async (req, res) => {
   try {
@@ -1976,534 +1721,24 @@ app.post('/api/locker/render', async (req, res) => {
   }
 });
 
-app.post('/api/vault/progressive', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['solidGoldPeelyPercent', 'scratched8BallPercent']) ||
-      (req.body.solidGoldPeelyPercent === undefined && req.body.scratched8BallPercent === undefined) ||
-      (req.body.solidGoldPeelyPercent !== undefined && typeof req.body.solidGoldPeelyPercent !== 'number') ||
-      (req.body.scratched8BallPercent !== undefined && typeof req.body.scratched8BallPercent !== 'number')) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const peely = req.body.solidGoldPeelyPercent;
-  const eightBall = req.body.scratched8BallPercent;
-  const vault = updateVault((v) => {
-    if (typeof peely === 'number' && !Number.isNaN(peely)) {
-      v.solidGoldPeelyPercent = Math.max(0, Math.min(100, Math.trunc(peely)));
-    }
-    if (typeof eightBall === 'number' && !Number.isNaN(eightBall)) {
-      v.scratched8BallPercent = Math.max(0, Math.min(100, Math.trunc(eightBall)));
-    }
-  }, 'Web Portal');
-  void syncVaultAthenaFile().catch(() => {});
-  res.json({ ok: true, vault });
-});
 
-app.post('/api/vault/stats', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, [
-    'wins',
-    'eliminations',
-    'matchesPlayed',
-    'battlePassLevel',
-    'stwPowerLevel',
-  ])) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  if (
-    Object.keys(req.body).length === 0 ||
-    Object.values(req.body).some((value) => typeof value !== 'number' || !Number.isFinite(value))
-  ) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const body = req.body as {
-    wins?: number;
-    eliminations?: number;
-    matchesPlayed?: number;
-    battlePassLevel?: number;
-    stwPowerLevel?: number;
-  };
-  const vault = updateVault((v) => {
-    if (typeof body.wins === 'number' && !Number.isNaN(body.wins)) {
-      v.stats.wins = Math.max(0, Math.min(100000, Math.trunc(body.wins)));
-    }
-    if (typeof body.eliminations === 'number' && !Number.isNaN(body.eliminations)) {
-      v.stats.eliminations = Math.max(0, Math.min(1000000, Math.trunc(body.eliminations)));
-    }
-    if (typeof body.matchesPlayed === 'number' && !Number.isNaN(body.matchesPlayed)) {
-      v.stats.matchesPlayed = Math.max(0, Math.min(1000000, Math.trunc(body.matchesPlayed)));
-    }
-    if (typeof body.battlePassLevel === 'number' && !Number.isNaN(body.battlePassLevel)) {
-      v.battlePassLevel = Math.max(1, Math.min(1000, Math.trunc(body.battlePassLevel)));
-      v.xp = v.battlePassLevel * 80000;
-    }
-    if (typeof body.stwPowerLevel === 'number' && !Number.isNaN(body.stwPowerLevel)) {
-      v.stwPowerLevel = Math.max(1, Math.min(145, Math.trunc(body.stwPowerLevel)));
-    }
-  }, 'Web Portal');
-  void syncVaultAthenaFile().catch(() => {});
-  res.json({ ok: true, vault });
-});
 
-app.post('/api/vault/shop/rotate', async (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (req.body !== undefined && !hasExactJsonKeys(req.body, [])) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const vault = rotateVaultShop('Web Portal');
-  const backendSynced = await syncBackendShop('rotate');
-  res.json({ ok: true, vault, shopSchedule: getShopSchedule(vault), backendSynced });
-});
 
-app.post('/api/vault/shop/auto', async (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (req.body !== undefined && !hasExactJsonKeys(req.body, [])) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const vault = clearCustomShop('Web Portal');
-  const backendSynced = await syncBackendShop('auto');
-  res.json({ ok: true, vault, shopSchedule: getShopSchedule(vault), backendSynced });
-});
 
-app.post('/api/vault/shop/custom', async (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  const body = req.body as Record<string, unknown> | undefined;
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      !hasExactJsonKeys(body, ['name', 'templateIds', 'customItems'])) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  if (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 60)) {
-    res.status(400).json({ error: 'Shop name must be 60 characters or fewer.' });
-    return;
-  }
-  const templateIds: string[] = [];
-  if (body.templateIds !== undefined) {
-    if (!Array.isArray(body.templateIds) || body.templateIds.length > 12 ||
-        body.templateIds.some((id) => typeof id !== 'string' || id.length > 180)) {
-      res.status(400).json({ error: 'templateIds must be up to 12 template ID strings.' });
-      return;
-    }
-    templateIds.push(...(body.templateIds as string[]));
-  }
-  const customItems: CustomShopItemInput[] = [];
-  if (body.customItems !== undefined) {
-    if (!Array.isArray(body.customItems) || body.customItems.length > 12) {
-      res.status(400).json({ error: 'customItems must be up to 12 item objects.' });
-      return;
-    }
-    for (const raw of body.customItems) {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        res.status(400).json({ error: 'Invalid custom item.' });
-        return;
-      }
-      const item = raw as Record<string, unknown>;
-      if (!hasExactJsonKeys(item, ['templateId', 'title', 'section', 'priceVbucks', 'description', 'category', 'rarity']) ||
-          typeof item.templateId !== 'string' || item.templateId.length > 180 ||
-          (item.title !== undefined && (typeof item.title !== 'string' || item.title.length > 60)) ||
-          (item.description !== undefined && (typeof item.description !== 'string' || item.description.length > 180)) ||
-          (item.section !== undefined && typeof item.section !== 'string') ||
-          (item.category !== undefined && typeof item.category !== 'string') ||
-          (item.rarity !== undefined && typeof item.rarity !== 'string') ||
-          (item.priceVbucks !== undefined && (typeof item.priceVbucks !== 'number' || !Number.isFinite(item.priceVbucks) || item.priceVbucks < 0 || item.priceVbucks > 1_000_000))) {
-        res.status(400).json({ error: 'Invalid custom item.' });
-        return;
-      }
-      customItems.push({
-        templateId: item.templateId,
-        ...(typeof item.title === 'string' ? { title: item.title } : {}),
-        ...(typeof item.description === 'string' ? { description: item.description } : {}),
-        ...(typeof item.section === 'string' ? { section: item.section } : {}),
-        ...(typeof item.category === 'string' ? { category: item.category } : {}),
-        ...(typeof item.rarity === 'string' ? { rarity: item.rarity } : {}),
-        ...(typeof item.priceVbucks === 'number' ? { priceVbucks: item.priceVbucks } : {}),
-      });
-    }
-  }
-  if (templateIds.length + customItems.length === 0 || templateIds.length + customItems.length > 24) {
-    res.status(400).json({ error: 'Add between 1 and 12 items to the custom shop.' });
-    return;
-  }
-  const result = saveCustomShop({ name: body.name as string | undefined, templateIds, customItems }, 'Web Portal');
-  if (!result.ok) {
-    res.status(400).json({ error: result.error || 'Could not save custom shop.' });
-    return;
-  }
-  const backendSynced = await syncBackendShop('custom', {
-    name: result.vault.shopCustomName || 'Custom Shop',
-    offers: result.vault.shopOffers.map((offer) => ({
-      templateId: offer.templateId,
-      title: offer.title,
-      description: offer.description,
-      section: offer.section,
-      priceVbucks: offer.priceVbucks,
-      category: offer.category,
-      rarity: offer.rarity,
-    })),
-  });
-  res.json({ ok: true, vault: result.vault, shopSchedule: getShopSchedule(result.vault), backendSynced });
-});
 
-app.post('/api/vault/shop/buy', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  if (!hasExactJsonKeys(req.body, ['offerId']) || typeof req.body.offerId !== 'string') {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const offerId = String(req.body.offerId || '').trim();
-  const result = buyVaultShopOffer(offerId, 'Web Portal');
-  if (!result.ok) {
-    res.status(400).json({ error: result.error || 'Purchase failed.' });
-    return;
-  }
-  res.json({ ok: true, boughtTitle: result.boughtTitle, vault: result.vault });
-});
 
 // Start Discord OAuth 2.0 user + guild linking flow
-app.get('/api/auth/url', (_req, res) => {
-  const clientId = process.env['DISCORD_CLIENT_ID'];
-  const clientSecret = process.env['DISCORD_CLIENT_SECRET'];
-  if (!clientId || !clientSecret) {
-    res.status(500).json({
-      error:
-        'DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are not configured in the local environment.',
-    });
-    return;
-  }
-
-  res.setHeader('Cache-Control', 'no-store');
-  const { state, nonce } = createOAuthState();
-  res.cookie(STATE_COOKIE_NAME, nonce, {
-    ...STATE_COOKIE_BASE,
-    maxAge: 10 * 60 * 1000,
-  });
-
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: getRedirectUri('/auth/callback'),
-    response_type: 'code',
-    scope: DISCORD_SCOPES,
-    state,
-    prompt: 'consent',
-  });
-  res.json({ url: `${DISCORD_AUTHORIZE_URL}?${params.toString()}` });
-});
 
 // Start Discord OAuth 2.0 Code Grant flow that BOTH links user account AND adds the bot to a server
-app.get('/api/bot/invite-url', (req, res) => {
-  const clientId = process.env['DISCORD_CLIENT_ID'];
-  const clientSecret = process.env['DISCORD_CLIENT_SECRET'];
-  if (!clientId || !clientSecret) {
-    res.status(500).json({
-      error:
-        'DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are not configured in the local environment.',
-    });
-    return;
-  }
-
-  const rawPerms = typeof req.query['permissions'] === 'string' ? req.query['permissions'] : '274877975552';
-  const permissions = /^\d+$/.test(rawPerms) ? rawPerms : '274877975552';
-  const guildId = typeof req.query['guild_id'] === 'string' ? req.query['guild_id'].trim() : '';
-
-  res.setHeader('Cache-Control', 'no-store');
-  const { state, nonce } = createOAuthState();
-  res.cookie(STATE_COOKIE_NAME, nonce, {
-    ...STATE_COOKIE_BASE,
-    maxAge: 10 * 60 * 1000,
-  });
-
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: getRedirectUri('/auth/callback'),
-    response_type: 'code',
-    scope: 'identify guilds bot applications.commands',
-    permissions,
-    integration_type: '0',
-    state,
-  });
-  if (isSnowflake(guildId)) {
-    params.set('guild_id', guildId);
-    params.set('disable_guild_select', 'false');
-  }
-  res.json({ url: `${DISCORD_AUTHORIZE_URL}?${params.toString()}` });
-});
 
 // Discord OAuth callback (both with and without trailing slash)
-app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
-  const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
-  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
-  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
-  let stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
-  if (!stateNonce && typeof req.headers.cookie === 'string') {
-    const match = req.headers.cookie
-      .split(';')
-      .map((p) => p.trim())
-      .find((p) => p.startsWith(`${STATE_COOKIE_NAME}=`));
-    if (match) {
-      try {
-        stateNonce = decodeURIComponent(match.slice(STATE_COOKIE_NAME.length + 1));
-      } catch {
-        stateNonce = undefined;
-      }
-    }
-  }
-
-  res.setHeader('Cache-Control', 'no-store');
-  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
-
-  if (error || !code) {
-    res
-      .status(400)
-      .type('html')
-      .send(renderOAuthCallbackHtml(false, 'OAuth authorization could not be completed.'));
-    return;
-  }
-
-  const stateCheck = consumeOAuthStateDetailed(state, stateNonce);
-  if (stateCheck !== 'ok') {
-    res
-      .status(400)
-      .type('html')
-      .send(renderOAuthCallbackHtml(false, 'OAuth authorization could not be completed.'));
-    return;
-  }
-
-  try {
-    const tokenResp = await fetch(DISCORD_TOKEN_URL, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: process.env['DISCORD_CLIENT_ID'] || '',
-        client_secret: process.env['DISCORD_CLIENT_SECRET'] || '',
-        code,
-        redirect_uri: getRedirectUri('/auth/callback'),
-      }),
-    });
-
-    const tokenData = (await tokenResp.json()) as {
-      access_token?: string;
-      error?: string;
-      error_description?: string;
-      guild?: { id?: string; name?: string };
-    };
-
-    if (!tokenResp.ok || !tokenData.access_token) {
-      throw new Error(tokenData.error_description || tokenData.error || 'Token exchange failed');
-    }
-
-    const sessionId = crypto.randomBytes(32).toString('hex');
-    saveSessionToken(sessionId, tokenData.access_token);
-    if (tokenData.guild?.id && tokenData.guild?.name) {
-      const permissionsMask =
-        typeof req.query['permissions'] === 'string' && /^\d+$/.test(req.query['permissions'])
-          ? req.query['permissions']
-          : '274877975552';
-      setSessionBinding(sessionId, {
-        guildId: tokenData.guild.id,
-        guildName: tokenData.guild.name,
-        botClientId: process.env['DISCORD_CLIENT_ID'] || '',
-        permissionsMask,
-        linkedAt: new Date().toISOString(),
-      });
-    }
-    res.cookie(SESSION_COOKIE_NAME, sessionId, {
-      ...BASE_COOKIE_OPTIONS,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-    res.type('html').send(renderOAuthCallbackHtml(true));
-  } catch (err) {
-    console.error('Discord OAuth callback error:', err);
-    res
-      .status(500)
-      .type('html')
-      .send(renderOAuthCallbackHtml(false, 'Discord token exchange failed'));
-  }
-});
 
 // Return connection state, linked Discord account profile, and manageable Discord servers
-app.get('/api/auth/status', async (req, res) => {
-  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-  const session = getSessionEntry(sid);
-  const accessToken = session?.accessToken ?? null;
-  const clientId = process.env['DISCORD_CLIENT_ID'] || '';
-  const clientSecret = process.env['DISCORD_CLIENT_SECRET'] || '';
-
-  const hasBotToken = Boolean((process.env['DISCORD_BOT_TOKEN'] || '').trim());
-
-  if (!accessToken) {
-    res.json({
-      connected: false,
-      oauthConfigured: Boolean(clientId && clientSecret),
-      hasBotToken,
-      configuredClientId: clientId,
-      redirectUri: getRedirectUri('/auth/callback'),
-      user: null,
-      guilds: [],
-      linkedBinding: null,
-    });
-    return;
-  }
-
-  try {
-    const [userResp, guildsResp] = await Promise.all([
-      fetch(`${DISCORD_API_BASE}/users/@me`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
-      fetch(`${DISCORD_API_BASE}/users/@me/guilds`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
-    ]);
-
-    if (userResp.status === 401 || guildsResp.status === 401) {
-      deleteSessionToken(sid);
-      res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
-      res.json({
-        connected: false,
-        oauthConfigured: Boolean(clientId && clientSecret),
-        hasBotToken,
-        configuredClientId: clientId,
-        redirectUri: getRedirectUri('/auth/callback'),
-        user: null,
-        guilds: [],
-        linkedBinding: null,
-      });
-      return;
-    }
-
-    if (!userResp.ok) {
-      throw new Error(`Discord /users/@me returned ${userResp.status}`);
-    }
-
-    const user = (await userResp.json()) as DiscordUserResponse;
-    const rawGuilds = guildsResp.ok
-      ? ((await guildsResp.json()) as DiscordGuildResponse[])
-      : [];
-
-    const guilds = rawGuilds
-      .map((g) => ({
-        id: g.id,
-        name: g.name,
-        iconUrl: g.icon
-          ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64`
-          : null,
-        owner: Boolean(g.owner),
-        canManage: canManageGuild(g),
-      }))
-      .sort((a, b) => Number(b.canManage) - Number(a.canManage) || a.name.localeCompare(b.name));
-
-    const avatarUrl = user.avatar
-      ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128`
-      : null;
-
-    res.json({
-      connected: true,
-      oauthConfigured: Boolean(clientId && clientSecret),
-      hasBotToken,
-      configuredClientId: clientId,
-      redirectUri: getRedirectUri('/auth/callback'),
-      user: {
-        id: user.id,
-        username: user.username,
-        displayName: user.global_name || user.username,
-        avatarUrl,
-      },
-      guilds,
-      linkedBinding: session?.linkedBinding ?? null,
-    });
-  } catch (err) {
-    console.error('Discord status fetch error:', err);
-    res.status(500).json({ error: 'Failed to load Discord account details.' });
-  }
-});
 
 // Link the user's selected Discord server to their ProjectR-Bot configuration
-app.post('/api/discord/link', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-  if (!getSessionToken(sid)) {
-    res.status(401).json({ error: 'Connect your Discord account first.' });
-    return;
-  }
-
-  if (!hasExactJsonKeys(req.body, ['guildId', 'guildName', 'botClientId', 'permissionsMask'])) {
-    res.status(400).json({ error: 'Invalid request payload.' });
-    return;
-  }
-  const body = req.body as {
-    guildId?: unknown;
-    guildName?: unknown;
-    botClientId?: unknown;
-    permissionsMask?: unknown;
-  };
-
-  if (!isSnowflake(body.guildId) || typeof body.guildName !== 'string' || !body.guildName.trim()) {
-    res.status(400).json({ error: 'Select a valid Discord server.' });
-    return;
-  }
-  if (!isSnowflake(body.botClientId)) {
-    res.status(400).json({ error: 'Provide a valid numeric Discord Application Client ID.' });
-    return;
-  }
-  if (
-    body.permissionsMask !== undefined &&
-    (typeof body.permissionsMask !== 'string' || !/^\d+$/.test(body.permissionsMask))
-  ) {
-    res.status(400).json({ error: 'Provide a valid permissions value.' });
-    return;
-  }
-  const permissionsMask =
-    typeof body.permissionsMask === 'string' && /^\d+$/.test(body.permissionsMask)
-      ? body.permissionsMask
-      : '274877975552';
-
-  const binding = {
-    guildId: body.guildId.trim(),
-    guildName: body.guildName.trim(),
-    botClientId: body.botClientId.trim(),
-    permissionsMask,
-    linkedAt: new Date().toISOString(),
-  };
-
-  setSessionBinding(sid, binding);
-  res.json({ ok: true, linkedBinding: binding });
-});
 
 // List Discord servers the bot application itself has already joined
-app.get('/api/bot/guilds', async (req, res) => {
-  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-  if (!getSessionToken(sid)) {
-    res.status(401).json({ error: 'Connect your Discord account first.' });
-    return;
-  }
+app.get('/api/bot/guilds', async (_req, res) => {
   const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
   if (!botToken) {
     res.json({ guilds: [] });
@@ -2637,12 +1872,6 @@ app.post('/api/bot/register-commands', async (req, res) => {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
-  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-  if (!getSessionToken(sid)) {
-    res.status(401).json({ error: 'Connect your Discord account first.' });
-    return;
-  }
-
   const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();
   const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
   if (!isSnowflake(clientId)) {
@@ -2690,16 +1919,6 @@ app.post('/api/bot/register-commands', async (req, res) => {
   }
 });
 
-app.post('/api/auth/logout', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
-    res.status(403).json({ error: 'Forbidden origin' });
-    return;
-  }
-  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-  deleteSessionToken(sid);
-  res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
-  res.json({ ok: true });
-});
 
 interface StaticGzipEntry {
   stamp: string;

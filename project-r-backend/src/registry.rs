@@ -2,6 +2,12 @@
 //! that the C++ game server discovers in the mounted build through Unreal
 //! reflection, and exposes the playlist selector used by discovery surfaces
 //! and matchmaking.
+//!
+//! Storage note: accounts, profiles, Discord links, shop rotations, admin
+//! state and replay nonces live in `project_r.sqlite` (SQLite WAL). This
+//! registry, plus friends/parties/quests/campaign data keyed through
+//! `RegistryStore` (`KvTable`), still lives in `project_r_universe.redb` as a
+//! documented second store. Migrating those KV tables to SQLite is a follow-up.
 
 use crate::{api_error, extract_client_version, AppState};
 use axum::extract::{Path, State};
@@ -10,8 +16,8 @@ use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
 use project_r_shared::universe::{
-    curated_playlist_catalog, detect_client_era, merge_playlist_catalog,
-    classify_playlist_id, DiscoveredRegistry, PlaylistDefinition,
+    classify_playlist_id, curated_playlist_catalog, detect_client_era, merge_playlist_catalog,
+    DiscoveredRegistry, PlaylistDefinition,
 };
 use redb::{Database, ReadableTable, TableDefinition};
 use serde_json::{json, Value};
@@ -103,8 +109,7 @@ pub struct RegistryStore {
 impl RegistryStore {
     pub fn open(database_dir: &str) -> Result<Arc<Self>, String> {
         let dir = PathBuf::from(database_dir);
-        fs::create_dir_all(&dir)
-            .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
+        fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
         let db_path = dir.join("project_r_universe.redb");
         let db = Database::create(&db_path)
             .map_err(|e| format!("Failed to open redb {}: {e}", db_path.display()))?;
@@ -207,9 +212,7 @@ impl RegistryStore {
             .open_table(table_def(table.name()))
             .map_err(|e| format!("redb open_table {} failed: {e}", table.name()))?;
         let mut out = Vec::new();
-        let iter = tbl
-            .iter()
-            .map_err(|e| format!("redb iter failed: {e}"))?;
+        let iter = tbl.iter().map_err(|e| format!("redb iter failed: {e}"))?;
         for entry in iter {
             let (k, v) = entry.map_err(|e| format!("redb iter entry failed: {e}"))?;
             let key = k.value().to_string();
@@ -233,7 +236,10 @@ impl RegistryStore {
     }
 
     /// Merge a discovery report from the game server and persist it.
-    pub fn merge_discovered(&self, incoming: DiscoveredRegistry) -> Result<DiscoveredRegistry, String> {
+    pub fn merge_discovered(
+        &self,
+        incoming: DiscoveredRegistry,
+    ) -> Result<DiscoveredRegistry, String> {
         let mut current = self.discovered_snapshot();
         if !incoming.build_version.is_empty() {
             current.build_version = incoming.build_version.clone();
@@ -278,10 +284,7 @@ impl RegistryStore {
     }
 
     /// Resolve rules for any playlist ID, classifying unknown IDs by name.
-    pub fn resolve_rules(
-        &self,
-        playlist_id: &str,
-    ) -> Option<PlaylistDefinition> {
+    pub fn resolve_rules(&self, playlist_id: &str) -> Option<PlaylistDefinition> {
         if let Some(found) = self.playlist(playlist_id) {
             return Some(found);
         }

@@ -86,7 +86,11 @@ pub fn saved_projectr_dir(build_version: &str) -> PathBuf {
         .join(saved_dir_suffix_for_version(build_version))
 }
 
-pub fn prepare_v31_build_folder(build_folder: &Path, build_version: &str) -> Result<String, String> {
+#[allow(dead_code)] // Reserved helper kept for old v3.1 install layouts.
+pub fn prepare_v31_build_folder(
+    build_folder: &Path,
+    build_version: &str,
+) -> Result<String, String> {
     prepare_build_folder_for_device(
         build_folder,
         build_version,
@@ -195,11 +199,8 @@ pub fn export_device_bridge_bundle(
     fs::create_dir_all(&out_dir)
         .map_err(|e| format!("Failed creating {}: {e}", out_dir.display()))?;
 
-    let engine_ini = generate_device_engine_ini(
-        host_ip,
-        cfg.network.http_eos_port,
-        cfg.network.xmpp_ws_port,
-    );
+    let engine_ini =
+        generate_device_engine_ini(host_ip, cfg.network.http_eos_port, cfg.network.xmpp_ws_port);
     let ue_gen = detect_ue_generation(build_version);
     let gus_ini = generate_device_game_user_settings_ini(device, ue_gen);
 
@@ -269,6 +270,7 @@ pub fn export_device_bridge_bundle(
         }
     }
 
+    let http_public = format!("http://{host_ip}:{}", cfg.network.http_eos_port);
     let guide = match device {
         TargetDevicePlatform::XboxDevMode => format!(
             "Xbox Dev Mode Setup (Xbox Series X|S, Xbox One X|S, Xbox One)\n\
@@ -321,8 +323,7 @@ pub fn export_device_bridge_bundle(
             cfg.network.http_eos_port,
             cfg.network.xmpp_ws_port,
             cfg.network.gameserver_udp_port,
-            host_ip = host_ip,
-            http_public = format!("http://{host_ip}:{}", cfg.network.http_eos_port)
+            host_ip = host_ip
         ),
         TargetDevicePlatform::Android => format!(
             "Android (APK — LAN Bridge) Setup\n\
@@ -346,11 +347,10 @@ pub fn export_device_bridge_bundle(
              3. Copy DefaultEngine.ini into FortniteGame/Config/DefaultEngine.ini before launching.",
             cfg.network.http_eos_port, cfg.network.http_eos_port
         ),
-        TargetDevicePlatform::HandheldWindows | TargetDevicePlatform::HandheldLinux => format!(
-            "Handheld (ROG Ally / Legion Go / Steam Deck) Setup\n\
+        TargetDevicePlatform::HandheldWindows | TargetDevicePlatform::HandheldLinux => "Handheld (ROG Ally / Legion Go / Steam Deck) Setup\n\
              1. Pre-tuned GameUserSettings.ini uses 720p/DX11 Performance mode + VRR uncapped sync for smooth battery frame pacing.\n\
              2. SteamOS/Linux users: run native Linux ProjectR-Backend + ProjectR-Bot alongside Fortnite under Proton."
-        ),
+            .to_string(),
         TargetDevicePlatform::WorkstationDesktop | TargetDevicePlatform::WorkstationLaptop => {
             format!(
                 "Workstation (Desktop / Laptop) Setup\n\
@@ -417,7 +417,11 @@ pub fn sideload_ios_ipa(ipa_path: &Path) -> Result<String, String> {
             "{tool} failed ({}): {}{}",
             output.status,
             stdout,
-            if stderr.is_empty() { String::new() } else { format!(" / {stderr}") }
+            if stderr.is_empty() {
+                String::new()
+            } else {
+                format!(" / {stderr}")
+            }
         ))
     }
 }
@@ -430,7 +434,12 @@ pub struct SessionChildren {
 
 /// Build the client command line for an offline session. The required Epic
 /// offline flags are kept in one place so every launch path uses the same set.
-pub fn build_launch_args(build_version: &str, playlist: PlaylistOption, bot_count: u32, tick_rate: u32) -> Vec<String> {
+pub fn build_launch_args(
+    build_version: &str,
+    playlist: PlaylistOption,
+    bot_count: u32,
+    tick_rate: u32,
+) -> Vec<String> {
     vec![
         "-AUTH_LOGIN=ProjectRUser@projectr.local".to_string(),
         "-AUTH_PASSWORD=projectr_offline".to_string(),
@@ -489,7 +498,10 @@ pub fn launch_offline_session(
         .admin_addr()
         .parse()
         .ok()
-        .map(|addr| std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250)).is_ok())
+        .map(|addr| {
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250))
+                .is_ok()
+        })
         .unwrap_or(false);
     let backend_child = if backend_exe.exists() && !backend_already_running {
         Some(
@@ -503,7 +515,8 @@ pub fn launch_offline_session(
 
     // Index new build files and AES keys before any client starts so the
     // backend and game server immediately serve the newest seasonal assets.
-    let sync_report = crate::auto_sync::prelaunch_sync(Some(build_folder), build_version, cfg, &exe_dir);
+    let sync_report =
+        crate::auto_sync::prelaunch_sync(Some(build_folder), build_version, cfg, &exe_dir);
     let sync_summary = sync_report.summary();
 
     let bot_exe = exe_dir.join(if cfg!(windows) {
@@ -582,7 +595,11 @@ pub fn launch_offline_session(
         &launch_args,
         playlist.playlist_id(),
         &hook_dll,
-        if inject_gameserver { Some(&gs_dll) } else { None },
+        if inject_gameserver {
+            Some(&gs_dll)
+        } else {
+            None
+        },
         build_version,
         &saved_suffix,
         cfg.network.http_eos_port,
@@ -611,6 +628,7 @@ pub fn launch_offline_session(
 /// Inject the hook / game-server DLLs into the spawned client process and
 /// return a short report: "ProjectR_Hook.dll: injected" etc.
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)] // Mirrors launcher session inputs; splitting would churn callers.
 fn spawn_client_with_hook(
     client_exe: &Path,
     args: &[String],
@@ -671,6 +689,7 @@ fn spawn_client_with_hook(
 }
 
 #[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)] // Mirrors launcher session inputs; splitting would churn callers.
 fn spawn_client_with_hook(
     client_exe: &Path,
     args: &[String],
@@ -718,10 +737,16 @@ mod launch_arg_tests {
             "-nosplash",
             "-saveddirsuffix=ProjectR",
         ] {
-            assert_eq!(args.iter().filter(|a| a.as_str() == required).count(), 1, "missing or duplicate {required}");
+            assert_eq!(
+                args.iter().filter(|a| a.as_str() == required).count(),
+                1,
+                "missing or duplicate {required}"
+            );
         }
         assert!(args.iter().any(|a| a == "-projectr-version=44.10"));
-        assert!(args.iter().any(|a| a == "-projectr-playlist=Playlist_DefaultSolo"));
+        assert!(args
+            .iter()
+            .any(|a| a == "-projectr-playlist=Playlist_DefaultSolo"));
         assert!(args.iter().any(|a| a == "-projectr-bots=99"));
         assert!(args.iter().any(|a| a == "-projectr-tickrate=60"));
         assert!(!args.iter().any(|a| a == "-nossl" || a == "-NOSSLPINNING"));

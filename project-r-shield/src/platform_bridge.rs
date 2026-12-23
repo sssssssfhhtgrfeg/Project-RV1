@@ -9,7 +9,10 @@
 //!   traffic to the local Rust backend.
 
 use crate::platform::Platform;
-use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, KeyUsagePurpose,
+};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
@@ -61,11 +64,16 @@ pub fn is_epic_host(host: &str) -> bool {
         "fortnite.com",
         "unrealengine.com",
     ];
-    SUFFIXES.iter().any(|suffix| h == *suffix || h.ends_with(&format!(".{suffix}")))
+    SUFFIXES
+        .iter()
+        .any(|suffix| h == *suffix || h.ends_with(&format!(".{suffix}")))
 }
 
 pub fn hosts_file_lines(ip: &str) -> Vec<String> {
-    EPIC_HOSTS.iter().map(|host| format!("{ip}\t{host}")).collect()
+    EPIC_HOSTS
+        .iter()
+        .map(|host| format!("{ip}\t{host}"))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -101,7 +109,7 @@ pub struct ConnectionPlan {
 
 /// Normalize user-facing platform keys to the bridge targets.
 pub fn normalize_target(raw: &str) -> Result<&'static str, String> {
-    let s = raw.trim().to_ascii_lowercase().replace('-', "_").replace(' ', "_");
+    let s = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
     match s.as_str() {
         "windows" | "windows_pc" | "pc" | "handheld" | "windows_handheld" | "windows_pc_handheld"
         | "rog_ally" | "legion_go" | "msi_claw" => Ok("windows_pc_handheld"),
@@ -135,7 +143,11 @@ pub fn build_connection_plan(
     if host.is_empty() {
         return Err("backend_host must not be empty.".to_string());
     }
-    let lan = if lan_ip.trim().is_empty() { "127.0.0.1" } else { lan_ip.trim() };
+    let lan = if lan_ip.trim().is_empty() {
+        "127.0.0.1"
+    } else {
+        lan_ip.trim()
+    };
     let backend_base = format!("http://{host}:{http_port}");
     let xmpp_ws = format!("ws://{host}:{xmpp_port}");
     let admin_url = format!("http://{host}:{admin_port}");
@@ -150,12 +162,25 @@ pub fn build_connection_plan(
         "-saveddirsuffix=ProjectR".to_string(),
         format!("-projectr-backend={backend_base}"),
     ];
-    let dns_overrides: Vec<DnsOverride> = if matches!(normalized, "xbox_dev_mode" | "ps4_ps5_jb" | "ios" | "android") {
-        EPIC_HOSTS.iter().map(|h| DnsOverride { host: (*h).to_string(), ip: lan.to_string() }).collect()
+    let dns_overrides: Vec<DnsOverride> = if matches!(
+        normalized,
+        "xbox_dev_mode" | "ps4_ps5_jb" | "ios" | "android"
+    ) {
+        EPIC_HOSTS
+            .iter()
+            .map(|h| DnsOverride {
+                host: (*h).to_string(),
+                ip: lan.to_string(),
+            })
+            .collect()
     } else {
         Vec::new()
     };
-    let hosts_lines = if dns_overrides.is_empty() { Vec::new() } else { hosts_file_lines(lan) };
+    let hosts_lines = if dns_overrides.is_empty() {
+        Vec::new()
+    } else {
+        hosts_file_lines(lan)
+    };
 
     let (title, platform, mode, transport, steps) = match normalized {
         "windows_pc_handheld" => {
@@ -276,7 +301,7 @@ pub fn build_connection_plan(
                 "wifi_proxy_ipa".to_string(),
                 vec![
                     "Patch your decrypted .ipa with patch_ios_ipa.py (adds ue4commandline.txt offline flags) and sign it with your own certificate.".to_string(),
-                    format!("Install ProjectR_RootCA.crt on the device (Settings > General > VPN & Device Management, then Certificate Trust Settings)."),
+                    "Install ProjectR_RootCA.crt on the device (Settings > General > VPN & Device Management, then Certificate Trust Settings).".to_string(),
                     format!("Set the iPhone/iPad Wi-Fi proxy or DNS to {lan} so Epic domains reach the LAN/HTTPS bridge."),
                     "Install with Sideloadly, AltStore, SideStore, the OTA manifest.plist, or ideviceinstaller; see INSTALL-IOS.md.".to_string(),
                     "Anti-cheat never blocks iOS clients; the backend accepts the local session and only cheat signals are flagged.".to_string(),
@@ -337,7 +362,9 @@ pub struct CertAuthority {
 
 impl std::fmt::Debug for CertAuthority {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CertAuthority").field("cert_dir", &self.cert_dir).finish()
+        f.debug_struct("CertAuthority")
+            .field("cert_dir", &self.cert_dir)
+            .finish()
     }
 }
 
@@ -350,14 +377,19 @@ impl CertAuthority {
         let key_path = dir.join(ROOT_CA_KEY_FILE);
         let (ca_pem, cert, key) = if cert_path.exists() && key_path.exists() {
             let pem = fs::read_to_string(&cert_path).map_err(|e| format!("read Root CA: {e}"))?;
-            let key_pem = fs::read_to_string(&key_path).map_err(|e| format!("read Root CA key: {e}"))?;
-            let params = CertificateParams::from_ca_cert_pem(&pem).map_err(|e| format!("parse Root CA: {e}"))?;
+            let key_pem =
+                fs::read_to_string(&key_path).map_err(|e| format!("read Root CA key: {e}"))?;
+            let params = CertificateParams::from_ca_cert_pem(&pem)
+                .map_err(|e| format!("parse Root CA: {e}"))?;
             let key = KeyPair::from_pem(&key_pem).map_err(|e| format!("parse Root CA key: {e}"))?;
-            let cert = params.self_signed(&key).map_err(|e| format!("rebuild Root CA: {e}"))?;
+            let cert = params
+                .self_signed(&key)
+                .map_err(|e| format!("rebuild Root CA: {e}"))?;
             (pem, cert, key)
         } else {
             let key = KeyPair::generate().map_err(|e| format!("generate Root CA key: {e}"))?;
-            let mut params = CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
+            let mut params =
+                CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
             let mut dn = DistinguishedName::new();
             dn.push(DnType::CommonName, "ProjectR Local Root CA");
             dn.push(DnType::OrganizationName, "Project R");
@@ -368,11 +400,15 @@ impl CertAuthority {
                 KeyUsagePurpose::DigitalSignature,
                 KeyUsagePurpose::CrlSign,
             ];
-            let cert = params.self_signed(&key).map_err(|e| format!("sign Root CA: {e}"))?;
+            let cert = params
+                .self_signed(&key)
+                .map_err(|e| format!("sign Root CA: {e}"))?;
             let pem = cert.pem();
             let key_pem = key.serialize_pem();
-            fs::write(&cert_path, &pem).map_err(|e| format!("write {}: {e}", cert_path.display()))?;
-            fs::write(&key_path, &key_pem).map_err(|e| format!("write {}: {e}", key_path.display()))?;
+            fs::write(&cert_path, &pem)
+                .map_err(|e| format!("write {}: {e}", cert_path.display()))?;
+            fs::write(&key_path, &key_pem)
+                .map_err(|e| format!("write {}: {e}", key_path.display()))?;
             (pem, cert, key)
         };
         Ok(Arc::new(Self {
@@ -394,7 +430,11 @@ impl CertAuthority {
     /// Issue (and cache) a server certificate for one SNI host name.
     pub fn leaf_for(&self, host: &str) -> Result<Arc<CertifiedKey>, String> {
         let sni = host.trim().trim_end_matches('.').to_ascii_lowercase();
-        let sni = if sni.is_empty() { "projectr.local".to_string() } else { sni };
+        let sni = if sni.is_empty() {
+            "projectr.local".to_string()
+        } else {
+            sni
+        };
         if let Some(found) = self.leaf_cache.lock().unwrap().get(&sni) {
             return Ok(found.clone());
         }
@@ -408,25 +448,36 @@ impl CertAuthority {
             "*.fortnite.com".to_string(),
         ];
         if let Some((first, _)) = sni.split_once('.') {
-            sans.push(format!("*.{first}") );
+            sans.push(format!("*.{first}"));
         }
         let mut params = CertificateParams::new(sans).map_err(|e| format!("leaf params: {e}"))?;
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, sni.clone());
         dn.push(DnType::OrganizationName, "Project R");
         params.distinguished_name = dn;
-        params.key_usages = vec![KeyUsagePurpose::DigitalSignature, KeyUsagePurpose::KeyEncipherment];
+        params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyEncipherment,
+        ];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let cert = {
-            let guard = self.issuer.lock().map_err(|_| "Root CA lock poisoned".to_string())?;
-            params.signed_by(&key, &guard.0, &guard.1).map_err(|e| format!("leaf sign: {e}"))?
+            let guard = self
+                .issuer
+                .lock()
+                .map_err(|_| "Root CA lock poisoned".to_string())?;
+            params
+                .signed_by(&key, &guard.0, &guard.1)
+                .map_err(|e| format!("leaf sign: {e}"))?
         };
         let cert_der = CertificateDer::from(cert.der().to_vec());
         let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
         let signing_key = rustls::crypto::ring::sign::any_supported_type(&key_der)
             .map_err(|e| format!("leaf signing key: {e}"))?;
         let certified = Arc::new(CertifiedKey::new(vec![cert_der], signing_key));
-        self.leaf_cache.lock().unwrap().insert(sni, certified.clone());
+        self.leaf_cache
+            .lock()
+            .unwrap()
+            .insert(sni, certified.clone());
         Ok(certified)
     }
 }
@@ -454,7 +505,10 @@ impl ResolvesServerCert for CaCertResolver {
     }
 }
 
-pub fn build_tls_server_config(ca: Arc<CertAuthority>) -> Result<Arc<rustls::ServerConfig>, String> {
+#[allow(deprecated)] // rustls ring provider is pinned by the workspace rustls version.
+pub fn build_tls_server_config(
+    ca: Arc<CertAuthority>,
+) -> Result<Arc<rustls::ServerConfig>, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -544,13 +598,19 @@ pub async fn spawn_dns_server(
     lan_ip: Ipv4Addr,
     upstream: SocketAddr,
 ) -> Result<JoinHandle<()>, String> {
-    let socket = UdpSocket::bind(bind).await.map_err(|e| format!("bind DNS {bind}: {e}"))?;
+    let socket = UdpSocket::bind(bind)
+        .await
+        .map_err(|e| format!("bind DNS {bind}: {e}"))?;
     Ok(tokio::spawn(async move {
         let mut buf = vec![0u8; 1500];
         loop {
-            let Ok((len, peer)) = socket.recv_from(&mut buf).await else { break };
+            let Ok((len, peer)) = socket.recv_from(&mut buf).await else {
+                break;
+            };
             let query = buf[..len].to_vec();
-            let Some((name, _, _, _)) = parse_dns_question(&query) else { continue };
+            let Some((name, _, _, _)) = parse_dns_question(&query) else {
+                continue;
+            };
             if is_epic_host(&name) {
                 if let Some(reply) = build_dns_a_response(&query, lan_ip, 60) {
                     let _ = socket.send_to(&reply, peer).await;
@@ -558,7 +618,9 @@ pub async fn spawn_dns_server(
                 continue;
             }
             // Forward non-Epic queries upstream so console network checks still work.
-            let Ok(up) = UdpSocket::bind("0.0.0.0:0").await else { continue };
+            let Ok(up) = UdpSocket::bind("0.0.0.0:0").await else {
+                continue;
+            };
             if up.connect(upstream).await.is_err() {
                 let _ = socket.send_to(&build_dns_error(&query, 2), peer).await;
                 continue;
@@ -637,7 +699,10 @@ async fn read_http_request_head<S: AsyncReadExt + Unpin>(stream: &mut S) -> io::
             return Ok(buf);
         }
         if buf.len() > 64 * 1024 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "HTTP header too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "HTTP header too large",
+            ));
         }
         let n = stream.read(&mut chunk).await?;
         if n == 0 {
@@ -665,7 +730,9 @@ async fn read_full_request<S: AsyncReadExt + Unpin>(stream: &mut S) -> io::Resul
         }
     }
     let body_start = split + 4;
-    let mut remaining = content_length.min(8 * 1024 * 1024).saturating_sub(buf.len() - body_start);
+    let mut remaining = content_length
+        .min(8 * 1024 * 1024)
+        .saturating_sub(buf.len() - body_start);
     let mut chunk = [0u8; 4096];
     while remaining > 0 {
         let want = remaining.min(chunk.len());
@@ -708,7 +775,11 @@ async fn serve_tls(stream: TcpStream, tls_config: Arc<rustls::ServerConfig>, bac
             return;
         }
     };
-    let host = start.client_hello().server_name().unwrap_or("projectr.local").to_string();
+    let host = start
+        .client_hello()
+        .server_name()
+        .unwrap_or("projectr.local")
+        .to_string();
     let mut tls = match start.into_stream(tls_config).await {
         Ok(stream) => stream,
         Err(err) => {
@@ -716,10 +787,11 @@ async fn serve_tls(stream: TcpStream, tls_config: Arc<rustls::ServerConfig>, bac
             return;
         }
     };
-    let request = match tokio::time::timeout(Duration::from_secs(10), read_full_request(&mut tls)).await {
-        Ok(Ok(req)) => req,
-        _ => return,
-    };
+    let request =
+        match tokio::time::timeout(Duration::from_secs(10), read_full_request(&mut tls)).await {
+            Ok(Ok(req)) => req,
+            _ => return,
+        };
     if request.is_empty() {
         return;
     }
@@ -744,7 +816,9 @@ async fn serve_plain(stream: &mut TcpStream, head: Vec<u8>, backend: SocketAddr)
     let split = match head.windows(4).position(|w| w == b"\r\n\r\n") {
         Some(idx) => idx,
         None => {
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n").await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                .await;
             return;
         }
     };
@@ -757,7 +831,9 @@ async fn serve_plain(stream: &mut TcpStream, head: Vec<u8>, backend: SocketAddr)
     }
     let mut request = head;
     let body_have = request.len().saturating_sub(split + 4);
-    let mut remaining = content_length.min(8 * 1024 * 1024).saturating_sub(body_have);
+    let mut remaining = content_length
+        .min(8 * 1024 * 1024)
+        .saturating_sub(body_have);
     let mut chunk = [0u8; 4096];
     while remaining > 0 {
         let want = remaining.min(chunk.len());
@@ -782,7 +858,11 @@ async fn serve_plain(stream: &mut TcpStream, head: Vec<u8>, backend: SocketAddr)
     }
 }
 
-async fn handle_connection(stream: TcpStream, backend: SocketAddr, tls_config: Arc<rustls::ServerConfig>) {
+async fn handle_connection(
+    stream: TcpStream,
+    backend: SocketAddr,
+    tls_config: Arc<rustls::ServerConfig>,
+) {
     let mut peek = [0u8; 16];
     let n = match tokio::time::timeout(Duration::from_secs(5), stream.peek(&mut peek)).await {
         Ok(Ok(n)) if n > 0 => n,
@@ -794,13 +874,22 @@ async fn handle_connection(stream: TcpStream, backend: SocketAddr, tls_config: A
         return;
     }
     let mut stream = stream;
-    let head = match tokio::time::timeout(Duration::from_secs(10), read_http_request_head(&mut stream)).await {
-        Ok(Ok(head)) => head,
-        _ => return,
-    };
+    let head =
+        match tokio::time::timeout(Duration::from_secs(10), read_http_request_head(&mut stream))
+            .await
+        {
+            Ok(Ok(head)) => head,
+            _ => return,
+        };
     if head.starts_with(b"CONNECT ") {
         // Explicit proxy tunnel: answer, then terminate TLS inside the tunnel.
-        if stream.write_all(b"HTTP/1.1 200 Connection established\r\nProxy-Agent: ProjectR-Bridge\r\n\r\n").await.is_err() {
+        if stream
+            .write_all(
+                b"HTTP/1.1 200 Connection established\r\nProxy-Agent: ProjectR-Bridge\r\n\r\n",
+            )
+            .await
+            .is_err()
+        {
             return;
         }
         serve_tls(stream, tls_config, backend).await;
@@ -820,7 +909,9 @@ pub async fn spawn_ingress_bridge(
     ca: Arc<CertAuthority>,
     label: &'static str,
 ) -> Result<JoinHandle<()>, String> {
-    let listener = TcpListener::bind(bind).await.map_err(|e| format!("bind {label} bridge {bind}: {e}"))?;
+    let listener = TcpListener::bind(bind)
+        .await
+        .map_err(|e| format!("bind {label} bridge {bind}: {e}"))?;
     let tls_config = build_tls_server_config(ca)?;
     Ok(tokio::spawn(async move {
         loop {
@@ -828,7 +919,11 @@ pub async fn spawn_ingress_bridge(
                 Ok((stream, _peer)) => {
                     let config = tls_config.clone();
                     tokio::spawn(async move {
-                        let _ = tokio::time::timeout(Duration::from_secs(30), handle_connection(stream, backend, config)).await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(30),
+                            handle_connection(stream, backend, config),
+                        )
+                        .await;
                     });
                 }
                 Err(err) => {
@@ -880,7 +975,9 @@ mod tests {
     #[test]
     fn epic_host_matching() {
         assert!(is_epic_host("ol.epicgames.com"));
-        assert!(is_epic_host("fortnite-public-service-prod11.ol.epicgames.com"));
+        assert!(is_epic_host(
+            "fortnite-public-service-prod11.ol.epicgames.com"
+        ));
         assert!(is_epic_host("api.epicgames.dev"));
         assert!(is_epic_host("www.fortnite.com."));
         assert!(!is_epic_host("evil-epicgames.com"));
@@ -907,7 +1004,10 @@ mod tests {
         assert_eq!(&reply[2..4], &[0x81, 0x80]);
         assert_eq!(u16::from_be_bytes([reply[6], reply[7]]), 1); // ANCOUNT
         assert_eq!(&reply[reply.len() - 4..], &[192, 168, 1, 50]);
-        assert_eq!(reply[reply.len() - 16..reply.len() - 4], [0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+        assert_eq!(
+            reply[reply.len() - 16..reply.len() - 4],
+            [0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]
+        );
     }
 
     #[test]
@@ -920,53 +1020,145 @@ mod tests {
 
     #[test]
     fn plans_cover_all_targets() {
-        let win = build_connection_plan("windows_pc", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        let win = build_connection_plan(
+            "windows_pc",
+            "192.168.1.50",
+            3551,
+            3552,
+            3553,
+            7777,
+            "192.168.1.50",
+        )
+        .unwrap();
         assert_eq!(win.transport, "native_dll");
-        assert!(win.launch_args.iter().any(|a| a.contains("-saveddirsuffix=ProjectR")));
+        assert!(win
+            .launch_args
+            .iter()
+            .any(|a| a.contains("-saveddirsuffix=ProjectR")));
         assert!(win.environment.contains_key("PROJECTR_PLATFORM"));
 
-        let vm = build_connection_plan("vm", "127.0.0.1", 3551, 3552, 3553, 7777, "127.0.0.1").unwrap();
+        let vm =
+            build_connection_plan("vm", "127.0.0.1", 3551, 3552, 3553, 7777, "127.0.0.1").unwrap();
         assert_eq!(vm.target, "virtual_machine");
         assert_eq!(vm.platform, "virtual_machine");
         assert_eq!(vm.transport, "native_dll_vm");
-        assert_eq!(vm.environment.get("PROJECTR_PLATFORM").unwrap(), "virtual_machine");
+        assert_eq!(
+            vm.environment.get("PROJECTR_PLATFORM").unwrap(),
+            "virtual_machine"
+        );
         assert_eq!(vm.environment.get("PROJECTR_PERF_PROFILE").unwrap(), "vm");
-        let vm_alias = build_connection_plan("virtualbox", "127.0.0.1", 3551, 3552, 3553, 7777, "127.0.0.1").unwrap();
+        let vm_alias = build_connection_plan(
+            "virtualbox",
+            "127.0.0.1",
+            3551,
+            3552,
+            3553,
+            7777,
+            "127.0.0.1",
+        )
+        .unwrap();
         assert_eq!(vm_alias.target, "virtual_machine");
 
-        let linux = build_connection_plan("steam_deck", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
-        assert!(linux.environment.get("WINEDLLOVERRIDES").unwrap().contains("ProjectR_Hook,ProjectR_GS=n,b"));
+        let linux = build_connection_plan(
+            "steam_deck",
+            "192.168.1.50",
+            3551,
+            3552,
+            3553,
+            7777,
+            "192.168.1.50",
+        )
+        .unwrap();
+        assert!(linux
+            .environment
+            .get("WINEDLLOVERRIDES")
+            .unwrap()
+            .contains("ProjectR_Hook,ProjectR_GS=n,b"));
         assert_eq!(linux.platform, "linux_steam_deck");
 
-        let mac = build_connection_plan("apple_silicon", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        let mac = build_connection_plan(
+            "apple_silicon",
+            "192.168.1.50",
+            3551,
+            3552,
+            3553,
+            7777,
+            "192.168.1.50",
+        )
+        .unwrap();
         assert_eq!(mac.platform, "mac_apple_silicon");
         assert_eq!(mac.environment.get("CX_BOTTLE").unwrap(), "ProjectR");
 
-        let xbox = build_connection_plan("xbox_dev_mode", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        let xbox = build_connection_plan(
+            "xbox_dev_mode",
+            "192.168.1.50",
+            3551,
+            3552,
+            3553,
+            7777,
+            "192.168.1.50",
+        )
+        .unwrap();
         assert_eq!(xbox.mode, "console");
         assert_eq!(xbox.root_ca_file, "ProjectR_RootCA.crt");
-        assert!(xbox.dns_overrides.iter().any(|d| d.host == "ol.epicgames.com" && d.ip == "192.168.1.50"));
+        assert!(xbox
+            .dns_overrides
+            .iter()
+            .any(|d| d.host == "ol.epicgames.com" && d.ip == "192.168.1.50"));
         assert!(!xbox.hosts_lines.is_empty());
 
-        let ps = build_connection_plan("ps5", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        let ps = build_connection_plan(
+            "ps5",
+            "192.168.1.50",
+            3551,
+            3552,
+            3553,
+            7777,
+            "192.168.1.50",
+        )
+        .unwrap();
         assert_eq!(ps.mode, "console");
         assert_eq!(ps.transport, "proxy_dns_payload");
         assert!(ps.dns_overrides.iter().any(|d| d.host == "fortnite.com"));
 
-        let ios = build_connection_plan("ios_ch1_s3", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        let ios = build_connection_plan(
+            "ios_ch1_s3",
+            "192.168.1.50",
+            3551,
+            3552,
+            3553,
+            7777,
+            "192.168.1.50",
+        )
+        .unwrap();
         assert_eq!(ios.target, "ios");
         assert_eq!(ios.platform, "ios");
         assert_eq!(ios.mode, "console");
         assert_eq!(ios.transport, "wifi_proxy_ipa");
         assert_eq!(ios.environment.get("PROJECTR_PLATFORM").unwrap(), "ios");
-        assert!(ios.dns_overrides.iter().any(|d| d.host == "ol.epicgames.com" && d.ip == "192.168.1.50"));
+        assert!(ios
+            .dns_overrides
+            .iter()
+            .any(|d| d.host == "ol.epicgames.com" && d.ip == "192.168.1.50"));
 
-        let android = build_connection_plan("android", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        let android = build_connection_plan(
+            "android",
+            "192.168.1.50",
+            3551,
+            3552,
+            3553,
+            7777,
+            "192.168.1.50",
+        )
+        .unwrap();
         assert_eq!(android.target, "android");
         assert_eq!(android.platform, "android");
         assert_eq!(android.mode, "console");
         assert_eq!(android.transport, "wifi_proxy_apk");
-        assert_eq!(android.environment.get("PROJECTR_PLATFORM").unwrap(), "android");
+        assert_eq!(
+            android.environment.get("PROJECTR_PLATFORM").unwrap(),
+            "android"
+        );
         assert!(!android.hosts_lines.is_empty());
 
         assert!(build_connection_plan("dreamcast", "127.0.0.1", 1, 2, 3, 4, "127.0.0.1").is_err());
@@ -992,8 +1184,12 @@ mod tests {
         assert!(dir.join(ROOT_CA_FILE).exists());
         assert!(dir.join(ROOT_CA_KEY_FILE).exists());
         // Leaf generation for an Epic host succeeds and is cached.
-        let leaf1 = ca1.leaf_for("fortnite-public-service-prod11.ol.epicgames.com").unwrap();
-        let leaf2 = ca1.leaf_for("fortnite-public-service-prod11.ol.epicgames.com").unwrap();
+        let leaf1 = ca1
+            .leaf_for("fortnite-public-service-prod11.ol.epicgames.com")
+            .unwrap();
+        let leaf2 = ca1
+            .leaf_for("fortnite-public-service-prod11.ol.epicgames.com")
+            .unwrap();
         assert!(Arc::ptr_eq(&leaf1, &leaf2));
         // Reloading from disk yields the same Root CA PEM.
         let ca2 = CertAuthority::load_or_create(&dir).unwrap();
@@ -1009,7 +1205,9 @@ mod tests {
         let backend_addr = backend_listener.local_addr().unwrap();
         tokio::spawn(async move {
             loop {
-                let Ok((mut sock, _)) = backend_listener.accept().await else { break };
+                let Ok((mut sock, _)) = backend_listener.accept().await else {
+                    break;
+                };
                 let mut buf = vec![0u8; 4096];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
                 let text = String::from_utf8_lossy(&buf[..n]).to_string();
@@ -1024,19 +1222,23 @@ mod tests {
             }
         });
 
-        let dir = std::env::temp_dir().join(format!("projectr_bridge_tls_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_bridge_tls_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let ca = CertAuthority::load_or_create(&dir).unwrap();
         let bridge_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let bridge_addr = bridge_listener.local_addr().unwrap();
         drop(bridge_listener);
-        let handle = spawn_ingress_bridge(bridge_addr, backend_addr, ca.clone(), "test").await.unwrap();
+        let handle = spawn_ingress_bridge(bridge_addr, backend_addr, ca.clone(), "test")
+            .await
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(80)).await;
 
         // TLS client trusting only ProjectR_RootCA.crt.
         let mut roots = rustls::RootCertStore::empty();
         let ca_der = rustls_pem_cert(ca.root_ca_pem());
         roots.add(ca_der).unwrap();
+        #[allow(deprecated)] // rustls ring provider is pinned by the workspace rustls version.
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let client_cfg = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -1045,19 +1247,28 @@ mod tests {
             .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
         let tcp = TcpStream::connect(bridge_addr).await.unwrap();
-        let server_name = ServerName::try_from("fortnite-public-service-prod11.ol.epicgames.com").unwrap();
-        let mut tls = connector.connect(server_name, tcp).await.expect("TLS handshake must trust the generated Root CA");
+        let server_name =
+            ServerName::try_from("fortnite-public-service-prod11.ol.epicgames.com").unwrap();
+        let mut tls = connector
+            .connect(server_name, tcp)
+            .await
+            .expect("TLS handshake must trust the generated Root CA");
         tls.write_all(b"GET /fortnite/api/versioncheck HTTP/1.1\r\nHost: fortnite-public-service-prod11.ol.epicgames.com\r\n\r\n").await.unwrap();
         let mut response = Vec::new();
         let mut chunk = [0u8; 1024];
         loop {
             let n = tls.read(&mut chunk).await.unwrap_or(0);
-            if n == 0 { break; }
+            if n == 0 {
+                break;
+            }
             response.extend_from_slice(&chunk[..n]);
         }
         let text = String::from_utf8_lossy(&response);
         assert!(text.contains("200 OK"), "{text}");
-        assert!(text.contains("GET /fortnite/api/versioncheck HTTP/1.1"), "{text}");
+        assert!(
+            text.contains("GET /fortnite/api/versioncheck HTTP/1.1"),
+            "{text}"
+        );
 
         // Plain HTTP proxy request through the same listener.
         let mut plain = TcpStream::connect(bridge_addr).await.unwrap();
@@ -1082,7 +1293,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join("");
         use base64::Engine;
-        let der = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
         CertificateDer::from(der)
     }
 
@@ -1096,7 +1309,9 @@ mod tests {
             if let Ok((n, peer)) = upstream.recv_from(&mut buf).await {
                 if let Some(q) = parse_dns_question(&buf[..n]) {
                     let _ = q;
-                    if let Some(reply) = build_dns_a_response(&buf[..n], Ipv4Addr::new(10, 9, 8, 7), 30) {
+                    if let Some(reply) =
+                        build_dns_a_response(&buf[..n], Ipv4Addr::new(10, 9, 8, 7), 30)
+                    {
                         let _ = upstream.send_to(&reply, peer).await;
                     }
                 }
@@ -1106,11 +1321,26 @@ mod tests {
         let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let dns_addr = probe.local_addr().unwrap();
         drop(probe);
-        let handle = spawn_dns_server(dns_addr, Ipv4Addr::new(192, 168, 1, 50), upstream_addr).await.unwrap();
+        let handle = spawn_dns_server(dns_addr, Ipv4Addr::new(192, 168, 1, 50), upstream_addr)
+            .await
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(60)).await;
 
         let make_query = |id: u16, name: &str| {
-            let mut q = vec![(id >> 8) as u8, id as u8, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+            let mut q = vec![
+                (id >> 8) as u8,
+                id as u8,
+                0x01,
+                0x00,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ];
             for label in name.split('.') {
                 q.push(label.len() as u8);
                 q.extend_from_slice(label.as_bytes());
@@ -1122,14 +1352,37 @@ mod tests {
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         client.connect(dns_addr).await.unwrap();
 
-        client.send(&make_query(0x1111, "fortnite-public-service-prod11.ol.epicgames.com")).await.unwrap();
+        client
+            .send(&make_query(
+                0x1111,
+                "fortnite-public-service-prod11.ol.epicgames.com",
+            ))
+            .await
+            .unwrap();
         let mut buf = [0u8; 512];
-        let n = tokio::time::timeout(Duration::from_secs(2), client.recv(&mut buf)).await.unwrap().unwrap();
-        assert_eq!(&buf[n - 4..n], &[192, 168, 1, 50], "Epic host must resolve to LAN IP");
+        let n = tokio::time::timeout(Duration::from_secs(2), client.recv(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            &buf[n - 4..n],
+            &[192, 168, 1, 50],
+            "Epic host must resolve to LAN IP"
+        );
 
-        client.send(&make_query(0x2222, "example.com")).await.unwrap();
-        let n = tokio::time::timeout(Duration::from_secs(3), client.recv(&mut buf)).await.unwrap().unwrap();
-        assert_eq!(&buf[n - 4..n], &[10, 9, 8, 7], "non-Epic host must be forwarded upstream");
+        client
+            .send(&make_query(0x2222, "example.com"))
+            .await
+            .unwrap();
+        let n = tokio::time::timeout(Duration::from_secs(3), client.recv(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            &buf[n - 4..n],
+            &[10, 9, 8, 7],
+            "non-Epic host must be forwarded upstream"
+        );
         handle.abort();
     }
 }

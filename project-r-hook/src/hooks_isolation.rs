@@ -1,10 +1,10 @@
 pub fn rewrite_mutex_name(name: &str) -> String {
     if name.starts_with("ProjectR_") {
         name.to_string()
-    } else if name.starts_with("Global\\") {
-        format!("Global\\ProjectR_{}", &name[7..])
-    } else if name.starts_with("Local\\") {
-        format!("Local\\ProjectR_{}", &name[6..])
+    } else if let Some(rest) = name.strip_prefix("Global\\") {
+        format!("Global\\ProjectR_{rest}")
+    } else if let Some(rest) = name.strip_prefix("Local\\") {
+        format!("Local\\ProjectR_{rest}")
     } else {
         format!("ProjectR_{name}")
     }

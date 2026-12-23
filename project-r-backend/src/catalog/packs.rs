@@ -153,14 +153,33 @@ fn item_grant(template_id: &str, quantity: i64, attributes: Value) -> Value {
     })
 }
 
-/// Serialize active packs into Fortnite `/storefront/v2/catalog` entries.
+/// Serialize active packs into Fortnite `/storefront/v2/catalog` entries using
+/// the default (latest) era.
+#[allow(dead_code)]
 pub fn build_storefront_catalog_entries(force_all: bool) -> Vec<Value> {
+    let era = project_r_shared::eras::EraCapabilities::for_version("44.10");
+    build_storefront_catalog_entries_for_era(force_all, &era)
+}
+
+/// Era-filtered pack entries. Cosmetic grants unsupported by the client build
+/// (for example Kicks/Cars on v12.41) are excluded before counting, and
+/// `itemCount`/`item_count` equals `itemGrants.len()` exactly.
+pub fn build_storefront_catalog_entries_for_era(
+    force_all: bool,
+    era: &project_r_shared::eras::EraCapabilities,
+) -> Vec<Value> {
     get_active_special_packs(force_all)
         .into_iter()
-        .map(|pack| {
+        .filter_map(|pack| {
+            let mut seen = std::collections::BTreeSet::new();
             let mut item_grants: Vec<Value> = pack
                 .rewards
                 .iter()
+                .filter(|reward| {
+                    !reward.template_id.trim().is_empty()
+                        && era.supports_template_id(&reward.template_id)
+                        && seen.insert(reward.template_id.clone())
+                })
                 .map(|reward| {
                     item_grant(
                         &reward.template_id,
@@ -180,7 +199,10 @@ pub fn build_storefront_catalog_entries(force_all: bool) -> Vec<Value> {
                 .iter()
                 .map(|grant| {
                     let template = grant["templateId"].as_str().unwrap_or_default();
-                    let item_id = template.split_once(':').map(|(_, id)| id).unwrap_or(template);
+                    let item_id = template
+                        .split_once(':')
+                        .map(|(_, id)| id)
+                        .unwrap_or(template);
                     json!({
                         "itemType": template,
                         "itemId": item_id,
@@ -188,7 +210,11 @@ pub fn build_storefront_catalog_entries(force_all: bool) -> Vec<Value> {
                     })
                 })
                 .collect();
-            json!({
+            let item_count = item_grants.len();
+            if item_count == 0 {
+                return None;
+            }
+            Some(json!({
                 "offerId": pack.offer_id,
                 "devName": pack.offer_id,
                 "offerType": "Static",
@@ -217,6 +243,8 @@ pub fn build_storefront_catalog_entries(force_all: bool) -> Vec<Value> {
                 "vbucksBonus": pack.vbucks_bonus,
                 "itemGrants": item_grants,
                 "items": items,
+                "itemCount": item_count,
+                "item_count": item_count,
                 "attributes": {
                     "sectionId": SPECIAL_OFFERS_SECTION,
                     "tabId": SPECIAL_OFFERS_SECTION,
@@ -234,7 +262,7 @@ pub fn build_storefront_catalog_entries(force_all: bool) -> Vec<Value> {
                 "groupPriority": 0,
                 "gifted": false,
                 "refundable": false,
-            })
+            }))
         })
         .collect()
 }
@@ -398,15 +426,38 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_config(tag: &str) -> (PathBuf, ProjectRConfig) {
-        let dir = std::env::temp_dir().join(format!(
-            "projectr-packs-{tag}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("projectr-packs-{tag}-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut cfg = ProjectRConfig::default();
         cfg.storage.database_dir = dir.display().to_string();
         cfg.storage.database_file = dir.join("vault.redb").display().to_string();
         (dir, cfg)
+    }
+
+    #[test]
+    fn pack_counts_match_valid_item_grants_on_legacy_era() {
+        let old_era = project_r_shared::eras::EraCapabilities::for_version("12.41");
+        let entries = build_storefront_catalog_entries_for_era(true, &old_era);
+        assert!(!entries.is_empty());
+        for entry in &entries {
+            let grants = entry["itemGrants"].as_array().expect("itemGrants");
+            assert_eq!(entry["itemCount"].as_u64(), Some(grants.len() as u64));
+            assert_eq!(entry["item_count"].as_u64(), Some(grants.len() as u64));
+            let mut seen = std::collections::BTreeSet::new();
+            for grant in grants {
+                let tid = grant["templateId"].as_str().expect("templateId");
+                assert!(!tid.trim().is_empty(), "empty grant in storefront");
+                assert!(seen.insert(tid.to_string()), "duplicate grant {tid}");
+                assert!(
+                    tid == "Currency:MtxPurchased" || old_era.supports_template_id(tid),
+                    "unsupported grant {tid} leaked on 12.41"
+                );
+            }
+            let items = entry["items"].as_array().expect("items");
+            assert_eq!(items.len(), grants.len());
+            assert!(entry.get("vbucksBonus").is_some());
+        }
     }
 
     #[test]
@@ -436,7 +487,9 @@ mod tests {
             assert!(athena
                 .items
                 .contains_key("AthenaCharacter:CID_017_Athena_Commando_M"));
-            assert!(athena.items.contains_key("AthenaBackpack:BID_004_BlackKnight"));
+            assert!(athena
+                .items
+                .contains_key("AthenaBackpack:BID_004_BlackKnight"));
             assert!(athena
                 .items
                 .contains_key("AthenaPickaxe:Pickaxe_ID_013_Teslacoil"));
@@ -445,10 +498,7 @@ mod tests {
                 first.profiles["common_core"].items["Currency:MtxPurchased"].quantity,
                 1000
             );
-            assert_eq!(
-                first.claimed_special_packs[FIRST_TIME_JOIN_PACK_ID].timestamp() > 0,
-                true
-            );
+            assert!(first.claimed_special_packs[FIRST_TIME_JOIN_PACK_ID].timestamp() > 0);
 
             let second = store
                 .mutate_account("newbie", |vault| {
@@ -463,7 +513,9 @@ mod tests {
         let reloaded = store
             .get_or_create_account("newbie", "Newbie")
             .expect("reload account");
-        assert!(reloaded.claimed_special_packs.contains_key(FIRST_TIME_JOIN_PACK_ID));
+        assert!(reloaded
+            .claimed_special_packs
+            .contains_key(FIRST_TIME_JOIN_PACK_ID));
         assert_eq!(reloaded.vbucks, 1000);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
@@ -493,7 +545,9 @@ mod tests {
             .expect("insufficient claim");
         assert_eq!(poor.vbucks, 500);
         assert!(!poor.claimed_special_packs.contains_key(CHRISTMAS_PACK_ID));
-        assert!(!poor.profiles["athena"].items.contains_key(GIFT_BOX_TEMPLATE));
+        assert!(!poor.profiles["athena"]
+            .items
+            .contains_key(GIFT_BOX_TEMPLATE));
 
         // V-Bucks >= 1200: succeeds, nets the 600 bonus (1500 - 1200 + 600).
         let paid = store
@@ -518,8 +572,7 @@ mod tests {
             .expect("gift box lootList");
         assert!(loot
             .iter()
-            .any(|entry| entry["itemType"] == "Currency:MtxPurchased"
-                && entry["quantity"] == 600));
+            .any(|entry| entry["itemType"] == "Currency:MtxPurchased" && entry["quantity"] == 600));
         assert_eq!(
             paid.profiles["common_core"].items["Currency:MtxPurchased"].quantity,
             900
@@ -555,7 +608,9 @@ mod tests {
             vault.profiles["common_core"].items["Currency:MtxPurchased"].quantity,
             vault.vbucks
         );
-        assert!(vault.profiles["athena"].items.contains_key(GIFT_BOX_TEMPLATE));
+        assert!(vault.profiles["athena"]
+            .items
+            .contains_key(GIFT_BOX_TEMPLATE));
         assert!(!claim_special_pack(&mut vault, "collector", &new_year));
     }
 
@@ -575,7 +630,11 @@ mod tests {
         assert_eq!(ids(dec23), vec![FIRST_TIME_JOIN_PACK_ID, CHRISTMAS_PACK_ID]);
         assert_eq!(
             ids(dec29),
-            vec![FIRST_TIME_JOIN_PACK_ID, CHRISTMAS_PACK_ID, NEW_YEARS_PACK_ID]
+            vec![
+                FIRST_TIME_JOIN_PACK_ID,
+                CHRISTMAS_PACK_ID,
+                NEW_YEARS_PACK_ID
+            ]
         );
         assert_eq!(ids(jan3), vec![FIRST_TIME_JOIN_PACK_ID, NEW_YEARS_PACK_ID]);
         assert_eq!(ids(feb1), vec![FIRST_TIME_JOIN_PACK_ID]);
@@ -602,7 +661,9 @@ mod tests {
             assert_eq!(entry["TileSize"], "DoubleWide");
             assert_eq!(entry["SectionId"], "SpecialOffers");
             let grants = entry["itemGrants"].as_array().unwrap();
-            assert!(grants.iter().any(|g| g["templateId"] == "Currency:MtxPurchased"));
+            assert!(grants
+                .iter()
+                .any(|g| g["templateId"] == "Currency:MtxPurchased"));
         }
         let winter = entries
             .iter()

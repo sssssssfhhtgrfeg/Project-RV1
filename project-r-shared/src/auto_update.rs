@@ -298,7 +298,10 @@ fn walk_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
-            if matches!(name.as_str(), ".git" | "node_modules" | "target" | "__pycache__") {
+            if matches!(
+                name.as_str(),
+                ".git" | "node_modules" | "target" | "__pycache__"
+            ) {
                 continue;
             }
             walk_files(&path, depth + 1, out);
@@ -339,7 +342,8 @@ pub fn is_aes_key_file(name: &str) -> bool {
     lower == "aes_keys.json"
         || lower == "aeskeys.json"
         || lower.ends_with(".aes")
-        || (lower.starts_with("clientsettings") && (lower.ends_with(".ini") || lower.ends_with(".json")))
+        || (lower.starts_with("clientsettings")
+            && (lower.ends_with(".ini") || lower.ends_with(".json")))
 }
 
 fn is_hex_byte(b: u8) -> bool {
@@ -370,7 +374,7 @@ fn decode_base64_key(text: &str) -> Option<[u8; 32]> {
     }
     let mut out = [0u8; 32];
     let mut written = 0usize;
-    for chunk in values.chunks_exact(4) {
+    for chunk in values.as_chunks::<4>().0 {
         let triple = ((chunk[0] as u32) << 18)
             | ((chunk[1] as u32) << 12)
             | ((chunk[2] as u32) << 6)
@@ -389,11 +393,11 @@ fn decode_base64_key(text: &str) -> Option<[u8; 32]> {
 pub fn extract_aes_keys(bytes: &[u8]) -> Vec<[u8; 32]> {
     let mut keys: Vec<[u8; 32]> = Vec::new();
     let push_hex = |hex: &[u8], keys: &mut Vec<[u8; 32]>| {
-        if hex.len() >= 64 && hex.len() % 64 == 0 {
-            for chunk in hex.chunks_exact(64) {
+        if hex.len() >= 64 && hex.len().is_multiple_of(64) {
+            for chunk in hex.as_chunks::<64>().0 {
                 let mut key = [0u8; 32];
                 let mut ok = true;
-                for (i, pair) in chunk.chunks_exact(2).enumerate() {
+                for (i, pair) in chunk.as_chunks::<2>().0.iter().enumerate() {
                     let hi = (pair[0] as char).to_digit(16);
                     let lo = (pair[1] as char).to_digit(16);
                     match (hi, lo) {
@@ -500,7 +504,11 @@ fn read_scan_sample(path: &Path, size: u64) -> Vec<u8> {
         return read_bounded(path, 0, size as usize);
     }
     let mut out = read_bounded(path, 0, HALF_SCAN_BYTES as usize);
-    let tail = read_bounded(path, size.saturating_sub(HALF_SCAN_BYTES), HALF_SCAN_BYTES as usize);
+    let tail = read_bounded(
+        path,
+        size.saturating_sub(HALF_SCAN_BYTES),
+        HALF_SCAN_BYTES as usize,
+    );
     out.extend_from_slice(&tail);
     out
 }
@@ -564,7 +572,10 @@ fn extract_utf16le_runs(bytes: &[u8]) -> Vec<String> {
 
 fn normalize_identifier(token: &str) -> &str {
     let mut t = token.trim_matches(|c: char| {
-        matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | ']' | '[' | '{' | '}' | '<' | '>' | '=')
+        matches!(
+            c,
+            '"' | '\'' | ',' | ';' | ')' | '(' | ']' | '[' | '{' | '}' | '<' | '>' | '='
+        )
     });
     // Trim trailing punctuation that commonly follows paths in text.
     while t.ends_with('.') || t.ends_with('-') {
@@ -575,7 +586,9 @@ fn normalize_identifier(token: &str) -> &str {
 
 fn strip_asset_ext(token: &str) -> &str {
     let lower = token.to_ascii_lowercase();
-    for ext in [".uasset", ".uexp", ".ubulk", ".umap", ".json", ".ini", ".txt"] {
+    for ext in [
+        ".uasset", ".uexp", ".ubulk", ".umap", ".json", ".ini", ".txt",
+    ] {
         if lower.ends_with(ext) {
             return &token[..token.len() - ext.len()];
         }
@@ -634,37 +647,135 @@ fn classify_namespaced(left: &str, right: &str) -> Option<Candidate> {
         return None;
     }
     let (category, kind, prefix, _) = match left {
-        "AthenaCharacter" => (Category::Cosmetics, "AthenaCharacter", Some("AthenaCharacter"), false),
-        "AthenaBackpack" => (Category::Cosmetics, "AthenaBackpack", Some("AthenaBackpack"), false),
-        "AthenaPickaxe" => (Category::Cosmetics, "AthenaPickaxe", Some("AthenaPickaxe"), false),
-        "AthenaDance" => (Category::Cosmetics, "AthenaDance", Some("AthenaDance"), false),
-        "AthenaItemWrap" => (Category::Cosmetics, "AthenaItemWrap", Some("AthenaItemWrap"), false),
-        "AthenaGlider" => (Category::Cosmetics, "AthenaGlider", Some("AthenaGlider"), false),
-        "AthenaSkyDiveContrail" => (Category::Cosmetics, "AthenaSkyDiveContrail", Some("AthenaSkyDiveContrail"), false),
-        "CosmeticShoes" => (Category::Cosmetics, "CosmeticShoes", Some("CosmeticShoes"), false),
+        "AthenaCharacter" => (
+            Category::Cosmetics,
+            "AthenaCharacter",
+            Some("AthenaCharacter"),
+            false,
+        ),
+        "AthenaBackpack" => (
+            Category::Cosmetics,
+            "AthenaBackpack",
+            Some("AthenaBackpack"),
+            false,
+        ),
+        "AthenaPickaxe" => (
+            Category::Cosmetics,
+            "AthenaPickaxe",
+            Some("AthenaPickaxe"),
+            false,
+        ),
+        "AthenaDance" => (
+            Category::Cosmetics,
+            "AthenaDance",
+            Some("AthenaDance"),
+            false,
+        ),
+        "AthenaItemWrap" => (
+            Category::Cosmetics,
+            "AthenaItemWrap",
+            Some("AthenaItemWrap"),
+            false,
+        ),
+        "AthenaGlider" => (
+            Category::Cosmetics,
+            "AthenaGlider",
+            Some("AthenaGlider"),
+            false,
+        ),
+        "AthenaSkyDiveContrail" => (
+            Category::Cosmetics,
+            "AthenaSkyDiveContrail",
+            Some("AthenaSkyDiveContrail"),
+            false,
+        ),
+        "CosmeticShoes" => (
+            Category::Cosmetics,
+            "CosmeticShoes",
+            Some("CosmeticShoes"),
+            false,
+        ),
         "SparksSong" => (Category::Cosmetics, "SparksSong", Some("SparksSong"), false),
-        "CosmeticCompanion" => (Category::Cosmetics, "CosmeticCompanion", Some("CosmeticCompanion"), false),
-        "AthenaSeason" => (Category::Passes, "AthenaSeasonItemDefinition", Some("AthenaSeason"), false),
-        "AthenaSeasonItemDefinition" => (Category::Passes, "AthenaSeasonItemDefinition", Some("AthenaSeason"), false),
+        "CosmeticCompanion" => (
+            Category::Cosmetics,
+            "CosmeticCompanion",
+            Some("CosmeticCompanion"),
+            false,
+        ),
+        "AthenaSeason" => (
+            Category::Passes,
+            "AthenaSeasonItemDefinition",
+            Some("AthenaSeason"),
+            false,
+        ),
+        "AthenaSeasonItemDefinition" => (
+            Category::Passes,
+            "AthenaSeasonItemDefinition",
+            Some("AthenaSeason"),
+            false,
+        ),
         "FortCatalogOffer" => (Category::Storefront, "FortCatalogOffer", None, false),
         "FortMtxOfferData" => (Category::Storefront, "FortMtxOfferData", None, false),
-        "Weapon" | "WID" => (Category::Weapons, "UFortWeaponItemDefinition", Some("WorldItem"), false),
-        "UFortWeaponItemDefinition" => (Category::Weapons, "UFortWeaponItemDefinition", Some("WorldItem"), false),
-        "UFortWeaponRangedItemDefinition" => (Category::Weapons, "UFortWeaponItemDefinition", Some("WorldItem"), false),
-        "UFortWeaponMeleeItemDefinition" => (Category::Weapons, "UFortWeaponItemDefinition", Some("WorldItem"), false),
-        "UFortWorldItemDefinition" => (Category::Weapons, "UFortWorldItemDefinition", Some("WorldItem"), false),
+        "Weapon" | "WID" => (
+            Category::Weapons,
+            "UFortWeaponItemDefinition",
+            Some("WorldItem"),
+            false,
+        ),
+        "UFortWeaponItemDefinition" => (
+            Category::Weapons,
+            "UFortWeaponItemDefinition",
+            Some("WorldItem"),
+            false,
+        ),
+        "UFortWeaponRangedItemDefinition" => (
+            Category::Weapons,
+            "UFortWeaponItemDefinition",
+            Some("WorldItem"),
+            false,
+        ),
+        "UFortWeaponMeleeItemDefinition" => (
+            Category::Weapons,
+            "UFortWeaponItemDefinition",
+            Some("WorldItem"),
+            false,
+        ),
+        "UFortWorldItemDefinition" => (
+            Category::Weapons,
+            "UFortWorldItemDefinition",
+            Some("WorldItem"),
+            false,
+        ),
         "Vehicle" => (Category::Vehicles, "Vehicle", None, false),
-        "Sidekick" | "PetStimuliBank" | "SidekickData" | "UFortPetStimuliBank" => {
-            (Category::Sidekicks, "Sidekick", Some("CosmeticCompanion"), false)
-        }
+        "Sidekick" | "PetStimuliBank" | "SidekickData" | "UFortPetStimuliBank" => (
+            Category::Sidekicks,
+            "Sidekick",
+            Some("CosmeticCompanion"),
+            false,
+        ),
         "UFortAthenaAIBotCustomizationData" | "BotCustomization" | "AthenaAIBot" => {
             if right.to_ascii_lowercase().contains("boss") {
-                (Category::Bosses, "UFortAthenaAIBotCustomizationData", None, false)
+                (
+                    Category::Bosses,
+                    "UFortAthenaAIBotCustomizationData",
+                    None,
+                    false,
+                )
             } else {
-                (Category::Bots, "UFortAthenaAIBotCustomizationData", None, false)
+                (
+                    Category::Bots,
+                    "UFortAthenaAIBotCustomizationData",
+                    None,
+                    false,
+                )
             }
         }
-        "GameplayAbility" => (Category::Abilities, "GameplayAbility", Some("GameplayAbility"), false),
+        "GameplayAbility" => (
+            Category::Abilities,
+            "GameplayAbility",
+            Some("GameplayAbility"),
+            false,
+        ),
         _ => return None,
     };
     candidate(category, right, kind, prefix)
@@ -697,24 +808,28 @@ fn classify_token(raw_token: &str) -> Vec<Candidate> {
         let is_companion = lower.contains("companion_") || lower.contains("cosmeticcompanion:");
         let is_sidekick = lower.contains("sidekick_") || lower.contains("petstimulibank");
         if (is_companion || is_sidekick)
-            && !out.iter().any(|c| matches!(c.category, Category::Sidekicks))
+            && !out
+                .iter()
+                .any(|c| matches!(c.category, Category::Sidekicks))
         {
             let right_clean = normalize_identifier(right.split(':').next().unwrap_or(right));
             let id = right_clean
                 .split_once('_')
                 .map(|(_, rest)| rest.to_string())
                 .unwrap_or_else(|| right_clean.to_string());
-            if let Some(c) = candidate(Category::Sidekicks, &id, "Sidekick", Some("CosmeticCompanion")) {
+            if let Some(c) = candidate(
+                Category::Sidekicks,
+                &id,
+                "Sidekick",
+                Some("CosmeticCompanion"),
+            ) {
                 out.push(c);
             }
         }
     }
 
     // Asset paths: inspect each path segment as its own token.
-    let segments: Vec<&str> = token
-        .split(['/', '\\'])
-        .filter(|s| !s.is_empty())
-        .collect();
+    let segments: Vec<&str> = token.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
     let names: Vec<&str> = if segments.len() > 1 {
         segments
     } else {
@@ -754,7 +869,11 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
         ("EID_", "AthenaDance", "AthenaDance"),
         ("Wrap_", "AthenaItemWrap", "AthenaItemWrap"),
         ("Glider_", "AthenaGlider", "AthenaGlider"),
-        ("Contrail_", "AthenaSkyDiveContrail", "AthenaSkyDiveContrail"),
+        (
+            "Contrail_",
+            "AthenaSkyDiveContrail",
+            "AthenaSkyDiveContrail",
+        ),
         ("Shoes_", "CosmeticShoes", "CosmeticShoes"),
         ("SparksSong_", "SparksSong", "SparksSong"),
         ("Companion_", "CosmeticCompanion", "CosmeticCompanion"),
@@ -772,15 +891,26 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
         ("AthenaDance", "AthenaDance", "AthenaDance"),
         ("AthenaItemWrap", "AthenaItemWrap", "AthenaItemWrap"),
         ("AthenaGlider", "AthenaGlider", "AthenaGlider"),
-        ("AthenaSkyDiveContrail", "AthenaSkyDiveContrail", "AthenaSkyDiveContrail"),
+        (
+            "AthenaSkyDiveContrail",
+            "AthenaSkyDiveContrail",
+            "AthenaSkyDiveContrail",
+        ),
         ("CosmeticShoes", "CosmeticShoes", "CosmeticShoes"),
         ("SparksSong", "SparksSong", "SparksSong"),
-        ("CosmeticCompanion", "CosmeticCompanion", "CosmeticCompanion"),
+        (
+            "CosmeticCompanion",
+            "CosmeticCompanion",
+            "CosmeticCompanion",
+        ),
     ] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             // Avoid treating bare container folder names as items.
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
                 return candidate(Category::Cosmetics, seg, kind, Some(template_prefix));
             }
         }
@@ -803,20 +933,43 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
     for keyword in ["SeasonPass", "BattlePass", "RewardTrack"] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-                return candidate(Category::Passes, seg, "AthenaSeasonItemDefinition", Some("AthenaSeason"));
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
+                return candidate(
+                    Category::Passes,
+                    seg,
+                    "AthenaSeasonItemDefinition",
+                    Some("AthenaSeason"),
+                );
             }
         }
     }
-    if (seg.starts_with("Tier_") || seg.contains("_Tier_") || seg.ends_with("_Tier")) && seg.chars().any(|c| c.is_ascii_digit()) {
-        return candidate(Category::Passes, seg, "AthenaSeasonItemDefinition", Some("AthenaSeason"));
+    if (seg.starts_with("Tier_") || seg.contains("_Tier_") || seg.ends_with("_Tier"))
+        && seg.chars().any(|c| c.is_ascii_digit())
+    {
+        return candidate(
+            Category::Passes,
+            seg,
+            "AthenaSeasonItemDefinition",
+            Some("AthenaSeason"),
+        );
     }
 
     // ---- Storefront ----
-    for keyword in ["FortCatalogOffer", "FortMtxOfferData", "CatalogOffer", "Storefront"] {
+    for keyword in [
+        "FortCatalogOffer",
+        "FortMtxOfferData",
+        "CatalogOffer",
+        "Storefront",
+    ] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
                 let kind = if keyword == "FortMtxOfferData" {
                     "FortMtxOfferData"
                 } else {
@@ -826,7 +979,9 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
             }
         }
     }
-    if (seg.starts_with("Bundle_") || seg.contains("_Bundle") || seg.ends_with("Bundle") && seg.len() > 8)
+    if (seg.starts_with("Bundle_")
+        || seg.contains("_Bundle")
+        || seg.ends_with("Bundle") && seg.len() > 8)
         && seg.chars().any(|c| c.is_ascii_digit() || c == '_')
     {
         return candidate(Category::Storefront, seg, "FortCatalogOffer", None);
@@ -834,7 +989,12 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
 
     // ---- Weapons / world items ----
     if seg.starts_with("WID_") && seg.len() > 5 {
-        return candidate(Category::Weapons, seg, "UFortWeaponItemDefinition", Some("WorldItem"));
+        return candidate(
+            Category::Weapons,
+            seg,
+            "UFortWeaponItemDefinition",
+            Some("WorldItem"),
+        );
     }
     for keyword in [
         "UFortWeaponRangedItemDefinition",
@@ -845,7 +1005,10 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
     ] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
                 let kind = if keyword.contains("WorldItem") {
                     "UFortWorldItemDefinition"
                 } else {
@@ -857,10 +1020,17 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
     }
 
     // ---- Bots and bosses ----
-    for keyword in ["UFortAthenaAIBotCustomizationData", "BotCustomization", "AthenaAIBot"] {
+    for keyword in [
+        "UFortAthenaAIBotCustomizationData",
+        "BotCustomization",
+        "AthenaAIBot",
+    ] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
                 return candidate(
                     Category::Bots,
                     seg,
@@ -873,27 +1043,54 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
     if (seg.starts_with("Bot_") || seg.starts_with("Bot-") || seg.starts_with("BotCustomization_"))
         && seg.len() > 5
     {
-        return candidate(Category::Bots, seg, "UFortAthenaAIBotCustomizationData", None);
+        return candidate(
+            Category::Bots,
+            seg,
+            "UFortAthenaAIBotCustomizationData",
+            None,
+        );
     }
     if (seg.starts_with("Boss_") || seg.starts_with("BOSS_") || seg.starts_with("Boss-"))
         && seg.len() > 6
     {
-        return candidate(Category::Bosses, seg, "UFortAthenaAIBotCustomizationData", None);
+        return candidate(
+            Category::Bosses,
+            seg,
+            "UFortAthenaAIBotCustomizationData",
+            None,
+        );
     }
     if seg.contains("Boss")
         && seg.len() > 8
         && (seg.contains('_') || seg.contains('-') || seg.chars().any(|c| c.is_ascii_digit()))
     {
-        return candidate(Category::Bosses, seg, "UFortAthenaAIBotCustomizationData", None);
+        return candidate(
+            Category::Bosses,
+            seg,
+            "UFortAthenaAIBotCustomizationData",
+            None,
+        );
     }
 
     // ---- Vehicles ----
     for keyword in [
-        "RebootVan", "GolfCart", "Helicopter", "Vehicle", "Valet", "Boat", "Plane", "Tank", "Train", "ATK",
+        "RebootVan",
+        "GolfCart",
+        "Helicopter",
+        "Vehicle",
+        "Valet",
+        "Boat",
+        "Plane",
+        "Tank",
+        "Train",
+        "ATK",
     ] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
                 return candidate(Category::Vehicles, seg, "Vehicle", None);
             }
         }
@@ -903,32 +1100,69 @@ fn classify_single_segment(seg: &str) -> Option<Candidate> {
     for keyword in ["UFortPetStimuliBank", "PetStimuliBank", "Sidekick"] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-                return candidate(Category::Sidekicks, seg, "Sidekick", Some("CosmeticCompanion"));
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
+                return candidate(
+                    Category::Sidekicks,
+                    seg,
+                    "Sidekick",
+                    Some("CosmeticCompanion"),
+                );
             }
         }
     }
     if seg.starts_with("Companion_") && seg.len() > 10 {
-        return candidate(Category::Sidekicks, seg, "Sidekick", Some("CosmeticCompanion"));
+        return candidate(
+            Category::Sidekicks,
+            seg,
+            "Sidekick",
+            Some("CosmeticCompanion"),
+        );
     }
 
     // ---- Gameplay abilities ----
     if seg.starts_with("GA_") && seg.len() > 4 {
-        return candidate(Category::Abilities, seg, "GameplayAbility", Some("GameplayAbility"));
+        return candidate(
+            Category::Abilities,
+            seg,
+            "GameplayAbility",
+            Some("GameplayAbility"),
+        );
     }
     for keyword in ["AbilitySet", "GameplayAbility"] {
         if seg.starts_with(keyword) && has_suffix(seg, keyword.len()) {
             let rest = &seg[keyword.len()..];
-            if rest.starts_with('_') || rest.starts_with('-') || rest.chars().next().is_some_and(|c| c.is_ascii_digit()) || rest.starts_with("BP") {
-                return candidate(Category::Abilities, seg, "GameplayAbility", Some("GameplayAbility"));
+            if rest.starts_with('_')
+                || rest.starts_with('-')
+                || rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+                || rest.starts_with("BP")
+            {
+                return candidate(
+                    Category::Abilities,
+                    seg,
+                    "GameplayAbility",
+                    Some("GameplayAbility"),
+                );
             }
         }
     }
     if seg.starts_with("Wingsuit") && has_suffix(seg, "Wingsuit".len()) {
-        return candidate(Category::Abilities, seg, "GameplayAbility", Some("GameplayAbility"));
+        return candidate(
+            Category::Abilities,
+            seg,
+            "GameplayAbility",
+            Some("GameplayAbility"),
+        );
     }
     if seg == "Athena_SelfRevive" || seg.starts_with("Athena_SelfRevive_") {
-        return candidate(Category::Abilities, seg, "UFortWorldItemDefinition", Some("Athena_SelfRevive"));
+        return candidate(
+            Category::Abilities,
+            seg,
+            "UFortWorldItemDefinition",
+            Some("Athena_SelfRevive"),
+        );
     }
     None
 }
@@ -943,7 +1177,15 @@ impl ScanCollector {
     fn new(manifest: AutoUpdateManifest) -> Self {
         let mut seen = BTreeMap::new();
         for cat in [
-            "cosmetics", "passes", "storefront", "weapons", "bots", "bosses", "vehicles", "sidekicks", "abilities",
+            "cosmetics",
+            "passes",
+            "storefront",
+            "weapons",
+            "bots",
+            "bosses",
+            "vehicles",
+            "sidekicks",
+            "abilities",
         ] {
             seen.insert(cat, BTreeSet::new());
         }
@@ -999,7 +1241,11 @@ impl ScanCollector {
         if asset.id.is_empty() {
             return;
         }
-        if self.seen.get_mut(category).is_some_and(|s| s.insert(asset.id.clone())) {
+        if self
+            .seen
+            .get_mut(category)
+            .is_some_and(|s| s.insert(asset.id.clone()))
+        {
             self.push(category, asset);
             self.total += 1;
         }
@@ -1129,8 +1375,8 @@ fn open_pak_with_key(path: &Path, key: Option<&[u8]>) -> Option<unpak::Pak> {
 fn scan_pak_index(path: &Path, keys: &[[u8; 32]]) -> (Vec<String>, bool) {
     // Try without a key first: an unencrypted index opens without a key and
     // must not be counted in decrypted_pak when key files happen to exist.
-    for (key, uses_key) in std::iter::once((None, false))
-        .chain(keys.iter().map(|k| (Some(k), true)))
+    for (key, uses_key) in
+        std::iter::once((None, false)).chain(keys.iter().map(|k| (Some(k), true)))
     {
         if let Some(pak) = open_pak_with_key(path, key.map(|k| k.as_slice())) {
             let mut entries = pak.entries();
@@ -1159,7 +1405,11 @@ fn retoc_key_argv_allowed_from(value: Option<&str>) -> bool {
 }
 
 fn retoc_key_argv_allowed() -> bool {
-    retoc_key_argv_allowed_from(std::env::var("PROJECTR_RETOC_ALLOW_ARGV_KEY").ok().as_deref())
+    retoc_key_argv_allowed_from(
+        std::env::var("PROJECTR_RETOC_ALLOW_ARGV_KEY")
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// Searching PATH is disabled by default so a planted `retoc` cannot receive
@@ -1449,9 +1699,7 @@ fn cache_entry_reusable(
     fingerprint: &AutoUpdateFileFingerprint,
     force_rescan: bool,
 ) -> bool {
-    !force_rescan
-        && entry.fingerprint == *fingerprint
-        && entry.fingerprint.modified_secs.is_some()
+    !force_rescan && entry.fingerprint == *fingerprint && entry.fingerprint.modified_secs.is_some()
 }
 
 fn filename_tokens(path: &Path) -> Vec<String> {
@@ -1462,7 +1710,11 @@ fn filename_tokens(path: &Path) -> Vec<String> {
             tokens.push(stem.to_string());
         }
     }
-    if let Some(parent) = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
+    if let Some(parent) = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+    {
         tokens.push(parent.to_string());
     }
     tokens
@@ -1739,7 +1991,10 @@ pub fn scan_auto_update_manifest(
 }
 
 /// Merge two manifests, keeping union of assets (fresh entries win on id clashes).
-pub fn merge_manifests(previous: Option<&AutoUpdateManifest>, fresh: AutoUpdateManifest) -> AutoUpdateManifest {
+pub fn merge_manifests(
+    previous: Option<&AutoUpdateManifest>,
+    fresh: AutoUpdateManifest,
+) -> AutoUpdateManifest {
     let Some(previous) = previous else {
         let mut fresh = fresh;
         fresh.updated_at = Utc::now().to_rfc3339();
@@ -1791,7 +2046,9 @@ pub fn merge_manifests(previous: Option<&AutoUpdateManifest>, fresh: AutoUpdateM
             continue;
         }
         if !fresh_scanned_dirs.is_empty()
-            && fresh_scanned_dirs.iter().any(|dir| file_path.starts_with(dir))
+            && fresh_scanned_dirs
+                .iter()
+                .any(|dir| file_path.starts_with(dir))
         {
             continue;
         }
@@ -1829,14 +2086,33 @@ mod tests {
 
     #[test]
     fn classifies_cosmetics_weapons_bots_vehicles_abilities() {
-        let ids = |t: &str| classify_token(t).into_iter().map(|c| (c.id, c.kind)).collect::<Vec<_>>();
-        assert!(ids("CID_123_Athena_Commando_F_Test").iter().any(|(id, k)| id == "CID_123_Athena_Commando_F_Test" && k == "AthenaCharacter"));
-        assert!(ids("/Game/Athena/Items/Cosmetics/Backpacks/BID_456_Test.BID_456_Test").iter().any(|(id, _)| id == "BID_456_Test"));
-        assert!(ids("WID_Assault_Auto_Athena_SR").iter().any(|(_, k)| k == "UFortWeaponItemDefinition"));
-        assert!(ids("Boss_StormKing").iter().any(|(_, k)| k == "UFortAthenaAIBotCustomizationData"));
+        let ids = |t: &str| {
+            classify_token(t)
+                .into_iter()
+                .map(|c| (c.id, c.kind))
+                .collect::<Vec<_>>()
+        };
+        assert!(ids("CID_123_Athena_Commando_F_Test")
+            .iter()
+            .any(|(id, k)| id == "CID_123_Athena_Commando_F_Test" && k == "AthenaCharacter"));
+        assert!(
+            ids("/Game/Athena/Items/Cosmetics/Backpacks/BID_456_Test.BID_456_Test")
+                .iter()
+                .any(|(id, _)| id == "BID_456_Test")
+        );
+        assert!(ids("WID_Assault_Auto_Athena_SR")
+            .iter()
+            .any(|(_, k)| k == "UFortWeaponItemDefinition"));
+        assert!(ids("Boss_StormKing")
+            .iter()
+            .any(|(_, k)| k == "UFortAthenaAIBotCustomizationData"));
         assert!(ids("Vehicle_RebootVan").iter().any(|(_, k)| k == "Vehicle"));
-        assert!(ids("GA_Wingsuit_Glide").iter().any(|(_, k)| k == "GameplayAbility"));
-        assert!(ids("AthenaCharacter:CID_999_Test").iter().any(|(id, _)| id == "CID_999_Test"));
+        assert!(ids("GA_Wingsuit_Glide")
+            .iter()
+            .any(|(_, k)| k == "GameplayAbility"));
+        assert!(ids("AthenaCharacter:CID_999_Test")
+            .iter()
+            .any(|(id, _)| id == "CID_999_Test"));
         // Bare class names do not become assets.
         assert!(ids("AthenaCharacter").is_empty());
         assert!(ids("UFortWeaponItemDefinition").is_empty());
@@ -1849,7 +2125,9 @@ mod tests {
         fs::create_dir_all(dir.join("Paks")).unwrap();
         let pak = dir.join("Paks").join("pakchunk0-WindowsClient.pak");
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"junk\0/Game/Items/CID_777_NewHero.CID_777_NewHero\0WID_NewRifle\0");
+        bytes.extend_from_slice(
+            b"junk\0/Game/Items/CID_777_NewHero.CID_777_NewHero\0WID_NewRifle\0",
+        );
         for ch in "Boss_IceKing".chars() {
             bytes.push(ch as u8);
             bytes.push(0);
@@ -1862,27 +2140,44 @@ mod tests {
         .unwrap();
         fs::write(dir.join("AthenaSeasonItemDefinition_S44.utoc"), b"").unwrap();
 
-        let manifest = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        let manifest = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), None);
         assert_eq!(manifest.build_version, "45.00");
         assert_eq!(manifest.files.pak, 1);
         assert_eq!(manifest.files.utoc, 1);
         assert_eq!(manifest.files.utoc, 1);
         assert_eq!(manifest.aes_key_count, 2);
         assert!(manifest.cosmetics.iter().any(|a| a.id == "CID_777_NewHero"));
-        assert!(manifest.passes.iter().any(|a| a.id.contains("AthenaSeasonItemDefinition_S44")));
-        assert!(manifest.gameplay.bosses.iter().any(|a| a.id == "Boss_IceKing"));
-        assert!(manifest.passes.iter().any(|a| a.id.contains("AthenaSeasonItemDefinition_S44")));
-        assert!(manifest.gameplay.weapons.iter().any(|a| a.id == "WID_NewRifle"));
+        assert!(manifest
+            .passes
+            .iter()
+            .any(|a| a.id.contains("AthenaSeasonItemDefinition_S44")));
+        assert!(manifest
+            .gameplay
+            .bosses
+            .iter()
+            .any(|a| a.id == "Boss_IceKing"));
+        assert!(manifest
+            .passes
+            .iter()
+            .any(|a| a.id.contains("AthenaSeasonItemDefinition_S44")));
+        assert!(manifest
+            .gameplay
+            .weapons
+            .iter()
+            .any(|a| a.id == "WID_NewRifle"));
 
         // Merge keeps old assets when a second scan finds a different file.
         fs::remove_file(&pak).unwrap();
         let pak2 = dir.join("Paks").join("pakchunk1-WindowsClient.pak");
         fs::write(&pak2, b"CID_888_SecondHero\0").unwrap();
-        let mut second = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        let mut second = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), None);
         assert!(!second.cosmetics.iter().any(|a| a.id == "CID_777_NewHero"));
         second = merge_manifests(Some(&manifest), second);
         assert!(second.cosmetics.iter().any(|a| a.id == "CID_777_NewHero"));
-        assert!(second.cosmetics.iter().any(|a| a.id == "CID_888_SecondHero"));
+        assert!(second
+            .cosmetics
+            .iter()
+            .any(|a| a.id == "CID_888_SecondHero"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1919,6 +2214,8 @@ mod tests {
             index.push(0);
         }
         let index_size = index.len() as u64;
+        #[allow(deprecated)]
+        // aes 0.8 re-exports generic-array 0.14 Block; upgrading AES is out of scope.
         let payload = if let Some(key) = key {
             use aes::cipher::{BlockEncrypt, KeyInit};
             let cipher = aes::Aes256::new_from_slice(&key).unwrap();
@@ -1961,7 +2258,7 @@ mod tests {
         )
         .unwrap();
 
-        let manifest = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        let manifest = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), None);
         assert_eq!(manifest.files.decrypted_pak, 1);
         assert!(manifest
             .cosmetics
@@ -1976,17 +2273,24 @@ mod tests {
         assert!(!serialized.contains(&key_hex));
 
         // Without any key file the encrypted index must stay closed.
-        let no_key_dir = std::env::temp_dir().join(format!("projectr_auto_nokey_{}", std::process::id()));
+        let no_key_dir =
+            std::env::temp_dir().join(format!("projectr_auto_nokey_{}", std::process::id()));
         let _ = fs::remove_dir_all(&no_key_dir);
         fs::create_dir_all(no_key_dir.join("Paks")).unwrap();
         fs::write(
             no_key_dir.join("Paks").join("pakchunk0-WindowsClient.pak"),
-            build_test_pak(&["../../../FortniteGame/Content/Items/CID_4243_LockedHero.uasset"], Some(key)),
+            build_test_pak(
+                &["../../../FortniteGame/Content/Items/CID_4243_LockedHero.uasset"],
+                Some(key),
+            ),
         )
         .unwrap();
-        let locked = scan_auto_update_manifest("45.00", &[no_key_dir.clone()], None);
+        let locked = scan_auto_update_manifest("45.00", std::slice::from_ref(&no_key_dir), None);
         assert_eq!(locked.files.decrypted_pak, 0);
-        assert!(!locked.cosmetics.iter().any(|a| a.id == "CID_4243_LockedHero"));
+        assert!(!locked
+            .cosmetics
+            .iter()
+            .any(|a| a.id == "CID_4243_LockedHero"));
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&no_key_dir);
     }
@@ -2000,28 +2304,42 @@ mod tests {
         let pak_path = dir.join("Paks").join("pakchunk0-WindowsClient.pak");
         fs::write(
             &pak_path,
-            build_test_pak(&["../../../FortniteGame/Content/Items/CID_5151_PlainHero.uasset"], None),
+            build_test_pak(
+                &["../../../FortniteGame/Content/Items/CID_5151_PlainHero.uasset"],
+                None,
+            ),
         )
         .unwrap();
-        fs::write(dir.join("aes_keys.json"), format!("{{\"mainKey\":\"{key_hex}\"}}")).unwrap();
+        fs::write(
+            dir.join("aes_keys.json"),
+            format!("{{\"mainKey\":\"{key_hex}\"}}"),
+        )
+        .unwrap();
 
         // Keys present: direct call must try no-key first and report uses_key=false.
         let (entries, used_key) = scan_pak_index(&pak_path, &[[0x42u8; 32]]);
         assert!(entries.iter().any(|e| e.contains("CID_5151_PlainHero")));
         assert!(!used_key);
 
-        let manifest = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        let manifest = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), None);
         assert_eq!(manifest.files.pak, 1);
         assert_eq!(manifest.files.decrypted_pak, 0);
-        assert!(manifest.cosmetics.iter().any(|a| a.id == "CID_5151_PlainHero"));
+        assert!(manifest
+            .cosmetics
+            .iter()
+            .any(|a| a.id == "CID_5151_PlainHero"));
         assert!(!serde_json::to_string(&manifest).unwrap().contains(&key_hex));
 
         // Second unchanged scan reuses the cache and keeps stats without a rescan.
         let hits_before = SCAN_CACHE_HITS.load(Ordering::Relaxed);
-        let second = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&manifest));
+        let second =
+            scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), Some(&manifest));
         assert!(SCAN_CACHE_HITS.load(Ordering::Relaxed) > hits_before);
         assert_eq!(second.files.decrypted_pak, 0);
-        assert!(second.cosmetics.iter().any(|a| a.id == "CID_5151_PlainHero"));
+        assert!(second
+            .cosmetics
+            .iter()
+            .any(|a| a.id == "CID_5151_PlainHero"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2032,31 +2350,49 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let first_path = dir.join("notes.txt");
         fs::write(&first_path, b"CID_6161_CacheHero").unwrap();
-        let first = scan_auto_update_manifest("45.00", &[dir.clone()], None);
+        let first = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), None);
         let first_key = first_path.to_string_lossy().to_string();
-        let first_fp = first.file_cache.get(&first_key).expect("cached text file").fingerprint.clone();
+        let first_fp = first
+            .file_cache
+            .get(&first_key)
+            .expect("cached text file")
+            .fingerprint
+            .clone();
         assert!(first_fp.modified_secs.is_some());
         assert!(first.cosmetics.iter().any(|a| a.id == "CID_6161_CacheHero"));
 
         // Unchanged file is skipped via cache.
         let hits_before = SCAN_CACHE_HITS.load(Ordering::Relaxed);
-        let mut second = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&first));
+        let mut second =
+            scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), Some(&first));
         assert!(SCAN_CACHE_HITS.load(Ordering::Relaxed) > hits_before);
-        assert_eq!(second.file_cache.get(&first_key).unwrap().fingerprint, first_fp);
+        assert_eq!(
+            second.file_cache.get(&first_key).unwrap().fingerprint,
+            first_fp
+        );
 
         // Changed file (new size) and a new file are scanned. Old assets stay
         // available through the existing union-merge behavior.
         fs::write(&first_path, b"CID_6262_ChangedHero\0CID_6363_SecondHero").unwrap();
         let added_path = dir.join("paks.ini");
         fs::write(&added_path, b"WID_CacheRifle").unwrap();
-        let mut third = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&second));
-        assert_ne!(third.file_cache.get(&first_key).unwrap().fingerprint, first_fp);
-        assert!(third.file_cache.contains_key(&added_path.to_string_lossy().to_string()));
+        let third = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), Some(&second));
+        assert_ne!(
+            third.file_cache.get(&first_key).unwrap().fingerprint,
+            first_fp
+        );
+        assert!(third
+            .file_cache
+            .contains_key(&added_path.to_string_lossy().to_string()));
         assert!(merge_manifests(Some(&first), third.clone())
             .cosmetics
             .iter()
             .any(|a| a.id == "CID_6262_ChangedHero"));
-        assert!(third.gameplay.weapons.iter().any(|a| a.id == "WID_CacheRifle"));
+        assert!(third
+            .gameplay
+            .weapons
+            .iter()
+            .any(|a| a.id == "WID_CacheRifle"));
         let _ = fs::remove_dir_all(&dir);
 
         // Keep second used for clarity that merge_manifests preserves the cache.
@@ -2073,9 +2409,12 @@ mod tests {
         fs::write(&utoc_path, b"not a real container").unwrap();
         let utoc_key = utoc_path.to_string_lossy().to_string();
 
-        let first = scan_auto_update_manifest("45.00", &[dir.clone()], None);
-        assert!(!first.file_cache.contains_key(&utoc_key), "failed .utoc must not be cached as final");
-        let second = scan_auto_update_manifest("45.00", &[dir.clone()], Some(&first));
+        let first = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), None);
+        assert!(
+            !first.file_cache.contains_key(&utoc_key),
+            "failed .utoc must not be cached as final"
+        );
+        let second = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir), Some(&first));
         assert!(!second.file_cache.contains_key(&utoc_key));
 
         let mut previous = first.clone();
@@ -2084,10 +2423,18 @@ mod tests {
             AutoUpdateScanCacheEntry::default(),
         );
         // A previous entry for the covered .utoc path must not come back either.
-        previous.file_cache.insert(utoc_key.clone(), AutoUpdateScanCacheEntry::default());
-        let mut merged = merge_manifests(Some(&previous), second.clone());
-        assert!(!merged.file_cache.contains_key("deleted-key-file.aes"), "deleted cache entry must be dropped");
-        assert!(!merged.file_cache.contains_key(&utoc_key), "covered failed .utoc must stay uncached");
+        previous
+            .file_cache
+            .insert(utoc_key.clone(), AutoUpdateScanCacheEntry::default());
+        let merged = merge_manifests(Some(&previous), second.clone());
+        assert!(
+            !merged.file_cache.contains_key("deleted-key-file.aes"),
+            "deleted cache entry must be dropped"
+        );
+        assert!(
+            !merged.file_cache.contains_key(&utoc_key),
+            "covered failed .utoc must stay uncached"
+        );
         assert_eq!(merged.file_cache.len(), second.file_cache.len());
 
         // Previous source dirs not walked by the fresh scan keep their cache
@@ -2104,14 +2451,23 @@ mod tests {
         let key_b = file_b.to_string_lossy().to_string();
         let both = scan_auto_update_manifest("45.00", &[dir_a.clone(), dir_b.clone()], None);
         assert!(both.file_cache.contains_key(&key_a) && both.file_cache.contains_key(&key_b));
-        let only_a = scan_auto_update_manifest("45.00", &[dir_a.clone()], Some(&both));
+        let only_a = scan_auto_update_manifest("45.00", std::slice::from_ref(&dir_a), Some(&both));
         let kept = merge_manifests(Some(&both), only_a.clone());
-        assert!(kept.source_dirs.iter().any(|d| d == &dir_b.to_string_lossy()));
-        assert!(kept.file_cache.contains_key(&key_b), "unscanned dir cache must be kept while file exists");
+        assert!(kept
+            .source_dirs
+            .iter()
+            .any(|d| d == &dir_b.to_string_lossy()));
+        assert!(
+            kept.file_cache.contains_key(&key_b),
+            "unscanned dir cache must be kept while file exists"
+        );
         assert!(kept.file_cache.contains_key(&key_a));
         fs::remove_file(&file_b).unwrap();
         let pruned = merge_manifests(Some(&kept), only_a);
-        assert!(!pruned.file_cache.contains_key(&key_b), "deleted file in unscanned dir must be pruned");
+        assert!(
+            !pruned.file_cache.contains_key(&key_b),
+            "deleted file in unscanned dir must be pruned"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2137,7 +2493,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let file_mode = fs::metadata(temp.path.join("stdout")).unwrap().permissions().mode() & 0o777;
+            let file_mode = fs::metadata(temp.path.join("stdout"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
             let dir_mode = fs::metadata(&temp.path).unwrap().permissions().mode() & 0o777;
             assert_eq!(file_mode, 0o600);
             assert_eq!(dir_mode, 0o700);
@@ -2153,7 +2513,10 @@ mod tests {
         assert_eq!(budget.next_timeout(), Duration::from_secs(25));
         budget.charge(Duration::from_secs(99));
         assert!(budget.is_exhausted());
-        assert_eq!(RetocBudget::new(5000).next_timeout(), Duration::from_secs(30));
+        assert_eq!(
+            RetocBudget::new(5000).next_timeout(),
+            Duration::from_secs(30)
+        );
     }
 
     #[test]

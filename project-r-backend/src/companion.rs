@@ -76,7 +76,12 @@ impl CompanionRuntime {
     /// (no 0/O, 1/I) and live `PAIR_CODE_TTL_SECONDS`.
     pub fn issue_code(&self, now_unix: i64) -> (String, i64) {
         let bytes = Uuid::new_v4();
-        let code: String = bytes.as_bytes().iter().take(6).map(|b| CODE_ALPHABET[(*b as usize) % CODE_ALPHABET.len()] as char).collect();
+        let code: String = bytes
+            .as_bytes()
+            .iter()
+            .take(6)
+            .map(|b| CODE_ALPHABET[(*b as usize) % CODE_ALPHABET.len()] as char)
+            .collect();
         let expires_at = now_unix + PAIR_CODE_TTL_SECONDS;
         let mut guard = self.pending.lock().unwrap();
         guard.retain(|p| p.expires_at > now_unix);
@@ -151,7 +156,10 @@ pub fn register_device(
         last_seen_at: None,
     };
     let key = format!("{DEVICE_PREFIX}{}", hash_device_token(token));
-    store.state_put(&key, &serde_json::to_value(&device).map_err(|e| e.to_string())?)?;
+    store.state_put(
+        &key,
+        &serde_json::to_value(&device).map_err(|e| e.to_string())?,
+    )?;
     Ok(device)
 }
 
@@ -184,7 +192,12 @@ pub fn device_by_token(
 }
 
 /// Mark a device as seen now (caller throttles writes).
-pub fn touch_device(store: &VaultStore, key: &str, device: &mut CompanionDevice, now: DateTime<Utc>) {
+pub fn touch_device(
+    store: &VaultStore,
+    key: &str,
+    device: &mut CompanionDevice,
+    now: DateTime<Utc>,
+) {
     device.last_seen_at = Some(now.to_rfc3339());
     if let Ok(value) = serde_json::to_value(&*device) {
         let _ = store.state_put(key, &value);
@@ -285,7 +298,11 @@ pub async fn pair_start(
     } else {
         serde_json::from_slice::<Value>(&body)
             .ok()
-            .and_then(|v| v.get("deviceName").and_then(|n| n.as_str()).map(String::from))
+            .and_then(|v| {
+                v.get("deviceName")
+                    .and_then(|n| n.as_str())
+                    .map(String::from)
+            })
             .unwrap_or_default()
     };
     let now = Utc::now();
@@ -329,13 +346,23 @@ struct PairClaimRequest {
 pub async fn pair_claim(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let req: PairClaimRequest = match serde_json::from_slice(&body) {
         Ok(req) => req,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid pairing JSON: {err}")).into_response(),
+        Err(err) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid pairing JSON: {err}"),
+            )
+            .into_response()
+        }
     };
     let now = Utc::now();
     if let Err(err) = state.companion.claim_code(&req.code, now.timestamp()) {
         return api_error(StatusCode::BAD_REQUEST, err).into_response();
     }
-    let token = format!("{DEVICE_TOKEN_PREFIX}{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let token = format!(
+        "{DEVICE_TOKEN_PREFIX}{}{}",
+        Uuid::new_v4().simple(),
+        Uuid::new_v4().simple()
+    );
     match register_device(&state.store, &req.device_name, &token, now) {
         Ok(device) => (
             StatusCode::OK,
@@ -375,7 +402,9 @@ pub async fn revoke_device(
     }
     match revoke_device_by_id(&state.store, &id) {
         Ok(true) => (StatusCode::OK, Json(json!({ "ok": true, "revoked": id }))).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "No paired device with this id.").into_response(),
+        Ok(false) => {
+            api_error(StatusCode::NOT_FOUND, "No paired device with this id.").into_response()
+        }
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }
@@ -405,7 +434,8 @@ pub async fn companion_state(State(state): State<Arc<AppState>>, headers: Header
     }
     let via_admin = via_device.is_none() && state.shield.is_admin(&headers, None);
     if via_device.is_none() && !via_admin {
-        return api_error(StatusCode::UNAUTHORIZED, "Companion device token required.").into_response();
+        return api_error(StatusCode::UNAUTHORIZED, "Companion device token required.")
+            .into_response();
     }
 
     let active = active_build_version(&state);
@@ -431,9 +461,22 @@ pub async fn companion_state(State(state): State<Arc<AppState>>, headers: Header
             "profiles": profiles,
         })
     });
-    let presence: Vec<Value> = state.social.presence.iter().map(|p| json!(p.value())).collect();
-    let party_count = state.registry.kv_list(KvTable::Parties).map(|p| p.len()).unwrap_or(0);
-    let match_count = state.registry.kv_list(KvTable::Matches).map(|m| m.len()).unwrap_or(0);
+    let presence: Vec<Value> = state
+        .social
+        .presence
+        .iter()
+        .map(|p| json!(p.value()))
+        .collect();
+    let party_count = state
+        .registry
+        .kv_list(KvTable::Parties)
+        .map(|p| p.len())
+        .unwrap_or(0);
+    let match_count = state
+        .registry
+        .kv_list(KvTable::Matches)
+        .map(|m| m.len())
+        .unwrap_or(0);
     let body = json!({
         "server": {
             "name": state.config.project.name,
@@ -462,7 +505,9 @@ pub async fn companion_state(State(state): State<Arc<AppState>>, headers: Header
         "time": now.to_rfc3339(),
     });
     let mut response = (StatusCode::OK, Json(body)).into_response();
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
@@ -473,7 +518,10 @@ pub async fn companion_page() -> Response {
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CACHE_CONTROL, "no-cache"),
-            (header::HeaderName::from_static("x-content-type-options"), "nosniff"),
+            (
+                header::HeaderName::from_static("x-content-type-options"),
+                "nosniff",
+            ),
         ],
         COMPANION_HTML,
     )
@@ -484,7 +532,10 @@ pub async fn companion_page() -> Response {
 pub async fn companion_manifest() -> Response {
     (
         StatusCode::OK,
-        [(header::CONTENT_TYPE, "application/manifest+json"), (header::CACHE_CONTROL, "no-cache")],
+        [
+            (header::CONTENT_TYPE, "application/manifest+json"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
         COMPANION_MANIFEST,
     )
         .into_response()
@@ -497,7 +548,10 @@ pub async fn companion_sw() -> Response {
         [
             (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-cache"),
-            (header::HeaderName::from_static("service-worker-allowed"), "/companion"),
+            (
+                header::HeaderName::from_static("service-worker-allowed"),
+                "/companion",
+            ),
         ],
         COMPANION_SW,
     )
@@ -508,7 +562,10 @@ pub async fn companion_sw() -> Response {
 pub async fn companion_icon() -> Response {
     (
         StatusCode::OK,
-        [(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "public, max-age=3600")],
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
         COMPANION_ICON,
     )
         .into_response()
@@ -520,7 +577,8 @@ mod tests {
     use project_r_shared::ProjectRConfig;
 
     fn temp_store(tag: &str) -> (Arc<VaultStore>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("projectr_companion_{tag}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_companion_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut cfg = ProjectRConfig::default();
         cfg.storage.database_dir = dir.display().to_string();
@@ -534,7 +592,9 @@ mod tests {
         let rt = CompanionRuntime::new();
         let (code, expires_at) = rt.issue_code(1_000);
         assert_eq!(code.len(), 6);
-        assert!(code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+        assert!(code
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
         assert_eq!(expires_at, 1_300);
 
         // Wrong code does not consume the real one.
@@ -571,17 +631,28 @@ mod tests {
         assert!(device.created_at.len() > 10);
 
         // Only the hash is stored, never the raw token.
-        let stored = store.state_get(&format!("{DEVICE_PREFIX}{}", hash_device_token(&token))).unwrap();
+        let stored = store
+            .state_get(&format!("{DEVICE_PREFIX}{}", hash_device_token(&token)))
+            .unwrap();
         assert!(stored.is_some());
-        assert!(!store.state_get(&format!("{DEVICE_PREFIX}{token}")).unwrap().is_some());
+        assert!(!store
+            .state_get(&format!("{DEVICE_PREFIX}{token}"))
+            .unwrap()
+            .is_some());
         let raw = serde_json::to_string(&stored.unwrap()).unwrap();
         assert!(!raw.contains(&token));
 
         // Valid token resolves before expiry.
-        let found = device_by_token(&store, &token, now + Duration::days(1)).unwrap().unwrap();
+        let found = device_by_token(&store, &token, now + Duration::days(1))
+            .unwrap()
+            .unwrap();
         assert_eq!(found.1.id, device.id);
         // Expired token is rejected and removed.
-        assert!(device_by_token(&store, &token, now + Duration::days(DEVICE_TTL_DAYS + 1)).unwrap().is_none());
+        assert!(
+            device_by_token(&store, &token, now + Duration::days(DEVICE_TTL_DAYS + 1))
+                .unwrap()
+                .is_none()
+        );
         assert!(list_registered_devices(&store).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -605,7 +676,9 @@ mod tests {
 
         // Bad token formats are rejected without touching the store.
         assert!(register_device(&store, "x", "not-a-token", now).is_err());
-        assert!(device_by_token(&store, "not-a-token", now).unwrap().is_none());
+        assert!(device_by_token(&store, "not-a-token", now)
+            .unwrap()
+            .is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

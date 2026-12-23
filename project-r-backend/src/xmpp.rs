@@ -26,17 +26,35 @@ fn xml_escape_attr(value: &str) -> String {
 /// reward changes. The client sees `com.epicgames.mcp.profile_updated` and
 /// refreshes the Athena profile without restarting the session.
 pub fn build_profile_refresh_stanza(account_id: &str, reason: &str) -> String {
+    build_profile_refresh_stanza_named(account_id, reason, None)
+}
+
+/// Profile refresh with an optional verified display name. The display name is
+/// included in both a `<display-name>` child and the JSON body so lobby,
+/// party chat, voice and scoreboard surfaces can read `[EPIC] carmiela`.
+pub fn build_profile_refresh_stanza_named(
+    account_id: &str,
+    reason: &str,
+    display_name: Option<&str>,
+) -> String {
     let body = serde_json::json!({
         "type": "com.epicgames.mcp.profile_updated",
         "profileId": "athena",
         "reason": reason,
         "refreshProfile": true,
+        "displayName": display_name,
+        "display_name": display_name,
+        "accountId": account_id,
         "timestamp": chrono::Utc::now().to_rfc3339(),
     })
     .to_string();
+    let display_tag = display_name
+        .map(|name| format!("<display-name>{}</display-name>", xml_escape_text(name)))
+        .unwrap_or_default();
     format!(
-        "<message from=\"xmpp-admin@projectr.local\" to=\"{}@projectr.local\" type=\"com.epicgames.mcp.profile_updated\"><body>{}</body></message>",
+        "<message from=\"xmpp-admin@projectr.local\" to=\"{}@projectr.local\" type=\"com.epicgames.mcp.profile_updated\">{}<body>{}</body></message>",
         xml_escape_attr(account_id),
+        display_tag,
         xml_escape_text(&body)
     )
 }
@@ -54,7 +72,12 @@ struct Stanza {
     raw: String,
 }
 
-fn record_element(stanza: &mut Stanza, depth: &mut usize, e: &quick_xml::events::BytesStart<'_>, opens: bool) {
+fn record_element(
+    stanza: &mut Stanza,
+    depth: &mut usize,
+    e: &quick_xml::events::BytesStart<'_>,
+    opens: bool,
+) {
     let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
     if *depth == 0 {
         stanza.tag = name;
@@ -286,7 +309,9 @@ fn process_frame(
 ) -> FrameOutcome {
     let mut outcome = FrameOutcome::default();
     for chunk in split_stanzas(frame) {
-        let Some(stanza) = parse_stanza(&chunk) else { continue };
+        let Some(stanza) = parse_stanza(&chunk) else {
+            continue;
+        };
         if stanza.tag.starts_with('/') || stanza.tag == "close" {
             outcome.actions.push(FrameAction::Reply(
                 "<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>".to_string(),
@@ -556,7 +581,8 @@ mod tests {
 
     #[test]
     fn parses_presence_and_bind_iq_stanzas() {
-        let presence = parse_stanza("<presence to='alice@projectr.local' type='available'/>").unwrap();
+        let presence =
+            parse_stanza("<presence to='alice@projectr.local' type='available'/>").unwrap();
         assert_eq!(presence.tag, "presence");
         assert_eq!(presence.to.as_deref(), Some("alice@projectr.local"));
         assert_eq!(presence.kind.as_deref(), Some("available"));
@@ -610,7 +636,9 @@ mod tests {
             false,
         );
         assert!(!opened.disconnect);
-        assert!(matches!(opened.actions.first(), Some(FrameAction::Reply(r)) if r.contains("<open ")));
+        assert!(
+            matches!(opened.actions.first(), Some(FrameAction::Reply(r)) if r.contains("<open "))
+        );
         assert!(!authenticated);
 
         // A stanza before auth is still rejected and closes the stream.
@@ -633,7 +661,9 @@ mod tests {
         );
         assert!(authenticated);
         assert!(!authed.disconnect);
-        assert!(matches!(authed.actions.first(), Some(FrameAction::Reply(r)) if r.contains("<success ")));
+        assert!(
+            matches!(authed.actions.first(), Some(FrameAction::Reply(r)) if r.contains("<success "))
+        );
 
         let bind = process_frame(
             "<iq type='set' id='bind_2'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></iq>",

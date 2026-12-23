@@ -1,22 +1,138 @@
-use dashmap::DashMap;
-use project_r_shared::{AccountVault, ProgressionMode, ProjectRConfig, ShieldTelemetryEvent, ShopAiCatalog};
-use redb::{Database, ReadableTable, TableDefinition};
+//! SQLite WAL storage for accounts, profile vaults, shop rotations, backend
+//! state, shield telemetry, Discord links, and replay nonces.
+//!
+//! `DbPool` owns one connection guarded by a mutex. Every write goes through
+//! `BEGIN IMMEDIATE` (`TransactionBehavior::Immediate`) with WAL mode,
+//! `synchronous=NORMAL`, and `busy_timeout=5000`. Mutations read and write the
+//! vault inside the same transaction, so profile revisions and rewards cannot
+//! split or race. There is no second in-memory vault cache.
+
+use chrono::Utc;
+use project_r_shared::{
+    AccountVault, ProgressionMode, ProjectRConfig, ShieldTelemetryEvent, ShopAiCatalog,
+};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-const ACCOUNTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("accounts");
-const SHOP_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shop_ai");
-const TELEMETRY_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shield_telemetry");
-/// General backend state: EULA acceptances, data-router events, access grants,
-/// queue state and paired companion devices. Keys are prefixed strings.
-const STATE_TABLE: TableDefinition<&str, &str> = TableDefinition::new("backend_state");
+const SCHEMA_SQL: &str = include_str!("../migrations/20261224_sqlite_wal.sql");
+
+/// SQLite connection wrapper. One connection + mutex avoids `SQLITE_BUSY`
+/// storms while WAL still lets external readers inspect the database.
+pub struct DbPool {
+    conn: Mutex<Connection>,
+}
+
+impl DbPool {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+        let conn = Connection::open(path)
+            .map_err(|e| format!("Failed to open SQLite {}: {e}", path.display()))?;
+        conn.busy_timeout(Duration::from_millis(5000))
+            .map_err(|e| format!("SQLite busy_timeout failed: {e}"))?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;\n\
+             PRAGMA synchronous = NORMAL;\n\
+             PRAGMA busy_timeout = 5000;\n\
+             PRAGMA foreign_keys = ON;",
+        )
+        .map_err(|e| format!("SQLite WAL setup failed: {e}"))?;
+        conn.execute_batch(SCHEMA_SQL)
+            .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Run a closure inside a `BEGIN IMMEDIATE` transaction. Commits on `Ok`,
+    /// rolls back on `Err`.
+    pub fn with_tx<T, F>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&Transaction<'_>) -> Result<T, String>,
+    {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| format!("SQLite BEGIN IMMEDIATE failed: {e}"))?;
+        let out = f(&tx)?;
+        tx.commit()
+            .map_err(|e| format!("SQLite commit failed: {e}"))?;
+        Ok(out)
+    }
+
+    pub fn with_read<T, F>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&Connection) -> Result<T, String>,
+    {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        f(&conn)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordLinkRecord {
+    pub discord_id: String,
+    pub account_id: String,
+    pub username: String,
+    pub global_name: Option<String>,
+    pub role: String,
+    pub is_bot_owner: bool,
+    pub display_name: String,
+    pub linked_at: i64,
+    pub updated_at: i64,
+}
+
+impl DiscordLinkRecord {
+    pub fn is_dev(&self) -> bool {
+        self.role == "dev" || self.role == "admin" || self.is_bot_owner
+    }
+}
 
 pub struct VaultStore {
-    db: Database,
-    cache: DashMap<String, AccountVault>,
+    pool: DbPool,
     config: ProjectRConfig,
-    mutation_lock: Mutex<()>,
+}
+
+fn parse_vault(account_id: &str, raw: &str) -> Result<AccountVault, String> {
+    serde_json::from_str::<AccountVault>(raw)
+        .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))
+}
+
+fn load_account_row(
+    tx: &Transaction<'_>,
+    account_id: &str,
+) -> Result<Option<AccountVault>, String> {
+    let raw = tx
+        .query_row(
+            "SELECT vault_json FROM accounts WHERE account_id = ?1",
+            params![account_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| format!("SQLite account read failed: {e}"))?;
+    match raw {
+        Some(json) => parse_vault(account_id, &json).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn write_account_row(tx: &Transaction<'_>, vault: &AccountVault) -> Result<(), String> {
+    let json =
+        serde_json::to_string(vault).map_err(|e| format!("Failed to serialize vault: {e}"))?;
+    tx.execute(
+        "INSERT INTO accounts (account_id, vault_json, updated_at) VALUES (?1, ?2, ?3)\n\
+         ON CONFLICT(account_id) DO UPDATE SET vault_json = excluded.vault_json, updated_at = excluded.updated_at",
+        params![vault.account_id, json, Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| format!("SQLite account write failed: {e}"))?;
+    Ok(())
 }
 
 impl VaultStore {
@@ -44,106 +160,7 @@ impl VaultStore {
         rebuilt
     }
 
-    pub fn open(config: &ProjectRConfig) -> Result<Arc<Self>, String> {
-        let db_dir = Path::new(&config.storage.database_dir);
-        fs::create_dir_all(db_dir)
-            .map_err(|e| format!("Failed to create {}: {e}", db_dir.display()))?;
-
-        let db_path = Path::new(&config.storage.database_file);
-        let db = Database::create(db_path)
-            .map_err(|e| format!("Failed to open redb {}: {e}", db_path.display()))?;
-
-        // Ensure all tables exist. On an existing database, avoid committing a
-        // write transaction at startup: a read check is enough.
-        let needs_init = {
-            let read_txn = db
-                .begin_read()
-                .map_err(|e| format!("redb begin_read failed: {e}"))?;
-            read_txn.open_table(ACCOUNTS_TABLE).is_err()
-                || read_txn.open_table(SHOP_TABLE).is_err()
-                || read_txn.open_table(TELEMETRY_TABLE).is_err()
-                || read_txn.open_table(STATE_TABLE).is_err()
-        };
-        if needs_init {
-            let write_txn = db
-                .begin_write()
-                .map_err(|e| format!("redb begin_write failed: {e}"))?;
-            {
-                let _ = write_txn
-                    .open_table(ACCOUNTS_TABLE)
-                    .map_err(|e| format!("Failed to init accounts table: {e}"))?;
-                let _ = write_txn
-                    .open_table(SHOP_TABLE)
-                    .map_err(|e| format!("Failed to init shop_ai table: {e}"))?;
-                let _ = write_txn
-                    .open_table(TELEMETRY_TABLE)
-                    .map_err(|e| format!("Failed to init shield_telemetry table: {e}"))?;
-                let _ = write_txn
-                    .open_table(STATE_TABLE)
-                    .map_err(|e| format!("Failed to init backend_state table: {e}"))?;
-            }
-            write_txn
-                .commit()
-                .map_err(|e| format!("redb commit failed: {e}"))?;
-        }
-
-        let store = Arc::new(Self {
-            db,
-            cache: DashMap::new(),
-            config: config.clone(),
-            mutation_lock: Mutex::new(()),
-        });
-
-        // Pre-warm default offline account if missing.
-        let _ = store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")?;
-        Ok(store)
-    }
-
-    pub fn get_or_create_account(
-        &self,
-        account_id: &str,
-        display_name: &str,
-    ) -> Result<AccountVault, String> {
-        if let Some(cached) = self.cache.get(account_id) {
-            let value = cached.value().clone();
-            drop(cached);
-            if self.is_multiplayer() && value.progression_mode != ProgressionMode::Progression {
-                let rebuilt = self.enforce_progression_vault(value);
-                self.save_account(&rebuilt)?;
-                return Ok(rebuilt);
-            }
-            return Ok(value);
-        }
-
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let table = read_txn
-            .open_table(ACCOUNTS_TABLE)
-            .map_err(|e| format!("redb open_table failed: {e}"))?;
-
-        let existing_json = table
-            .get(account_id)
-            .map_err(|e| format!("redb get failed: {e}"))?
-            .map(|raw| raw.value().to_string());
-        drop(table);
-        drop(read_txn);
-
-        if let Some(json) = existing_json {
-            let vault: AccountVault = serde_json::from_str(&json)
-                .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))?;
-            let was_unlock_all = vault.progression_mode != ProgressionMode::Progression;
-            let vault = self.enforce_progression_vault(vault);
-            if self.is_multiplayer() && was_unlock_all {
-                // Persist the conversion so an old unlock_all save cannot return.
-                self.save_account(&vault)?;
-            } else {
-                self.cache.insert(account_id.to_string(), vault.clone());
-            }
-            return Ok(vault);
-        }
-
+    fn new_account_vault(&self, account_id: &str, display_name: &str) -> AccountVault {
         let start_mode = if self.is_multiplayer() {
             ProgressionMode::Progression
         } else {
@@ -157,76 +174,136 @@ impl VaultStore {
             self.config.economy.starting_return_tickets,
         );
         crate::catalog::sync_vault_to_build(&mut vault, &self.config.project.build_version, None);
-        self.save_account(&vault)?;
+        vault
+    }
+
+    fn load_or_create_in_tx(
+        &self,
+        tx: &Transaction<'_>,
+        account_id: &str,
+        display_name: &str,
+    ) -> Result<AccountVault, String> {
+        if let Some(mut existing) = load_account_row(tx, account_id)? {
+            let was_unlock_all = existing.progression_mode != ProgressionMode::Progression;
+            if self.is_multiplayer() && was_unlock_all {
+                existing = self.enforce_progression_vault(existing);
+                write_account_row(tx, &existing)?;
+            }
+            return Ok(existing);
+        }
+        let vault = self.new_account_vault(account_id, display_name);
+        write_account_row(tx, &vault)?;
         Ok(vault)
     }
 
-    /// List every account id stored in the redb accounts table.
-    pub fn list_account_ids(&self) -> Result<Vec<String>, String> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let table = read_txn
-            .open_table(ACCOUNTS_TABLE)
-            .map_err(|e| format!("redb open_table failed: {e}"))?;
-        let mut ids = Vec::new();
-        for entry in table
-            .iter()
-            .map_err(|e| format!("redb iter failed: {e}"))?
-        {
-            let (key, _) = entry.map_err(|e| format!("redb entry failed: {e}"))?;
-            ids.push(key.value().to_string());
-        }
-        Ok(ids)
+    pub fn open(config: &ProjectRConfig) -> Result<Arc<Self>, String> {
+        let db_dir = Path::new(&config.storage.database_dir);
+        fs::create_dir_all(db_dir)
+            .map_err(|e| format!("Failed to create {}: {e}", db_dir.display()))?;
+        let db_path = db_dir.join("project_r.sqlite");
+        let pool = DbPool::open(&db_path)?;
+        let store = Arc::new(Self {
+            pool,
+            config: config.clone(),
+        });
+        // Pre-warm the local default account if missing.
+        let _ = store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")?;
+        Ok(store)
     }
 
-    pub fn save_account(&self, vault: &AccountVault) -> Result<(), String> {
-        let json = serde_json::to_string(vault)
-            .map_err(|e| format!("Failed to serialize vault: {e}"))?;
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        {
-            let mut table = write_txn
-                .open_table(ACCOUNTS_TABLE)
-                .map_err(|e| format!("redb open_table failed: {e}"))?;
-            table
-                .insert(vault.account_id.as_str(), json.as_str())
-                .map_err(|e| format!("redb insert failed: {e}"))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-        self.cache.insert(vault.account_id.clone(), vault.clone());
-        Ok(())
+    #[allow(dead_code)]
+    pub fn db(&self) -> &DbPool {
+        &self.pool
     }
 
-    pub fn mutate_account<F>(
+    pub fn get_or_create_account(
         &self,
         account_id: &str,
-        mutator: F,
-    ) -> Result<AccountVault, String>
+        display_name: &str,
+    ) -> Result<AccountVault, String> {
+        self.pool
+            .with_tx(|tx| self.load_or_create_in_tx(tx, account_id, display_name))
+    }
+
+    /// Read one account without creating it.
+    pub fn get_account(&self, account_id: &str) -> Result<Option<AccountVault>, String> {
+        self.pool.with_read(|conn| {
+            let raw = conn
+                .query_row(
+                    "SELECT vault_json FROM accounts WHERE account_id = ?1",
+                    params![account_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite account read failed: {e}"))?;
+            match raw {
+                Some(json) => parse_vault(account_id, &json).map(Some),
+                None => Ok(None),
+            }
+        })
+    }
+
+    /// List every account id stored in the accounts table.
+    pub fn list_account_ids(&self) -> Result<Vec<String>, String> {
+        self.pool.with_read(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT account_id FROM accounts ORDER BY account_id")
+                .map_err(|e| format!("SQLite prepare failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| format!("SQLite query failed: {e}"))?;
+            let mut ids = Vec::new();
+            for row in rows {
+                ids.push(row.map_err(|e| format!("SQLite row failed: {e}"))?);
+            }
+            Ok(ids)
+        })
+    }
+
+    /// Return every stored account vault (admin pack visibility and claims).
+    pub fn list_account_vaults(&self) -> Result<Vec<AccountVault>, String> {
+        self.pool.with_read(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT account_id, vault_json FROM accounts ORDER BY account_id")
+                .map_err(|e| format!("SQLite prepare failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| format!("SQLite query failed: {e}"))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (account_id, json) = row.map_err(|e| format!("SQLite row failed: {e}"))?;
+                out.push(parse_vault(&account_id, &json)?);
+            }
+            Ok(out)
+        })
+    }
+
+    #[allow(dead_code)]
+    pub fn save_account(&self, vault: &AccountVault) -> Result<(), String> {
+        self.pool.with_tx(|tx| write_account_row(tx, vault))
+    }
+
+    /// Atomic read-modify-write in one `BEGIN IMMEDIATE` transaction.
+    pub fn mutate_account<F>(&self, account_id: &str, mutator: F) -> Result<AccountVault, String>
     where
         F: FnOnce(&mut AccountVault) -> Result<(), String>,
     {
-        // Serialize read-modify-write mutations so concurrent requests cannot
-        // overwrite each other's vault edits.
-        let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut vault = self.get_or_create_account(account_id, "ProjectRUser")?;
-        mutator(&mut vault)?;
-        if self.is_multiplayer() {
-            vault.progression_mode = ProgressionMode::Progression;
-        }
-        vault.updated_at = chrono::Utc::now();
-        self.save_account(&vault)?;
-        Ok(vault)
+        self.pool.with_tx(|tx| {
+            let mut vault = self.load_or_create_in_tx(tx, account_id, "ProjectRUser")?;
+            mutator(&mut vault)?;
+            if self.is_multiplayer() {
+                vault.progression_mode = ProgressionMode::Progression;
+            }
+            vault.updated_at = Utc::now();
+            write_account_row(tx, &vault)?;
+            Ok(vault)
+        })
     }
 
-    /// Like `mutate_account`, but skips the redb write and cache refresh when
-    /// the mutator reports that nothing changed. Use this for sync-on-read
-    /// paths such as OAuth start and profile queries.
+    /// Like `mutate_account`, but skips the SQLite write when the mutator
+    /// reports that nothing changed.
     pub fn mutate_account_changed<F>(
         &self,
         account_id: &str,
@@ -235,16 +312,17 @@ impl VaultStore {
     where
         F: FnOnce(&mut AccountVault) -> Result<bool, String>,
     {
-        let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut vault = self.get_or_create_account(account_id, "ProjectRUser")?;
-        if mutator(&mut vault)? {
-            if self.is_multiplayer() {
-                vault.progression_mode = ProgressionMode::Progression;
+        self.pool.with_tx(|tx| {
+            let mut vault = self.load_or_create_in_tx(tx, account_id, "ProjectRUser")?;
+            if mutator(&mut vault)? {
+                if self.is_multiplayer() {
+                    vault.progression_mode = ProgressionMode::Progression;
+                }
+                vault.updated_at = Utc::now();
+                write_account_row(tx, &vault)?;
             }
-            vault.updated_at = chrono::Utc::now();
-            self.save_account(&vault)?;
-        }
-        Ok(vault)
+            Ok(vault)
+        })
     }
 
     pub fn switch_progression_mode(
@@ -255,205 +333,364 @@ impl VaultStore {
         if self.is_multiplayer() && mode != ProgressionMode::Progression {
             return Err("Unlock All is disabled in the multiplayer edition. Only progression mode is allowed.".to_string());
         }
-        let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let existing = self.get_or_create_account(account_id, "ProjectRUser")?;
-        let mut rebuilt = crate::catalog::build_default_vault(
-            &existing.account_id,
-            &existing.display_name,
-            mode,
-            existing.vbucks,
-            existing.return_tickets,
-        );
-        rebuilt.purchase_history = existing.purchase_history;
-        rebuilt.claimed_special_packs = existing.claimed_special_packs;
-        if mode == ProgressionMode::Progression {
-            rebuilt.xp = existing.xp;
-            rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
-        }
-        self.save_account(&rebuilt)?;
-        Ok(rebuilt)
+        self.pool.with_tx(|tx| {
+            let existing = self.load_or_create_in_tx(tx, account_id, "ProjectRUser")?;
+            let mut rebuilt = crate::catalog::build_default_vault(
+                &existing.account_id,
+                &existing.display_name,
+                mode,
+                existing.vbucks,
+                existing.return_tickets,
+            );
+            rebuilt.purchase_history = existing.purchase_history;
+            rebuilt.claimed_special_packs = existing.claimed_special_packs;
+            if mode == ProgressionMode::Progression {
+                rebuilt.xp = existing.xp;
+                rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
+            }
+            rebuilt.updated_at = Utc::now();
+            write_account_row(tx, &rebuilt)?;
+            Ok(rebuilt)
+        })
     }
 
     pub fn load_shop_catalog(&self) -> Result<Option<ShopAiCatalog>, String> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let table = read_txn
-            .open_table(SHOP_TABLE)
-            .map_err(|e| format!("redb open_table failed: {e}"))?;
-        if let Some(raw) = table
-            .get("current_rotation")
-            .map_err(|e| format!("redb get failed: {e}"))?
-        {
-            let catalog: ShopAiCatalog = serde_json::from_str(raw.value())
-                .map_err(|e| format!("Corrupt shop JSON: {e}"))?;
-            return Ok(Some(catalog));
-        }
-        Ok(None)
+        self.pool.with_read(|conn| {
+            let raw = conn
+                .query_row(
+                    "SELECT value_json FROM shop_ai WHERE key = 'current_rotation'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite shop read failed: {e}"))?;
+            match raw {
+                Some(json) => serde_json::from_str::<ShopAiCatalog>(&json)
+                    .map(Some)
+                    .map_err(|e| format!("Corrupt shop JSON: {e}")),
+                None => Ok(None),
+            }
+        })
     }
 
     pub fn save_shop_catalog(&self, catalog: &ShopAiCatalog) -> Result<(), String> {
         let json = serde_json::to_string(catalog)
             .map_err(|e| format!("Failed to serialize shop catalog: {e}"))?;
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        {
-            let mut table = write_txn
-                .open_table(SHOP_TABLE)
-                .map_err(|e| format!("redb open_table failed: {e}"))?;
-            table
-                .insert("current_rotation", json.as_str())
-                .map_err(|e| format!("redb insert failed: {e}"))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-        Ok(())
+        self.pool.with_tx(|tx| {
+            tx.execute(
+                "INSERT INTO shop_ai (key, value_json, updated_at) VALUES ('current_rotation', ?1, ?2)\n\
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                params![json, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite shop write failed: {e}"))?;
+            Ok(())
+        })
     }
 
-    /// Read one JSON value from the general backend state table.
     pub fn state_get(&self, key: &str) -> Result<Option<serde_json::Value>, String> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let table = read_txn
-            .open_table(STATE_TABLE)
-            .map_err(|e| format!("redb open_table failed: {e}"))?;
-        match table.get(key).map_err(|e| format!("redb get failed: {e}"))? {
-            Some(raw) => {
-                let value = serde_json::from_str(raw.value())
-                    .map_err(|e| format!("Corrupt backend state JSON for {key}: {e}"))?;
-                Ok(Some(value))
+        self.pool.with_read(|conn| {
+            let raw = conn
+                .query_row(
+                    "SELECT value_json FROM backend_state WHERE key = ?1",
+                    params![key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite state read failed: {e}"))?;
+            match raw {
+                Some(json) => serde_json::from_str(&json)
+                    .map(Some)
+                    .map_err(|e| format!("Corrupt backend state JSON for {key}: {e}")),
+                None => Ok(None),
             }
-            None => Ok(None),
-        }
+        })
     }
 
-    /// Write one JSON value to the general backend state table.
     pub fn state_put(&self, key: &str, value: &serde_json::Value) -> Result<(), String> {
         let json = serde_json::to_string(value)
             .map_err(|e| format!("Failed to serialize backend state: {e}"))?;
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        {
-            let mut table = write_txn
-                .open_table(STATE_TABLE)
-                .map_err(|e| format!("redb open_table failed: {e}"))?;
-            table
-                .insert(key, json.as_str())
-                .map_err(|e| format!("redb insert failed: {e}"))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-        Ok(())
+        self.pool.with_tx(|tx| {
+            tx.execute(
+                "INSERT INTO backend_state (key, value_json, updated_at) VALUES (?1, ?2, ?3)\n\
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                params![key, json, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite state write failed: {e}"))?;
+            Ok(())
+        })
     }
 
-    /// Delete one key. Returns true when a value existed.
     pub fn state_delete(&self, key: &str) -> Result<bool, String> {
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        let existed;
-        {
-            let mut table = write_txn
-                .open_table(STATE_TABLE)
-                .map_err(|e| format!("redb open_table failed: {e}"))?;
-            existed = table
-                .remove(key)
-                .map_err(|e| format!("redb remove failed: {e}"))?
-                .is_some();
-        }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-        Ok(existed)
+        self.pool.with_tx(|tx| {
+            let changed = tx
+                .execute("DELETE FROM backend_state WHERE key = ?1", params![key])
+                .map_err(|e| format!("SQLite state delete failed: {e}"))?;
+            Ok(changed > 0)
+        })
     }
 
-    /// List every key/value pair whose key starts with `prefix`.
-    pub fn state_list_prefix(&self, prefix: &str) -> Result<Vec<(String, serde_json::Value)>, String> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let table = read_txn
-            .open_table(STATE_TABLE)
-            .map_err(|e| format!("redb open_table failed: {e}"))?;
-        let mut out = Vec::new();
-        for entry in table.iter().map_err(|e| format!("redb iter failed: {e}"))? {
-            let (key, val) = entry.map_err(|e| format!("redb entry failed: {e}"))?;
-            let key = key.value().to_string();
-            if key.starts_with(prefix) {
-                if let Ok(value) = serde_json::from_str(val.value()) {
+    pub fn state_list_prefix(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<(String, serde_json::Value)>, String> {
+        self.pool.with_read(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT key, value_json FROM backend_state WHERE key LIKE ?1 ORDER BY key")
+                .map_err(|e| format!("SQLite prepare failed: {e}"))?;
+            let escaped = prefix.replace('%', "\\%").replace('_', "\\_");
+            let pattern = format!("{escaped}%");
+            let rows = stmt
+                .query_map(params![pattern], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| format!("SQLite state query failed: {e}"))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (key, json) = row.map_err(|e| format!("SQLite row failed: {e}"))?;
+                if let Ok(value) = serde_json::from_str(&json) {
                     out.push((key, value));
                 }
             }
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
 
     pub fn record_shield_event(&self, event: &ShieldTelemetryEvent) -> Result<(), String> {
         let json = serde_json::to_string(event)
             .map_err(|e| format!("Failed to serialize telemetry: {e}"))?;
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        {
-            let mut table = write_txn
-                .open_table(TELEMETRY_TABLE)
-                .map_err(|e| format!("redb open_table failed: {e}"))?;
-            table
-                .insert(event.event_id.as_str(), json.as_str())
-                .map_err(|e| format!("redb insert failed: {e}"))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
-        Ok(())
+        self.pool.with_tx(|tx| {
+            tx.execute(
+                "INSERT INTO shield_telemetry (event_id, event_json, timestamp) VALUES (?1, ?2, ?3)\n\
+                 ON CONFLICT(event_id) DO UPDATE SET event_json = excluded.event_json, timestamp = excluded.timestamp",
+                params![event.event_id, json, event.timestamp.to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite telemetry write failed: {e}"))?;
+            Ok(())
+        })
     }
 
     pub fn list_shield_events(&self) -> Result<Vec<ShieldTelemetryEvent>, String> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| format!("redb begin_read failed: {e}"))?;
-        let table = read_txn
-            .open_table(TELEMETRY_TABLE)
-            .map_err(|e| format!("redb open_table failed: {e}"))?;
-        let mut out = Vec::new();
-        let iter = table.iter().map_err(|e| format!("redb iter failed: {e}"))?;
-        for entry in iter {
-            let (_, val) = entry.map_err(|e| format!("redb entry failed: {e}"))?;
-            if let Ok(evt) = serde_json::from_str::<ShieldTelemetryEvent>(val.value()) {
-                out.push(evt);
+        self.pool.with_read(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT event_json FROM shield_telemetry ORDER BY timestamp DESC")
+                .map_err(|e| format!("SQLite prepare failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| format!("SQLite telemetry query failed: {e}"))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let json = row.map_err(|e| format!("SQLite row failed: {e}"))?;
+                if let Ok(event) = serde_json::from_str::<ShieldTelemetryEvent>(&json) {
+                    out.push(event);
+                }
             }
-        }
-        out.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
-        Ok(out)
+            Ok(out)
+        })
+    }
+
+    // ---------- Discord account links ----------
+
+    fn discord_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscordLinkRecord> {
+        Ok(DiscordLinkRecord {
+            discord_id: row.get(0)?,
+            account_id: row.get(1)?,
+            username: row.get(2)?,
+            global_name: row.get(3)?,
+            role: row.get(4)?,
+            is_bot_owner: row.get::<_, i64>(5)? != 0,
+            display_name: row.get(6)?,
+            linked_at: row.get(7)?,
+            updated_at: row.get(8)?,
+        })
+    }
+
+    const DISCORD_COLS: &'static str = "discord_id, account_id, username, global_name, role, is_bot_owner, display_name, linked_at, updated_at";
+
+    pub fn discord_upsert(&self, link: &DiscordLinkRecord) -> Result<(), String> {
+        self.pool.with_tx(|tx| {
+            // An account can only be linked to one Discord user.
+            tx.execute(
+                "DELETE FROM discord_links WHERE account_id = ?1 AND discord_id <> ?2",
+                params![link.account_id, link.discord_id],
+            )
+            .map_err(|e| format!("SQLite discord link cleanup failed: {e}"))?;
+            tx.execute(
+                "INSERT INTO discord_links (discord_id, account_id, username, global_name, role, is_bot_owner, display_name, linked_at, updated_at)\n\
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)\n\
+                 ON CONFLICT(discord_id) DO UPDATE SET account_id = excluded.account_id, username = excluded.username,\n\
+                 global_name = excluded.global_name, role = excluded.role, is_bot_owner = excluded.is_bot_owner,\n\
+                 display_name = excluded.display_name, updated_at = excluded.updated_at",
+                params![
+                    link.discord_id,
+                    link.account_id,
+                    link.username,
+                    link.global_name,
+                    link.role,
+                    if link.is_bot_owner { 1_i64 } else { 0_i64 },
+                    link.display_name,
+                    link.linked_at,
+                    link.updated_at
+                ],
+            )
+            .map_err(|e| format!("SQLite discord link write failed: {e}"))?;
+            Ok(())
+        })
+    }
+
+    pub fn discord_get_by_discord_id(
+        &self,
+        discord_id: &str,
+    ) -> Result<Option<DiscordLinkRecord>, String> {
+        self.pool.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT {} FROM discord_links WHERE discord_id = ?1",
+                    Self::DISCORD_COLS
+                ),
+                params![discord_id],
+                Self::discord_row,
+            )
+            .optional()
+            .map_err(|e| format!("SQLite discord read failed: {e}"))
+        })
+    }
+
+    pub fn discord_get_by_account_id(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<DiscordLinkRecord>, String> {
+        self.pool.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT {} FROM discord_links WHERE account_id = ?1",
+                    Self::DISCORD_COLS
+                ),
+                params![account_id],
+                Self::discord_row,
+            )
+            .optional()
+            .map_err(|e| format!("SQLite discord read failed: {e}"))
+        })
+    }
+
+    pub fn discord_list(&self) -> Result<Vec<DiscordLinkRecord>, String> {
+        self.pool.with_read(|conn| {
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {} FROM discord_links ORDER BY linked_at DESC",
+                    Self::DISCORD_COLS
+                ))
+                .map_err(|e| format!("SQLite prepare failed: {e}"))?;
+            let rows = stmt
+                .query_map([], Self::discord_row)
+                .map_err(|e| format!("SQLite discord query failed: {e}"))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|e| format!("SQLite row failed: {e}"))?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Update a display name in the account vault and mirror it to the linked
+    /// Discord record. Bumps common_core/athena revisions in the same tx.
+    pub fn update_account_display_name(
+        &self,
+        account_id: &str,
+        display_name: &str,
+    ) -> Result<AccountVault, String> {
+        let updated = self.pool.with_tx(|tx| {
+            let mut vault = self.load_or_create_in_tx(tx, account_id, display_name)?;
+            vault.display_name = display_name.to_string();
+            let now = Utc::now();
+            for profile_id in ["athena", "common_core"] {
+                if let Some(profile) = vault.profiles.get_mut(profile_id) {
+                    profile.rvn += 1;
+                    profile.command_revision += 1;
+                    profile.updated = now;
+                }
+            }
+            vault.updated_at = now;
+            write_account_row(tx, &vault)?;
+            tx.execute(
+                "UPDATE discord_links SET display_name = ?1, updated_at = ?2 WHERE account_id = ?3",
+                params![display_name, now.timestamp(), account_id],
+            )
+            .map_err(|e| format!("SQLite discord display_name update failed: {e}"))?;
+            Ok(vault)
+        })?;
+        Ok(updated)
+    }
+
+    // ---------- Replay nonces ----------
+
+    /// Return `true` once per nonce within `ttl_secs`; `false` for a replay.
+    pub fn consume_nonce(&self, nonce: &str, ttl_secs: i64) -> Result<bool, String> {
+        let now = Utc::now().timestamp();
+        self.pool.with_tx(|tx| {
+            let cutoff = now - ttl_secs.max(1);
+            tx.execute(
+                "DELETE FROM replay_nonces WHERE used_at < ?1",
+                params![cutoff],
+            )
+            .map_err(|e| format!("SQLite nonce cleanup failed: {e}"))?;
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT used_at FROM replay_nonces WHERE nonce = ?1",
+                    params![nonce],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite nonce read failed: {e}"))?;
+            if exists.is_some() {
+                return Ok(false);
+            }
+            tx.execute(
+                "INSERT INTO replay_nonces (nonce, used_at) VALUES (?1, ?2)",
+                params![nonce, now],
+            )
+            .map_err(|e| format!("SQLite nonce write failed: {e}"))?;
+            Ok(true)
+        })
+    }
+
+    pub fn log_admin_pack_action(
+        &self,
+        account_id: &str,
+        discord_id: Option<&str>,
+        pack_id: &str,
+        action: &str,
+        actor: &str,
+    ) -> Result<(), String> {
+        let now = Utc::now().timestamp();
+        self.pool.with_tx(|tx| {
+            tx.execute(
+                "INSERT INTO admin_pack_claims (account_id, discord_id, pack_id, action, actor, created_at)\n\
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![account_id, discord_id, pack_id, action, actor, now],
+            )
+            .map_err(|e| format!("SQLite admin pack log failed: {e}"))?;
+            Ok(())
+        })
     }
 }
-
 
 #[cfg(test)]
 mod multiplayer_enforcement_tests {
     use super::*;
+    use std::sync::Arc;
 
     fn temp_config(name: &str) -> ProjectRConfig {
-        let dir = std::env::temp_dir().join(format!("projectr-mp-test-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "projectr-mp-test-{name}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let mut cfg = ProjectRConfig::default();
         cfg.project.mode = "multiplayer".to_string();
         cfg.project.progression_mode = ProgressionMode::Progression;
         cfg.storage.database_dir = dir.to_string_lossy().to_string();
-        cfg.storage.database_file = dir.join("vault.redb").to_string_lossy().to_string();
         cfg
     }
 
@@ -465,11 +702,13 @@ mod multiplayer_enforcement_tests {
             .switch_progression_mode("ProjectR_OfflineUser", ProgressionMode::UnlockAll)
             .expect_err("unlock_all must be rejected in multiplayer");
         assert!(err.contains("Unlock All is disabled"));
-        let vault = store.get_or_create_account("ProjectR_OfflineUser", "Player").unwrap();
+        let vault = store
+            .get_or_create_account("ProjectR_OfflineUser", "Player")
+            .expect("load default account");
         assert_eq!(vault.progression_mode, ProgressionMode::Progression);
         let switched = store
             .switch_progression_mode("ProjectR_OfflineUser", ProgressionMode::Progression)
-            .unwrap();
+            .expect("progression allowed");
         assert_eq!(switched.progression_mode, ProgressionMode::Progression);
         let _ = fs::remove_dir_all(&cfg.storage.database_dir);
     }
@@ -482,8 +721,103 @@ mod multiplayer_enforcement_tests {
         let store = VaultStore::open(&cfg).expect("open store");
         let switched = store
             .switch_progression_mode("ProjectR_OfflineUser", ProgressionMode::UnlockAll)
-            .unwrap();
+            .expect("unlock_all allowed offline");
         assert_eq!(switched.progression_mode, ProgressionMode::UnlockAll);
+        let _ = fs::remove_dir_all(&cfg.storage.database_dir);
+    }
+
+    #[test]
+    fn replay_nonce_is_consumed_once_only() {
+        let cfg = temp_config("nonce-replay");
+        let store = VaultStore::open(&cfg).expect("open store");
+        assert!(store
+            .consume_nonce("reward-nonce-12345", 3600)
+            .expect("first use"));
+        assert!(!store
+            .consume_nonce("reward-nonce-12345", 3600)
+            .expect("replay check"));
+        // A different nonce is still accepted.
+        assert!(store
+            .consume_nonce("reward-nonce-67890", 3600)
+            .expect("other nonce"));
+        // Restart persists used nonces, so a replay after restart is blocked.
+        drop(store);
+        let reopened = VaultStore::open(&cfg).expect("reopen store");
+        assert!(!reopened
+            .consume_nonce("reward-nonce-12345", 3600)
+            .expect("replay after restart"));
+        drop(reopened);
+        let _ = fs::remove_dir_all(&cfg.storage.database_dir);
+    }
+
+    #[test]
+    fn sqlite_wal_concurrent_writes_keep_zero_busy_and_no_rvn_drift() {
+        let mut cfg = temp_config("concurrent");
+        cfg.project.mode = "offline_single_player".to_string();
+        cfg.project.progression_mode = ProgressionMode::Progression;
+        let store = VaultStore::open(&cfg).expect("open store");
+        let wal_mode: String = store
+            .db()
+            .with_read(|conn| {
+                conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                    .map_err(|e| e.to_string())
+            })
+            .expect("read journal mode");
+        assert_eq!(wal_mode.to_ascii_lowercase(), "wal");
+
+        let seeded = store
+            .mutate_account("concurrent_player", |vault| {
+                vault.battle_stars = 0;
+                Ok(())
+            })
+            .expect("seed account");
+        let base_athena_rvn = seeded.profiles["athena"].rvn;
+        let base_core_rvn = seeded.profiles["common_core"].rvn;
+
+        let threads = 8;
+        let per_thread = 25;
+        let mut handles = Vec::new();
+        for _ in 0..threads {
+            let store = Arc::clone(&store);
+            handles.push(std::thread::spawn(move || -> Result<(), String> {
+                for _ in 0..per_thread {
+                    store.mutate_account("concurrent_player", |vault| {
+                        vault.battle_stars = vault.battle_stars.saturating_add(1);
+                        let now = Utc::now();
+                        for profile_id in ["athena", "common_core"] {
+                            if let Some(profile) = vault.profiles.get_mut(profile_id) {
+                                profile.rvn += 1;
+                                profile.command_revision += 1;
+                                profile.updated = now;
+                            }
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("worker thread").expect("mutate");
+        }
+        let final_vault = store
+            .get_or_create_account("concurrent_player", "Concurrent")
+            .expect("reload");
+        let expected = (threads * per_thread) as u32;
+        assert_eq!(final_vault.battle_stars, expected);
+        assert_eq!(
+            final_vault.profiles["athena"].rvn,
+            base_athena_rvn + u64::from(expected)
+        );
+        assert_eq!(
+            final_vault.profiles["common_core"].rvn,
+            base_core_rvn + u64::from(expected)
+        );
+        assert_eq!(
+            final_vault.profiles["common_core"].command_revision,
+            seeded.profiles["common_core"].command_revision + u64::from(expected)
+        );
+        drop(store);
         let _ = fs::remove_dir_all(&cfg.storage.database_dir);
     }
 }

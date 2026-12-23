@@ -71,14 +71,21 @@ pub fn normalize_pack_version(version: &str) -> String {
     if raw.len() >= 2 && raw[..2].eq_ignore_ascii_case("ot") {
         return raw.to_ascii_uppercase().replace(' ', "");
     }
-    raw.trim_start_matches('v').trim_start_matches('V').trim().to_string()
+    raw.trim_start_matches('v')
+        .trim_start_matches('V')
+        .trim()
+        .to_string()
 }
 
 fn version_rank(version: &str) -> u32 {
     if version.len() >= 2 && version[..2].eq_ignore_ascii_case("ot") {
         // OT builds sort below every numbered build.
         let rest = version[2..].trim_start_matches(['-', '_', ' ']);
-        let major = rest.split('.').next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+        let major = rest
+            .split('.')
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(0);
         return major.min(99);
     }
     let (major, minor) = parse_major_minor(version);
@@ -128,7 +135,10 @@ fn pack_from_preset(preset: &SeasonPreset) -> VersionPack {
 
 /// Built-in packs, one per supported season preset (24 builds: OT1 – v44.10).
 pub fn builtin_version_packs() -> Vec<VersionPack> {
-    supported_season_presets().iter().map(pack_from_preset).collect()
+    supported_season_presets()
+        .iter()
+        .map(pack_from_preset)
+        .collect()
 }
 
 /// Check that a pack is complete and safe to use.
@@ -171,7 +181,12 @@ pub fn load_packs_dir(dir: &Path) -> (Vec<VersionPack>, Vec<String>) {
     };
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("json")).unwrap_or(false))
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("json"))
+                .unwrap_or(false)
+        })
         .filter(|p| {
             !p.file_name()
                 .and_then(|n| n.to_str())
@@ -181,7 +196,11 @@ pub fn load_packs_dir(dir: &Path) -> (Vec<VersionPack>, Vec<String>) {
         .collect();
     paths.sort();
     for path in paths {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("?")
+            .to_string();
         let raw = match fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(err) => {
@@ -222,10 +241,7 @@ pub fn default_version_packs_dir() -> Option<PathBuf> {
 /// Resolve `version` to a pack. Directory packs override built-in packs with
 /// the same version. If no exact pack exists, the nearest built-in/config pack
 /// is returned with `exact = false` and `fallback = true`.
-pub fn resolve_version_pack(
-    dir: Option<&Path>,
-    version: &str,
-) -> Result<PackResolution, String> {
+pub fn resolve_version_pack(dir: Option<&Path>, version: &str) -> Result<PackResolution, String> {
     let requested = normalize_pack_version(version);
     if requested.is_empty() {
         return Err("version is empty".to_string());
@@ -253,7 +269,10 @@ pub fn resolve_version_pack(
         });
     }
     let builtin = builtin_version_packs();
-    if let Some(pack) = builtin.iter().find(|p| p.version.eq_ignore_ascii_case(&requested)) {
+    if let Some(pack) = builtin
+        .iter()
+        .find(|p| p.version.eq_ignore_ascii_case(&requested))
+    {
         return Ok(PackResolution {
             requested_version: requested,
             pack: pack.clone(),
@@ -304,7 +323,10 @@ pub fn resolve_version_pack_from_env(version: &str) -> Result<PackResolution, St
 /// True unless `PROJECTR_AUTO_PACKS` is set to a clear "off" value.
 pub fn auto_packs_enabled() -> bool {
     !matches!(
-        std::env::var("PROJECTR_AUTO_PACKS").ok().map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        std::env::var("PROJECTR_AUTO_PACKS")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref(),
         Some("0") | Some("false") | Some("off") | Some("no")
     )
 }
@@ -416,12 +438,48 @@ pub fn synth_version_pack(version: &str) -> Option<VersionPack> {
             preset.uses_iostore,
         ),
         None => match major {
-            0..=11 => ("UE 4.24".to_string(), UeGeneration::Ue4Legacy, "Playlist_DefaultSolo".to_string(), false, false),
-            12..=18 => ("UE 4.27".to_string(), UeGeneration::Ue4Late, "Playlist_DefaultSolo".to_string(), false, false),
-            19..=27 => ("UE 5.3".to_string(), UeGeneration::Ue5Early, "Playlist_DefaultSolo".to_string(), true, true),
-            28..=32 => ("UE 5.4".to_string(), UeGeneration::Ue5Four, "Playlist_DefaultSolo".to_string(), true, true),
-            33..=43 => ("UE 5.5".to_string(), UeGeneration::Ue5Current, "Playlist_DefaultSolo".to_string(), true, true),
-            _ => ("UE 5.6".to_string(), UeGeneration::Ue5Current, "Playlist_DefaultSolo".to_string(), true, true),
+            0..=11 => (
+                "UE 4.24".to_string(),
+                UeGeneration::Ue4Legacy,
+                "Playlist_DefaultSolo".to_string(),
+                false,
+                false,
+            ),
+            12..=18 => (
+                "UE 4.27".to_string(),
+                UeGeneration::Ue4Late,
+                "Playlist_DefaultSolo".to_string(),
+                false,
+                false,
+            ),
+            19..=27 => (
+                "UE 5.3".to_string(),
+                UeGeneration::Ue5Early,
+                "Playlist_DefaultSolo".to_string(),
+                true,
+                true,
+            ),
+            28..=32 => (
+                "UE 5.4".to_string(),
+                UeGeneration::Ue5Four,
+                "Playlist_DefaultSolo".to_string(),
+                true,
+                true,
+            ),
+            33..=43 => (
+                "UE 5.5".to_string(),
+                UeGeneration::Ue5Current,
+                "Playlist_DefaultSolo".to_string(),
+                true,
+                true,
+            ),
+            _ => (
+                "UE 5.6".to_string(),
+                UeGeneration::Ue5Current,
+                "Playlist_DefaultSolo".to_string(),
+                true,
+                true,
+            ),
         },
     };
 
@@ -589,8 +647,15 @@ pub fn versions_catalog(dir: Option<&Path>, active_version: &str) -> serde_json:
         (Vec::new(), Vec::new())
     };
     let mut versions: Vec<String> = Vec::new();
-    for pack in dir_packs.iter().chain(auto_packs.iter()).chain(builtin.iter()) {
-        if !versions.iter().any(|v| v.eq_ignore_ascii_case(&pack.version)) {
+    for pack in dir_packs
+        .iter()
+        .chain(auto_packs.iter())
+        .chain(builtin.iter())
+    {
+        if !versions
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(&pack.version))
+        {
             versions.push(pack.version.clone());
         }
     }
@@ -606,7 +671,9 @@ pub fn versions_catalog(dir: Option<&Path>, active_version: &str) -> serde_json:
         .iter()
         .map(|v| {
             let from_dir = dir_packs.iter().find(|p| p.version.eq_ignore_ascii_case(v));
-            let from_auto = auto_packs.iter().find(|p| p.version.eq_ignore_ascii_case(v));
+            let from_auto = auto_packs
+                .iter()
+                .find(|p| p.version.eq_ignore_ascii_case(v));
             let from_builtin = builtin.iter().find(|p| p.version.eq_ignore_ascii_case(v));
             let (pack, source) = if let Some(p) = from_dir {
                 (Some(p), "directory")
@@ -691,10 +758,14 @@ pub struct SyncReport {
 /// `target_dir`. Existing files are never overwritten, so local edits stay.
 pub fn sync_packs_from_feed_dir(feed_dir: &Path, target_dir: &Path) -> Result<SyncReport, String> {
     if !feed_dir.is_dir() {
-        return Err(format!("pack feed folder {} does not exist", feed_dir.display()));
+        return Err(format!(
+            "pack feed folder {} does not exist",
+            feed_dir.display()
+        ));
     }
     let (feed_packs, feed_errors) = load_packs_dir(feed_dir);
-    fs::create_dir_all(target_dir).map_err(|e| format!("cannot create {}: {e}", target_dir.display()))?;
+    fs::create_dir_all(target_dir)
+        .map_err(|e| format!("cannot create {}: {e}", target_dir.display()))?;
     let mut report = SyncReport {
         feed_pack_count: feed_packs.len(),
         feed_errors,
@@ -736,11 +807,14 @@ pub fn fetch_pack_feed_to_dir(base_url: &str, dest_dir: &Path) -> Result<usize, 
     if !(base.starts_with("http://") || base.starts_with("https://")) {
         return Err("pack feed URL must start with http:// or https://".to_string());
     }
-    fs::create_dir_all(dest_dir).map_err(|e| format!("cannot create {}: {e}", dest_dir.display()))?;
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("cannot create {}: {e}", dest_dir.display()))?;
     let index_path = dest_dir.join("index.json");
     curl_download(&format!("{base}/index.json"), &index_path)?;
-    let raw = fs::read_to_string(&index_path).map_err(|e| format!("cannot read index.json: {e}"))?;
-    let index: PackIndex = serde_json::from_str(&raw).map_err(|e| format!("invalid feed index.json: {e}"))?;
+    let raw =
+        fs::read_to_string(&index_path).map_err(|e| format!("cannot read index.json: {e}"))?;
+    let index: PackIndex =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid feed index.json: {e}"))?;
     let mut count = 0;
     for entry in index.packs {
         let file = entry.file.trim();
@@ -748,7 +822,9 @@ pub fn fetch_pack_feed_to_dir(base_url: &str, dest_dir: &Path) -> Result<usize, 
             && file.ends_with(".json")
             && !file.starts_with('_')
             && !file.eq_ignore_ascii_case("index.json")
-            && file.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            && file
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
         if !safe {
             return Err(format!("unsafe pack file name in feed index: {file}"));
         }
@@ -761,7 +837,10 @@ pub fn fetch_pack_feed_to_dir(base_url: &str, dest_dir: &Path) -> Result<usize, 
 /// Download the feed with curl into a temp folder, then merge its packs into
 /// `target_dir` (existing files are kept).
 pub fn sync_packs_from_feed_url(base_url: &str, target_dir: &Path) -> Result<SyncReport, String> {
-    let tmp = std::env::temp_dir().join(format!("projectr_pack_feed_{}", uuid::Uuid::new_v4().simple()));
+    let tmp = std::env::temp_dir().join(format!(
+        "projectr_pack_feed_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
     let result = (|| {
         fetch_pack_feed_to_dir(base_url, &tmp)?;
         sync_packs_from_feed_dir(&tmp, target_dir)
@@ -782,7 +861,10 @@ pub fn default_pack_feed_url() -> String {
 /// True unless `PROJECTR_PACK_SYNC` is set to a clear "off" value.
 pub fn pack_sync_enabled() -> bool {
     !matches!(
-        std::env::var("PROJECTR_PACK_SYNC").ok().map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        std::env::var("PROJECTR_PACK_SYNC")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref(),
         Some("0") | Some("false") | Some("off") | Some("no")
     )
 }
@@ -807,11 +889,17 @@ mod tests {
         for pack in &packs {
             validate_version_pack(pack).unwrap_or_else(|e| panic!("{}: {e}", pack.version));
         }
-        let latest = packs.iter().find(|p| p.version == "44.10").expect("44.10 pack");
+        let latest = packs
+            .iter()
+            .find(|p| p.version == "44.10")
+            .expect("44.10 pack");
         assert_eq!(latest.season_num, 44);
         assert!(latest.features.locker_v4);
         assert!(latest.features.mobile_bridge);
-        assert!(latest.playlists.iter().any(|p| p == &latest.default_playlist));
+        assert!(latest
+            .playlists
+            .iter()
+            .any(|p| p == &latest.default_playlist));
         assert!(latest.offline_args.contains("-projectr-version=44.10"));
     }
 
@@ -853,7 +941,11 @@ mod tests {
         pack.label = "Custom Season 45 Pack".to_string();
         pack.version = "45.00".to_string();
         pack.season_num = 45;
-        fs::write(dir.join("45.00.json"), serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+        fs::write(
+            dir.join("45.00.json"),
+            serde_json::to_string_pretty(&pack).unwrap(),
+        )
+        .unwrap();
         // Broken file and template file must be reported / skipped.
         fs::write(dir.join("broken.json"), "{ not json").unwrap();
         fs::write(dir.join("_template.json"), "{}").unwrap();
@@ -989,7 +1081,11 @@ mod tests {
         let dir = base.join("indexed");
         fs::create_dir_all(&dir).unwrap();
         let pack = synth_version_pack("45.00").unwrap();
-        fs::write(dir.join("45.00.json"), serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+        fs::write(
+            dir.join("45.00.json"),
+            serde_json::to_string_pretty(&pack).unwrap(),
+        )
+        .unwrap();
         let count = write_pack_index(&dir).unwrap();
         assert_eq!(count, 1);
         let index = fs::read_to_string(dir.join("index.json")).unwrap();
@@ -1011,12 +1107,20 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         for v in ["45.00", "46.00"] {
             let pack = synth_version_pack(v).unwrap();
-            fs::write(feed.join(format!("{v}.json")), serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+            fs::write(
+                feed.join(format!("{v}.json")),
+                serde_json::to_string_pretty(&pack).unwrap(),
+            )
+            .unwrap();
         }
         // A local edited 45.00 must survive the sync.
         let mut local = synth_version_pack("45.00").unwrap();
         local.label = "My edited 45.00".to_string();
-        fs::write(target.join("45.00.json"), serde_json::to_string_pretty(&local).unwrap()).unwrap();
+        fs::write(
+            target.join("45.00.json"),
+            serde_json::to_string_pretty(&local).unwrap(),
+        )
+        .unwrap();
 
         let report = sync_packs_from_feed_dir(&feed, &target).unwrap();
         assert_eq!(report.added, vec!["46.00".to_string()]);

@@ -1128,6 +1128,27 @@ bool ReflectionResolver::GetStringProperty(const UObject* obj, const std::string
     return true;
 }
 
+bool ReflectionResolver::SetStringProperty(UObject* obj, const std::string& name, const std::string& value) const {
+    PropertyInfo info;
+    if (!obj || !obj->ClassPrivate || value.empty() || value.size() > 512) return false;
+    if (!FindProperty(obj->ClassPrivate, name, info) || info.Offset < 0) return false;
+    if (info.Size < static_cast<int32_t>(sizeof(FString))) return false;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(obj) + static_cast<uintptr_t>(info.Offset);
+    if (!IsWritable(reinterpret_cast<const void*>(addr), sizeof(FString))) return false;
+    // Keep the wide buffer alive for the immediate OnRep call and any copy the
+    // engine performs during the same thread slice.
+    thread_local std::wstring wide_buffer;
+    wide_buffer.clear();
+    wide_buffer.reserve(value.size() + 1);
+    for (unsigned char c : value) wide_buffer.push_back(static_cast<wchar_t>(c));
+    wide_buffer.push_back(L'\0');
+    FString temp{};
+    temp.Data = wide_buffer.data();
+    temp.NumElements = static_cast<int32_t>(wide_buffer.size());
+    temp.MaxElements = temp.NumElements;
+    return Write(reinterpret_cast<void*>(addr), temp);
+}
+
 bool ReflectionResolver::GetVectorProperty(const UObject* obj, const std::string& name, FVector& out) const {
     PropertyInfo info;
     if (!obj || !obj->ClassPrivate || !FindProperty(obj->ClassPrivate, name, info)) return false;

@@ -83,11 +83,12 @@ pub fn collect_extra_dirs(build_folder: Option<&Path>, cfg: &ProjectRConfig) -> 
             }
         }
     }
-    let mut roots: Vec<PathBuf> = Vec::new();
-    roots.push(PathBuf::from(&cfg.storage.database_dir).join("builds"));
-    roots.push(PathBuf::from(&cfg.storage.database_dir).join("paks"));
-    roots.push(PathBuf::from(&cfg.storage.pak_data_dir));
-    roots.push(PathBuf::from("builds"));
+    let mut roots: Vec<PathBuf> = vec![
+        PathBuf::from(&cfg.storage.database_dir).join("builds"),
+        PathBuf::from(&cfg.storage.database_dir).join("paks"),
+        PathBuf::from(&cfg.storage.pak_data_dir),
+        PathBuf::from("builds"),
+    ];
     if let Some(parent) = build_folder.and_then(|p| p.parent()) {
         roots.push(parent.to_path_buf());
     }

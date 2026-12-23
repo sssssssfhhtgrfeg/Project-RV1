@@ -111,7 +111,11 @@ pub fn check_for_update(manifest_url: &str, current_version: &str) -> Result<Upd
     let bytes = http_get_bytes(url, Duration::from_secs(6), 256 * 1024)?;
     let body = String::from_utf8(bytes).map_err(|e| format!("Manifest is not UTF-8: {e}"))?;
     let manifest = parse_manifest(&body)?;
-    let latest = manifest.version.trim().trim_start_matches(['v', 'V']).to_string();
+    let latest = manifest
+        .version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
     let available = is_newer_version(&latest, current_version);
     Ok(UpdateInfo {
         available,
@@ -129,7 +133,11 @@ pub fn download_update(info: &UpdateInfo, dest_dir: &Path) -> Result<PathBuf, St
     if !(info.download_url.starts_with("http://") || info.download_url.starts_with("https://")) {
         return Err("Update manifest has no valid http(s) download URL.".to_string());
     }
-    let bytes = http_get_bytes(&info.download_url, Duration::from_secs(120), 128 * 1024 * 1024)?;
+    let bytes = http_get_bytes(
+        &info.download_url,
+        Duration::from_secs(120),
+        128 * 1024 * 1024,
+    )?;
     if bytes.is_empty() {
         return Err("Downloaded update file is empty.".to_string());
     }
@@ -142,7 +150,8 @@ pub fn download_update(info: &UpdateInfo, dest_dir: &Path) -> Result<PathBuf, St
             ));
         }
     }
-    fs::create_dir_all(dest_dir).map_err(|e| format!("Failed creating {}: {e}", dest_dir.display()))?;
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Failed creating {}: {e}", dest_dir.display()))?;
     let dest = dest_dir.join(UPDATE_FILE_NAME);
     fs::write(&dest, &bytes).map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
     Ok(dest)
@@ -153,7 +162,10 @@ pub fn download_update(info: &UpdateInfo, dest_dir: &Path) -> Result<PathBuf, St
 /// the executable and restarts it. On other platforms the file is staged only.
 pub fn apply_update_windows(update_file: &Path) -> Result<String, String> {
     if !update_file.is_file() {
-        return Err(format!("Staged update {} does not exist.", update_file.display()));
+        return Err(format!(
+            "Staged update {} does not exist.",
+            update_file.display()
+        ));
     }
     let current_exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
 
@@ -291,7 +303,9 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
             for _ in 0..3 {
-                let Ok((mut stream, _)) = listener.accept() else { break };
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
                 let mut buf = [0u8; 1024];
                 let _ = stream.read(&mut buf);
                 let header = format!(
@@ -321,7 +335,10 @@ mod tests {
         assert_eq!(info.latest_version, "9.9.9");
         assert_eq!(info.current_version, "0.31.40");
 
-        let dir = std::env::temp_dir().join(format!("projectr_launcher_update_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "projectr_launcher_update_test_{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let staged = download_update(&info, &dir).unwrap();
         assert_eq!(staged.file_name().unwrap(), UPDATE_FILE_NAME);
@@ -347,7 +364,8 @@ mod tests {
     fn auto_update_launcher_reports_current_and_stages_newer_build() {
         let manifest = r#"{"version":"0.31.40","notes":"","url":"http://127.0.0.1/x","sha256":""}"#;
         let (manifest_url, handle) = spawn_http_server(manifest.as_bytes().to_vec());
-        let dir = std::env::temp_dir().join(format!("projectr_launcher_auto_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_launcher_auto_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let report = auto_update_launcher(&manifest_url, "0.31.40", &dir).unwrap();
         assert!(!report.update_available);
@@ -361,7 +379,9 @@ mod tests {
             r#"{{"version":"9.9.9","notes":"test","url":"{exe_url}/ProjectR-Launcher.exe","sha256":"{sha}"}}"#
         );
         let (manifest_url, manifest_handle) = spawn_http_server(manifest.into_bytes());
-        let report = auto_update_launcher(&format!("{manifest_url}/manifest.json"), "0.31.40", &dir).unwrap();
+        let report =
+            auto_update_launcher(&format!("{manifest_url}/manifest.json"), "0.31.40", &dir)
+                .unwrap();
         assert!(report.update_available);
         assert_eq!(report.latest_version, "9.9.9");
         let staged = report.staged_path.expect("staged path");

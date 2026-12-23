@@ -166,6 +166,7 @@ private:
                                      FVector& velocity) const;
     void PumpSocket();
     void RunHookTick(double delta_seconds);
+    void BroadcastPartyRoster();
 
     mutable std::mutex Mutex_;
     bool Running_ = false;

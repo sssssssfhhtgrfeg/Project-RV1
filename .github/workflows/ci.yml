@@ -33,12 +33,20 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
+      - name: Check Rust formatting
+        run: cargo fmt --check
+
+      - name: Lint Rust with Clippy (-D warnings)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
       - name: Run Rust unit tests
-        run: cargo test --locked -p project-r-shared -p project-r-shield -p project-r-discord -p project-r-backend
+        run: cargo test --all --locked
 
       - name: Check the launcher compiles
         run: cargo check --locked -p project-r-launcher

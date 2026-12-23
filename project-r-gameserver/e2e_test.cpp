@@ -186,8 +186,10 @@ std::string PlatformForClient(int index) {
 // UDP test client. Works over real sockets (online) or in-memory datagrams (offline).
 class TestClient {
 public:
-    TestClient(bool offline, uint16_t port, std::string account, std::string platform)
-        : offline_(offline), port_(port), account_(std::move(account)), platform_(std::move(platform)) {}
+    TestClient(bool offline, uint16_t port, std::string account, std::string platform,
+               std::string display_name = "")
+        : offline_(offline), port_(port), account_(std::move(account)), platform_(std::move(platform)),
+          display_(std::move(display_name)) {}
 
     ~TestClient() { Close(); }
 
@@ -232,7 +234,9 @@ public:
         local_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
         // 1. Hello (account, display, key, platform).
-        const std::string hello = account_ + "\nE2E " + account_ + "\nE2EKEY\n" + platform_;
+        const std::string hello = account_ + "\n" +
+                                  (display_.empty() ? ("E2E " + account_) : display_) +
+                                  "\nE2EKEY\n" + platform_;
         if (!SendDatagram(NetMessageType::Hello, hello)) {
             if (err) *err = "Hello send failed";
             return false;
@@ -344,6 +348,7 @@ private:
     uint32_t player_id_ = 0;
     std::string account_;
     std::string platform_;
+    std::string display_;
 };
 
 } // namespace
@@ -618,7 +623,8 @@ E2EResult RunE2ETest(const E2EOptions& options) {
     std::string connect_error;
     for (int i = 0; i < clients; ++i) {
         const std::string account = i == 0 ? "e2e_host" : ("e2e_guest_" + std::to_string(i));
-        auto* client = new TestClient(options.Offline, udp_port, account, PlatformForClient(i));
+        const std::string display = i == 0 ? "[EPIC] carmiela" : ("E2E " + account);
+        auto* client = new TestClient(options.Offline, udp_port, account, PlatformForClient(i), display);
         std::string err;
         if (!client->Connect(&err)) {
             connected_all = false;
@@ -640,6 +646,22 @@ E2EResult RunE2ETest(const E2EOptions& options) {
                                      std::to_string(clients));
     } else {
         fail("match-connection", connect_error);
+    }
+
+    // ---- 5b. Two-client display-name propagation ----------------------------
+    if (connected_all && server_players >= static_cast<size_t>(clients)) {
+        const NetPlayer* host = GameServerNet::Instance().FindPlayerByAccount("e2e_host");
+        const NetPlayer* guest = GameServerNet::Instance().FindPlayerByAccount("e2e_guest_1");
+        const bool names_ok = host && guest && host->DisplayName == "[EPIC] carmiela" &&
+                              guest->DisplayName == "E2E e2e_guest_1";
+        if (names_ok) {
+            pass("display-names", std::string("host='") + host->DisplayName + "' guest='" + guest->DisplayName +
+                                       "' across 2 connected clients");
+        } else {
+            fail("display-names", "server did not preserve the verified display names for both clients");
+        }
+    } else {
+        skip("display-names", "clients not connected");
     }
 
     // ---- 6. Live event trigger ----------------------------------------------

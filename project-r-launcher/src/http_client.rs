@@ -26,28 +26,19 @@ pub fn backend_addr_from_url(url: &str) -> Result<String, String> {
     };
     let addr = rest.split('/').next().unwrap_or("").trim();
     if addr.is_empty() || !addr.contains(':') {
-        return Err(format!("Backend URL '{url}' must look like http://127.0.0.1:3551."));
+        return Err(format!(
+            "Backend URL '{url}' must look like http://127.0.0.1:3551."
+        ));
     }
     Ok(addr.to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backend_url_parsing() {
-        assert_eq!(backend_addr_from_url("http://127.0.0.1:3551").unwrap(), "127.0.0.1:3551");
-        assert_eq!(backend_addr_from_url("http://192.168.1.50:3551/").unwrap(), "192.168.1.50:3551");
-        assert_eq!(backend_addr_from_url("127.0.0.1:3551").unwrap(), "127.0.0.1:3551");
-        assert_eq!(backend_addr_from_url("http://127.0.0.1:3551/api").unwrap(), "127.0.0.1:3551");
-        assert!(backend_addr_from_url("https://example.com").is_err());
-        assert!(backend_addr_from_url("").is_err());
-        assert!(backend_addr_from_url("http://localhost").is_err());
-    }
-}
-
-pub fn http_request(addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<HttpReply, String> {
+pub fn http_request(
+    addr: &str,
+    method: &str,
+    path: &str,
+    json_body: Option<&str>,
+) -> Result<HttpReply, String> {
     http_request_with_timeout(addr, method, path, json_body, Duration::from_secs(2))
 }
 
@@ -108,9 +99,7 @@ pub fn http_request_with_headers(
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
     let body = json_body.unwrap_or("");
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n"
-    );
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     if !body.is_empty() || method == "POST" || method == "PUT" {
         req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", body.len()));
@@ -137,9 +126,7 @@ pub fn http_request_with_headers(
         .read_to_string(&mut raw)
         .map_err(|e| format!("Failed reading HTTP response: {e}"))?;
 
-    let (headers, resp_body) = raw
-        .split_once("\r\n\r\n")
-        .unwrap_or((raw.as_str(), ""));
+    let (headers, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((raw.as_str(), ""));
 
     let status_line = headers.lines().next().unwrap_or("");
     let status = status_line
@@ -152,4 +139,32 @@ pub fn http_request_with_headers(
         status,
         body: resp_body.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_url_parsing() {
+        assert_eq!(
+            backend_addr_from_url("http://127.0.0.1:3551").unwrap(),
+            "127.0.0.1:3551"
+        );
+        assert_eq!(
+            backend_addr_from_url("http://192.168.1.50:3551/").unwrap(),
+            "192.168.1.50:3551"
+        );
+        assert_eq!(
+            backend_addr_from_url("127.0.0.1:3551").unwrap(),
+            "127.0.0.1:3551"
+        );
+        assert_eq!(
+            backend_addr_from_url("http://127.0.0.1:3551/api").unwrap(),
+            "127.0.0.1:3551"
+        );
+        assert!(backend_addr_from_url("https://example.com").is_err());
+        assert!(backend_addr_from_url("").is_err());
+        assert!(backend_addr_from_url("http://localhost").is_err());
+    }
 }

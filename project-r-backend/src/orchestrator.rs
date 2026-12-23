@@ -83,6 +83,7 @@ pub struct Orchestrator {
     default_profile: String,
     http_port: u16,
     servers: Mutex<HashMap<String, ManagedServer>>,
+    #[allow(dead_code)]
     max_port_probe: AtomicU64,
     last_event: Mutex<Option<String>>,
 }
@@ -191,8 +192,18 @@ impl Orchestrator {
     }
 
     fn alloc_port(&self, preferred: u16) -> Option<u16> {
-        let base = if preferred >= self.config.base_udp_port { preferred } else { self.config.base_udp_port };
-        let busy: Vec<u16> = self.servers.lock().unwrap().values().map(|s| s.udp_port).collect();
+        let base = if preferred >= self.config.base_udp_port {
+            preferred
+        } else {
+            self.config.base_udp_port
+        };
+        let busy: Vec<u16> = self
+            .servers
+            .lock()
+            .unwrap()
+            .values()
+            .map(|s| s.udp_port)
+            .collect();
         for offset in 0..200u16 {
             let port = base.saturating_add(offset);
             if busy.contains(&port) {
@@ -215,14 +226,23 @@ impl Orchestrator {
         args
     }
 
-    fn spawn_child(&self, key: &str, match_id: &str, playlist: &str, port: u16, log_path: &std::path::Path) -> Result<Child, String> {
+    fn spawn_child(
+        &self,
+        key: &str,
+        match_id: &str,
+        playlist: &str,
+        port: u16,
+        log_path: &std::path::Path,
+    ) -> Result<Child, String> {
         let args = self.build_command(key, match_id, playlist, port);
         let stdout = OpenOptions::new()
             .create(true)
             .append(true)
             .open(log_path)
             .map_err(|e| format!("open log {}: {e}", log_path.display()))?;
-        let stderr = stdout.try_clone().map_err(|e| format!("clone log handle: {e}"))?;
+        let stderr = stdout
+            .try_clone()
+            .map_err(|e| format!("clone log handle: {e}"))?;
         let perf = self.perf_snapshot();
         let mut cmd = Command::new(&self.config.headless_executable);
         cmd.args(&args)
@@ -230,10 +250,16 @@ impl Orchestrator {
             .env("PROJECTR_CUSTOM_KEY", key)
             .env("PROJECTR_MATCH_ID", match_id)
             .env("PROJECTR_PLAYLIST", playlist)
-            .env("PROJECTR_BACKEND_URL", format!("http://127.0.0.1:{}", self.http_port))
+            .env(
+                "PROJECTR_BACKEND_URL",
+                format!("http://127.0.0.1:{}", self.http_port),
+            )
             .env("PROJECTR_PERF_PROFILE", &perf.profile)
             .env("PROJECTR_TICK_RATE", perf.tick_rate.to_string())
-            .env("PROJECTR_CULL_DISTANCE", format!("{:.0}", perf.cull_distance))
+            .env(
+                "PROJECTR_CULL_DISTANCE",
+                format!("{:.0}", perf.cull_distance),
+            )
             .env("PROJECTR_AI_HZ", format!("{:.0}", perf.ai_hz))
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
@@ -242,11 +268,18 @@ impl Orchestrator {
         if let Ok(token) = std::env::var("PROJECTR_ADMIN_TOKEN") {
             cmd.env("PROJECTR_ADMIN_TOKEN", token);
         }
-        cmd.spawn().map_err(|e| format!("spawn {}: {e}", self.config.headless_executable))
+        cmd.spawn()
+            .map_err(|e| format!("spawn {}: {e}", self.config.headless_executable))
     }
 
     /// Spawn (or return the existing) headless server for one match key.
-    pub fn spawn_for_match(&self, key: &str, match_id: &str, playlist: &str, preferred_port: u16) -> ServerView {
+    pub fn spawn_for_match(
+        &self,
+        key: &str,
+        match_id: &str,
+        playlist: &str,
+        preferred_port: u16,
+    ) -> ServerView {
         let normalized = key.trim().to_ascii_uppercase();
         if !self.config.enabled {
             return ServerView {
@@ -323,14 +356,25 @@ impl Orchestrator {
             };
         };
         let _ = fs::create_dir_all(&self.config.log_dir);
-        let log_file = format!("{}/match_{}.log", self.config.log_dir.trim_end_matches('/'), normalized);
+        let log_file = format!(
+            "{}/match_{}.log",
+            self.config.log_dir.trim_end_matches('/'),
+            normalized
+        );
         let cmd_display = format!(
             "{} {}",
             self.config.headless_executable,
-            self.build_command(&normalized, match_id, playlist, port).join(" ")
+            self.build_command(&normalized, match_id, playlist, port)
+                .join(" ")
         );
         let now = Utc::now().to_rfc3339();
-        let (child, status, error) = match self.spawn_child(&normalized, match_id, playlist, port, std::path::Path::new(&log_file)) {
+        let (child, status, error) = match self.spawn_child(
+            &normalized,
+            match_id,
+            playlist,
+            port,
+            std::path::Path::new(&log_file),
+        ) {
             Ok(child) => (Some(child), "running".to_string(), None),
             Err(err) => {
                 warn!("[ProjectR-Orchestrator] {err}");
@@ -346,7 +390,11 @@ impl Orchestrator {
             status,
             started_at: now.clone(),
             last_health_at: now,
-            last_check: if error.is_none() { "spawned; awaiting first health check".to_string() } else { "spawn failed".to_string() },
+            last_check: if error.is_none() {
+                "spawned; awaiting first health check".to_string()
+            } else {
+                "spawn failed".to_string()
+            },
             restarts: 0,
             log_file,
             error,
@@ -355,9 +403,15 @@ impl Orchestrator {
         };
         let view = server.view();
         self.servers.lock().unwrap().insert(normalized, server);
-        *self.last_event.lock().unwrap() = Some(format!("spawn {} on UDP {} at {}", view.key, view.udp_port, view.started_at));
+        *self.last_event.lock().unwrap() = Some(format!(
+            "spawn {} on UDP {} at {}",
+            view.key, view.udp_port, view.started_at
+        ));
         if view.status == "running" {
-            info!("[ProjectR-Orchestrator] Spawned {} on UDP {} (pid {:?})", view.key, view.udp_port, view.pid);
+            info!(
+                "[ProjectR-Orchestrator] Spawned {} on UDP {} (pid {:?})",
+                view.key, view.udp_port, view.pid
+            );
         }
         view
     }
@@ -367,7 +421,9 @@ impl Orchestrator {
         let mut guard = self.servers.lock().unwrap();
         let keys: Vec<String> = guard.keys().cloned().collect();
         for key in keys {
-            let Some(server) = guard.get_mut(&key) else { continue };
+            let Some(server) = guard.get_mut(&key) else {
+                continue;
+            };
             if server.released {
                 continue;
             }
@@ -389,7 +445,12 @@ impl Orchestrator {
                 }
             } else if server.status == "failed" {
                 // Spawn failed earlier: retry on each health tick (up to 2 restarts).
-                exited = Some(server.error.clone().unwrap_or_else(|| "spawn failed".to_string()));
+                exited = Some(
+                    server
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "spawn failed".to_string()),
+                );
             }
             if let Some(reason) = exited {
                 server.child = None;
@@ -409,7 +470,10 @@ impl Orchestrator {
                             server.error = None;
                             server.last_health_at = now;
                             server.last_check = format!("restarted after: {reason}");
-                            info!("[ProjectR-Orchestrator] Restarted {} on UDP {}", server.key, server.udp_port);
+                            info!(
+                                "[ProjectR-Orchestrator] Restarted {} on UDP {}",
+                                server.key, server.udp_port
+                            );
                         }
                         Err(err) => {
                             server.status = "failed".to_string();
@@ -432,7 +496,7 @@ impl Orchestrator {
     pub fn release(&self, key: &str) -> Option<ServerView> {
         let normalized = key.trim().to_ascii_uppercase();
         let mut guard = self.servers.lock().unwrap();
-        let Some(mut server) = guard.remove(&normalized) else { return None };
+        let mut server = guard.remove(&normalized)?;
         server.released = true;
         if let Some(mut child) = server.child.take() {
             let _ = child.kill();
@@ -441,12 +505,16 @@ impl Orchestrator {
         server.status = "stopped".to_string();
         server.last_health_at = Utc::now().to_rfc3339();
         server.last_check = "terminated: match finished".to_string();
-        *self.last_event.lock().unwrap() = Some(format!("released {} at {}", normalized, server.last_health_at));
+        *self.last_event.lock().unwrap() = Some(format!(
+            "released {} at {}",
+            normalized, server.last_health_at
+        ));
         info!("[ProjectR-Orchestrator] Terminated headless server for {normalized}");
         Some(server.view())
     }
 
     /// Terminate all servers (used on shutdown).
+    #[allow(dead_code)]
     pub fn release_all(&self) -> usize {
         let keys: Vec<String> = self.servers.lock().unwrap().keys().cloned().collect();
         let mut count = 0;
@@ -459,7 +527,13 @@ impl Orchestrator {
     }
 
     pub fn list(&self) -> Vec<ServerView> {
-        let mut servers: Vec<ServerView> = self.servers.lock().unwrap().values().map(ManagedServer::view).collect();
+        let mut servers: Vec<ServerView> = self
+            .servers
+            .lock()
+            .unwrap()
+            .values()
+            .map(ManagedServer::view)
+            .collect();
         servers.sort_by(|a, b| a.key.cmp(&b.key));
         servers
     }
@@ -521,12 +595,30 @@ pub async fn spawn_server(
     Json(req): Json<SpawnRequest>,
 ) -> impl IntoResponse {
     if !admin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Admin bearer token required." }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Admin bearer token required." })),
+        )
+            .into_response();
     }
-    let key = if req.key.trim().is_empty() { format!("ADMIN{}", Utc::now().timestamp()) } else { req.key.trim().to_ascii_uppercase() };
-    let match_id = if req.match_id.trim().is_empty() { format!("pr-match-{key}") } else { req.match_id.clone() };
-    let playlist = if req.playlist_id.trim().is_empty() { "Playlist_DefaultSolo".to_string() } else { req.playlist_id.clone() };
-    let view = state.orchestrator.spawn_for_match(&key, &match_id, &playlist, req.udp_port);
+    let key = if req.key.trim().is_empty() {
+        format!("ADMIN{}", Utc::now().timestamp())
+    } else {
+        req.key.trim().to_ascii_uppercase()
+    };
+    let match_id = if req.match_id.trim().is_empty() {
+        format!("pr-match-{key}")
+    } else {
+        req.match_id.clone()
+    };
+    let playlist = if req.playlist_id.trim().is_empty() {
+        "Playlist_DefaultSolo".to_string()
+    } else {
+        req.playlist_id.clone()
+    };
+    let view = state
+        .orchestrator
+        .spawn_for_match(&key, &match_id, &playlist, req.udp_port);
     (StatusCode::OK, Json(json!(view))).into_response()
 }
 
@@ -537,11 +629,19 @@ pub async fn delete_server(
     headers: HeaderMap,
 ) -> impl IntoResponse {
     if !admin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Admin bearer token required." }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Admin bearer token required." })),
+        )
+            .into_response();
     }
     match state.orchestrator.release(&key) {
         Some(view) => (StatusCode::OK, Json(json!({ "ok": true, "server": view }))).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(json!({ "error": format!("No managed server for key {key}.") }))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("No managed server for key {key}.") })),
+        )
+            .into_response(),
     }
 }
 
@@ -593,7 +693,10 @@ mod tests {
         cfg.orchestrator.headless_args = args;
         cfg.orchestrator.base_udp_port = 17777;
         cfg.orchestrator.max_instances = 2;
-        cfg.orchestrator.log_dir = std::env::temp_dir().join(format!("projectr_orch_test_{}", std::process::id())).display().to_string();
+        cfg.orchestrator.log_dir = std::env::temp_dir()
+            .join(format!("projectr_orch_test_{}", std::process::id()))
+            .display()
+            .to_string();
         Orchestrator::new(&cfg)
     }
 
@@ -615,7 +718,10 @@ mod tests {
         orch.set_profile_override(Some("low_end_handheld"));
         let handheld = orch.perf_snapshot();
         assert_eq!(handheld.profile, "low_end_handheld");
-        assert_eq!(handheld.tick_rate, orch.perf.lock().unwrap().handheld_tick_rate);
+        assert_eq!(
+            handheld.tick_rate,
+            orch.perf.lock().unwrap().handheld_tick_rate
+        );
         let _ = fs::remove_dir_all(&orch.config.log_dir);
     }
 
@@ -685,7 +791,11 @@ mod tests {
         let mut final_restarts = 0u32;
         for _ in 0..60 {
             std::thread::sleep(std::time::Duration::from_millis(30));
-            let s = orch.health_tick().into_iter().find(|s| s.key == "CRASHY").unwrap();
+            let s = orch
+                .health_tick()
+                .into_iter()
+                .find(|s| s.key == "CRASHY")
+                .unwrap();
             if s.restarts >= 1 && s.status == "running" {
                 saw_restart_running = true;
             }
@@ -695,11 +805,18 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_restart_running, "a crashed child must be restarted and report running");
+        assert!(
+            saw_restart_running,
+            "a crashed child must be restarted and report running"
+        );
         assert_eq!(final_restarts, 2, "restarts stop after two attempts");
         assert_eq!(final_status, "exited");
         // Further ticks keep it exited and never respawn beyond the retry budget.
-        let after = orch.health_tick().into_iter().find(|s| s.key == "CRASHY").unwrap();
+        let after = orch
+            .health_tick()
+            .into_iter()
+            .find(|s| s.key == "CRASHY")
+            .unwrap();
         assert_eq!(after.status, "exited");
         assert_eq!(after.restarts, 2);
         let _ = fs::remove_dir_all(&orch.config.log_dir);

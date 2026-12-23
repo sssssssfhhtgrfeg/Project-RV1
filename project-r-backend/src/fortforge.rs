@@ -159,9 +159,24 @@ pub async fn list_builds(
 ) -> impl IntoResponse {
     let mut params: Vec<String> = Vec::new();
     for key in [
-        "platform", "search", "type", "page", "per_page", "cursor", "sort", "chapter",
-        "season", "has_aes", "has_mappings", "has_uefn", "release_from", "release_to",
-        "updated_since", "platforms", "requireAnyTags", "requireAllTags",
+        "platform",
+        "search",
+        "type",
+        "page",
+        "per_page",
+        "cursor",
+        "sort",
+        "chapter",
+        "season",
+        "has_aes",
+        "has_mappings",
+        "has_uefn",
+        "release_from",
+        "release_to",
+        "updated_since",
+        "platforms",
+        "requireAnyTags",
+        "requireAllTags",
     ] {
         if let Some(value) = query.get(key) {
             let trimmed = value.trim();
@@ -215,7 +230,7 @@ pub async fn get_build(
             }
             (StatusCode::OK, Json(parsed)).into_response()
         }
-        Ok((status, _body)) if status == 404 => api_error(StatusCode::NOT_FOUND, "FortForge build not found.").into_response(),
+        Ok((404, _body)) => api_error(StatusCode::NOT_FOUND, "FortForge build not found.").into_response(),
         Ok((status, body)) => (
             StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
             Json(json!({ "error": "FortForge build request failed.", "upstream": parse_json_body(&body) })),
@@ -234,7 +249,11 @@ pub async fn get_download(
     let Some(safe) = safe_path_segment(&id) else {
         return api_error(StatusCode::BAD_REQUEST, "Invalid FortForge build id.").into_response();
     };
-    let url = format!("{}/api/v1/builds/{}/download", api_base(), url_encode(&safe));
+    let url = format!(
+        "{}/api/v1/builds/{}/download",
+        api_base(),
+        url_encode(&safe)
+    );
     match ff_get_async(url, None).await {
         Ok((status, body)) if (200..300).contains(&status) => {
             (StatusCode::OK, Json(parse_json_body(&body))).into_response()
@@ -337,7 +356,10 @@ pub fn normalize_aes_keys(value: &Value) -> (Option<String>, Vec<Value>) {
                                 if let Some(s) = v.as_str() {
                                     push_dynamic(s, Some(chunk));
                                 } else if let Some(s) = v.get("key").and_then(|v| v.as_str()) {
-                                    push_dynamic(s, v.get("pakchunk").and_then(|v| v.as_str()).or(Some(chunk)));
+                                    push_dynamic(
+                                        s,
+                                        v.get("pakchunk").and_then(|v| v.as_str()).or(Some(chunk)),
+                                    );
                                 }
                             }
                         }
@@ -389,7 +411,11 @@ fn write_import_files(
     let version = public_build
         .get("version")
         .and_then(|v| v.as_str())
-        .or_else(|| rich_build.and_then(|r| r.get("build_version")).and_then(|v| v.as_str()))
+        .or_else(|| {
+            rich_build
+                .and_then(|r| r.get("build_version"))
+                .and_then(|v| v.as_str())
+        })
         .unwrap_or("unknown")
         .to_string();
     let build_id = public_build
@@ -399,7 +425,9 @@ fn write_import_files(
         .to_string();
     let mut dir_name = format!(
         "{}-{}",
-        version.trim_start_matches('v').replace(['.', '/', '\\'], "_"),
+        version
+            .trim_start_matches('v')
+            .replace(['.', '/', '\\'], "_"),
         build_id.chars().take(8).collect::<String>()
     );
     if !dir_name
@@ -428,8 +456,11 @@ fn write_import_files(
         "rich": rich_build,
         "aesResponse": aes_value,
     });
-    fs::write(&metadata_path, serde_json::to_string_pretty(&metadata).unwrap_or_default())
-        .map_err(|e| format!("Failed to write {}: {e}", metadata_path.display()))?;
+    fs::write(
+        &metadata_path,
+        serde_json::to_string_pretty(&metadata).unwrap_or_default(),
+    )
+    .map_err(|e| format!("Failed to write {}: {e}", metadata_path.display()))?;
     files.push(metadata_path.display().to_string());
 
     // AES keys for .pak / .utoc / .ucas decryption by auto_update.
@@ -458,8 +489,11 @@ fn write_import_files(
             "mainKey": main_key,
             "dynamicKeys": dynamic,
         });
-        fs::write(&aes_path, serde_json::to_string_pretty(&aes_doc).unwrap_or_default())
-            .map_err(|e| format!("Failed to write {}: {e}", aes_path.display()))?;
+        fs::write(
+            &aes_path,
+            serde_json::to_string_pretty(&aes_doc).unwrap_or_default(),
+        )
+        .map_err(|e| format!("Failed to write {}: {e}", aes_path.display()))?;
         files.push(aes_path.display().to_string());
     } else {
         warnings.push("No AES keys were present in the FortForge partner response.".to_string());
@@ -470,12 +504,17 @@ fn write_import_files(
     if write_version_pack {
         if let Some(pack) = project_r_shared::version_packs::synth_version_pack(&version) {
             let pack_path = import_dir.join("version-pack.json");
-            fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap_or_default())
-                .map_err(|e| format!("Failed to write {}: {e}", pack_path.display()))?;
+            fs::write(
+                &pack_path,
+                serde_json::to_string_pretty(&pack).unwrap_or_default(),
+            )
+            .map_err(|e| format!("Failed to write {}: {e}", pack_path.display()))?;
             files.push(pack_path.display().to_string());
             version_pack_path = Some(pack_path.display().to_string());
         } else {
-            warnings.push(format!("Could not synthesize a version pack for {version}."));
+            warnings.push(format!(
+                "Could not synthesize a version pack for {version}."
+            ));
         }
     }
 
@@ -483,7 +522,11 @@ fn write_import_files(
     let mappings_url = rich_build
         .and_then(|r| r.get("mappings_file_url").or_else(|| r.get("mappings_url")))
         .and_then(|v| v.as_str())
-        .or_else(|| public_build.get("mappings_file_url").and_then(|v| v.as_str()))
+        .or_else(|| {
+            public_build
+                .get("mappings_file_url")
+                .and_then(|v| v.as_str())
+        })
         .map(str::to_string);
     let mut mappings_path: Option<String> = None;
     let mut mappings_downloaded = false;
@@ -552,7 +595,9 @@ fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-async fn fetch_partner_bundle(id: &str) -> Result<(Value, Value, Option<Value>, Value), (StatusCode, String)> {
+async fn fetch_partner_bundle(
+    id: &str,
+) -> Result<(Value, Value, Option<Value>, Value), (StatusCode, String)> {
     let Some(key) = api_key() else {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -560,11 +605,17 @@ async fn fetch_partner_bundle(id: &str) -> Result<(Value, Value, Option<Value>, 
         ));
     };
     let Some(public_url) = public_build_url(id) else {
-        return Err((StatusCode::BAD_REQUEST, "Invalid FortForge build id.".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Invalid FortForge build id.".to_string(),
+        ));
     };
-    let (status, body) = ff_get_async(public_url, None)
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("FortForge is unreachable: {e}")))?;
+    let (status, body) = ff_get_async(public_url, None).await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("FortForge is unreachable: {e}"),
+        )
+    })?;
     if !(200..300).contains(&status) {
         return Err((
             StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
@@ -598,7 +649,12 @@ async fn fetch_partner_bundle(id: &str) -> Result<(Value, Value, Option<Value>, 
         }
         _ => None,
     };
-    Ok((public_build, rich.clone().unwrap_or(Value::Null), aes_val, json!({ "rich": rich.is_some() })))
+    Ok((
+        public_build,
+        rich.clone().unwrap_or(Value::Null),
+        aes_val,
+        json!({ "rich": rich.is_some() }),
+    ))
 }
 
 /// `GET /api/admin/fortforge/builds/:id` — admin protected. Returns the public
@@ -612,7 +668,8 @@ pub async fn admin_get_build(
     }
     if api_key().is_none() {
         let Some(url) = public_build_url(&id) else {
-            return api_error(StatusCode::BAD_REQUEST, "Invalid FortForge build id.").into_response();
+            return api_error(StatusCode::BAD_REQUEST, "Invalid FortForge build id.")
+                .into_response();
         };
         return match ff_get_async(url, None).await {
             Ok((status, body)) if (200..300).contains(&status) => {
@@ -641,7 +698,8 @@ pub async fn admin_get_build(
     }
     match fetch_partner_bundle(&id).await {
         Ok((public_build, rich, aes_val, _)) => {
-            let (main_key, mut dynamic_keys) = normalize_aes_keys(aes_val.as_ref().unwrap_or(&Value::Null));
+            let (main_key, mut dynamic_keys) =
+                normalize_aes_keys(aes_val.as_ref().unwrap_or(&Value::Null));
             let (rich_main, mut rich_dyn) = normalize_aes_keys(&rich);
             let main_key = main_key.or(rich_main);
             for entry in rich_dyn.drain(..) {
@@ -684,20 +742,37 @@ pub struct ImportRequest {
 }
 
 async fn resolve_build_id(req: &ImportRequest) -> Result<String, (StatusCode, String)> {
-    if let Some(id) = req.build_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        return safe_path_segment(id).ok_or((StatusCode::BAD_REQUEST, "Invalid buildId.".to_string()));
+    if let Some(id) = req
+        .build_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return safe_path_segment(id)
+            .ok_or((StatusCode::BAD_REQUEST, "Invalid buildId.".to_string()));
     }
-    let Some(version) = req.version.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-        return Err((StatusCode::BAD_REQUEST, "Provide buildId or version.".to_string()));
+    let Some(version) = req
+        .version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Provide buildId or version.".to_string(),
+        ));
     };
     let url = format!(
         "{}/api/v1/builds?search={}&per_page=100",
         api_base(),
         url_encode(version)
     );
-    let (status, body) = ff_get_async(url, None)
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("FortForge is unreachable: {e}")))?;
+    let (status, body) = ff_get_async(url, None).await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("FortForge is unreachable: {e}"),
+        )
+    })?;
     if !(200..300).contains(&status) {
         return Err((
             StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
@@ -705,8 +780,15 @@ async fn resolve_build_id(req: &ImportRequest) -> Result<String, (StatusCode, St
         ));
     }
     let parsed = parse_json_body(&body);
-    let wanted = version.trim_start_matches('v').trim_start_matches('V').to_ascii_lowercase();
-    let rows = parsed.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let wanted = version
+        .trim_start_matches('v')
+        .trim_start_matches('V')
+        .to_ascii_lowercase();
+    let rows = parsed
+        .get("data")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let mut pick: Option<serde_json::Value> = None;
     for row in rows {
         let row_ver = row
@@ -736,7 +818,10 @@ async fn resolve_build_id(req: &ImportRequest) -> Result<String, (StatusCode, St
     row.get("id")
         .and_then(|v| v.as_str())
         .and_then(safe_path_segment)
-        .ok_or((StatusCode::NOT_FOUND, "Matched build has no usable id.".to_string()))
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            "Matched build has no usable id.".to_string(),
+        ))
 }
 
 /// `POST /api/admin/fortforge/import` — admin protected. Imports one build's
@@ -769,7 +854,11 @@ pub async fn import_build(
     match result {
         Ok(Ok(summary)) => (StatusCode::OK, Json(summary)).into_response(),
         Ok(Err(e)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Import task failed: {e}")).into_response(),
+        Err(e) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Import task failed: {e}"),
+        )
+        .into_response(),
     }
 }
 

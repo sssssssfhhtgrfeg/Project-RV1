@@ -78,20 +78,23 @@ impl PlaylistRules {
             "battle_royale" => {}
             "ranked" => {
                 r.ranked_points = true;
-                r.notes.push("Arena / Ranked Hype points persist in redb.".to_string());
+                r.notes
+                    .push("Arena / Ranked Hype points persist in redb.".to_string());
             }
             "og" => {
                 r.classic_loot = true;
                 r.loot_pool = "og_classic".to_string();
                 r.storm_speed_multiplier = 0.85;
-                r.notes.push("Classic Chapter 1/2 loot pools and movement.".to_string());
+                r.notes
+                    .push("Classic Chapter 1/2 loot pools and movement.".to_string());
             }
             "zero_build" => {
                 r.allow_building = false;
                 r.overshield_max = 50.0;
                 r.overshield_regen_delay = 5.0;
                 r.loot_pool = "br_standard_no_build".to_string();
-                r.notes.push("Building disabled; 50 point Overshield regenerates.".to_string());
+                r.notes
+                    .push("Building disabled; 50 point Overshield regenerates.".to_string());
             }
             "reload" => {
                 r.respawn_enabled = true;
@@ -99,7 +102,8 @@ impl PlaylistRules {
                 r.disable_respawn_late = true;
                 r.storm_speed_multiplier = 1.35;
                 r.loot_pool = "reload_small_map".to_string();
-                r.notes.push("Team-wipe reboot timers; faster storm; short downed timer.".to_string());
+                r.notes
+                    .push("Team-wipe reboot timers; faster storm; short downed timer.".to_string());
             }
             "blitz" => {
                 r.max_teams = 32;
@@ -107,7 +111,9 @@ impl PlaylistRules {
                 r.respawn_timer_secs = 0.0;
                 r.starting_weapon = Some("WID_Assault_Auto_Athena_SR".to_string());
                 r.loot_pool = "blitz_fast".to_string();
-                r.notes.push("32 players, fast circles, starting weapon, full shield spawn.".to_string());
+                r.notes.push(
+                    "32 players, fast circles, starting weapon, full shield spawn.".to_string(),
+                );
             }
             "large_team" => {
                 r.respawn_enabled = true;
@@ -128,13 +134,18 @@ impl PlaylistRules {
             "boxfights" => {
                 r.max_teams = 8;
                 r.loot_pool = "boxfight_competitive".to_string();
-                r.notes.push("Round-based 1v1 to 4v4 boxfights with preset loadouts and build resets.".to_string());
+                r.notes.push(
+                    "Round-based 1v1 to 4v4 boxfights with preset loadouts and build resets."
+                        .to_string(),
+                );
             }
             "delulu" => {
                 r.max_teams = 10;
                 r.voice_radius_units = Some(2500);
                 r.loot_pool = "delulu".to_string();
-                r.notes.push("Proximity chat within 2500 units; truce and betrayal team swaps.".to_string());
+                r.notes.push(
+                    "Proximity chat within 2500 units; truce and betrayal team swaps.".to_string(),
+                );
             }
             "pve_boss" => {
                 r.respawn_enabled = true;
@@ -343,14 +354,24 @@ pub fn classify_playlist_id(raw_id: &str) -> Option<&'static str> {
     let has = |needle: &str| id.contains(needle);
 
     // Save the World first: "Campaign_StormKing" must not hit the BR Storm King LTM.
-    if has("campaign") || has("outpost") || has("theater") || has("stw") || has("stormking_campaign") {
+    if has("campaign")
+        || has("outpost")
+        || has("theater")
+        || has("stw")
+        || has("stormking_campaign")
+    {
         return Some("stw");
     }
     // Metaverse modes.
     if has("feral") || has("ballistic") {
         return Some("ballistic");
     }
-    if has("brickblife") || has("bricklife") || has("brick_life") || has("juno_brick") || has("junobrick") {
+    if has("brickblife")
+        || has("bricklife")
+        || has("brick_life")
+        || has("juno_brick")
+        || has("junobrick")
+    {
         return Some("lego_brick_life");
     }
     if has("juno") || has("lego") {
@@ -462,7 +483,9 @@ fn make_entry(
     if lower.contains("floorislava") {
         tune(&|r| {
             r.rising_lava = true;
-            r.notes.push("Rising lava Z-plane damage tick with passive material regeneration.".to_string());
+            r.notes.push(
+                "Rising lava Z-plane damage tick with passive material regeneration.".to_string(),
+            );
         });
     }
     if lower.contains("airroyale") {
@@ -471,19 +494,24 @@ fn make_entry(
             r.respawn_enabled = true;
             r.respawn_timer_secs = 5.0;
             r.starting_weapon = Some("WID_Assault_Auto_Athena_SR".to_string());
-            r.notes.push("X-4 Stormwing spawns, sky rings, and multi-life respawns.".to_string());
+            r.notes
+                .push("X-4 Stormwing spawns, sky rings, and multi-life respawns.".to_string());
         });
     }
     if lower.contains("arsenal") {
         tune(&|r| {
             r.auto_swap_on_elim = true;
-            r.notes.push("Weapon tier drops on every elimination down to the final pickaxe kill.".to_string());
+            r.notes.push(
+                "Weapon tier drops on every elimination down to the final pickaxe kill."
+                    .to_string(),
+            );
         });
     }
     if lower.contains("getaway") {
         tune(&|r| {
             r.jewel_safes = true;
-            r.notes.push("Jewel safes, SupplyDrop_Llama_Jewel, and Escape Vans.".to_string());
+            r.notes
+                .push("Jewel safes, SupplyDrop_Llama_Jewel, and Escape Vans.".to_string());
         });
     }
     if lower.contains("impostors") {
@@ -508,7 +536,8 @@ fn make_entry(
         tune(&|r| {
             r.team_size = 8;
             r.elimination_goal = Some(150);
-            r.notes.push("Central barrier wall and mascot objectives.".to_string());
+            r.notes
+                .push("Central barrier wall and mascot objectives.".to_string());
         });
     }
     if lower.contains("discodomination") {
@@ -526,7 +555,11 @@ fn make_entry(
     if lower.contains("50v50") || lower.contains("teamsof20") {
         tune(&|r| r.elimination_goal = None);
     }
-    if lower.contains("horderush") || lower.contains("stormking") || lower.contains("fortnitemares") || lower.contains("daybreak") {
+    if lower.contains("horderush")
+        || lower.contains("stormking")
+        || lower.contains("fortnitemares")
+        || lower.contains("daybreak")
+    {
         tune(&|r| {
             r.respawn_enabled = true;
             r.respawn_timer_secs = 8.0;
@@ -570,24 +603,46 @@ fn make_entry(
         tune(&|r| r.metaverse_kind = Some("festival".to_string()));
     }
     if lower.contains("campaign_ston") {
-        tune(&|r| r.notes.push("Stonewood campaign, Storm Shield Defense 1-10.".to_string()));
+        tune(&|r| {
+            r.notes
+                .push("Stonewood campaign, Storm Shield Defense 1-10.".to_string())
+        });
     } else if lower.contains("campaign_plank") {
-        tune(&|r| r.notes.push("Plankerton campaign, Storm Shield Defense 1-10.".to_string()));
+        tune(&|r| {
+            r.notes
+                .push("Plankerton campaign, Storm Shield Defense 1-10.".to_string())
+        });
     } else if lower.contains("campaign_canny") {
-        tune(&|r| r.notes.push("Canny Valley campaign, Storm Shield Defense 1-10.".to_string()));
+        tune(&|r| {
+            r.notes
+                .push("Canny Valley campaign, Storm Shield Defense 1-10.".to_string())
+        });
     } else if lower.contains("campaign_twine") {
-        tune(&|r| r.notes.push("Twine Peaks campaign, Storm Shield Defense 1-10.".to_string()));
+        tune(&|r| {
+            r.notes
+                .push("Twine Peaks campaign, Storm Shield Defense 1-10.".to_string())
+        });
     } else if lower.contains("campaign_stormking") {
         tune(&|r| {
-            r.notes.push("Mythic Storm King: crystal break, horn phases, Mythic drops.".to_string());
+            r.notes
+                .push("Mythic Storm King: crystal break, horn phases, Mythic drops.".to_string());
             r.team_size = 4;
         });
     } else if lower.contains("campaign_dungeons") {
-        tune(&|r| r.notes.push("STW Dungeons: keys, urns, monoliths, mini-bosses.".to_string()));
+        tune(&|r| {
+            r.notes
+                .push("STW Dungeons: keys, urns, monoliths, mini-bosses.".to_string())
+        });
     } else if lower.contains("campaign_frostnite") {
-        tune(&|r| r.notes.push("Frostnite survival waves with build and resource limits.".to_string()));
+        tune(&|r| {
+            r.notes
+                .push("Frostnite survival waves with build and resource limits.".to_string())
+        });
     } else if lower.contains("campaign_ventures") {
-        tune(&|r| r.notes.push("Ventures seasonal progression, modifiers, and Superchargers.".to_string()));
+        tune(&|r| {
+            r.notes
+                .push("Ventures seasonal progression, modifiers, and Superchargers.".to_string())
+        });
     }
     if lower.contains("showdown") {
         tune(&|r| r.ranked_points = true);
@@ -611,85 +666,488 @@ pub fn curated_playlist_catalog() -> Vec<PlaylistDefinition> {
     let era_all = "OT1 - v44.10";
     vec![
         // ---------- Core Battle Royale / Ranked / Arena ----------
-        make_entry("Playlist_DefaultSolo", "Battle Royale (Solo)", c1_c7, era_all, "battle_royale", &["DefaultSolo"]),
-        make_entry("Playlist_DefaultDuo", "Battle Royale (Duo)", c1_c7, era_all, "battle_royale", &["DefaultDuo"]),
-        make_entry("Playlist_DefaultTrio", "Battle Royale (Trio)", "Chapter 2 - Chapter 7", "v11.00 - v44.10", "battle_royale", &["DefaultTrio"]),
-        make_entry("Playlist_DefaultSquad", "Battle Royale (Squad)", c1_c7, era_all, "battle_royale", &["DefaultSquad"]),
-        make_entry("Playlist_ShowdownAlt_Solo", "Ranked / Arena (Solo)", "Chapter 1 - Chapter 4", "v8.00 - v26.30", "ranked", &["ShowdownAlt_Solo"]),
-        make_entry("Playlist_ShowdownAlt_Duo", "Ranked / Arena (Duo)", "Chapter 1 - Chapter 4", "v8.00 - v26.30", "ranked", &["ShowdownAlt_Duo"]),
-        make_entry("Playlist_ShowdownAlt_Trio", "Ranked / Arena (Trio)", "Chapter 4", "v23.00 - v26.30", "ranked", &["ShowdownAlt_Trio"]),
-        make_entry("Playlist_ShowdownAlt_Squad", "Ranked / Arena (Squad)", "Chapter 1 - Chapter 4", "v8.00 - v26.30", "ranked", &["ShowdownAlt_Squad"]),
-
+        make_entry(
+            "Playlist_DefaultSolo",
+            "Battle Royale (Solo)",
+            c1_c7,
+            era_all,
+            "battle_royale",
+            &["DefaultSolo"],
+        ),
+        make_entry(
+            "Playlist_DefaultDuo",
+            "Battle Royale (Duo)",
+            c1_c7,
+            era_all,
+            "battle_royale",
+            &["DefaultDuo"],
+        ),
+        make_entry(
+            "Playlist_DefaultTrio",
+            "Battle Royale (Trio)",
+            "Chapter 2 - Chapter 7",
+            "v11.00 - v44.10",
+            "battle_royale",
+            &["DefaultTrio"],
+        ),
+        make_entry(
+            "Playlist_DefaultSquad",
+            "Battle Royale (Squad)",
+            c1_c7,
+            era_all,
+            "battle_royale",
+            &["DefaultSquad"],
+        ),
+        make_entry(
+            "Playlist_ShowdownAlt_Solo",
+            "Ranked / Arena (Solo)",
+            "Chapter 1 - Chapter 4",
+            "v8.00 - v26.30",
+            "ranked",
+            &["ShowdownAlt_Solo"],
+        ),
+        make_entry(
+            "Playlist_ShowdownAlt_Duo",
+            "Ranked / Arena (Duo)",
+            "Chapter 1 - Chapter 4",
+            "v8.00 - v26.30",
+            "ranked",
+            &["ShowdownAlt_Duo"],
+        ),
+        make_entry(
+            "Playlist_ShowdownAlt_Trio",
+            "Ranked / Arena (Trio)",
+            "Chapter 4",
+            "v23.00 - v26.30",
+            "ranked",
+            &["ShowdownAlt_Trio"],
+        ),
+        make_entry(
+            "Playlist_ShowdownAlt_Squad",
+            "Ranked / Arena (Squad)",
+            "Chapter 1 - Chapter 4",
+            "v8.00 - v26.30",
+            "ranked",
+            &["ShowdownAlt_Squad"],
+        ),
         // ---------- Fortnite OG ----------
-        make_entry("Playlist_Figment_Default", "Fortnite OG", "Chapter 1 / 2 OG", "v26.30+ Ch6 - Ch7", "og", &["Figment_Default"]),
-        make_entry("Playlist_Figment_DefaultSolo", "Fortnite OG (Solo)", "Chapter 1 / 2 OG", "v26.30+ Ch6 - Ch7", "og", &["Figment_DefaultSolo", "Figment"]),
-        make_entry("Playlist_Figment_DefaultDuo", "Fortnite OG (Duo)", "Chapter 1 / 2 OG", "v26.30+ Ch6 - Ch7", "og", &["Figment_DefaultDuo"]),
-        make_entry("Playlist_Figment_DefaultSquad", "Fortnite OG (Squad)", "Chapter 1 / 2 OG", "v26.30+ Ch6 - Ch7", "og", &["Figment_DefaultSquad"]),
-
+        make_entry(
+            "Playlist_Figment_Default",
+            "Fortnite OG",
+            "Chapter 1 / 2 OG",
+            "v26.30+ Ch6 - Ch7",
+            "og",
+            &["Figment_Default"],
+        ),
+        make_entry(
+            "Playlist_Figment_DefaultSolo",
+            "Fortnite OG (Solo)",
+            "Chapter 1 / 2 OG",
+            "v26.30+ Ch6 - Ch7",
+            "og",
+            &["Figment_DefaultSolo", "Figment"],
+        ),
+        make_entry(
+            "Playlist_Figment_DefaultDuo",
+            "Fortnite OG (Duo)",
+            "Chapter 1 / 2 OG",
+            "v26.30+ Ch6 - Ch7",
+            "og",
+            &["Figment_DefaultDuo"],
+        ),
+        make_entry(
+            "Playlist_Figment_DefaultSquad",
+            "Fortnite OG (Squad)",
+            "Chapter 1 / 2 OG",
+            "v26.30+ Ch6 - Ch7",
+            "og",
+            &["Figment_DefaultSquad"],
+        ),
         // ---------- Zero Build ----------
-        make_entry("Playlist_NoBuildBR_Solo", "Zero Build (Solo)", "Chapter 3 - Chapter 7", "v20.00 - v44.10", "zero_build", &["NoBuildBR_Solo"]),
-        make_entry("Playlist_NoBuildBR_Duo", "Zero Build (Duo)", "Chapter 3 - Chapter 7", "v20.00 - v44.10", "zero_build", &["NoBuildBR_Duo"]),
-        make_entry("Playlist_NoBuildBR_Trio", "Zero Build (Trio)", "Chapter 3 - Chapter 7", "v20.00 - v44.10", "zero_build", &["NoBuildBR_Trio"]),
-        make_entry("Playlist_NoBuildBR_Squad", "Zero Build (Squad)", "Chapter 3 - Chapter 7", "v20.00 - v44.10", "zero_build", &["NoBuildBR_Squad"]),
-
+        make_entry(
+            "Playlist_NoBuildBR_Solo",
+            "Zero Build (Solo)",
+            "Chapter 3 - Chapter 7",
+            "v20.00 - v44.10",
+            "zero_build",
+            &["NoBuildBR_Solo"],
+        ),
+        make_entry(
+            "Playlist_NoBuildBR_Duo",
+            "Zero Build (Duo)",
+            "Chapter 3 - Chapter 7",
+            "v20.00 - v44.10",
+            "zero_build",
+            &["NoBuildBR_Duo"],
+        ),
+        make_entry(
+            "Playlist_NoBuildBR_Trio",
+            "Zero Build (Trio)",
+            "Chapter 3 - Chapter 7",
+            "v20.00 - v44.10",
+            "zero_build",
+            &["NoBuildBR_Trio"],
+        ),
+        make_entry(
+            "Playlist_NoBuildBR_Squad",
+            "Zero Build (Squad)",
+            "Chapter 3 - Chapter 7",
+            "v20.00 - v44.10",
+            "zero_build",
+            &["NoBuildBR_Squad"],
+        ),
         // ---------- Reload & Blitz ----------
-        make_entry("Playlist_BlastBerry_Solo", "Reload (Solo)", "Chapter 5 - Chapter 7", "v30.20 - v44.10", "reload", &["BlastBerry_Solo"]),
-        make_entry("Playlist_BlastBerry_Duo", "Reload (Duo)", "Chapter 5 - Chapter 7", "v30.20 - v44.10", "reload", &["BlastBerry_Duo"]),
-        make_entry("Playlist_BlastBerry_Squads", "Reload (Squads)", "Chapter 5 - Chapter 7", "v30.20 - v44.10", "reload", &["BlastBerry_Squads", "BlastBerry"]),
-        make_entry("Playlist_Blitz_Default", "Blitz Royale", "Chapter 6 - Chapter 7", "v36.00 - v44.10", "blitz", &["Blitz"]),
-
+        make_entry(
+            "Playlist_BlastBerry_Solo",
+            "Reload (Solo)",
+            "Chapter 5 - Chapter 7",
+            "v30.20 - v44.10",
+            "reload",
+            &["BlastBerry_Solo"],
+        ),
+        make_entry(
+            "Playlist_BlastBerry_Duo",
+            "Reload (Duo)",
+            "Chapter 5 - Chapter 7",
+            "v30.20 - v44.10",
+            "reload",
+            &["BlastBerry_Duo"],
+        ),
+        make_entry(
+            "Playlist_BlastBerry_Squads",
+            "Reload (Squads)",
+            "Chapter 5 - Chapter 7",
+            "v30.20 - v44.10",
+            "reload",
+            &["BlastBerry_Squads", "BlastBerry"],
+        ),
+        make_entry(
+            "Playlist_Blitz_Default",
+            "Blitz Royale",
+            "Chapter 6 - Chapter 7",
+            "v36.00 - v44.10",
+            "blitz",
+            &["Blitz"],
+        ),
         // ---------- Competitive & social ----------
-        make_entry("Playlist_RespawnRumble", "Respawn Rumble", "Chapter 6 - Chapter 7", "v35.00 - v44.10", "respawn_rumble", &["RespawnRumble"]),
-        make_entry("Playlist_ArenasBoxfights", "Arenas Boxfights", "Chapter 6 - Chapter 7", "v36.00 - v44.10", "boxfights", &["ArenasBoxfights", "Boxfights"]),
-        make_entry("Playlist_Delulu", "Delulu Mode", "Chapter 7", "v41.00 - v44.10", "delulu", &["Delulu"]),
-        make_entry("Playlist_Papaya", "Party Royale", "Chapter 2 - Chapter 7", "v12.50 - v44.10", "party_royale", &["Papaya"]),
-        make_entry("Playlist_LegendsLanding", "Legends Landing", "Chapter 7", "v42.00 - v44.10", "party_royale", &["LegendsLanding", "Legends_Landing"]),
-
+        make_entry(
+            "Playlist_RespawnRumble",
+            "Respawn Rumble",
+            "Chapter 6 - Chapter 7",
+            "v35.00 - v44.10",
+            "respawn_rumble",
+            &["RespawnRumble"],
+        ),
+        make_entry(
+            "Playlist_ArenasBoxfights",
+            "Arenas Boxfights",
+            "Chapter 6 - Chapter 7",
+            "v36.00 - v44.10",
+            "boxfights",
+            &["ArenasBoxfights", "Boxfights"],
+        ),
+        make_entry(
+            "Playlist_Delulu",
+            "Delulu Mode",
+            "Chapter 7",
+            "v41.00 - v44.10",
+            "delulu",
+            &["Delulu"],
+        ),
+        make_entry(
+            "Playlist_Papaya",
+            "Party Royale",
+            "Chapter 2 - Chapter 7",
+            "v12.50 - v44.10",
+            "party_royale",
+            &["Papaya"],
+        ),
+        make_entry(
+            "Playlist_LegendsLanding",
+            "Legends Landing",
+            "Chapter 7",
+            "v42.00 - v44.10",
+            "party_royale",
+            &["LegendsLanding", "Legends_Landing"],
+        ),
         // ---------- Creative ----------
-        make_entry("Playlist_PlaygroundV2", "Playground / Creative", "Chapter 1 - Chapter 7", era_all, "creative", &["PlaygroundV2", "Playground", "Creative"]),
-
+        make_entry(
+            "Playlist_PlaygroundV2",
+            "Playground / Creative",
+            "Chapter 1 - Chapter 7",
+            era_all,
+            "creative",
+            &["PlaygroundV2", "Playground", "Creative"],
+        ),
         // ---------- Large-team & respawn LTMs ----------
-        make_entry("Playlist_TeamRumble", "Team Rumble", "Chapter 1 - Chapter 4", "v7.30 - v26.30", "large_team", &["TeamRumble"]),
-        make_entry("Playlist_50v50", "50v50", "Chapter 1 - Chapter 2", "v1.60 - v18.40", "large_team", &["50v50"]),
-        make_entry("Playlist_TeamsOf20", "Teams of 20", "Chapter 2", "v11.00 - v18.40", "large_team", &["TeamsOf20"]),
-        make_entry("Playlist_FoodFight", "Food Fight", "Chapter 2", "v11.00 - v18.40", "large_team", &["FoodFight"]),
-        make_entry("Playlist_DiscoDomination", "Disco Domination", "Chapter 2", "v11.00 - v18.40", "large_team", &["DiscoDomination"]),
-
+        make_entry(
+            "Playlist_TeamRumble",
+            "Team Rumble",
+            "Chapter 1 - Chapter 4",
+            "v7.30 - v26.30",
+            "large_team",
+            &["TeamRumble"],
+        ),
+        make_entry(
+            "Playlist_50v50",
+            "50v50",
+            "Chapter 1 - Chapter 2",
+            "v1.60 - v18.40",
+            "large_team",
+            &["50v50"],
+        ),
+        make_entry(
+            "Playlist_TeamsOf20",
+            "Teams of 20",
+            "Chapter 2",
+            "v11.00 - v18.40",
+            "large_team",
+            &["TeamsOf20"],
+        ),
+        make_entry(
+            "Playlist_FoodFight",
+            "Food Fight",
+            "Chapter 2",
+            "v11.00 - v18.40",
+            "large_team",
+            &["FoodFight"],
+        ),
+        make_entry(
+            "Playlist_DiscoDomination",
+            "Disco Domination",
+            "Chapter 2",
+            "v11.00 - v18.40",
+            "large_team",
+            &["DiscoDomination"],
+        ),
         // ---------- PvE & boss LTMs ----------
-        make_entry("Playlist_HordeRush", "Horde Rush", "Chapter 1 - Chapter 7", "v9.00+ Ch1 - Ch7", "pve_boss", &["HordeRush"]),
-        make_entry("Playlist_StormKing", "The Storm King", "Chapter 5 - Chapter 7", "v27.00 - v44.10", "pve_boss", &["StormKing"]),
-        make_entry("Playlist_Fortnitemares_Shadows", "Fortnitemares: Shadows", "Chapter 6 - Chapter 7", "v35.00 - v44.10", "pve_boss", &["Fortnitemares", "Shadows"]),
-        make_entry("Playlist_Daybreak", "Daybreak", "Chapter 7", "v42.00 - v44.10", "pve_boss", &["Daybreak"]),
-
+        make_entry(
+            "Playlist_HordeRush",
+            "Horde Rush",
+            "Chapter 1 - Chapter 7",
+            "v9.00+ Ch1 - Ch7",
+            "pve_boss",
+            &["HordeRush"],
+        ),
+        make_entry(
+            "Playlist_StormKing",
+            "The Storm King",
+            "Chapter 5 - Chapter 7",
+            "v27.00 - v44.10",
+            "pve_boss",
+            &["StormKing"],
+        ),
+        make_entry(
+            "Playlist_Fortnitemares_Shadows",
+            "Fortnitemares: Shadows",
+            "Chapter 6 - Chapter 7",
+            "v35.00 - v44.10",
+            "pve_boss",
+            &["Fortnitemares", "Shadows"],
+        ),
+        make_entry(
+            "Playlist_Daybreak",
+            "Daybreak",
+            "Chapter 7",
+            "v42.00 - v44.10",
+            "pve_boss",
+            &["Daybreak"],
+        ),
         // ---------- Vehicle & specialty LTMs ----------
-        make_entry("Playlist_AirRoyale", "Air Royale", "Chapter 1", "v8.00 - v10.40", "specialty", &["AirRoyale"]),
-        make_entry("Playlist_FloorIsLava", "Floor is Lava", "Chapter 1 - Chapter 2", "v5.00 - v18.40", "specialty", &["FloorIsLava"]),
-        make_entry("Playlist_Arsenal", "Arsenal", "Chapter 1 - Chapter 3", "v9.00 - v22.40", "specialty", &["Arsenal"]),
-        make_entry("Playlist_OneShot", "One Shot", "Chapter 1 - Chapter 3", "v6.00 - v22.40", "specialty", &["OneShot"]),
-        make_entry("Playlist_SolidGold", "Solid Gold", "Chapter 1 - Chapter 3", "v5.00 - v22.40", "specialty", &["SolidGold"]),
-        make_entry("Playlist_Unvaulted", "Unvaulted", "Chapter 1 - Chapter 3", "v6.00 - v22.40", "specialty", &["Unvaulted"]),
-        make_entry("Playlist_CloseEncounters", "Close Encounters", "Chapter 1 - Chapter 2", "v5.00 - v18.40", "specialty", &["CloseEncounters"]),
-        make_entry("Playlist_SniperShootout", "Sniper Shootout", "Chapter 1 - Chapter 3", "v3.00 - v22.40", "specialty", &["SniperShootout"]),
-        make_entry("Playlist_Getaway", "The Getaway", "Chapter 1", "v6.00 - v10.40", "specialty", &["Getaway"]),
-        make_entry("Playlist_Impostors", "Impostors", "Chapter 2 - Chapter 3", "v17.40 - v22.40", "impostors", &["Impostors"]),
-
+        make_entry(
+            "Playlist_AirRoyale",
+            "Air Royale",
+            "Chapter 1",
+            "v8.00 - v10.40",
+            "specialty",
+            &["AirRoyale"],
+        ),
+        make_entry(
+            "Playlist_FloorIsLava",
+            "Floor is Lava",
+            "Chapter 1 - Chapter 2",
+            "v5.00 - v18.40",
+            "specialty",
+            &["FloorIsLava"],
+        ),
+        make_entry(
+            "Playlist_Arsenal",
+            "Arsenal",
+            "Chapter 1 - Chapter 3",
+            "v9.00 - v22.40",
+            "specialty",
+            &["Arsenal"],
+        ),
+        make_entry(
+            "Playlist_OneShot",
+            "One Shot",
+            "Chapter 1 - Chapter 3",
+            "v6.00 - v22.40",
+            "specialty",
+            &["OneShot"],
+        ),
+        make_entry(
+            "Playlist_SolidGold",
+            "Solid Gold",
+            "Chapter 1 - Chapter 3",
+            "v5.00 - v22.40",
+            "specialty",
+            &["SolidGold"],
+        ),
+        make_entry(
+            "Playlist_Unvaulted",
+            "Unvaulted",
+            "Chapter 1 - Chapter 3",
+            "v6.00 - v22.40",
+            "specialty",
+            &["Unvaulted"],
+        ),
+        make_entry(
+            "Playlist_CloseEncounters",
+            "Close Encounters",
+            "Chapter 1 - Chapter 2",
+            "v5.00 - v18.40",
+            "specialty",
+            &["CloseEncounters"],
+        ),
+        make_entry(
+            "Playlist_SniperShootout",
+            "Sniper Shootout",
+            "Chapter 1 - Chapter 3",
+            "v3.00 - v22.40",
+            "specialty",
+            &["SniperShootout"],
+        ),
+        make_entry(
+            "Playlist_Getaway",
+            "The Getaway",
+            "Chapter 1",
+            "v6.00 - v10.40",
+            "specialty",
+            &["Getaway"],
+        ),
+        make_entry(
+            "Playlist_Impostors",
+            "Impostors",
+            "Chapter 2 - Chapter 3",
+            "v17.40 - v22.40",
+            "impostors",
+            &["Impostors"],
+        ),
         // ---------- Save the World ----------
-        make_entry("Playlist_Campaign_Stonewood", "Save the World - Stonewood", "Chapter 1 - Chapter 7", era_all, "stw", &["Campaign_Stonewood"]),
-        make_entry("Playlist_Campaign_Plankerton", "Save the World - Plankerton", "Chapter 1 - Chapter 7", era_all, "stw", &["Campaign_Plankerton"]),
-        make_entry("Playlist_Campaign_CannyValley", "Save the World - Canny Valley", "Chapter 1 - Chapter 7", era_all, "stw", &["Campaign_CannyValley"]),
-        make_entry("Playlist_Campaign_TwinePeaks", "Save the World - Twine Peaks", "Chapter 1 - Chapter 7", era_all, "stw", &["Campaign_TwinePeaks", "Campaign_Twine"]),
-        make_entry("Playlist_Campaign_StormKing", "Save the World - Mythic Storm King", "Chapter 2 - Chapter 7", "v11.00 - v44.10", "stw", &["Campaign_StormKing"]),
-        make_entry("Playlist_Campaign_Dungeons", "Save the World - Dungeons", "Chapter 2 - Chapter 7", "v11.00 - v44.10", "stw", &["Campaign_Dungeons", "Dungeons"]),
-        make_entry("Playlist_Campaign_Frostnite", "Save the World - Frostnite", "Chapter 2 - Chapter 7", "v11.00 - v44.10", "stw", &["Campaign_Frostnite", "Frostnite"]),
-        make_entry("Playlist_Campaign_Ventures", "Save the World - Ventures", "Chapter 2 - Chapter 7", "v11.00 - v44.10", "stw", &["Campaign_Ventures", "Ventures"]),
-
+        make_entry(
+            "Playlist_Campaign_Stonewood",
+            "Save the World - Stonewood",
+            "Chapter 1 - Chapter 7",
+            era_all,
+            "stw",
+            &["Campaign_Stonewood"],
+        ),
+        make_entry(
+            "Playlist_Campaign_Plankerton",
+            "Save the World - Plankerton",
+            "Chapter 1 - Chapter 7",
+            era_all,
+            "stw",
+            &["Campaign_Plankerton"],
+        ),
+        make_entry(
+            "Playlist_Campaign_CannyValley",
+            "Save the World - Canny Valley",
+            "Chapter 1 - Chapter 7",
+            era_all,
+            "stw",
+            &["Campaign_CannyValley"],
+        ),
+        make_entry(
+            "Playlist_Campaign_TwinePeaks",
+            "Save the World - Twine Peaks",
+            "Chapter 1 - Chapter 7",
+            era_all,
+            "stw",
+            &["Campaign_TwinePeaks", "Campaign_Twine"],
+        ),
+        make_entry(
+            "Playlist_Campaign_StormKing",
+            "Save the World - Mythic Storm King",
+            "Chapter 2 - Chapter 7",
+            "v11.00 - v44.10",
+            "stw",
+            &["Campaign_StormKing"],
+        ),
+        make_entry(
+            "Playlist_Campaign_Dungeons",
+            "Save the World - Dungeons",
+            "Chapter 2 - Chapter 7",
+            "v11.00 - v44.10",
+            "stw",
+            &["Campaign_Dungeons", "Dungeons"],
+        ),
+        make_entry(
+            "Playlist_Campaign_Frostnite",
+            "Save the World - Frostnite",
+            "Chapter 2 - Chapter 7",
+            "v11.00 - v44.10",
+            "stw",
+            &["Campaign_Frostnite", "Frostnite"],
+        ),
+        make_entry(
+            "Playlist_Campaign_Ventures",
+            "Save the World - Ventures",
+            "Chapter 2 - Chapter 7",
+            "v11.00 - v44.10",
+            "stw",
+            &["Campaign_Ventures", "Ventures"],
+        ),
         // ---------- Metaverse & first-person modes ----------
-        make_entry("Playlist_Feral_Default", "Ballistic (5v5)", "Chapter 6 - Chapter 7", "v33.00 - v40.10", "ballistic", &["Feral", "Ballistic"]),
-        make_entry("Playlist_Juno_Odyssey", "LEGO Fortnite Odyssey", "Chapter 5 - Chapter 7", "v28.00 - v44.10", "lego_odyssey", &["Juno_Odyssey", "JunoOdyssey", "Juno"]),
-        make_entry("Playlist_Juno_BrickLife", "LEGO Fortnite Brick Life", "Chapter 6 - Chapter 7", "v33.00 - v44.10", "lego_brick_life", &["BrickLife", "Brick_Life"]),
-        make_entry("Playlist_PilgrimQuickplay", "Fortnite Festival - Main Stage", "Chapter 5 - Chapter 7", "v28.00 - v44.10", "festival", &["PilgrimQuickplay", "Pilgrim"]),
-        make_entry("Playlist_FMClubIsland", "Fortnite Festival - Jam Stage", "Chapter 5 - Chapter 7", "v28.00 - v44.10", "festival", &["FMClubIsland", "FMClub"]),
-        make_entry("Playlist_DelMar_Default", "Rocket Racing", "Chapter 5 - Chapter 7", "v28.00 - v44.10", "rocket_racing", &["DelMar"]),
+        make_entry(
+            "Playlist_Feral_Default",
+            "Ballistic (5v5)",
+            "Chapter 6 - Chapter 7",
+            "v33.00 - v40.10",
+            "ballistic",
+            &["Feral", "Ballistic"],
+        ),
+        make_entry(
+            "Playlist_Juno_Odyssey",
+            "LEGO Fortnite Odyssey",
+            "Chapter 5 - Chapter 7",
+            "v28.00 - v44.10",
+            "lego_odyssey",
+            &["Juno_Odyssey", "JunoOdyssey", "Juno"],
+        ),
+        make_entry(
+            "Playlist_Juno_BrickLife",
+            "LEGO Fortnite Brick Life",
+            "Chapter 6 - Chapter 7",
+            "v33.00 - v44.10",
+            "lego_brick_life",
+            &["BrickLife", "Brick_Life"],
+        ),
+        make_entry(
+            "Playlist_PilgrimQuickplay",
+            "Fortnite Festival - Main Stage",
+            "Chapter 5 - Chapter 7",
+            "v28.00 - v44.10",
+            "festival",
+            &["PilgrimQuickplay", "Pilgrim"],
+        ),
+        make_entry(
+            "Playlist_FMClubIsland",
+            "Fortnite Festival - Jam Stage",
+            "Chapter 5 - Chapter 7",
+            "v28.00 - v44.10",
+            "festival",
+            &["FMClubIsland", "FMClub"],
+        ),
+        make_entry(
+            "Playlist_DelMar_Default",
+            "Rocket Racing",
+            "Chapter 5 - Chapter 7",
+            "v28.00 - v44.10",
+            "rocket_racing",
+            &["DelMar"],
+        ),
     ]
 }
 
@@ -759,8 +1217,10 @@ impl PassKind {
 /// Combine curated catalog entries with runtime-discovered assets.
 pub fn merge_playlist_catalog(discovered: &DiscoveredRegistry) -> Vec<PlaylistDefinition> {
     let mut out = curated_playlist_catalog();
-    let mut seen: std::collections::HashSet<String> =
-        out.iter().map(|p| p.playlist_id.to_ascii_lowercase()).collect();
+    let mut seen: std::collections::HashSet<String> = out
+        .iter()
+        .map(|p| p.playlist_id.to_ascii_lowercase())
+        .collect();
     let mut discovered_ids: Vec<String> = discovered
         .playlists
         .iter()
@@ -787,13 +1247,14 @@ pub fn merge_playlist_catalog(discovered: &DiscoveredRegistry) -> Vec<PlaylistDe
         let display = discovered
             .playlists
             .iter()
-            .find(|a| a.id.trim().trim_start_matches("Default__").eq_ignore_ascii_case(&id))
+            .find(|a| {
+                a.id.trim()
+                    .trim_start_matches("Default__")
+                    .eq_ignore_ascii_case(&id)
+            })
             .and_then(|a| a.display_name.clone())
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| {
-                id.trim_start_matches("Playlist_")
-                    .replace(['_', '-'], " ")
-            });
+            .unwrap_or_else(|| id.trim_start_matches("Playlist_").replace(['_', '-'], " "));
         let rules = PlaylistRules::for_family(family.unwrap_or("battle_royale"));
         out.push(PlaylistDefinition {
             playlist_id: id,
@@ -819,18 +1280,54 @@ mod tests {
 
     #[test]
     fn classifies_core_and_ltm_playlists() {
-        assert_eq!(classify_playlist_id("Playlist_DefaultSolo"), Some("battle_royale"));
-        assert_eq!(classify_playlist_id("Playlist_NoBuildBR_Squad"), Some("zero_build"));
-        assert_eq!(classify_playlist_id("Default__Playlist_Figment_Default"), Some("og"));
-        assert_eq!(classify_playlist_id("Playlist_BlastBerry_Solo"), Some("reload"));
-        assert_eq!(classify_playlist_id("Playlist_Blitz_Default"), Some("blitz"));
-        assert_eq!(classify_playlist_id("Playlist_ShowdownAlt_Solo"), Some("ranked"));
-        assert_eq!(classify_playlist_id("Playlist_PlaygroundV2"), Some("creative"));
-        assert_eq!(classify_playlist_id("Playlist_Campaign_StormKing"), Some("stw"));
-        assert_eq!(classify_playlist_id("Playlist_Juno_BrickLife"), Some("lego_brick_life"));
-        assert_eq!(classify_playlist_id("Playlist_FMClubIsland"), Some("festival"));
-        assert_eq!(classify_playlist_id("Playlist_DelMar_Default"), Some("rocket_racing"));
-        assert_eq!(classify_playlist_id("Playlist_Feral_Default"), Some("ballistic"));
+        assert_eq!(
+            classify_playlist_id("Playlist_DefaultSolo"),
+            Some("battle_royale")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_NoBuildBR_Squad"),
+            Some("zero_build")
+        );
+        assert_eq!(
+            classify_playlist_id("Default__Playlist_Figment_Default"),
+            Some("og")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_BlastBerry_Solo"),
+            Some("reload")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_Blitz_Default"),
+            Some("blitz")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_ShowdownAlt_Solo"),
+            Some("ranked")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_PlaygroundV2"),
+            Some("creative")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_Campaign_StormKing"),
+            Some("stw")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_Juno_BrickLife"),
+            Some("lego_brick_life")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_FMClubIsland"),
+            Some("festival")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_DelMar_Default"),
+            Some("rocket_racing")
+        );
+        assert_eq!(
+            classify_playlist_id("Playlist_Feral_Default"),
+            Some("ballistic")
+        );
         assert_eq!(classify_playlist_id("Playlist_Delulu"), Some("delulu"));
     }
 
@@ -839,7 +1336,7 @@ mod tests {
         let r = PlaylistRules::for_family("zero_build");
         assert!(!r.allow_building);
         assert_eq!(r.overshield_max, 50.0);
-        assert_eq!(PlaylistRules::for_family("reload").respawn_enabled, true);
+        assert!(PlaylistRules::for_family("reload").respawn_enabled);
         assert_eq!(PlaylistRules::for_family("blitz").max_teams, 32);
     }
 
@@ -856,8 +1353,13 @@ mod tests {
         let merged = merge_playlist_catalog(&discovered);
         let catalog_count = curated_playlist_catalog().len();
         assert_eq!(merged.len(), catalog_count + 1);
-        assert!(merged.iter().any(|p| p.playlist_id == "Playlist_Custom_SecretMode"));
-        let solo = merged.iter().find(|p| p.playlist_id == "Playlist_DefaultSolo").unwrap();
+        assert!(merged
+            .iter()
+            .any(|p| p.playlist_id == "Playlist_Custom_SecretMode"));
+        let solo = merged
+            .iter()
+            .find(|p| p.playlist_id == "Playlist_DefaultSolo")
+            .unwrap();
         assert_eq!(solo.source, "catalog+discovered");
     }
 

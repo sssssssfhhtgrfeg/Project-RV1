@@ -273,6 +273,28 @@ void GameplayModern::OnElimination(const std::string& account, bool was_win) {
             }
         }
     }
+    // Refresh the PlayerState display name before the elimination feed and
+    // scoreboard callbacks run so bracketed dev names never fall back to IDs.
+    {
+        ProjectR::UE::UObject* controller = nullptr;
+        std::string display_name;
+        {
+            std::lock_guard<std::mutex> lock(Mutex_);
+            auto it = Players_.find(owner);
+            if (it != Players_.end()) {
+                controller = it->second.Controller;
+                display_name = it->second.DisplayName;
+            }
+        }
+        if (controller && !display_name.empty()) {
+            ProjectR::UE::HydratePlayerDisplayName(controller, display_name);
+            for (const char* fn : {"OnScoreChanged", "UpdateScoreboard", "RefreshScoreboard"}) {
+                if (ProjectR::UE::ReflectionResolver::Instance().HasFunction(controller, fn)) {
+                    ProjectR::UE::ReflectionResolver::Instance().CallFunction(controller, fn);
+                }
+            }
+        }
+    }
     if (actor) {
         auto& r = ProjectR::UE::ReflectionResolver::Instance();
         std::wstring wide = ProjectR::UE::WidenAscii(was_win ? "Emote_Victory" : "Emote_Elimination");
@@ -1114,10 +1136,35 @@ void GameplayModern::HookOnPlayerSpawned(ProjectR::UE::UObject* controller) {
                 player.Passes[static_cast<size_t>(i)].MaxTier = kMaxTier;
             }
         }
+        player.Controller = controller;
         player.Pawn = pawn;
         player.LastLocation = loc;
         player.Sidekick.OwnerAccount = account;
         sidekick_id = player.Loadout.Sidekick;
+        // Capture the already-hydrated PlayerState name (set in the login hook).
+        std::string name;
+        auto& r = ProjectR::UE::ReflectionResolver::Instance();
+        ProjectR::UE::UObject* player_state = nullptr;
+        if (!r.GetObjectProperty(controller, "PlayerState", player_state) || !player_state) {
+            r.GetObjectProperty(controller, "MyPlayerState", player_state);
+        }
+        for (ProjectR::UE::UObject* target : {player_state, controller}) {
+            if (!target) continue;
+            for (const char* prop : {"PlayerNamePrivate", "PlayerName"}) {
+                if (r.GetStringProperty(target, prop, name) && !name.empty()) break;
+            }
+            if (!name.empty()) break;
+        }
+        if (!name.empty()) player.DisplayName = name;
+    }
+    {
+        std::string display_name;
+        {
+            std::lock_guard<std::mutex> lock(Mutex_);
+            auto it = Players_.find(account);
+            if (it != Players_.end()) display_name = it->second.DisplayName;
+        }
+        if (!display_name.empty()) ProjectR::UE::HydratePlayerDisplayName(controller, display_name);
     }
     if (!sidekick_id.empty()) SpawnSidekickActor(account);
 

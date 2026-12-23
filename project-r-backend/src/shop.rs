@@ -31,15 +31,39 @@ const DAILY_QUESTS: &[(&str, &str, u32, u32, i64)] = &[
     ("play_match", "Play 3 matches", 3, 10_000, 0),
     ("eliminations", "Eliminate 10 opponents", 10, 10_000, 0),
     ("creative", "Spend 15 minutes in Creative", 15, 10_000, 0),
-    ("stw_mission", "Complete a Save the World mission", 1, 10_000, 0),
+    (
+        "stw_mission",
+        "Complete a Save the World mission",
+        1,
+        10_000,
+        0,
+    ),
 ];
 
 const WEEKLY_QUESTS: &[(&str, &str, u32, u32, i64)] = &[
     ("play_match", "Play 25 matches this week", 25, 35_000, 0),
-    ("eliminations", "Eliminate 75 opponents this week", 75, 35_000, 0),
+    (
+        "eliminations",
+        "Eliminate 75 opponents this week",
+        75,
+        35_000,
+        0,
+    ),
     ("victory", "Win 5 matches this week", 5, 50_000, 0),
-    ("creative", "Spend 120 minutes in Creative this week", 120, 35_000, 0),
-    ("stw_mission", "Complete 10 Save the World missions this week", 10, 35_000, 0),
+    (
+        "creative",
+        "Spend 120 minutes in Creative this week",
+        120,
+        35_000,
+        0,
+    ),
+    (
+        "stw_mission",
+        "Complete 10 Save the World missions this week",
+        10,
+        35_000,
+        0,
+    ),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,7 +279,12 @@ pub fn progress_match_quests(
 }
 
 /// Direct admin/API quest progress by quest id (or suffix match).
-pub fn progress_quest_by_id(vault: &mut AccountVault, now: DateTime<Utc>, quest_id: &str, amount: u32) -> Option<bool> {
+pub fn progress_quest_by_id(
+    vault: &mut AccountVault,
+    now: DateTime<Utc>,
+    quest_id: &str,
+    amount: u32,
+) -> Option<bool> {
     ensure_quests(vault, now);
     let mut done: Vec<(String, u32, i64)> = Vec::new();
     let mut found = false;
@@ -276,11 +305,17 @@ pub fn progress_quest_by_id(vault: &mut AccountVault, now: DateTime<Utc>, quest_
 }
 
 fn meta_get(state: &AppState, key: &str) -> Option<String> {
-    state.registry.kv_get(KvTable::RuntimeMeta, key).ok().flatten()
+    state
+        .registry
+        .kv_get(KvTable::RuntimeMeta, key)
+        .ok()
+        .flatten()
 }
 
 fn rotation_count(state: &AppState) -> u64 {
-    meta_get(state, META_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)
+    meta_get(state, META_COUNT)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Manual rotation counter for the manifest/custom storefront in the current
@@ -317,7 +352,11 @@ pub fn reset_manifest_manual_nonce(state: &AppState) -> Result<(), String> {
 
 /// Rotate the Item Shop and reseed quests for every account at `now`.
 /// The rotation slot is the local 8 PM (configurable) shop day.
-pub fn rotate_shop(state: &AppState, now: DateTime<Utc>, forced: bool) -> Result<RotationReport, String> {
+pub fn rotate_shop(
+    state: &AppState,
+    now: DateTime<Utc>,
+    forced: bool,
+) -> Result<RotationReport, String> {
     let vault = state
         .store
         .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")?;
@@ -347,10 +386,14 @@ pub fn rotate_shop(state: &AppState, now: DateTime<Utc>, forced: bool) -> Result
             seeded += 1;
         }
     }
-    state.registry.kv_put(KvTable::RuntimeMeta, META_LAST, &now.to_rfc3339())?;
     state
         .registry
-        .kv_put(KvTable::RuntimeMeta, META_NEXT, &slot.next_rotation_utc.to_rfc3339())?;
+        .kv_put(KvTable::RuntimeMeta, META_LAST, &now.to_rfc3339())?;
+    state.registry.kv_put(
+        KvTable::RuntimeMeta,
+        META_NEXT,
+        &slot.next_rotation_utc.to_rfc3339(),
+    )?;
     state
         .registry
         .kv_put(KvTable::RuntimeMeta, META_COUNT, &count.to_string())?;
@@ -367,7 +410,10 @@ pub fn rotate_shop(state: &AppState, now: DateTime<Utc>, forced: bool) -> Result
 
 /// Called by the scheduler and on startup. Rotates when the next local shop
 /// boundary has passed, or when the current slot opened after the last rotation.
-pub fn scheduler_tick(state: &AppState, now: DateTime<Utc>) -> Result<Option<RotationReport>, String> {
+pub fn scheduler_tick(
+    state: &AppState,
+    now: DateTime<Utc>,
+) -> Result<Option<RotationReport>, String> {
     let hour = configured_rotation_hour(&state.config);
     let slot = shop_slot(now, hour);
     let stored_next = meta_get(state, META_NEXT)
@@ -378,7 +424,10 @@ pub fn scheduler_tick(state: &AppState, now: DateTime<Utc>) -> Result<Option<Rot
         .map(|d| d.with_timezone(&Utc));
     let due = match stored_next {
         Some(next) => {
-            now >= next || last.map(|last_at| last_at < slot.opens_at_utc).unwrap_or(true)
+            now >= next
+                || last
+                    .map(|last_at| last_at < slot.opens_at_utc)
+                    .unwrap_or(true)
         }
         None => true,
     };
@@ -448,7 +497,9 @@ pub fn spawn_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
         match scheduler_tick(&state, Utc::now()) {
             Ok(Some(report)) => tracing::info!(
                 "[ProjectR-Shop] Startup rotation {} ({} accounts seeded), next {}",
-                report.rotation_id, report.accounts_seeded, report.next_rotation_utc
+                report.rotation_id,
+                report.accounts_seeded,
+                report.next_rotation_utc
             ),
             Ok(None) => {}
             Err(err) => tracing::warn!("[ProjectR-Shop] Startup rotation failed: {err}"),
@@ -460,7 +511,8 @@ pub fn spawn_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
             match scheduler_tick(&state, Utc::now()) {
                 Ok(Some(report)) => tracing::info!(
                     "[ProjectR-Shop] Scheduled rotation {} complete, next {}",
-                    report.rotation_id, report.next_rotation_utc
+                    report.rotation_id,
+                    report.next_rotation_utc
                 ),
                 Ok(None) => {}
                 Err(err) => tracing::warn!("[ProjectR-Shop] scheduled rotation failed: {err}"),
@@ -488,7 +540,10 @@ pub async fn post_rotation_tick(
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
     let payload: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    let force = payload
+        .get("force")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let now = payload
         .get("at")
         .and_then(|v| v.as_str())
@@ -501,14 +556,25 @@ pub async fn post_rotation_tick(
         scheduler_tick(&state, now)
     };
     match result {
-        Ok(Some(report)) => (StatusCode::OK, Json(json!({ "rotated": true, "report": report, "status": status(&state) }))).into_response(),
-        Ok(None) => (StatusCode::OK, Json(json!({ "rotated": false, "status": status(&state) }))).into_response(),
+        Ok(Some(report)) => (
+            StatusCode::OK,
+            Json(json!({ "rotated": true, "report": report, "status": status(&state) })),
+        )
+            .into_response(),
+        Ok(None) => (
+            StatusCode::OK,
+            Json(json!({ "rotated": false, "status": status(&state) })),
+        )
+            .into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }
 
 /// `GET /api/projectr/quests/:account_id`
-pub async fn get_quests(Path(account_id): Path<String>, State(state): State<Arc<AppState>>) -> impl IntoResponse {
+pub async fn get_quests(
+    Path(account_id): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
     match state.store.get_or_create_account(&account_id, &account_id) {
         Ok(vault) => {
             let completed = vault.quests.iter().filter(|q| q.completed).count();
@@ -525,7 +591,7 @@ pub async fn get_quests(Path(account_id): Path<String>, State(state): State<Arc<
                     "vbucks": vault.vbucks,
                 })),
             )
-            .into_response()
+                .into_response()
         }
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
@@ -611,7 +677,10 @@ mod tests {
         let next = next_utc_midnight(now);
         assert_eq!(next.to_rfc3339(), "2026-12-24T00:00:00+00:00");
         let exact = Utc.with_ymd_and_hms(2026, 12, 24, 0, 0, 0).unwrap();
-        assert_eq!(next_utc_midnight(exact).to_rfc3339(), "2026-12-25T00:00:00+00:00");
+        assert_eq!(
+            next_utc_midnight(exact).to_rfc3339(),
+            "2026-12-25T00:00:00+00:00"
+        );
     }
 
     #[test]
@@ -623,8 +692,14 @@ mod tests {
             &utc,
         );
         assert_eq!(before.slot_key, "2026-12-22");
-        assert_eq!(before.opens_at_utc.to_rfc3339(), "2026-12-22T20:00:00+00:00");
-        assert_eq!(before.next_rotation_utc.to_rfc3339(), "2026-12-23T20:00:00+00:00");
+        assert_eq!(
+            before.opens_at_utc.to_rfc3339(),
+            "2026-12-22T20:00:00+00:00"
+        );
+        assert_eq!(
+            before.next_rotation_utc.to_rfc3339(),
+            "2026-12-23T20:00:00+00:00"
+        );
 
         let at_boundary = shop_slot_in_timezone(
             Utc.with_ymd_and_hms(2026, 12, 23, 20, 0, 0).unwrap(),
@@ -632,8 +707,14 @@ mod tests {
             &utc,
         );
         assert_eq!(at_boundary.slot_key, "2026-12-23");
-        assert_eq!(at_boundary.opens_at_utc.to_rfc3339(), "2026-12-23T20:00:00+00:00");
-        assert_eq!(at_boundary.next_rotation_utc.to_rfc3339(), "2026-12-24T20:00:00+00:00");
+        assert_eq!(
+            at_boundary.opens_at_utc.to_rfc3339(),
+            "2026-12-23T20:00:00+00:00"
+        );
+        assert_eq!(
+            at_boundary.next_rotation_utc.to_rfc3339(),
+            "2026-12-24T20:00:00+00:00"
+        );
 
         // UTC+2: 20:00 local is 18:00 UTC.
         let offset = shop_slot_with_offset(
@@ -642,7 +723,10 @@ mod tests {
             2 * 3600,
         );
         assert_eq!(offset.slot_key, "2026-12-23");
-        assert_eq!(offset.next_rotation_utc.to_rfc3339(), "2026-12-24T18:00:00+00:00");
+        assert_eq!(
+            offset.next_rotation_utc.to_rfc3339(),
+            "2026-12-24T18:00:00+00:00"
+        );
         assert_eq!(DEFAULT_ROTATION_HOUR, 20);
     }
 
@@ -652,8 +736,16 @@ mod tests {
         let day1 = Utc.with_ymd_and_hms(2026, 12, 23, 10, 0, 0).unwrap();
         assert!(ensure_quests(&mut vault, day1));
         assert!(!ensure_quests(&mut vault, day1));
-        let daily1 = vault.quests.iter().filter(|q| q.category == QuestCategory::Daily).count();
-        let weekly1 = vault.quests.iter().filter(|q| q.category == QuestCategory::Weekly).count();
+        let daily1 = vault
+            .quests
+            .iter()
+            .filter(|q| q.category == QuestCategory::Daily)
+            .count();
+        let weekly1 = vault
+            .quests
+            .iter()
+            .filter(|q| q.category == QuestCategory::Weekly)
+            .count();
         assert_eq!(daily1, DAILY_QUESTS.len());
         assert_eq!(weekly1, WEEKLY_QUESTS.len());
 
@@ -661,7 +753,7 @@ mod tests {
         let completed = progress_match_quests(&mut vault, day1, 10, true, 15, false);
         assert!(completed.iter().any(|id| id.ends_with("_eliminations")));
         assert!(completed.iter().any(|id| id.ends_with("_creative")));
-        assert!(completed.iter().any(|id| id.ends_with("_play_match")) == false);
+        assert!(!completed.iter().any(|id| id.ends_with("_play_match")));
         assert!(vault.xp >= 20_000);
         // Matching the same match again does not double-award finished quests.
         let repeat = progress_match_quests(&mut vault, day1, 10, true, 15, false);
@@ -682,7 +774,9 @@ mod tests {
             .filter(|q| q.category == QuestCategory::Daily)
             .map(|q| q.quest_id.as_str())
             .collect();
-        assert!(daily_ids.iter().all(|id| id.starts_with("daily_2026-12-24_")));
+        assert!(daily_ids
+            .iter()
+            .all(|id| id.starts_with("daily_2026-12-24_")));
         let weekly_after: Vec<(String, u32)> = vault
             .quests
             .iter()
@@ -706,10 +800,23 @@ mod tests {
     fn direct_quest_progress_by_id() {
         let mut vault = test_vault();
         let day = Utc.with_ymd_and_hms(2026, 12, 23, 10, 0, 0).unwrap();
-        assert_eq!(progress_quest_by_id(&mut vault, day, "play_match", 2), Some(false));
-        let q = vault.quests.iter().find(|q| q.quest_id.ends_with("_play_match")).unwrap();
+        assert_eq!(
+            progress_quest_by_id(&mut vault, day, "play_match", 2),
+            Some(false)
+        );
+        let q = vault
+            .quests
+            .iter()
+            .find(|q| q.quest_id.ends_with("_play_match"))
+            .unwrap();
         assert_eq!(q.current, 2);
-        assert_eq!(progress_quest_by_id(&mut vault, day, "play_match", 1), Some(true));
-        assert_eq!(progress_quest_by_id(&mut vault, day, "unknown_quest", 1), None);
+        assert_eq!(
+            progress_quest_by_id(&mut vault, day, "play_match", 1),
+            Some(true)
+        );
+        assert_eq!(
+            progress_quest_by_id(&mut vault, day, "unknown_quest", 1),
+            None
+        );
     }
 }
