@@ -527,31 +527,31 @@ jobs:
             exit 1
           fi
           files=("$zip" "${exes[@]}" "${easy[@]}" "${unix_assets[@]}")
-          gh release view "$RELEASE_TAG" --json url,assets --jq '.url, (.assets[].name)' >/dev/null 2>&1 || true
-          # This repository uses immutable releases: assets cannot be added after
-          # publish. Replace the old release, upload everything to a draft, verify
-          # the asset count, then publish once.
+          # This repository uses immutable releases: assets cannot be changed after
+          # publish, and an immutable tag name cannot be reused. Rolling builds
+          # therefore use a fresh version tag, become the Latest release, and the
+          # old empty "latest" tag release is retired. The stable download URL
+          # /releases/latest/download/<asset> follows the Latest flag.
           if [ "$tag" = "latest" ]; then
-            if gh release view "$tag" >/dev/null 2>&1; then
-              gh release delete "$tag" --yes --cleanup-tag
-              sleep 2
-            fi
-            if gh api "repos/$GH_REPO/git/ref/tags/latest" >/dev/null 2>&1; then
-              gh api --method DELETE "repos/$GH_REPO/git/refs/tags/latest" || true
-            fi
-            gh release create latest --draft --target "$GITHUB_SHA" --title "Project R (latest)" --notes-file "$notes"
-            gh release upload latest "${files[@]}" --clobber
-            asset_count=$(gh release view latest --json assets --jq '.assets | length')
-            echo "Draft latest asset count: $asset_count (expected ${#files[@]})."
+            base_version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
+            base_version="${base_version:-0.0.0}"
+            tag="v${base_version}-build.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Project R v${base_version} (build ${GITHUB_RUN_NUMBER})" --notes-file "$notes"
+            gh release upload "$tag" "${files[@]}" --clobber
+            asset_count=$(gh release view "$tag" --json assets --jq '.assets | length')
+            echo "Draft $tag asset count: $asset_count (expected ${#files[@]})."
             if [ "$asset_count" -lt "${#files[@]}" ]; then
-              echo "::error::Draft release latest is missing assets ($asset_count < ${#files[@]})."
+              echo "::error::Draft release $tag is missing assets ($asset_count < ${#files[@]})."
               exit 1
             fi
-            gh release edit latest --draft=false --latest
+            gh release edit "$tag" --draft=false --latest
+            if gh release view latest >/dev/null 2>&1; then
+              gh release delete latest --yes --cleanup-tag || true
+            fi
           else
             if gh release view "$tag" >/dev/null 2>&1; then
-              gh release delete "$tag" --yes
-              sleep 2
+              echo "::error::Release $tag already exists. Immutable release assets cannot be changed; push a new tag."
+              exit 1
             fi
             gh release create "$tag" --draft --verify-tag --target "$GITHUB_SHA" --title "Project R $tag" --notes-file "$notes"
             gh release upload "$tag" "${files[@]}" --clobber
