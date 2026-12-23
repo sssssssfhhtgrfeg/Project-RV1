@@ -30,6 +30,10 @@
 - **Real shop art** — all 24 tiles in `public/shop/` and `website/public/shop/` now use real fetched Fortnite cosmetic artwork via `node scripts/fetch-shop-pngs.mjs` (sources in `public/shop/sources.json`).
 - **Discord `/news`** — previews or posts the holiday / 12.41 teaser to `DISCORD_NEWS_CHANNEL_ID` (now 21 slash commands).
 - **MSVC + .NET + DirectX packaging** — Windows CI builds Release|x64 with MSVC, publishes the Backport Studio helper as a self-contained .NET single-file exe, ships `Install-ProjectR-Prereqs.ps1`, and Linux/macOS runners no longer rebuild Windows bundles.
+- **Cloud gaming PCs** — Shadow PC, Stim.io, AirGPU, Paperspace, and other Windows cloud VMs use the VM preset. Aliases `cloud_pc`, `shadow`, `stim`, `stim.io`, `airgpu`, `paperspace` map to `virtual_machine`; see [packaging/cloud/CLOUD-GAMING-PCS.md](packaging/cloud/CLOUD-GAMING-PCS.md). Not live-tested on a cloud subscription.
+- **Unlock All styles and sprites** — the cosmetic catalog now lists all released items (16,717; 525 unreleased items excluded) with per-item style channels and add/remove/activate/reset controls via `POST /api/vault/style`. The portal sync button warms all released sprite PNGs (`warmReleasedSprites`; 16,717 cached locally in this build).
+- **Site security** — the public site sends CSP, HSTS, no-referrer, frame-deny, COOP/CORP, and permissions headers; blocks non-GET/HEAD requests and common scanner paths; and publishes `/.well-known/security.txt`.
+- **Separate Multiplayer edition (progression only)** — see [packaging/multiplayer/MULTIPLAYER.md](packaging/multiplayer/MULTIPLAYER.md). Own Windows installer, Linux server installer (`projectr-multiplayer`), config, data folder (`multiplayer_data/`), and ports (portal 3100, backend 3651, XMPP 3652, admin 3653, UDP 7778). `PROJECTR_EDITION=multiplayer` forces progression mode and rejects Unlock All. Offline files and saves never sync with it. Separate site: [project-r-multiplayer.freebuff.site](https://project-r-multiplayer-42pxnu.freebuff.site) (source in `website-multiplayer/`). Bundles: `dist/ProjectR-Multiplayer-Windows.zip` and `dist/ProjectR-Multiplayer-Linux-Server.tar.gz` via `bash build_multiplayer.sh`. Live two-client play and real installs are not tested yet.
 
 ## 🚀 Pick your platform
 
@@ -39,7 +43,9 @@
 | 🎮 **Handheld PCs** | Same Windows zip | ROG Ally, Legion Go, MSI Claw, Steam Deck Windows. |
 | 🐧 **Linux / Steam Deck (Proton/Wine)** | `ProjectR-Linux-SteamDeck.tar.gz` | `bash install-projectr.sh` or `./launch-steamdeck.sh`. `PROJECTR_PLATFORM=linux_steam_deck`. |
 | 🍎 **Mac (Apple Silicon M1–M5)** | `ProjectR-Mac-AppleSilicon.zip` | CrossOver / GPTK / Rosetta 2; native backend launcher when built on macOS. |
+| ☁️ **Cloud gaming PCs** | Windows zip inside Shadow PC, Stim.io, AirGPU, Paperspace, or another Windows cloud VM | Uses the VM preset. Keep data on the cloud PC and back up before a session reset. Guide: `packaging/cloud/CLOUD-GAMING-PCS.md`. Not live-tested. |
 | 🧊 **Virtual machines** | Windows zip in guest, or host backend + guest client | Anti-cheat never blocks VMs or hypervisors. |
+| 🌐 **Multiplayer edition (separate)** | `ProjectR-Multiplayer-Windows.zip` / `ProjectR-Multiplayer-Linux-Server.tar.gz` | Progression mode only. Own installer, server, data folder, ports, and [site](https://project-r-multiplayer-42pxnu.freebuff.site). Nothing syncs with offline. |
 | 🕹️ **Xbox Dev Mode** | `ProjectR-Xbox-DevMode.zip` | Scripts/config bridge; no native DLL injection claimed. |
 | 🎮 **PS4 / PS5 (jailbroken)** | `ProjectR-PS4-PS5-JB.zip` | Bridge config and guides; separate payload architecture, not Windows DLLs. |
 | 📱 **iPhone / iPad** | `ProjectR-iOS-iPhone-iPad.zip` | LAN bridge / config package. |
@@ -130,6 +136,8 @@ Full zero-to-MSVC tutorial (Visual Studio Build Tools, Rust MSVC, .NET 10, Direc
 - `PROJECTR_PLATFORM=linux_steam_deck` (plus your OS default) — platform hints.
 - `DISCORD_NEWS_CHANNEL_ID` — target channel for `/news`; `DISCORD_BOT_TOKEN` — bot auth.
 - `PROJECTR_BUNDLES_ONLY=all|windows|linux|macos` — scope `build_release.sh`.
+- `PROJECTR_EDITION=multiplayer` — enable the separate Multiplayer edition. It forces progression mode and uses `PROJECTR_MULTIPLAYER_DATA_DIR` (default `multiplayer_data/`). Add `PORT=3100` and `PROJECTR_HTTP_PORT=3651` to run beside offline.
+- `PROJECTR_MULTIPLAYER_DATA_DIR=<dir>` — multiplayer-only data folder. It never writes offline `ProjectR_Data/`.
 - `PROJECTR_LAN_IP=<private-ip>` — LAN bridge address baked into a bundle; keep admin ports loopback.
 
 </details>
@@ -141,13 +149,15 @@ Full zero-to-MSVC tutorial (Visual Studio Build Tools, Rust MSVC, .NET 10, Direc
 - C++ DLLs compile in the MSVC Release|x64 workflow; stub/offline E2E passes. A real Fortnite client, DLL injection, live reflection, XMPP lobby refresh, and two-player sessions were **not** run in this environment.
 - Real `.pak`/`.utoc` scanning, AES, and Oodle decoding depend on your build and optional `unpak`/`retoc` sidecars; synthetic container tests pass, real seasonal containers are unverified.
 - Hardware probes are compile-tested on Linux; Windows WMI/CIM and macOS `sysctl` paths need a run on real machines.
+- Multiplayer edition: the portal rejection of Unlock All and the separate data folder are covered by typecheck and local checks; a real Windows install, systemd server install, cloud PC run, and two-client multiplayer match were **not** tested here.
+- Site headers: verified locally in worker code and after deploy; site behavior was not manually reviewed in a browser.
 - Use the [Live Era Test Checklist](docs/LIVE-ERA-TEST-CHECKLIST.md) to record results from OT1 through v44.10+ before calling a build live-ready.
 
 </details>
 
 ## 📚 Docs & layout
 
-- [Live Era Test Checklist](docs/LIVE-ERA-TEST-CHECKLIST.md) · [Windows MSVC Build Guide](BUILD-WINDOWS.md) · [Windows Notes](packaging/windows/WINDOWS-NOTES.md) · [Linux/Steam Deck Notes](packaging/linux/STEAM-DECK-NOTES.md) · [Mac/CrossOver Notes](packaging/mac/CROSSOVER-NOTES.md) · [VM Install](packaging/vm/INSTALL-VM.md)
+- [Live Era Test Checklist](docs/LIVE-ERA-TEST-CHECKLIST.md) · [Windows MSVC Build Guide](BUILD-WINDOWS.md) · [Windows Notes](packaging/windows/WINDOWS-NOTES.md) · [Linux/Steam Deck Notes](packaging/linux/STEAM-DECK-NOTES.md) · [Mac/CrossOver Notes](packaging/mac/CROSSOVER-NOTES.md) · [VM Install](packaging/vm/INSTALL-VM.md) · [Cloud Gaming PCs](packaging/cloud/CLOUD-GAMING-PCS.md) · [Multiplayer Edition](packaging/multiplayer/MULTIPLAYER.md)
 - `project-r-backend/` Axum API, accounts, MCP, shop, matchmaking, XMPP · `project-r-shared/` config, eras, hardware, auto-update · `project-r-gameserver/` C++20 game server + E2E · `project-r-hook/` in-process network/reflection bridge · `project-r-launcher/` desktop launcher · `project-r-discord/` bot · `project-r-shield/` anti-cheat + bridge plans · `src/`, `server.ts`, `website/` portal + static site · `scripts/` shop art + helpers · `installers/`, `build_release.*`, `.github/workflows/` packaging & CI.
 
 <div align="center">

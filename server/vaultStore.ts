@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { IS_MULTIPLAYER, dataDir, dataPath } from './edition.ts';
 import {
   SHOP_POOL,
   hashSeed,
@@ -62,6 +63,12 @@ export interface PlayerCareerStats {
   creativeMinutes: number;
 }
 
+export interface ItemStyleOverride {
+  active?: Record<string, string>;
+  owned?: Record<string, string[]>;
+  hiddenChannels?: string[];
+}
+
 export interface PortalVaultState {
   accountId: string;
   displayName: string;
@@ -86,6 +93,8 @@ export interface PortalVaultState {
   stats: PlayerCareerStats;
   equipped: EquippedLoadout;
   grantedItems: LockerItem[];
+  /** Per-cosmetic style (variant) edits, keyed by lowercase templateId. */
+  itemStyles: Record<string, ItemStyleOverride>;
   shopRotationId: string;
   shopRotatedAt: string;
   shopMode: 'auto' | 'custom';
@@ -95,8 +104,8 @@ export interface PortalVaultState {
   shopOffers: ShopCatalogOffer[];
 }
 
-const VAULT_DIR = path.resolve(process.cwd(), 'ProjectR_Data');
-const VAULT_FILE = path.join(VAULT_DIR, 'portal_vault.json');
+const VAULT_DIR = dataDir();
+const VAULT_FILE = dataPath('portal_vault.json');
 
 export function resolveVaultPath(requestedName: string): string {
   if (
@@ -577,7 +586,7 @@ export function normalizeDeviceId(raw: string): string | null {
   if (v === 'mac' || v === 'macos') return 'mac_apple';
   if (v === 'workstation' || v === 'workstation_pc' || v === 'xeon' || v === 'threadripper') return 'workstation_desktop';
   if (v === 'mobile_workstation') return 'workstation_laptop';
-  if (v === 'vm' || v === 'virtual_machine' || v === 'virtualmachine' || v === 'virtual' || v === 'vmware' || v === 'virtualbox' || v === 'hyper_v' || v === 'hyperv' || v === 'hyper-v' || v === 'qemu' || v === 'kvm' || v === 'proxmox' || v === 'parallels' || v === 'cloud_vm' || v === 'guest_vm') return 'virtual_machine';
+  if (v === 'vm' || v === 'virtual_machine' || v === 'virtualmachine' || v === 'virtual' || v === 'vmware' || v === 'virtualbox' || v === 'hyper_v' || v === 'hyperv' || v === 'hyper-v' || v === 'qemu' || v === 'kvm' || v === 'proxmox' || v === 'parallels' || v === 'cloud_vm' || v === 'guest_vm' || v === 'cloud_pc' || v === 'cloud_gaming' || v === 'shadow' || v === 'shadow_pc' || v === 'stim' || v === 'stim_io' || v === 'airgpu' || v === 'paperspace') return 'virtual_machine';
   if (v === 'xbox' || v === 'xbox_dev' || v === 'xbox_one' || v === 'xbox_one_x' || v === 'xbox_one_s' || v === 'xbox_series' || v === 'xbox_series_x' || v === 'xbox_series_s') return 'xbox_dev_mode';
   if (v === 'ps4' || v === 'ps4_pro' || v === 'ps4_slim' || v === 'ps4_fat') return 'ps4_jailbroken';
   if (v === 'ps5' || v === 'ps5_slim' || v === 'ps5_pro') return 'ps5_jailbroken';
@@ -588,6 +597,9 @@ export function normalizeDeviceId(raw: string): string | null {
 }
 
 export function applyUnlockAllMax(draft: PortalVaultState): void {
+  if (IS_MULTIPLAYER) {
+    throw new Error('Unlock All is disabled in the multiplayer edition. Only progression mode is allowed.');
+  }
   draft.progressionMode = 'unlock_all';
   draft.vbucks = 1_000_000;
   draft.returnTickets = 3;
@@ -604,11 +616,11 @@ function createDefaultVault(): PortalVaultState {
     accountId: 'ProjectR_Offline_Account',
     displayName: 'ProjectRPlayer',
     buildVersion: '44.10',
-    progressionMode: 'unlock_all',
-    vbucks: 1_000_000,
+    progressionMode: IS_MULTIPLAYER ? 'progression' : 'unlock_all',
+    vbucks: IS_MULTIPLAYER ? 0 : 1_000_000,
     returnTickets: 3,
-    battlePassLevel: 1000,
-    xp: 80_000_000,
+    battlePassLevel: IS_MULTIPLAYER ? 1 : 1000,
+    xp: IS_MULTIPLAYER ? 0 : 80_000_000,
     solidGoldPeelyPercent: 100,
     scratched8BallPercent: 100,
     stwPowerLevel: 145,
@@ -639,6 +651,7 @@ function createDefaultVault(): PortalVaultState {
       vehicle: 'VehicleCosmetics_Body:CarBody_Octane_Classic',
     },
     grantedItems: [...STARTER_LOCKER_ITEMS],
+    itemStyles: {},
     ...buildDefaultShopState(),
   };
 }
@@ -714,13 +727,18 @@ export function getVault(): PortalVaultState {
   const merged: PortalVaultState = {
     ...def,
     ...parsed,
+    progressionMode: IS_MULTIPLAYER ? 'progression' : (parsed.progressionMode === 'progression' ? 'progression' : def.progressionMode),
     stats: { ...def.stats, ...(parsed.stats || {}) },
     equipped: { ...def.equipped, ...(parsed.equipped || {}) },
     grantedItems: Array.isArray(parsed.grantedItems) && parsed.grantedItems.length > 0
       ? parsed.grantedItems
       : def.grantedItems,
+    itemStyles: parsed.itemStyles && typeof parsed.itemStyles === 'object' && !Array.isArray(parsed.itemStyles)
+      ? parsed.itemStyles
+      : {},
     shopOffers: Array.isArray(parsed.shopOffers) ? parsed.shopOffers : def.shopOffers,
   };
+  if (IS_MULTIPLAYER) merged.progressionMode = 'progression';
   vaultCache = merged;
   vaultCacheMtimeMs = stat.mtimeMs;
   if (legacyShopState) {
@@ -737,6 +755,7 @@ export function updateVault(
 ): PortalVaultState {
   const current = structuredClone(getVault());
   mutator(current);
+  if (IS_MULTIPLAYER) current.progressionMode = 'progression';
   current.lastModifiedBy = actor;
   return persistVault(current);
 }
@@ -781,6 +800,77 @@ export function equipVaultItem(
   return updateVault((v) => {
     v.equipped[slot] = templateId.trim();
   }, actor);
+}
+
+export type StyleAction = 'set' | 'add' | 'remove' | 'reset';
+
+const STYLE_TOKEN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+export function applyItemStyleAction(
+  templateId: string,
+  action: StyleAction,
+  channelRaw?: string,
+  optionRaw?: string,
+  optionNameRaw?: string,
+  actor = 'Web Portal',
+): { vault: PortalVaultState; templateId: string; action: StyleAction; channel?: string; option?: string } {
+  const cleanTemplate = templateId.trim();
+  if (!/^[A-Za-z0-9_]+:[A-Za-z0-9_.-]{1,160}$/.test(cleanTemplate)) {
+    throw new Error('Invalid cosmetic template ID.');
+  }
+  const key = cleanTemplate.toLowerCase();
+  if (action === 'reset') {
+    const vault = updateVault((v) => {
+      delete v.itemStyles[key];
+    }, actor);
+    return { vault, templateId: cleanTemplate, action };
+  }
+  const channel = String(channelRaw || '').trim();
+  const option = String(optionRaw || '').trim();
+  if (!STYLE_TOKEN_RE.test(channel)) {
+    throw new Error('Style channel must be 1-64 letters, numbers, dot, dash or underscore.');
+  }
+  if (!STYLE_TOKEN_RE.test(option)) {
+    throw new Error('Style option tag must be 1-64 letters, numbers, dot, dash or underscore.');
+  }
+  const optionName = String(optionNameRaw || '').trim().slice(0, 80) || undefined;
+  const vault = updateVault((v) => {
+    if (!v.itemStyles || typeof v.itemStyles !== 'object') v.itemStyles = {};
+    const entry = v.itemStyles[key] || {};
+    entry.active = { ...(entry.active || {}) };
+    entry.owned = { ...(entry.owned || {}) };
+    const hidden = new Set((entry.hiddenChannels || []).map((c) => c.toLowerCase()));
+    const existing = Array.isArray(entry.owned[channel]) ? [...entry.owned[channel]] : [];
+    const has = (tag: string) => existing.some((t) => t.toLowerCase() === tag.toLowerCase());
+    if (action === 'set' || action === 'add') {
+      if (!has(option)) existing.push(option);
+      entry.owned[channel] = existing.slice(0, 64);
+      entry.active[channel] = option;
+      hidden.delete(channel.toLowerCase());
+      if (optionName && optionName.toLowerCase() !== option.toLowerCase() && !existing.some((t) => t.toLowerCase() === optionName.toLowerCase())) {
+        // Keep only the tag in owned; display names come from the public catalog.
+      }
+    } else if (action === 'remove') {
+      const remaining = existing.filter((t) => t.toLowerCase() !== option.toLowerCase());
+      if (remaining.length > 0) {
+        entry.owned[channel] = remaining;
+        if ((entry.active[channel] || '').toLowerCase() === option.toLowerCase()) {
+          entry.active[channel] = remaining[remaining.length - 1];
+        }
+      } else {
+        delete entry.owned[channel];
+        delete entry.active[channel];
+        hidden.add(channel.toLowerCase());
+      }
+    }
+    entry.hiddenChannels = [...hidden];
+    if (Object.keys(entry.owned).length === 0) {
+      delete v.itemStyles[key];
+    } else {
+      v.itemStyles[key] = entry;
+    }
+  }, actor);
+  return { vault, templateId: cleanTemplate, action, channel, option };
 }
 
 export function rotateVaultShop(actor = 'Web Portal'): PortalVaultState {

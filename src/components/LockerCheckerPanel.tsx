@@ -108,12 +108,30 @@ export function LockerCheckerPanel() {
     setWarming(true);
     setError(null);
     try {
-      const resp = await fetch('/api/locker/cache-warm', { method: 'POST' });
-      const json = (await resp.json()) as { ok?: boolean; cache?: CacheStats; error?: string };
-      if (!resp.ok || !json.ok) {
-        setError(json.error || 'Failed to refresh fortnite-api.com cache.');
-      } else if (json.cache) {
-        setCacheStats(json.cache);
+      let guard = 0;
+      let lastWarm: { attempted?: number; cached?: number; failed?: number; remaining?: number; totalReleased?: number; iconFilesCached?: number; stalled?: boolean } | null = null;
+      do {
+        const resp = await fetch('/api/locker/cache-warm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sprites: 250 }),
+        });
+        const json = (await resp.json()) as {
+          ok?: boolean;
+          cache?: CacheStats;
+          warm?: { attempted?: number; cached?: number; failed?: number; remaining?: number; totalReleased?: number; iconFilesCached?: number; stalled?: boolean };
+          error?: string;
+        };
+        if (!resp.ok || !json.ok) {
+          setError(json.error || 'Failed to refresh cosmetic cache.');
+          break;
+        }
+        if (json.cache) setCacheStats(json.cache);
+        lastWarm = json.warm || null;
+        guard += 1;
+      } while (lastWarm && (lastWarm.remaining || 0) > 0 && !lastWarm.stalled && guard < 120);
+      if (lastWarm && (lastWarm.remaining || 0) > 0) {
+        setError(`Sprite cache is partial: ${lastWarm.iconFilesCached || 0} cached, ${lastWarm.remaining || 0} remaining. Click Sync again to resume.`);
       }
     } catch {
       setError('Could not reach backend cache endpoint.');
@@ -179,7 +197,7 @@ export function LockerCheckerPanel() {
         <div className="flex items-center gap-2 text-xs shrink-0">
           {cacheStats ? (
             <span className="font-mono text-zinc-400">
-              {cacheStats.metadataCount.toLocaleString()} items • {cacheStats.iconFilesCached} icons cached
+              {(cacheStats.releasedCount ?? cacheStats.metadataCount).toLocaleString()} released • {cacheStats.unreleasedExcluded ?? 0} unreleased excluded • {cacheStats.iconFilesCached.toLocaleString()} sprites cached
             </span>
           ) : null}
           <button
@@ -189,7 +207,7 @@ export function LockerCheckerPanel() {
             className="pr-btn pr-btn-ghost"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${warming ? 'animate-spin' : ''}`} />
-            Sync Cache
+            {warming ? 'Syncing Sprites…' : 'Sync Metadata + Sprites'}
           </button>
         </div>
       </div>

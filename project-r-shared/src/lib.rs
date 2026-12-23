@@ -637,7 +637,8 @@ impl TargetDevicePlatform {
             "workstation_laptop" | "mobile_workstation" => Some(Self::WorkstationLaptop),
             "vm" | "virtual_machine" | "virtualmachine" | "virtual" | "vmware" | "virtualbox"
             | "hyper_v" | "hyper-v" | "hyperv" | "qemu" | "kvm" | "proxmox" | "parallels"
-            | "cloud_vm" | "guest_vm" => Some(Self::VirtualMachine),
+            | "cloud_vm" | "guest_vm" | "cloud_pc" | "cloud_gaming" | "shadow" | "shadow_pc"
+            | "stim" | "stim_io" | "airgpu" | "paperspace" => Some(Self::VirtualMachine),
             "handheld" | "handheld_windows" | "rog_ally" | "legion_go" | "msi_claw" => {
                 Some(Self::HandheldWindows)
             }
@@ -1911,6 +1912,13 @@ mod tests {
             ("kvm", "virtual_machine"),
             ("proxmox", "virtual_machine"),
             ("parallels", "virtual_machine"),
+            ("cloud_pc", "virtual_machine"),
+            ("cloud_gaming", "virtual_machine"),
+            ("shadow", "virtual_machine"),
+            ("shadow_pc", "virtual_machine"),
+            ("stim", "virtual_machine"),
+            ("stim_io", "virtual_machine"),
+            ("airgpu", "virtual_machine"),
         ] {
             let parsed = TargetDevicePlatform::parse(raw).unwrap_or_else(|| panic!("{raw}"));
             assert_eq!(parsed.id(), id, "{raw}");

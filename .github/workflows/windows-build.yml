@@ -470,6 +470,14 @@ jobs:
           name: ProjectR-Mac-AppleSilicon
           path: release-assets
 
+      - name: Build multiplayer bundles
+        run: |
+          mkdir -p dist
+          unzip -q -o release-assets/ProjectR-Windows-PC-Handheld.zip -d dist
+          bash build_multiplayer.sh
+          cp dist/ProjectR-Multiplayer-Windows.zip release-assets/
+          cp dist/ProjectR-Multiplayer-Linux-Server.tar.gz release-assets/
+
       - name: Extract easy install files
         run: |
           mkdir -p release-assets/easy
@@ -512,6 +520,8 @@ jobs:
             release-assets/ProjectR-PS4-PS5-JB.zip
             release-assets/ProjectR-iOS-iPhone-iPad.zip
             release-assets/ProjectR-Android-APK.zip
+            release-assets/ProjectR-Multiplayer-Windows.zip
+            release-assets/ProjectR-Multiplayer-Linux-Server.tar.gz
           )
           missing=0
           for f in "${unix_assets[@]}"; do

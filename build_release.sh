@@ -368,6 +368,7 @@ data = open(sys.argv[1], "rb").read().replace(b"\r\n", b"\n").replace(b"\n", b"\
 open(sys.argv[2], "wb").write(data)
 PY
 cp -f "$ROOT/packaging/windows/WINDOWS-NOTES.md" "$WIN/WINDOWS-NOTES.md"
+cp -f "$ROOT/packaging/cloud/CLOUD-GAMING-PCS.md" "$WIN/CLOUD-GAMING-PCS.md"
 write_readme "$WIN" "Windows PC & Handheld (x86_64)" "windows_pc_handheld" "$win_bins" \
 "$(printf -- '- Easiest setup: extract this zip, then double-click Install-ProjectR.bat (installs to %%LOCALAPPDATA%%\\Programs\\Project R and creates Desktop + Start Menu shortcuts) or Launch-ProjectR.bat (runs in place).\n- Launch-ProjectR.bat checks for ProjectR-Backend.exe, starts it in the background, waits, then starts ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.\n- Install-ProjectR-Cert.bat (optional) trusts ProjectR_RootCA.crt for the LAN HTTPS bridge. Local loopback play does not need it.\n- Install-ProjectR-Prereqs.ps1 checks or installs the Microsoft VC++ runtime, .NET Desktop Runtime 10 and DirectX when present in the bundle.\n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).\n- A bundle built on Linux has no .exe or .dll files. On Windows run build_release.ps1 -LanIp <LAN IP> to produce ProjectR-Launcher.exe, ProjectR-Backend.exe, ProjectR-Bot.exe, ProjectR-Shield.exe, ProjectR_Hook.dll, ProjectR_GS.dll and ProjectR-E2E.exe, or copy those files from release_bin\\ into this bundle.\n- See WINDOWS-NOTES.md.\n')"
 (cd "$STAGING" && zip -qr "$DIST/ProjectR-Windows-PC-Handheld.zip" "ProjectR-Windows-PC-Handheld")

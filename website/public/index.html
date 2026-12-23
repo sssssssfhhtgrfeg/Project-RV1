@@ -275,7 +275,7 @@ chmod +x *.sh ProjectR-* 2&gt;/dev/null || true
             </details>
 
             <details class="guide" id="platform-vm">
-              <summary><span>Virtual machine<small>VMware · VirtualBox · Hyper-V · KVM · QEMU · Proxmox · Parallels</small></span></summary>
+              <summary><span>Virtual machine<small>VMware · VirtualBox · Hyper-V · KVM · QEMU · Proxmox · Parallels · cloud PCs</small></span></summary>
               <div class="guide-body">
                 <h4>Set up and play</h4>
                 <ol>
@@ -288,6 +288,25 @@ chmod +x *.sh ProjectR-* 2&gt;/dev/null || true
                 <ul>
                   <li>Anti-cheat never blocks a VM or hypervisor. VMware, VirtualBox, Hyper-V, KVM/QEMU, Proxmox, Parallels, virtio, SVGA3D, and virtual audio/network drivers are allowed.</li>
                   <li>For host-to-VM play, keep both machines on the same private LAN and open the backend ports only on that private network.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="guide" id="platform-cloud">
+              <summary><span>Cloud gaming PC<small>Shadow PC · Stim.io · AirGPU · Paperspace · other Windows cloud VMs</small></span></summary>
+              <div class="guide-body">
+                <h4>Set up and play</h4>
+                <ol>
+                  <li>Use an x64 Windows 10/11 cloud PC with a GPU and at least <strong>4 GB RAM</strong>. Extract the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Windows bundle</a> to writable storage inside the cloud PC.</li>
+                  <li>Run <code>Install-ProjectR-Prereqs.ps1</code> if you have admin rights. If the provider blocks installers, run <code>Launch-ProjectR.bat</code> in place instead.</li>
+                  <li>Select target device <strong>Virtual Machine</strong> in the launcher, portal, or Discord <code>/platform</code>. Cloud aliases <code>cloud_pc</code>, <code>shadow</code>, <code>stim</code>, <code>stim.io</code>, <code>airgpu</code>, and <code>paperspace</code> all map to the VM preset (<code>PROJECTR_PLATFORM=virtual_machine</code>, DX11, 1280×720, dynamic resolution, 60 FPS).</li>
+                  <li>Open <code>http://127.0.0.1:3000</code> in the cloud PC's own browser, then click <strong>Prepare &amp; Clone Client</strong> and <strong>Play Offline Session</strong>.</li>
+                </ol>
+                <h4>Good to know</h4>
+                <ul>
+                  <li>Keep the backend on loopback. Never expose Project R ports to the public internet on a rented or shared cloud host.</li>
+                  <li>Some providers block UDP or isolate VMs. Keep the backend and game on the same cloud PC. Save <code>portal_vault.json</code>, <code>ProjectR_Data/athena.json</code>, and <code>cache/cosmetics/</code> before the provider resets the machine.</li>
+                  <li>Anti-cheat never blocks VMs, hypervisors, or cloud GPUs. Full notes: <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/packaging/cloud/CLOUD-GAMING-PCS.md" target="_blank" rel="noopener noreferrer">CLOUD-GAMING-PCS.md</a>. This path has not been tested on a live Shadow PC or Stim.io subscription.</li>
                 </ul>
               </div>
             </details>
@@ -862,6 +881,32 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
                 It is non-commercial and intended for educational research and offline preservation. It does not connect to live game services or bypass live anti-cheat systems.
               </p>
             </article>
+          </div>
+        </div>
+      </section>
+      <section class="section" id="security">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Site safety</p>
+            <h2>Privacy and security</h2>
+          </div>
+          <div class="card-grid">
+            <article class="card">
+              <h3>No tracking scripts</h3>
+              <p>This site loads only its own HTML, CSS, JavaScript, and images. It sets a strict Content-Security-Policy, blocks framing, sends no-referrer headers, and uses no analytics, ads, or third-party embeds.</p>
+            </article>
+            <article class="card">
+              <h3>Protect your account</h3>
+              <p>Project R staff never ask for your Epic, Discord, or cloud PC password. Never paste tokens or codes into public chats. Keep the backend on loopback or a private LAN and never port-forward it to the internet.</p>
+            </article>
+            <article class="card">
+              <h3>Report a security issue</h3>
+              <p>Use <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub private vulnerability reporting</a> or open a minimal issue without exploit details. See <a href="/.well-known/security.txt">security.txt</a>.</p>
+            </article>
+          <article class="card">
+            <h3>Separate multiplayer edition</h3>
+            <p>Multiplayer is a separate server, installer, data folder, and site. It is progression mode only and never syncs with offline Project R. <a href="https://project-r-multiplayer-42pxnu.freebuff.site" target="_blank" rel="noopener noreferrer">Open the multiplayer site</a>.</p>
+          </article>
           </div>
         </div>
       </section>
