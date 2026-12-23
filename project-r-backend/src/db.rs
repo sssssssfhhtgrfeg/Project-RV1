@@ -95,6 +95,26 @@ impl VaultStore {
         Ok(vault)
     }
 
+    /// List every account id stored in the redb accounts table.
+    pub fn list_account_ids(&self) -> Result<Vec<String>, String> {
+        let read_txn = self
+            .db
+            .begin_read()
+            .map_err(|e| format!("redb begin_read failed: {e}"))?;
+        let table = read_txn
+            .open_table(ACCOUNTS_TABLE)
+            .map_err(|e| format!("redb open_table failed: {e}"))?;
+        let mut ids = Vec::new();
+        for entry in table
+            .iter()
+            .map_err(|e| format!("redb iter failed: {e}"))?
+        {
+            let (key, _) = entry.map_err(|e| format!("redb entry failed: {e}"))?;
+            ids.push(key.value().to_string());
+        }
+        Ok(ids)
+    }
+
     pub fn save_account(&self, vault: &AccountVault) -> Result<(), String> {
         let json = serde_json::to_string(vault)
             .map_err(|e| format!("Failed to serialize vault: {e}"))?;

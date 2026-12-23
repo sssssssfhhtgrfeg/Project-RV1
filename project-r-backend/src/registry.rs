@@ -33,6 +33,10 @@ pub enum KvTable {
     Matches,
     Worlds,
     SocialPresence,
+    Bans,
+    Replays,
+    RuntimeMeta,
+    Accounts,
 }
 
 impl KvTable {
@@ -49,10 +53,14 @@ impl KvTable {
             Self::Matches => "custom_matches",
             Self::Worlds => "metaverse_worlds",
             Self::SocialPresence => "social_presence",
+            Self::Bans => "moderation_bans",
+            Self::Replays => "replays",
+            Self::RuntimeMeta => "runtime_meta",
+            Self::Accounts => "accounts",
         }
     }
 
-    pub fn all() -> [Self; 11] {
+    pub fn all() -> [Self; 15] {
         [
             Self::Discovered,
             Self::CreativeIslands,
@@ -65,6 +73,10 @@ impl KvTable {
             Self::Matches,
             Self::Worlds,
             Self::SocialPresence,
+            Self::Bans,
+            Self::Replays,
+            Self::RuntimeMeta,
+            Self::Accounts,
         ]
     }
 }

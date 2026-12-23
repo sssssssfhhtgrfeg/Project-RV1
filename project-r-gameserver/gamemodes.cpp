@@ -1,8 +1,11 @@
 #include "gamemodes.h"
 
 #include "bots.h"
+#include "crash_handler.h"
 #include "creative.h"
+#include "events.h"
 #include "gameserver_net.h"
+#include "hardware_scaler.h"
 #include "gameplay_modern.h"
 #include "metaverse.h"
 #include "npcs.h"
@@ -591,6 +594,12 @@ bool GameModeManager::Start(uint16_t udp_port, uint32_t tick_rate_hz) {
     g_tick_rate.store(tick_rate_hz > 0 ? tick_rate_hz : 60);
     g_tick_count.store(0);
 
+    // 0. Hardware profile, crash handler and live event state.
+    HardwareScaler::Instance().ConfigureFromEnvironment();
+    HardwareScaler::Instance().SetActivePlayerCount(0);
+    InstallCrashHandler("");
+    EventsManager::Instance().Reset();
+
     // 1. Universal reflection, then dynamic playlist / asset discovery.
     auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
     resolver.InitializeRuntime();
@@ -626,6 +635,8 @@ bool GameModeManager::Start(uint16_t udp_port, uint32_t tick_rate_hz) {
 void GameModeManager::Stop() {
     if (!g_running.exchange(false)) return;
     if (g_tick_thread.joinable()) g_tick_thread.join();
+    EventsManager::Instance().Reset();
+    UninstallCrashHandler();
     GameServerNet::Instance().Stop();
 }
 
@@ -696,7 +707,8 @@ void GameModeManager::ResetMatchRuntime() {
 }
 
 uint32_t GameModeManager::TickRate() const {
-    return g_tick_rate.load();
+    const double effective = HardwareScaler::Instance().EffectiveTickRate(static_cast<double>(g_tick_rate.load()));
+    return static_cast<uint32_t>(std::max(20.0, static_cast<double>(std::lround(effective))));
 }
 
 uint64_t GameModeManager::TickCount() const {
@@ -803,6 +815,9 @@ bool GameModeManager::ApplyHostCommand(const std::string& command, const std::st
         BotManager::Instance().SpawnBotsForMatch();
         return true;
     }
+    if (cmd == "event") {
+        return EventsManager::Instance().Trigger(argument);
+    }
     if (cmd == "kick") {
         return GameServerNet::Instance().KickPlayerByName(argument, "Kicked by host");
     }
@@ -811,6 +826,38 @@ bool GameModeManager::ApplyHostCommand(const std::string& command, const std::st
         return true;
     }
     return false;
+}
+
+void GameModeManager::ApplyEventModifier(const std::string& modifier, const std::string& event_id) {
+    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    const std::string mod = Lower(modifier);
+    if (mod.rfind("pulse:", 0) == 0) {
+        // Periodic pulse from an active event: keep the mutator visible without
+        // re-applying the one-shot modifiers.
+        g_runtime.ActiveMutators.push_back(modifier.substr(6));
+        return;
+    }
+    if (!event_id.empty()) g_runtime.ActiveMutators.push_back("event:" + event_id);
+    if (!mod.empty()) g_runtime.ActiveMutators.push_back(mod);
+    if (mod == "low_gravity") {
+        g_runtime.GravityScale = 0.35;
+    } else if (mod == "storm_surge") {
+        g_runtime.StormPhase = std::min(g_runtime.StormMaxPhases, g_runtime.StormPhase + 1);
+        g_runtime.StormRadius *= 0.85;
+        g_runtime.StormTargetRadius = std::min(g_runtime.StormTargetRadius, g_runtime.StormRadius);
+        g_runtime.LateCircle = true;
+    } else if (mod == "the_end") {
+        g_runtime.StormEnded = true;
+        g_runtime.LateCircle = true;
+    } else if (mod == "supply_drop") {
+        g_runtime.GrantedWeapons.push_back("Event_SupplyDrop_Crate");
+    } else if (mod == "meteor_shower" || mod == "sky_fire") {
+        g_runtime.GrantedWeapons.push_back("Event_" + modifier);
+    } else if (mod == "ice_storm") {
+        g_runtime.GrantedWeapons.push_back("Event_IceStorm_Chiller");
+    } else if (mod == "gold_rush") {
+        g_runtime.InventoryGoldBars += 500;
+    }
 }
 
 void GameModeManager::TickRules(double dt) {
@@ -869,34 +916,64 @@ void GameModeManager::TickOnce(double delta_seconds) {
     if (delta_seconds <= 0.0) return;
     g_tick_count.fetch_add(1);
 
+    SetServerCrashContext("GameModeManager", "TickOnce");
+
     // Order matters: gameplay hooks before bots so bots see fresh positions.
     GameServerNet::Instance().Tick(delta_seconds);
+    EventsManager::Instance().Tick(delta_seconds);
     GameplayModern::Instance().Tick(delta_seconds);
     TickRules(delta_seconds);
-    BotManager::Instance().TickBots(delta_seconds);
-    NpcManager::Instance().Tick(delta_seconds);
+
+    // Bot, NPC and reward cadence follow the hardware scaler profile so
+    // Steam Deck / PS4 / Xbox One sessions stay above 60 FPS budgets.
+    static std::mutex cadence_mtx;
+    static double bot_accum = 0.0;
+    static double npc_accum = 0.0;
+    static double reward_accum = 0.0;
+    {
+        const PerformanceSettings perf = HardwareScaler::Instance().Current();
+        std::lock_guard<std::mutex> lock(cadence_mtx);
+        bot_accum += delta_seconds;
+        npc_accum += delta_seconds;
+        const double bot_step = 1.0 / std::max(1.0, perf.AiUpdateHz);
+        const double npc_step = 1.0 / std::max(1.0, perf.NpcUpdateHz);
+        if (bot_accum >= bot_step) {
+            const double step = bot_accum;
+            bot_accum = 0.0;
+            BotManager::Instance().TickBots(step);
+        }
+        if (npc_accum >= npc_step) {
+            const double step = npc_accum;
+            npc_accum = 0.0;
+            NpcManager::Instance().Tick(step);
+        }
+        const auto mode = CurrentMode();
+        if (mode == GamePlaylistMode::Creative || mode == GamePlaylistMode::PartyRoyale) {
+            reward_accum += delta_seconds;
+            if (reward_accum >= 900.0) {
+                reward_accum = 0.0;
+                MatchRewardPayload reward;
+                reward.mode = (mode == GamePlaylistMode::Creative) ? "creative" : "party_royale";
+                reward.creative_minutes = 15;
+                RewardReporter::Instance().PostMatchReward(reward);
+            }
+        } else {
+            reward_accum = 0.0;
+        }
+    }
     StwManager::Instance().Tick(delta_seconds);
     CreativeManager::Instance().Tick(delta_seconds);
     MetaverseManager::Instance().Tick(delta_seconds);
-
-    // Creative / Party Royale periodic 15-minute reward heartbeat (54,000 ticks at 60 Hz).
-    const uint64_t tick = g_tick_count.load();
-    const auto mode = CurrentMode();
-    if ((mode == GamePlaylistMode::Creative || mode == GamePlaylistMode::PartyRoyale) &&
-        tick > 0 && (tick % (60ULL * 60ULL * 15ULL) == 0)) {
-        MatchRewardPayload reward;
-        reward.mode = (mode == GamePlaylistMode::Creative) ? "creative" : "party_royale";
-        reward.creative_minutes = 15;
-        RewardReporter::Instance().PostMatchReward(reward);
-    }
+    ClearServerCrashContext();
 }
 
 void GameModeManager::TickLoop() {
-    const uint32_t hz = g_tick_rate.load();
-    const auto interval = std::chrono::microseconds(1'000'000 / (hz > 0 ? hz : 60));
-    const double dt = 1.0 / static_cast<double>(hz > 0 ? hz : 60);
-
     while (g_running.load()) {
+        const uint32_t base_hz = g_tick_rate.load() > 0 ? g_tick_rate.load() : 60;
+        const uint32_t hz = std::max<uint32_t>(
+            20, static_cast<uint32_t>(std::lround(HardwareScaler::Instance().EffectiveTickRate(base_hz))));
+        const auto interval = std::chrono::microseconds(1'000'000 / hz);
+        const double dt = 1.0 / static_cast<double>(hz);
         const auto frame_start = std::chrono::steady_clock::now();
         TickOnce(dt);
         const auto elapsed = std::chrono::steady_clock::now() - frame_start;

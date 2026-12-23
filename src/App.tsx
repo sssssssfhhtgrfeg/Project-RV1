@@ -203,7 +203,7 @@ const SUITE_MODULES = [
     name: 'project-r-gameserver',
     output: 'ProjectR_GS.dll',
     endpoint: '127.0.0.1:7777 (60 Hz UDP)',
-    scope: 'C++20 UE reflection server, BR/ZB/Reload/Creative/STW, bot-fill placeholder, Match Rewards',
+    scope: 'C++20 UE reflection server, BR/ZB/Reload/Creative/STW, bots/NPCs/bosses (best-effort), Match Rewards, live events',
   },
   {
     name: 'project-r-backporter',

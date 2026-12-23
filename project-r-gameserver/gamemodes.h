@@ -237,6 +237,8 @@ public:
 
     // Host controls. Called by the UDP net layer when a host sends a command.
     bool ApplyHostCommand(const std::string& command, const std::string& argument);
+    // Live event modifier applied to the runtime (low_gravity, storm_surge, ...).
+    void ApplyEventModifier(const std::string& modifier, const std::string& event_id);
     void StartMatch();
     void EndMatch();
 

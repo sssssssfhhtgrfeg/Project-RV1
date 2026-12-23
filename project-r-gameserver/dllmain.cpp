@@ -1,5 +1,10 @@
 #include "ue5_reflection.hpp"
 
+#include "crash_handler.h"
+#include "e2e_test.h"
+#include "events.h"
+#include "hardware_scaler.h"
+
 #include <string>
 
 namespace {
@@ -19,6 +24,16 @@ void ConfigureFromEnvironment() {
         ProjectR::Server::BotManager::Instance().ConfigureBotFill(
             static_cast<uint32_t>(std::strtoul(value, nullptr, 10)));
     }
+    length = GetEnvironmentVariableA("PROJECTR_CUSTOM_KEY", value, static_cast<DWORD>(sizeof(value)));
+    if (length > 0 && length < static_cast<DWORD>(sizeof(value))) {
+        ProjectR::Server::GameServerNet::Instance().SetMatchKey(value);
+    }
+    length = GetEnvironmentVariableA("PROJECTR_SHIELD_SECRET", value, static_cast<DWORD>(sizeof(value)));
+    if (length > 0 && length < static_cast<DWORD>(sizeof(value))) {
+        ProjectR::Server::ServerShield::Instance().SetTokenSecret(value);
+    }
+    // Hardware-adaptive profile: PROJECTR_PERF_PROFILE / TICK_RATE / CULL_DISTANCE / AI_HZ.
+    ProjectR::Server::HardwareScaler::Instance().ConfigureFromEnvironment();
 }
 
 } // namespace
@@ -27,6 +42,14 @@ extern "C" {
 
 __declspec(dllexport) bool ProjectR_GS_Init(uint16_t udp_port, uint32_t tick_rate_hz) {
     ConfigureFromEnvironment();
+    // Dedicated headless matches pass PROJECTR_UDP_PORT=7777+ so several server
+    // instances can run side by side.
+    char port_env[32]{};
+    const DWORD port_len = GetEnvironmentVariableA("PROJECTR_UDP_PORT", port_env, static_cast<DWORD>(sizeof(port_env)));
+    if (port_len > 0 && port_len < static_cast<DWORD>(sizeof(port_env))) {
+        const int env_port = std::atoi(port_env);
+        if (env_port > 0 && env_port < 65536) udp_port = static_cast<uint16_t>(env_port);
+    }
     return ProjectR::Server::GameModeManager::Instance().Start(
         udp_port ? udp_port : 7777,
         tick_rate_hz ? tick_rate_hz : 60);
@@ -103,6 +126,51 @@ __declspec(dllexport) bool ProjectR_GS_AuthorizeAdmin(const char* secret) {
 
 __declspec(dllexport) int ProjectR_GS_NetPlayerCount() {
     return static_cast<int>(ProjectR::Server::GameServerNet::Instance().PlayerCount());
+}
+
+// ----- Live events, hardware scaling, crash handler and e2e exports -----
+
+__declspec(dllexport) bool ProjectR_GS_TriggerEvent(const char* event_name) {
+    return event_name && ProjectR::Server::EventsManager::Instance().Trigger(event_name);
+}
+
+__declspec(dllexport) void ProjectR_GS_EndEvent() {
+    ProjectR::Server::EventsManager::Instance().EndActive();
+}
+
+__declspec(dllexport) const char* ProjectR_GS_ActiveEventJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::EventsManager::Instance().ActiveJson();
+    return cached.c_str();
+}
+
+__declspec(dllexport) const char* ProjectR_GS_EventsCatalogJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::EventsManager::Instance().CatalogJson();
+    return cached.c_str();
+}
+
+__declspec(dllexport) const char* ProjectR_GS_PerformanceJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::HardwareScaler::Instance().SummaryJson();
+    return cached.c_str();
+}
+
+__declspec(dllexport) void ProjectR_GS_SetActivePlayerCount(int count) {
+    ProjectR::Server::HardwareScaler::Instance().SetActivePlayerCount(count);
+}
+
+__declspec(dllexport) const char* ProjectR_GS_LastCrashReportPath() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::LastCrashReportPath();
+    return cached.c_str();
+}
+
+__declspec(dllexport) int ProjectR_GS_RunE2ETest(int offline_mode) {
+    ProjectR::Server::E2EOptions options;
+    options.Offline = offline_mode != 0;
+    const ProjectR::Server::E2EResult result = ProjectR::Server::RunE2ETest(options);
+    return result.Passed ? 0 : 1;
 }
 
 } // extern "C"

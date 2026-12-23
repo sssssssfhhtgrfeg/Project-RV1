@@ -19,6 +19,14 @@ pub struct ProjectRConfig {
     pub discord: DiscordSection,
     #[serde(default)]
     pub platform: PlatformSection,
+    #[serde(default)]
+    pub performance: PerformanceSection,
+    #[serde(default)]
+    pub orchestrator: OrchestratorSection,
+    #[serde(default)]
+    pub bridge: BridgeSection,
+    #[serde(default)]
+    pub anticheat: AnticheatSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -699,6 +707,144 @@ impl Default for PlatformSection {
     }
 }
 
+/// Hardware-adaptive server/client performance scaling. The C++ game server
+/// reads the same values from environment variables passed by the orchestrator.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerformanceSection {
+    /// `auto`, `low_end_handheld`, `legacy_console`, `current_console`, `desktop`, or `high_end`.
+    pub profile: String,
+    pub min_tick_rate: u32,
+    pub max_tick_rate: u32,
+    pub handheld_tick_rate: u32,
+    pub legacy_console_tick_rate: u32,
+    pub current_console_tick_rate: u32,
+    pub desktop_tick_rate: u32,
+    pub high_end_tick_rate: u32,
+    pub cull_distance_handheld: f64,
+    pub cull_distance_legacy_console: f64,
+    pub cull_distance_current_console: f64,
+    pub cull_distance_desktop: f64,
+    pub cull_distance_high_end: f64,
+    pub ai_hz_handheld: f64,
+    pub ai_hz_legacy_console: f64,
+    pub ai_hz_current_console: f64,
+    pub ai_hz_desktop: f64,
+    pub ai_hz_high_end: f64,
+    pub max_replicated_actors_low: u32,
+    pub max_replicated_actors_desktop: u32,
+    pub max_replicated_actors_high: u32,
+    pub crowd_step_percent: u32,
+}
+
+impl Default for PerformanceSection {
+    fn default() -> Self {
+        Self {
+            profile: "auto".to_string(),
+            min_tick_rate: 20,
+            max_tick_rate: 60,
+            handheld_tick_rate: 30,
+            legacy_console_tick_rate: 30,
+            current_console_tick_rate: 45,
+            desktop_tick_rate: 60,
+            high_end_tick_rate: 60,
+            cull_distance_handheld: 120000.0,
+            cull_distance_legacy_console: 150000.0,
+            cull_distance_current_console: 200000.0,
+            cull_distance_desktop: 300000.0,
+            cull_distance_high_end: 400000.0,
+            ai_hz_handheld: 10.0,
+            ai_hz_legacy_console: 10.0,
+            ai_hz_current_console: 15.0,
+            ai_hz_desktop: 20.0,
+            ai_hz_high_end: 30.0,
+            max_replicated_actors_low: 64,
+            max_replicated_actors_desktop: 200,
+            max_replicated_actors_high: 256,
+            crowd_step_percent: 50,
+        }
+    }
+}
+
+/// Headless match server orchestration (one process per match / customKey).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OrchestratorSection {
+    pub enabled: bool,
+    pub headless_executable: String,
+    pub headless_args: Vec<String>,
+    pub base_udp_port: u16,
+    pub max_instances: usize,
+    pub health_interval_secs: u64,
+    pub startup_grace_secs: u64,
+    pub log_dir: String,
+}
+
+impl Default for OrchestratorSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            headless_executable: "FortniteClient-Win64-Shipping.exe".to_string(),
+            headless_args: vec!["-nullrhi".to_string(), "-nosound".to_string()],
+            base_udp_port: 7777,
+            max_instances: 8,
+            health_interval_secs: 5,
+            startup_grace_secs: 20,
+            log_dir: "./ProjectR_Data/orchestrator_logs".to_string(),
+        }
+    }
+}
+
+/// LAN DNS + HTTPS bridge for consoles (Xbox Dev Mode, PS4/PS5 JB).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BridgeSection {
+    pub enabled: bool,
+    pub bind_address: String,
+    pub lan_ip: String,
+    pub dns_port: u16,
+    pub http_port: u16,
+    pub https_port: u16,
+    pub upstream_dns: String,
+    pub cert_dir: String,
+}
+
+impl Default for BridgeSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_address: "0.0.0.0".to_string(),
+            lan_ip: "127.0.0.1".to_string(),
+            dns_port: 53,
+            http_port: 80,
+            https_port: 443,
+            upstream_dns: "1.1.1.1:53".to_string(),
+            cert_dir: "./ProjectR_Data/bridge".to_string(),
+        }
+    }
+}
+
+/// Server-side anti-cheat settings (the engine reads `projectr_anticheat.toml`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnticheatSection {
+    pub enabled: bool,
+    pub config_file: String,
+    pub token_secret_env: String,
+    pub admin_token_env: String,
+}
+
+impl Default for AnticheatSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            config_file: "projectr_anticheat.toml".to_string(),
+            token_secret_env: "PROJECTR_SHIELD_SECRET".to_string(),
+            admin_token_env: "PROJECTR_ADMIN_TOKEN".to_string(),
+        }
+    }
+}
+
 /// Returns true for loopback, RFC 1918 LAN addresses, and the 100.64.0.0/10
 /// range that Tailscale assigns to devices on a private tailnet.
 pub fn is_private_lan_ipv4(ip: &str) -> bool {
@@ -1008,13 +1154,27 @@ impl Default for ProjectRConfig {
             },
             discord: DiscordSection::default(),
             platform: PlatformSection::default(),
+            performance: PerformanceSection::default(),
+            orchestrator: OrchestratorSection::default(),
+            bridge: BridgeSection::default(),
+            anticheat: AnticheatSection::default(),
         }
     }
 }
 
 impl ProjectRConfig {
     pub fn load_or_default(path: &Path) -> Self {
-        let Ok(raw) = fs::read_to_string(path) else {
+        let mut resolved = path.to_path_buf();
+        if !resolved.exists() {
+            // Also accept the lowercase `projectr.toml` spelling.
+            if path.file_name().map(|n| n == "ProjectR.toml").unwrap_or(false) {
+                let alt = path.with_file_name("projectr.toml");
+                if alt.exists() {
+                    resolved = alt;
+                }
+            }
+        }
+        let Ok(raw) = fs::read_to_string(&resolved) else {
             let mut cfg = Self::default();
             cfg.shield.enforce_loopback_only = true;
             cfg.network.bind_address = "127.0.0.1".to_string();

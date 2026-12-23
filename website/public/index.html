@@ -132,7 +132,7 @@
             <p class="kicker">The suite</p>
             <h2>Everything you need, in one local stack</h2>
             <p class="lead">
-              Seven Rust crates and a React web portal work together on your machine. Start a session, edit your locker,
+              The Rust workspace and a React web portal work together on your machine. Start a session, edit your locker,
               or drive everything from Discord while the game is closed.
             </p>
           </div>
@@ -199,8 +199,8 @@
                   <path d="M9 7V5a3 3 0 0 1 6 0v2" />
                 </svg>
               </span>
-              <h3>24h Item Shop &amp; Save the World</h3>
-              <p>A daily rotating <code>ProjectR-ShopAI</code> offers list you can browse, rotate, and buy with offline V-Bucks. Save the World missions list from Stonewood to Twine Peaks.</p>
+              <h3>Shop, quests, events &amp; replays</h3>
+              <p>The Item Shop rotates automatically at <code>00:00 UTC</code>, with 4 daily and 5 weekly quests stored in redb. 18 live map events run through <code>!event</code>, and <code>.prdemo</code> replays open in the admin viewer. Save the World missions list from Stonewood to Twine Peaks.</p>
             </article>
 
             <article class="card" data-reveal>
@@ -210,8 +210,20 @@
                   <path d="M12 8v4M12 15.5h.01" />
                 </svg>
               </span>
-              <h3>Shield &amp; isolation</h3>
-              <p>The portal and backend bind to <code>127.0.0.1</code>. The shield check reports port bindings, and game traffic stays local unless you turn on the private-LAN console bridge.</p>
+              <h3>Shield, bridge &amp; admin</h3>
+              <p>ProjectR-Shield checks Windows, handheld, Linux/Steam Deck, Apple Silicon via CrossOver, Xbox, and PlayStation clients. Wine/Proton and CrossOver libraries are whitelisted, and Mac frame spikes are normalized. Console Heartbeat Mode validates signed tokens and server-side gameplay checks. A local Root CA and DNS/TLS bridge serve the console bundles. The bearer-token <code>/admin</code> dashboard shows servers, players, suspicion scores, replays, bans, grants, and events.</p>
+            </article>
+
+            <article class="card" data-reveal>
+              <span class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="7" rx="2" />
+                  <rect x="4" y="14" width="16" height="6" rx="2" />
+                  <path d="M8 7.5h.01M8 17h.01M12 17h4" />
+                </svg>
+              </span>
+              <h3>Hardware scaling &amp; orchestrator</h3>
+              <p>One headless server process spawns per match on dynamic UDP ports from 7777 upward and is released on <code>!end</code>. Tick rate, replication cull distance, actor budget, and AI/NPC frequency scale down for Steam Deck, PS4, Xbox One, and handhelds. A Vectored Exception Handler logs the active UObject/UFunction and posts crash reports, and <code>ProjectR-E2E.exe --e2e-test</code> runs the backend and two clients automatically.</p>
             </article>
           </div>
         </div>
@@ -335,10 +347,12 @@
                 What is real today
               </h3>
               <ul>
-                <li><strong>Local offline stack:</strong> backend, launcher, bot, hook, and shared crates build and run on loopback.</li>
+                <li><strong>Local offline stack:</strong> backend, launcher, bot, hook, shield crate, and shared crates build and run on loopback.</li>
                 <li><strong>Real vault edits:</strong> stats, V-Bucks, cosmetics, loadout, shop purchases, and Save the World missions save to your local vault.</li>
+                <li><strong>Multiplayer layer:</strong> XMPP WebSocket, friends and Party V2, custom matches with host commands, and a shared UDP game-server protocol with platform ids on Hello.</li>
                 <li><strong>20 Discord commands</strong> with the same behavior in the TypeScript and Rust bots.</li>
-                <li><strong>Your data stays home:</strong> the portal and admin API listen on <code>127.0.0.1</code> only.</li>
+                <li><strong>Five release bundles</strong> in <code>dist/</code> for Windows PC/handheld, Linux/Steam Deck, Apple Silicon Mac, Xbox Dev Mode, and jailbroken PS4/PS5.</li>
+                <li><strong>Your data stays home:</strong> the portal, backend, and admin API listen on <code>127.0.0.1</code>; the console bridge stays off until enabled for a private LAN.</li>
               </ul>
             </article>
 
@@ -349,9 +363,10 @@
               </h3>
               <ul>
                 <li><strong>No game files:</strong> no Fortnite binaries, assets, or leaked code are hosted here.</li>
-                <li><strong>No real NPC AI:</strong> "Bot Fill" sets a placeholder count for the local session. It does not drive Creative or NPC behavior.</li>
+                <li><strong>Best-effort game server:</strong> bots, bosses, 30 service NPCs, hireable followers, STW husk waves, and Creative devices are reflection modules in <code>ProjectR_GS.dll</code>. They pass stub compilation and offline smoke tests, but they are not validated inside a real Fortnite process.</li>
+                <li><strong>No separate client DLL:</strong> Windows redirection uses the existing <code>ProjectR_Hook.dll</code> plus the LAN DNS/TLS bridge. Console bundles carry a Root CA, configuration, and a reference URL-redirector ELF; they are not tested installers.</li>
                 <li><strong>No live services:</strong> nothing here connects to or disrupts commercial servers or anti-cheat.</li>
-                <li><strong>No zero-crash promise:</strong> console and mobile paths depend on your firmware, jailbreak, and build. Full gameplay has not been verified on real console hardware.</li>
+                <li><strong>No zero-crash promise:</strong> Windows binaries were not built with MSVC in this environment, and full cross-play was not verified on real console hardware. Test each build yourself.</li>
               </ul>
             </article>
           </div>
@@ -386,6 +401,16 @@
               <p>
                 No. The shop is a local <code>ProjectR-ShopAI</code> rotation stored in your vault. Purchases use offline V-Bucks and
                 never touch a live account or payment system.
+              </p>
+            </details>
+            <details>
+              <summary>Does ProjectR-Shield flag Wine, Proton, or CrossOver players?</summary>
+              <p>
+                No. The shield config lists Wine/Proton libraries (<code>winegstreamer</code>, <code>dxvk</code>, <code>vkd3d-proton</code>,
+                <code>gamescope</code>) and CrossOver/GPTK libraries (<code>libMoltenVK</code>, <code>D3DMetal</code>,
+                <code>wine64-preloader</code>) as exemptions, and clamps Rosetta/CrossOver frame spikes before movement checks run.
+                Blocked tools such as debuggers and injectors still score 200 and trigger a ban. These rules are unit-tested and pass
+                live backend smoke checks; they were not tested on real consoles or a real CrossOver install.
               </p>
             </details>
             <details>

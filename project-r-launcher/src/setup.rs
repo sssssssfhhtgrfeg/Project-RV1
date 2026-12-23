@@ -523,6 +523,8 @@ pub fn launch_offline_session(
         "-skippatchcheck".to_string(),
         "-nossl".to_string(),
         "-NOSSLPINNING".to_string(),
+        // Isolated save profile shared across Project R sessions.
+        "-saveddirsuffix=ProjectR".to_string(),
         format!("-projectr-playlist={}", playlist.playlist_id()),
         format!("-projectr-bots={bot_count}"),
         format!("-projectr-tickrate={}", cfg.network.net_tick_rate),
@@ -532,7 +534,7 @@ pub fn launch_offline_session(
     let hook_dll = exe_dir.join(&cfg.launcher.hook_dll);
     let gs_dll = exe_dir.join(&cfg.launcher.gameserver_dll);
     let saved_suffix = saved_dir_suffix_for_version(build_version);
-    let client_child = spawn_client_with_hook(
+    let (client_child, inject_report) = spawn_client_with_hook(
         &client_exe,
         &launch_args,
         playlist.playlist_id(),
@@ -549,16 +551,19 @@ pub fn launch_offline_session(
             client: Some(client_child),
         },
         format!(
-            "Launched ProjectRClient (v{}, {}, bots={}, tick={}, DiscordBot={})",
+            "Launched ProjectRClient (v{}, {}, bots={}, tick={}, DiscordBot={}, saveddirsuffix=ProjectR). {}",
             build_version,
             playlist.playlist_id(),
             bot_count,
             cfg.network.net_tick_rate,
-            if bot_exe.exists() { "on" } else { "missing" }
+            if bot_exe.exists() { "on" } else { "missing" },
+            inject_report
         ),
     ))
 }
 
+/// Inject the hook / game-server DLLs into the spawned client process and
+/// return a short report: "ProjectR_Hook.dll: injected" etc.
 #[cfg(windows)]
 fn spawn_client_with_hook(
     client_exe: &Path,
@@ -568,7 +573,7 @@ fn spawn_client_with_hook(
     gs_dll: Option<&Path>,
     build_version: &str,
     saved_suffix: &str,
-) -> Result<Child, String> {
+) -> Result<(Child, String), String> {
     let mut cmd = Command::new(client_exe);
     cmd.args(args);
     cmd.env("PROJECTR_BUILD_VERSION", build_version);
@@ -581,15 +586,37 @@ fn spawn_client_with_hook(
         .spawn()
         .map_err(|e| format!("Failed spawning client {}: {e}", client_exe.display()))?;
 
+    let mut report: Vec<String> = Vec::new();
+    let hook_name = hook_dll
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "ProjectR_Hook.dll".to_string());
     if hook_dll.exists() {
-        let _ = inject_dll_into_pid(child.id(), hook_dll);
-    }
-    if let Some(gs) = gs_dll {
-        if gs.exists() {
-            let _ = inject_dll_into_pid(child.id(), gs);
+        match inject_dll_into_pid(child.id(), hook_dll) {
+            Ok(()) => report.push(format!("{hook_name}: injected")),
+            Err(err) => report.push(format!("{hook_name}: injection failed ({err})")),
         }
+    } else {
+        report.push(format!("{hook_name}: missing (not found next to launcher)"));
     }
-    Ok(child)
+    match gs_dll {
+        Some(gs) => {
+            let gs_name = gs
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "ProjectR_GS.dll".to_string());
+            if gs.exists() {
+                match inject_dll_into_pid(child.id(), gs) {
+                    Ok(()) => report.push(format!("{gs_name}: injected")),
+                    Err(err) => report.push(format!("{gs_name}: injection failed ({err})")),
+                }
+            } else {
+                report.push(format!("{gs_name}: missing (not found next to launcher)"));
+            }
+        }
+        None => report.push("ProjectR_GS.dll: injection not requested".to_string()),
+    }
+    Ok((child, report.join("; ")))
 }
 
 #[cfg(not(windows))]
@@ -601,14 +628,19 @@ fn spawn_client_with_hook(
     _gs_dll: Option<&Path>,
     build_version: &str,
     saved_suffix: &str,
-) -> Result<Child, String> {
-    Command::new(client_exe)
+) -> Result<(Child, String), String> {
+    let child = Command::new(client_exe)
         .args(args)
         .env("PROJECTR_BUILD_VERSION", build_version)
         .env("PROJECTR_SAVED_DIR", saved_suffix)
         .env("PROJECTR_PLAYLIST", playlist_id)
         .spawn()
-        .map_err(|e| format!("Failed spawning client: {e}"))
+        .map_err(|e| format!("Failed spawning client: {e}"))?;
+    Ok((
+        child,
+        "ProjectR_Hook.dll / ProjectR_GS.dll: injection is Windows-only (skipped on this host)"
+            .to_string(),
+    ))
 }
 
 #[cfg(windows)]

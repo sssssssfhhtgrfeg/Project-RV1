@@ -7,6 +7,46 @@ pub struct HttpReply {
     pub body: String,
 }
 
+/// Parse `http://host:port` (optionally with a trailing path) into `host:port`
+/// for `http_request`. Bare `host:port` is accepted as well.
+pub fn backend_addr_from_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Backend URL is empty. Use http://127.0.0.1:3551.".to_string());
+    }
+    let rest = if let Some(r) = trimmed.strip_prefix("http://") {
+        r
+    } else if trimmed.starts_with("https://") {
+        return Err(
+            "The local backend client supports http:// URLs only (for example http://127.0.0.1:3551)."
+                .to_string(),
+        );
+    } else {
+        trimmed
+    };
+    let addr = rest.split('/').next().unwrap_or("").trim();
+    if addr.is_empty() || !addr.contains(':') {
+        return Err(format!("Backend URL '{url}' must look like http://127.0.0.1:3551."));
+    }
+    Ok(addr.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_url_parsing() {
+        assert_eq!(backend_addr_from_url("http://127.0.0.1:3551").unwrap(), "127.0.0.1:3551");
+        assert_eq!(backend_addr_from_url("http://192.168.1.50:3551/").unwrap(), "192.168.1.50:3551");
+        assert_eq!(backend_addr_from_url("127.0.0.1:3551").unwrap(), "127.0.0.1:3551");
+        assert_eq!(backend_addr_from_url("http://127.0.0.1:3551/api").unwrap(), "127.0.0.1:3551");
+        assert!(backend_addr_from_url("https://example.com").is_err());
+        assert!(backend_addr_from_url("").is_err());
+        assert!(backend_addr_from_url("http://localhost").is_err());
+    }
+}
+
 pub fn http_request(addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<HttpReply, String> {
     http_request_with_timeout(addr, method, path, json_body, Duration::from_secs(2))
 }

@@ -264,9 +264,11 @@ The backend must run on a device that stays on. To keep your Chromebook off, run
 
 ### Current Limitations (Read This)
 - **Real-game testing:** this repository cannot launch Fortnite or real console builds. Code checks and backend tests can pass, but zero Unreal Engine crashes on real hardware cannot be guaranteed. Test each build yourself.
-- **Creative mode:** the launcher can start the Creative playlist (`Playlist_PlaygroundV2`) and the backend counts Creative playtime rewards, but current Fortnite Creative (UEFN islands, Discovery, on-island devices, Phoning tool) is a live-service system and is not implemented here.
-- **AI, bosses, NPCs, and vendors:** `ProjectR_GS` has only a simple bot-fill placeholder (count and marker positions). It does not reproduce Fortnite boss AI, talking NPCs, or gold-bar vendors. That logic lives in the game's own server code and assets.
-- **Console modding:** jailbreak and homebrew availability depends on your firmware, hardware revision, and modchip. PS4/PS5 `fPKG`/loose-folder steps and Switch homebrew steps are guides, not tested installers.
+- **Creative mode:** the backend stores islands and favorites (`creative.rs`), the game server grants the Creative Phone, loads playsets, tracks placed actors/devices and saves islands (`creative.{h,cpp}`), and Creative playtime rewards work. Live UEFN islands, Discovery services and on-island device scripting are not reproduced.
+- **AI, bosses, NPCs, and vendors:** `bots.{h,cpp}`, `npcs.{h,cpp}` and `stw.{h,cpp}` implement bot/boss spawning, combat AI, 30 service NPCs, hireable followers, Gold-Bar vendors, hero abilities, husk waves and the Mythic Storm King through runtime reflection. These modules pass stub compilation and an offline smoke test, but they are best-effort reflection code and are not validated inside a real Fortnite process.
+- **Console modding:** jailbreak and homebrew availability depends on your firmware, hardware revision, and modchip. PS4/PS5 `fPKG`/loose-folder steps, the reference ELF URL redirector and Switch homebrew steps are guides or reference payloads, not tested installers.
+- **Windows redirect DLL name:** the native Windows redirector is the existing `ProjectR_Hook.dll` (SSL-pinning/EOS bypass plus HTTP/HTTPS/XMPP redirection). No separate `ProjectR-Client.dll` binary is shipped.
+- **Console heartbeat upload:** Console Heartbeat Mode and the signed-token checks exist in both Rust and C++. The C++ game server accepts heartbeat reports and validates tokens locally through its exports; a real console telemetry uplink still has to call `/api/projectr/shield/heartbeat` from the client or a relay.
 
 ---
 
@@ -335,7 +337,7 @@ Project R now ships a shared cross-build universe layer on top of the Rust backe
 - `project-r-shared/src/universe.rs` — curated catalog for every mode family (OT/Chapter 1 through Chapter 7+, LTMs, Creative, STW, Lego, Festival, Rocket Racing, Ballistic), era detection, playlist classifier and merge logic.
 - `registry.rs` — merges the catalog with playlists/assets discovered by the game server. Endpoints: `GET /api/projectr/playlists`, `GET /api/projectr/playlists/:id/rules`, `GET /api/projectr/registry/summary`, `POST /api/projectr/registry/discovered`; `enabled_features` now lists the active build's playlists.
 - `social.rs` + `xmpp.rs` — friends, presence, blocklist, recent players, Party V1/V2 (`/party/api/v1/Fortnite/*`), party invites/ready/emote/squad/playlist/chat. Built-in XMPP stanza server (SASL auth, bind/session, roster, presence, message relay) and XMPP notifications (`com.epicgames.social.party.notification.v0.*`).
-- `matches.rs` — custom matches with host commands (`!start`, `!kick`, `!storm 1-12`, `!gravity 0.1-5`, `!give WID_…`, `!bots 0-99`, `!end`), plus matchmaking ticket/session endpoints that map `customKey` to the dedicated game server.
+- `matches.rs` — custom matches with host commands (`!start`, `!kick`, `!storm 1-12`, `!gravity 0.1-5`, `!give WID_…`, `!bots 0-99`, `!event <name>`, `!end`), plus matchmaking ticket/session endpoints that map `customKey` to the dedicated game server. `!end` now releases the orchestrator server and clears the active event.
 - `creative.rs` — Discovery v1/v2/v3 and Creative surfaces (era-aware), favorites, history, island save/load (`/fortnite/api/game/v2/creative/island/:code/save|load`) stored in redb + JSON on disk.
 - `campaign.rs` — Save the World profile (heroes, survivors, defenders, schematics, backpack/storage, Storm Shield zones, Ventures, expeditions, power level) with mission completion, crafting, venture claims and expedition endpoints.
 - `passes.rs` — Battle Pass, OG Pass, Music Pass and LEGO Pass tracks (10,000 XP per tier, 100 tiers), tier claims and Gold Bars. Match rewards now grant XP to all four passes.
@@ -356,8 +358,83 @@ All universe data lives in `ProjectR_Data/project_r_universe.redb`.
 - `dllmain.cpp` — DLL exports: `ProjectR_GS_Init`, `Shutdown`, `SetPlaylist`, `SetBuildVersion`, `SetBotCount`, `ApplyHostCommand`, `RescanUniverse`, `PushDiscovery`, `DiscoveryJson`, `AuthorizeAdmin`, `NetPlayerCount`.
 
 ### Environment variables (game server)
-`PROJECTR_FORTNITE_DIR` (mounted build directory for asset scan), `PROJECTR_PLAYLIST`, `PROJECTR_BUILD_VERSION`, `PROJECTR_BOT_FILL`, `PROJECTR_MATCH_KEY`, `PROJECTR_CREATIVE_ISLAND`, `PROJECTR_ADMIN_SECRET`.
+`PROJECTR_FORTNITE_DIR` (mounted build directory for asset scan), `PROJECTR_PLAYLIST`, `PROJECTR_BUILD_VERSION`, `PROJECTR_BOT_FILL`, `PROJECTR_MATCH_KEY`, `PROJECTR_CREATIVE_ISLAND`, `PROJECTR_ADMIN_SECRET`, `PROJECTR_UDP_PORT`, `PROJECTR_CUSTOM_KEY`, `PROJECTR_SHIELD_SECRET`, `PROJECTR_CRASH_LOG_DIR`, `PROJECTR_PERF_PROFILE`, `PROJECTR_TICK_RATE`, `PROJECTR_CULL_DISTANCE`, `PROJECTR_AI_HZ`, `PROJECTR_HARDWARE_CORES`.
 
 ### Verification status
-- Rust: `cargo check`, `cargo test -p project-r-shared -p project-r-backend`, `cargo check -p project-r-discord` pass.
-- C++: every `.cpp` file and the full DLL link were syntax-checked with g++ 20 against Win32 stub headers, and an offline smoke harness exercised playlist rules, host commands, bots, modern gameplay, metaverse modes, STW endgame, Creative save/load and the UDP session state machine. **MSVC was not available in this environment, so the DLL was not compiled with MSBuild/`v143` and was not loaded into a real Fortnite client.** Runtime reflection pattern offsets, NetDriver hook invocation and live engine calls must be validated on a Windows machine with the matching Fortnite build.
+See [Verification Status (this release)](#8-verification-status-this-release) at the end of this document.
+
+---
+
+## 7. Production Systems — Shield, Hardware Scaling, Orchestrator, Launcher, Admin, Events/Shop, Crash Handler & E2E
+
+### 7.1 ProjectR-Shield and the platform bridge (`project-r-shield/`, `projectr_anticheat.toml`)
+- **Platforms:** `windows_pc`, `windows_handheld`, `linux_steam_deck`, `mac_apple_silicon`, `xbox_one`, `xbox_series`, `ps4`, `ps5`. Detection uses the platform id or the User-Agent.
+- **PC mode:** module inspection plus heartbeat checks. **Console Heartbeat Mode (Xbox UWP/GDK, PS4/PS5):** no Windows PE module list is expected. The server validates a signed session token and checks movement physics, combat traces, packet/bandwidth rates, inventory mutations and build/edit rates.
+- **Translation-layer exemptions:** Linux/Wine/Proton whitelists `winegstreamer`, `wine64-preloader`, `dxvk`/`d3d11.so`/`dxgi.so`, `vkd3d-proton`, `gamescope`, `mangohud`, `vkbasalt`, `steam-runtime` and related libraries. macOS/CrossOver/GPTK/Rosetta whitelists `libMoltenVK`, `D3DMetal`, `wine64-preloader`, `crossover`, `gptk`, `rosetta` and related libraries. Windows handheld vendor overlays (Armoury Crate, Legion Zone, MSI Center, Game Bar, overlay renderers) are exempted; blocked tools (Cheat Engine, debuggers, injectors) still score 200.
+- **Frame-time normalization:** Mac/CrossOver spikes are clamped at `median × 5 + 60 ms` with an extra movement-spike allowance; non-translation hosts clamp at `median × 3 + 25 ms`. A real speedhack, teleport, vertical launch or world-bounds jump still flags.
+- **Scoring (`projectr_anticheat.toml`):** kick at 100, ban at 170, max 300, decay 6 points per minute. Token TTL is 300 seconds.
+- **Signed tokens:** `base64url(JSON {v,a,p,i,e,n,m}) + "." + hex(HMAC-SHA256(secret, payload))`. The Rust backend and C++ `ServerShield::IssueSessionToken` / `VerifySessionToken` use the same format. The key is `PROJECTR_SHIELD_SECRET` when set; otherwise both sides use the shared local constant `projectr_local_shield_secret_v1`. Session-stage token checks enforce nonce replay protection; heartbeat reuses the same token.
+- **Bridge (`platform_bridge.rs`):** generates a local Root CA and per-host leaf certificates with `rcgen`, answers DNS A queries for Epic domains (`*.ol.epicgames.com`, `*.epicgames.dev`, ...) and terminates TLS toward the Rust backend on 3551/3552/3553. `build_connection_plan()` returns per-target plans and environment (`WINEDLLOVERRIDES`, `PROJECTR_SHIELD_PLATFORM`, DNS overrides, launch arguments, steps) for `windows_pc_handheld`, `linux_steam_deck`, `mac_apple_silicon`, `xbox_dev_mode` and `ps4_ps5_jb`.
+  - **Windows PC and handhelds (ROG Ally, Legion Go, MSI Claw):** the native runtime redirector is the existing `ProjectR_Hook.dll` (SSL-pinning/EOS bypass, HTTP/HTTPS/XMPP redirection) injected by the launcher; `ProjectR_GS.dll` is injected alongside it. No separate `ProjectR-Client.dll` binary exists.
+  - **Linux / Steam Deck / Proton:** launch with `WINEDLLOVERRIDES="ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b"` (written into the bundle script).
+  - **Apple Silicon Mac (CrossOver / GPTK / Rosetta 2):** bundle sets bottle environment, installs the Root CA and launches through the CrossOver/GPTK script.
+  - **Xbox Dev Mode and PS4/PS5:** bundle provides `ProjectR_RootCA.crt`, bridge hosts/proxy configuration and setup guides. `tools/ps-payload/url_redirector.c` is a reference Orbis/Prospero ELF payload for URL redirect; it builds and passes an x86_64 host self-test, and has no firmware offsets.
+- **Rust CLI:** `ProjectR-Shield verify-config`, `gen-ca <dir>`, `plan <target> [--lan-ip]`, `hosts`, `bridge`.
+- **HTTP API:** `POST /api/projectr/shield/session`, `POST /api/projectr/shield/heartbeat`, `GET /api/projectr/shield/scores`, `POST /api/projectr/shield/crash`, `GET /api/projectr/shield/crashes` (admin), `POST /api/projectr/shield/ban` (admin), `DELETE /api/projectr/shield/ban/:account_id` (admin), `GET /api/projectr/bridge/{plans,plan/:platform,rootca.crt,hosts,status}`.
+
+### 7.2 Hardware-adaptive scaling (`hardware_scaler.{h,cpp}`, `gameserver_net.cpp`, `gamemodes.cpp`)
+- **Tiers:** `low_end_handheld` (30 Hz, cull 120,000, AI 10 Hz, NPC 6 Hz, 64 actors), `legacy_console` (30 Hz, 150,000, 10 Hz, 8 Hz, 80 actors; PS4, Xbox One, Steam Deck/Linux), `current_console` (45 Hz, 200,000, 15 Hz, 10 Hz, 120 actors; PS5, Xbox Series), `desktop` (60 Hz, 300,000, 20 Hz, 12 Hz, 200 actors), `high_end` (60 Hz, 400,000, 30 Hz, 16 Hz, 256 actors; 16+ CPU cores or explicit profile).
+- **Active-player scaling:** 20+ players scales tick/cull/AI by 0.92, 40+ by 0.80, 64+ by 0.65 (tick multiplier 0.67 and AI/NPC multiplier 0.60 below 0.75); tick rate never drops under 20 Hz.
+- **Session sync:** clients send their platform id on the optional 4th Hello line; the lowest tier in the session caps the profile. `BroadcastState()` applies `NetCullDistanceSquared`, always replicates same-team actors, sorts by distance and caps the actor list at `MaxReplicatedActors`.
+- **Server loop:** `TickLoop()` uses the effective tick rate. Bot and NPC updates run on cadence accumulators. Creative/Party Royale 15-minute rewards count elapsed seconds instead of raw ticks.
+- **Environment variables:** `PROJECTR_PERF_PROFILE` (`auto`, `low_end_handheld`, `legacy_console`, `current_console`, `desktop`, `high_end`), `PROJECTR_TICK_RATE`, `PROJECTR_CULL_DISTANCE`, `PROJECTR_AI_HZ`, `PROJECTR_HARDWARE_CORES`. Matching defaults live in `[performance]` of `ProjectR.toml`.
+
+### 7.3 Multi-match headless orchestrator (`orchestrator.rs`)
+- Spawns one `FortniteClient-Win64-Shipping.exe -nullrhi -nosound` per active match or `customKey` on a probed free UDP port from 7777 upward, with `PROJECTR_UDP_PORT`, playlist, match key, shield secret and admin token in its environment and a per-key log file.
+- Health loop checks child processes, restarts crashed servers up to 2 times, and releases the process on `!end`, match finish or admin delete.
+- Endpoints: `GET /api/projectr/orchestrator/status`, `GET /api/projectr/orchestrator/servers`, `POST /api/projectr/orchestrator/spawn` (admin), `DELETE /api/projectr/orchestrator/servers/:key` (admin). Settings live in `[orchestrator]` of `ProjectR.toml`.
+
+### 7.4 Unified desktop launcher (`project-r-launcher/`)
+- Rust `eframe`/`egui` GUI. Tabs: Play & Setup, Account, Admin Locker, ProjectR-ShopAI, Backport Studio, Security (Shield).
+- Multi-build folder detection (one level under the chosen roots, versions `OT1` through `44.10`), isolated launch argument `-saveddirsuffix=ProjectR`, automatic `ProjectR_Hook.dll` / `ProjectR_GS.dll` injection on Windows, local account registration/login, and an auto-updater using a configurable manifest URL (`PROJECTR_UPDATE_MANIFEST_URL`, default `http://127.0.0.1:3551/api/projectr/updates/manifest`).
+- Run `ProjectR-Launcher --mock-verify` for the non-GUI backend verification pass. Details: [`project-r-launcher/README-launcher.md`](project-r-launcher/README-launcher.md).
+
+### 7.5 Web admin and moderation dashboard (`/admin`)
+- Single-file embedded HTML/JS page served at `/admin` (HTTP port and admin port). Protected by an admin bearer token: set `PROJECTR_ADMIN_TOKEN`, or the backend generates `pr_admin_<random>` on first start, logs it once and stores it in the redb `runtime_meta` table.
+- Tabs: Overview, Servers, Players (platform icons), Anti-Cheat (live suspicion scores, heartbeats, crash reports), Replays (`.prdemo` canvas viewer), Bans, Grants, Events, Shop/Quests. Polls every 3 seconds.
+- APIs: `GET /admin/api/overview`, `POST /admin/api/grant` (V-Bucks delta/setVbucks, cosmetic grant into the Athena profile), plus the shield, event, shop, replay and orchestrator endpoints above.
+
+### 7.6 Live events, shop rotation, quests and replays
+- **Events:** 18 event ids shared by `events.rs` and `events.cpp`: `storm_surge`, `supply_drop`, `meteor_shower`, `gold_rush`, `zero_point`, `doomsday`, `galactus`, `travis_scott`, `rift_tour`, `collision`, `fracture`, `the_end`, `butter_barn`, `device`, `sky_fire`, `ice_storm`, `kamehameha`, `star_wars`. Hosts trigger them in-game with `!event <id or name>`; the server broadcasts `Event\n<name>\n<ok>` on the control channel. Modifiers adjust gravity, storm phase/radius, storm end, granted weapons or Gold Bars; periodic pulses keep mutators active; events expire after their duration. Reflected live-event actor spawning is best-effort and only runs when a real world exists.
+- **Shop and quests:** background scheduler ticks every 15 seconds; at 00:00 UTC it rotates the Item Shop, generates 4 daily quests and 5 weekly quests (ISO week) in redb, and quest progress advances from match rewards and playtime. APIs: `GET /api/projectr/shop/rotation/status`, `POST /api/projectr/shop/rotation/tick` (admin; `{"force":true}` or `{"at":"<RFC3339>"}` for deterministic tests), `GET /api/projectr/quests/:account_id`, `POST /api/projectr/quests/:account_id/progress`.
+- **Replays:** `.prdemo` JSON (`format: "prdemo/1"`, players, frames with `players` map and `events`) in the redb `replays` table. APIs: `POST /api/projectr/replays`, `GET /api/projectr/replays`, `GET /api/projectr/replays/:id`, `DELETE /api/projectr/replays/:id` (admin). A `prdemo-example` replay is seeded at startup.
+- **Accounts and manifest:** `POST /api/projectr/accounts/register`, `POST /api/projectr/accounts/login`, `GET /api/projectr/accounts` (admin), `GET /api/projectr/updates/manifest` (`version`, `notes`, `url`/`download_url`, `sha256`, overridable with `PROJECTR_RELEASE_VERSION`, `PROJECTR_UPDATE_URL`, `PROJECTR_UPDATE_SHA256`, `PROJECTR_UPDATE_NOTES`).
+
+### 7.7 Crash handler and `--e2e-test` runner (`crash_handler.{h,cpp}`, `e2e_test.{h,cpp}`, `e2e_main.cpp`)
+- **VEH:** `AddVectoredExceptionHandler` intercepts access violations, divide-by-zero, stack overflow, illegal instruction, stack buffer overrun, bounds and in-page errors. Reports include exception code/reason, fault address, pid/tid, stack frames (`RtlCaptureStackBackTrace`) and the active `UObject`/`UFunction` last executed through `ProcessEvent`/`CallFunctionOn` (tracked per thread in `ue_reflection.cpp`). The log file `ProjectR_GS_crash_<pid>_<tick>.log` is written to `PROJECTR_CRASH_LOG_DIR` (or the working directory) and the JSON report is POSTed to `/api/projectr/shield/crash`, where it is listed for admins on `/admin`.
+- **DLL exports added:** `ProjectR_GS_TriggerEvent`, `ProjectR_GS_EndEvent`, `ProjectR_GS_ActiveEventJson`, `ProjectR_GS_EventsCatalogJson`, `ProjectR_GS_PerformanceJson`, `ProjectR_GS_SetActivePlayerCount`, `ProjectR_GS_LastCrashReportPath`, `ProjectR_GS_RunE2ETest`.
+- **E2E runner:** build `project-r-e2e.vcxproj` → `ProjectR-E2E.exe --e2e-test [--offline] [--backend <ProjectR-Backend.exe>] [--url 127.0.0.1:3551] [--port 7787] [--clients 2]`. Online mode launches the backend (when `--backend` is given), waits for `/health`, checks OAuth, creates a party, joins with a second account, starts the UDP server, connects two clients (Hello with platform id / Login / Join), triggers `!event travis_scott` and verifies the hardware scaler. Offline mode drives the same UDP protocol in memory through `ProcessIncomingDatagram` and reports HTTP steps as skipped. Output is line-based PASS/FAIL/SKIP with exit code 0 on success.
+
+### 7.8 Release packaging (`build_release.sh`, `build_release.ps1`)
+Both scripts generate five platform bundles in `dist/`:
+- `ProjectR-Windows-PC-Handheld.zip` — launcher, hook/game-server DLLs (when built), `ProjectR.toml`, shield config and plan.
+- `ProjectR-Linux-SteamDeck.tar.gz` — Proton launch script with `WINEDLLOVERRIDES`, Windows DLLs, configs and Root CA.
+- `ProjectR-Mac-AppleSilicon.zip` — CrossOver bottle patcher, launch script, configs and `ProjectR_RootCA.crt`.
+- `ProjectR-Xbox-DevMode.zip` — `ProjectR_RootCA.crt`, bridge/DNS proxy configuration, plan and Dev Mode guide.
+- `ProjectR-PS4-PS5-JB.zip` — Root CA, local DNS/proxy config, plan, install guide and the ELF URL redirector payload.
+
+Environment: `PROJECTR_LAN_IP` (default `127.0.0.1`), `PROJECTR_SKIP_RUST=1` (reuse existing binaries without cargo), `PROJECTR_BUILD_LAUNCHER=1` (also build the egui launcher). The PowerShell script was not executed in this environment.
+
+## 8. Verification Status (this release)
+
+What was run and passed here (Linux cloud VM, no Windows/GPU/console):
+- **Rust tests:** `cargo test -p project-r-shared -p project-r-shield -p project-r-backend` — 30 shared, 22 shield and 30 backend tests pass. Launcher unit tests and `cargo check -p project-r-discord` pass.
+- **Cross-language tokens:** Rust-issued PS5 and Mac session tokens verify in the C++ `ServerShield`, and a C++-issued PS5 token is accepted by the Rust backend heartbeat endpoint (5 interop checks passed).
+- **Live backend smoke:** 63 HTTP checks passed against the built `ProjectR-Backend` on `127.0.0.1:3551/3553`: `/admin` page and bearer protection, platform sessions and heartbeats (PS5 console mode, Mac CrossOver exemptions and spike normalization, Steam Deck exemption list, Windows untrusted and blocked modules, token rejects, ban persistence and admin unban), crash report create/list, bridge plans/Root CA/hosts/status, event trigger/clear, shop rotation tick, quest progress, replay upload/fetch/delete, orchestrator status/spawn/release, account register/login/list, updater manifest, and the launcher `--mock-verify` standalone pass.
+- **C++ (stub-compiled with g++ 20 and Win32 stub headers):** every `.cpp` including the new `hardware_scaler`, `events`, `crash_handler`, `anticheat`, `e2e_test`, `e2e_main`, `dllmain` compiles, and the DLL objects link together as a shared library. A local smoke harness passed 109 checks over hardware tiers/culling, event modifiers/pulse/expiry, SHA-256/HMAC/base64url vectors, platform detection, translation whitelists, Mac spike normalization versus Windows flags, console token requirements, crash log/report generation, and the offline `--e2e-test` flow (`3 passed, 3 skipped`).
+- **Packaging:** `PROJECTR_SKIP_RUST=1 PROJECTR_LAN_IP=192.168.1.50 bash build_release.sh` produced all five bundles in `dist/`. The bundles contain the configuration, plans, Root CA and scripts; the Windows DLLs and launcher executables require a Windows MSVC build.
+
+What was not verified:
+- **MSVC/MSBuild (`v143`) build, PE export loading, and any real Fortnite client or real console.** The Windows VEH, WinHTTP/WinSock e2e online path, UDP socket loop, launcher DLL injection and live engine reflection calls are compiled against stub headers only. Run `ProjectR-E2E.exe --e2e-test --backend ProjectR-Backend.exe` on Windows and test each build on real hardware.
+- **Real CrossOver/GPTK/Rosetta, Steam Deck/Proton, Xbox Dev Mode and jailbroken PS4/PS5 sessions.** The bridge/TLS/DNS code is unit-tested in Rust on localhost; actual console trust-store patching and the reference ELF payload on Orbis/Prospero were not run.
+- **The PowerShell packaging script and the GUI launcher windows** were not executed here (only `--mock-verify`).

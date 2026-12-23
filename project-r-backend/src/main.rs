@@ -1,10 +1,17 @@
+mod accounts;
+mod admin;
 mod campaign;
 mod catalog;
 mod creative;
 mod db;
+mod events;
 mod matches;
+mod orchestrator;
 mod passes;
 mod registry;
+mod replays;
+mod shield;
+mod shop;
 mod shop_ai;
 mod social;
 mod xmpp;
@@ -45,6 +52,9 @@ struct AppState {
     lan_host_ip: Arc<RwLock<String>>,
     registry: Arc<registry::RegistryStore>,
     social: Arc<social::SocialService>,
+    shield: Arc<shield::ShieldRuntime>,
+    orchestrator: Arc<orchestrator::Orchestrator>,
+    bridge_active: Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -665,10 +675,28 @@ async fn match_reward(
 
     let mut reward_res = None;
     let mut xp_gained = 0u64;
+    let mut quests_completed: Vec<String> = Vec::new();
+    let now_utc = Utc::now();
+    let reward_mode_dbg = format!("{:?}", req.mode);
     let updated = state.store.mutate_account(&account_id, |vault| {
         let before_xp = vault.xp;
         reward_res = Some(shop_ai::apply_match_reward(&state.config, vault, &req));
         xp_gained = vault.xp.saturating_sub(before_xp);
+        // Advance daily/weekly quests for every rewarded mode.
+        let creative_minutes = if reward_mode_dbg.contains("Creative") && req.creative_minutes > 0 {
+            req.creative_minutes
+        } else {
+            0
+        };
+        let stw_done = reward_mode_dbg.contains("SaveTheWorld") && req.stw_mission_completed;
+        quests_completed = shop::progress_match_quests(
+            vault,
+            now_utc,
+            req.eliminations,
+            req.victory_royale,
+            creative_minutes,
+            stw_done,
+        );
         Ok(())
     });
 
@@ -685,6 +713,7 @@ async fn match_reward(
             let mut body = serde_json::to_value(reward_res.unwrap()).unwrap_or_default();
             if let Some(obj) = body.as_object_mut() {
                 obj.insert("passes".to_string(), pass_progress.view());
+                obj.insert("questsCompleted".to_string(), json!(quests_completed));
             }
             (StatusCode::OK, Json(body))
         }
@@ -1510,8 +1539,46 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/platforms", get(list_supported_platforms))
         .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
         .route("/api/projectr/shield/status", get(shield_status))
+        .merge(extra_routes())
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+/// Shield, bridge, orchestrator, admin dashboard, events, shop and replay routes.
+fn extra_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/admin", get(admin::admin_page))
+        .route("/admin/api/overview", get(admin::admin_overview))
+        .route("/admin/api/grant", post(admin::admin_grant))
+        .route("/api/projectr/shield/session", post(shield::post_session))
+        .route("/api/projectr/shield/heartbeat", post(shield::post_heartbeat))
+        .route("/api/projectr/shield/scores", get(shield::get_scores))
+        .route("/api/projectr/shield/ban", post(shield::post_ban))
+        .route("/api/projectr/shield/ban/:account_id", delete(shield::delete_ban))
+        .route("/api/projectr/shield/crash", post(shield::post_crash))
+        .route("/api/projectr/shield/crashes", get(shield::get_crashes))
+        .route("/api/projectr/bridge/plan/:platform", get(shield::bridge_plan))
+        .route("/api/projectr/bridge/plans", get(shield::bridge_plans))
+        .route("/api/projectr/bridge/rootca.crt", get(shield::bridge_root_ca))
+        .route("/api/projectr/bridge/hosts", get(shield::bridge_hosts))
+        .route("/api/projectr/bridge/status", get(shield::bridge_status))
+        .route("/api/projectr/orchestrator/status", get(orchestrator::orchestrator_status))
+        .route("/api/projectr/orchestrator/servers", get(orchestrator::list_servers))
+        .route("/api/projectr/orchestrator/spawn", post(orchestrator::spawn_server))
+        .route("/api/projectr/orchestrator/servers/:key", delete(orchestrator::delete_server))
+        .route("/api/projectr/shop/rotation/status", get(shop::get_rotation_status))
+        .route("/api/projectr/shop/rotation/tick", post(shop::post_rotation_tick))
+        .route("/api/projectr/quests/:account_id", get(shop::get_quests))
+        .route("/api/projectr/quests/:account_id/progress", post(shop::post_quest_progress))
+        .route("/api/projectr/events", get(events::get_events))
+        .route("/api/projectr/events/trigger", post(events::post_event_trigger))
+        .route("/api/projectr/events/clear", post(events::post_event_clear))
+        .route("/api/projectr/replays", post(replays::post_replay).get(replays::list_replays))
+        .route("/api/projectr/replays/:id", get(replays::get_replay).delete(replays::delete_replay))
+        .route("/api/projectr/accounts", get(accounts::list_accounts))
+        .route("/api/projectr/accounts/register", post(accounts::post_register))
+        .route("/api/projectr/accounts/login", post(accounts::post_login))
+        .route("/api/projectr/updates/manifest", get(accounts::get_update_manifest))
 }
 
 fn build_admin_router(state: Arc<AppState>) -> Router {
@@ -1549,6 +1616,7 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/stw/campaign/:account_id", get(campaign::get_campaign))
         .route("/api/projectr/passes/:account_id", get(passes::get_passes))
         .route("/api/projectr/creative/islands", get(creative::list_creative_islands))
+        .merge(extra_routes())
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -1579,6 +1647,9 @@ async fn main() {
         }
     };
     let social = social::SocialService::new();
+    let shield = shield::ShieldRuntime::new(&config, registry.clone());
+    let orchestrator = orchestrator::Orchestrator::new(&config);
+    let _ = replays::ensure_example_replay(&registry);
 
     let (xmpp_tx, _) = broadcast::channel::<String>(64);
     let initial_launcher_state = LauncherRemoteState {
@@ -1602,6 +1673,9 @@ async fn main() {
         xmpp_access_tokens: Arc::new(RwLock::new(HashMap::new())),
         registry,
         social,
+        shield,
+        orchestrator,
+        bridge_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     let http_addr = config.http_bind_addr();
@@ -1631,6 +1705,14 @@ async fn main() {
         "[ProjectR-Backend] Admin API listening on http://{}",
         admin_addr
     );
+    info!(
+        "[ProjectR-Backend] Admin & moderation dashboard: http://{}/admin (token: PROJECTR_ADMIN_TOKEN or first-start log)",
+        admin_addr
+    );
+
+    let _shop_task = shop::spawn_scheduler(state.clone());
+    let _orchestrator_task = orchestrator::spawn_health_loop(state.clone());
+    shield::maybe_start_bridge(state.clone()).await;
 
     tokio::select! {
         res = axum::serve(http_listener, http_app) => {
