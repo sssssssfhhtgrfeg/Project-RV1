@@ -221,12 +221,12 @@ public:
             server_ = sockaddr_in{};
             server_.sin_family = AF_INET;
             server_.sin_port = htons(port_);
-            server_.sin_addr.s_addr = inet_addr("127.0.0.1");
+            server_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         }
         local_ = sockaddr_in{};
         local_.sin_family = AF_INET;
         local_.sin_port = htons(static_cast<unsigned short>(40000 + (std::rand() & 0x3FFF)));
-        local_.sin_addr.s_addr = inet_addr("127.0.0.1");
+        local_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
         // 1. Hello (account, display, key, platform).
         const std::string hello = account_ + "\nE2E " + account_ + "\nE2EKEY\n" + platform_;

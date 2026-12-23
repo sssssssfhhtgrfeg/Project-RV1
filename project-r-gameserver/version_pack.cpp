@@ -1,5 +1,12 @@
 #include "version_pack.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -10,6 +17,19 @@
 namespace ProjectR::Server {
 
 namespace {
+
+// Reads an environment variable without the CRT "unsafe" getenv warning.
+std::string EnvVar(const char* name) {
+#ifdef _WIN32
+    char buffer[1024]{};
+    const DWORD length = GetEnvironmentVariableA(name, buffer, static_cast<DWORD>(sizeof(buffer)));
+    if (length == 0 || length >= static_cast<DWORD>(sizeof(buffer))) return std::string();
+    return std::string(buffer, length);
+#else
+    const char* value = std::getenv(name);
+    return value ? std::string(value) : std::string();
+#endif
+}
 
 std::string Trim(std::string s) {
     size_t start = 0;
@@ -276,11 +296,13 @@ std::vector<std::filesystem::path> PackDirectories(const std::string& base_dir) 
         add(std::filesystem::path(base_dir) / "version-packs");
         add(std::filesystem::path(base_dir) / "ProjectR_Data" / "version-packs");
     }
-    if (const char* env = std::getenv("PROJECTR_VERSION_PACKS_DIR"); env && *env) {
-        add(std::filesystem::path(env));
+    const std::string packs_dir = EnvVar("PROJECTR_VERSION_PACKS_DIR");
+    if (!packs_dir.empty()) {
+        add(std::filesystem::path(packs_dir));
     }
-    if (const char* env = std::getenv("PROJECTR_AUTO_PACKS_DIR"); env && *env) {
-        add(std::filesystem::path(env));
+    const std::string auto_dir = EnvVar("PROJECTR_AUTO_PACKS_DIR");
+    if (!auto_dir.empty()) {
+        add(std::filesystem::path(auto_dir));
     }
     add(std::filesystem::path("version-packs"));
     add(std::filesystem::path("ProjectR_Data") / "version-packs");
