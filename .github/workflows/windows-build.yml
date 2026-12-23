@@ -360,6 +360,13 @@ jobs:
           Write-Host "E2E online outcome: $online"
           "E2E outcomes: offline=$offline, online=$online" >> $env:GITHUB_STEP_SUMMARY
           if ($offline -ne "success" -or $online -ne "success") {
+            if (Test-Path e2e-result.txt) {
+              Get-Content e2e-result.txt | Where-Object { $_ -match '^\[FAIL\]|^Summary:|^EXIT_CODE=' } | ForEach-Object {
+                Write-Host $_
+                $escaped = $_ -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+                Write-Host "::error::$escaped"
+              }
+            }
             Write-Host "::error::E2E tests failed (offline=$offline, online=$online). See the e2e-test-result artifact."
             Write-Error "E2E tests failed (offline=$offline, online=$online). See the e2e-test-result artifact."
             exit 1
