@@ -246,42 +246,11 @@ impl ShieldRuntime {
         self.crashes.lock().unwrap().clone()
     }
 
-    /// Validate the admin bearer token (header or `?token=` query value).
+    /// Validate admin credentials: bearer/header/query raw admin API key,
+    /// `PROJECTR_ADMIN_API_KEY` from `.env`, or a short-lived admin JWT.
     pub fn is_admin(&self, headers: &HeaderMap, query_token: Option<&str>) -> bool {
-        if let Some(t) = query_token {
-            if !t.is_empty() && constant_time_eq(t.as_bytes(), self.admin_token.as_bytes()) {
-                return true;
-            }
-        }
-        if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-            let token = auth
-                .trim()
-                .strip_prefix("Bearer ")
-                .or_else(|| auth.trim().strip_prefix("bearer "))
-                .unwrap_or("")
-                .trim();
-            if !token.is_empty() && constant_time_eq(token.as_bytes(), self.admin_token.as_bytes()) {
-                return true;
-            }
-        }
-        if let Some(t) = headers.get("x-admin-token").and_then(|v| v.to_str().ok()) {
-            if !t.is_empty() && constant_time_eq(t.as_bytes(), self.admin_token.as_bytes()) {
-                return true;
-            }
-        }
-        false
+        crate::security::is_admin_for_runtime(self, headers, query_token)
     }
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

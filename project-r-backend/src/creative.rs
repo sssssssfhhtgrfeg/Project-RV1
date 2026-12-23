@@ -520,3 +520,312 @@ pub async fn list_creative_islands(State(state): State<Arc<AppState>>) -> impl I
         "islands": islands.iter().map(|i| i.to_item()).collect::<Vec<_>>(),
     }))
 }
+
+// ---------------------------------------------------------------------------
+// 1v1 Island Creator (12-digit XXXX-XXXX-XXXX codes) + mnemonic links
+// ---------------------------------------------------------------------------
+
+/// Normalize a 12-digit island code to `XXXX-XXXX-XXXX`. Non-numeric
+/// mnemonics keep their trimmed uppercase form.
+fn normalize_mnemonic(raw: &str) -> String {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() == 12 {
+        format!("{}-{}-{}", &digits[0..4], &digits[4..8], &digits[8..12])
+    } else {
+        raw.trim().to_ascii_uppercase()
+    }
+}
+
+fn generate_12_digit_code() -> String {
+    let bytes = uuid::Uuid::new_v4().into_bytes();
+    let mut digits = String::with_capacity(12);
+    for b in bytes.iter().take(12) {
+        digits.push(char::from(b'0' + (b % 10)));
+    }
+    // Avoid a leading zero so the code reads cleanly in every UI.
+    if digits.starts_with('0') {
+        digits.replace_range(0..1, "1");
+    }
+    format!("{}-{}-{}", &digits[0..4], &digits[4..8], &digits[8..12])
+}
+
+fn persist_island(state: &AppState, record: &IslandRecord) -> Result<String, String> {
+    let raw = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?;
+    state
+        .registry
+        .kv_put(KvTable::CreativeIslands, &record.island_code, &raw)?;
+    let dir = state.registry.database_dir().join("creative_islands");
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
+    let path = dir.join(format!("{}.json", record.island_code));
+    fs::write(&path, raw.as_bytes())
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+fn find_saved_island(state: &AppState, code: &str) -> Option<IslandRecord> {
+    if let Ok(Some(raw)) = state.registry.kv_get(KvTable::CreativeIslands, code) {
+        if let Ok(record) = serde_json::from_str::<IslandRecord>(&raw) {
+            return Some(record);
+        }
+    }
+    let path = state
+        .registry
+        .database_dir()
+        .join("creative_islands")
+        .join(format!("{code}.json"));
+    if let Ok(raw) = fs::read_to_string(path) {
+        if let Ok(record) = serde_json::from_str::<IslandRecord>(&raw) {
+            return Some(record);
+        }
+    }
+    curated_islands()
+        .into_iter()
+        .find(|i| i.island_code.eq_ignore_ascii_case(code))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Create1v1Request {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default, alias = "accountId", alias = "creator")]
+    pub creator: Option<String>,
+    #[serde(default)]
+    pub era: Option<String>,
+    #[serde(default)]
+    pub max_players: Option<u32>,
+    #[serde(default)]
+    pub rounds_to_win: Option<u32>,
+    #[serde(default)]
+    pub build_limit: Option<u32>,
+    #[serde(default)]
+    pub settings: Option<Value>,
+}
+
+/// `POST /api/projectr/creative/1v1/create`
+///
+/// Creates a 1v1 creative island with a fresh 12-digit `XXXX-XXXX-XXXX` code
+/// and persists it to redb and `<database_dir>/creative_islands/<code>.json`.
+pub async fn create_1v1_island(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<Create1v1Request>,
+) -> impl IntoResponse {
+    let version = extract_client_version(&headers, &state);
+    let mut code = String::new();
+    for _ in 0..64 {
+        let candidate = generate_12_digit_code();
+        if state
+            .registry
+            .kv_get(KvTable::CreativeIslands, &candidate)
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            code = candidate;
+            break;
+        }
+    }
+    if code.is_empty() {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not allocate a unique 1v1 island code.",
+        )
+        .into_response();
+    }
+    let title = req
+        .title
+        .unwrap_or_else(|| format!("1v1 Arena {code}"))
+        .trim()
+        .chars()
+        .take(64)
+        .collect::<String>();
+    let title = if title.is_empty() {
+        format!("1v1 Arena {code}")
+    } else {
+        title
+    };
+    let description = req
+        .description
+        .unwrap_or_else(|| "Project R 1v1 creative island. First to the round limit wins.".to_string())
+        .trim()
+        .chars()
+        .take(280)
+        .collect::<String>();
+    let creator = req
+        .creator
+        .unwrap_or_else(|| "ProjectR_OfflineUser".to_string())
+        .trim()
+        .chars()
+        .take(64)
+        .collect::<String>();
+    let max_players = req.max_players.unwrap_or(2).clamp(2, 16);
+    let rounds_to_win = req.rounds_to_win.unwrap_or(3).clamp(1, 20);
+    let build_limit = req.build_limit.unwrap_or(150).clamp(0, 2000);
+    let era = req
+        .era
+        .unwrap_or_else(|| detect_client_era(&version).as_str().to_string());
+    let now = Utc::now().to_rfc3339();
+    let mut tags = vec!["1v1".to_string(), "pvp".to_string(), "creative".to_string()];
+    tags.sort();
+    tags.dedup();
+    let settings = req.settings.unwrap_or_else(|| json!({}));
+    let record = IslandRecord {
+        island_code: code.clone(),
+        title: title.clone(),
+        description: description.clone(),
+        tags,
+        creator: creator.clone(),
+        max_players,
+        mode: "1v1".to_string(),
+        era,
+        placed_actors: Vec::new(),
+        devices: Vec::new(),
+        metadata: json!({
+            "oneVsOne": true,
+            "mnemonic": code,
+            "roundsToWin": rounds_to_win,
+            "buildLimit": build_limit,
+            "settings": settings,
+        }),
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    let file = match persist_island(&state, &record) {
+        Ok(path) => path,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let mut payload = record.to_item();
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("ok".to_string(), json!(true));
+        obj.insert("mnemonic".to_string(), json!(code));
+        obj.insert("createdAt".to_string(), json!(record.created_at));
+        obj.insert("metadata".to_string(), record.metadata.clone());
+        obj.insert("file".to_string(), json!(file));
+    }
+    (StatusCode::CREATED, Json(payload)).into_response()
+}
+
+/// `GET /api/projectr/creative/1v1/:code` — look up a saved 1v1 island.
+pub async fn get_1v1_island(
+    Path(code): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let normalized = normalize_mnemonic(&code);
+    if !valid_island_code(&normalized) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid island code.").into_response();
+    }
+    let Some(record) = find_saved_island(&state, &normalized) else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            format!("Island {normalized} was not found."),
+        )
+        .into_response();
+    };
+    let mut payload = record.to_item();
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("ok".to_string(), json!(true));
+        obj.insert("mnemonic".to_string(), json!(normalized));
+        obj.insert("metadata".to_string(), record.metadata.clone());
+        obj.insert("createdAt".to_string(), json!(record.created_at));
+    }
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+fn mnemonic_entry(record: &IslandRecord) -> Value {
+    json!({
+        "mnemonic": record.island_code,
+        "code": record.island_code,
+        "linkType": "V2",
+        "version": 1,
+        "title": record.title,
+        "description": record.description,
+        "creator": record.creator,
+        "tags": record.tags,
+        "maxPlayers": record.max_players,
+        "mode": record.mode,
+        "era": record.era,
+        "metadata": {
+            "title": record.title,
+            "description": record.description,
+            "creator": record.creator,
+            "tags": record.tags,
+            "maxPlayers": record.max_players,
+            "mode": record.mode,
+            "oneVsOne": record.metadata.get("oneVsOne").cloned().unwrap_or(json!(false)),
+            "roundsToWin": record.metadata.get("roundsToWin").cloned().unwrap_or(Value::Null),
+            "buildLimit": record.metadata.get("buildLimit").cloned().unwrap_or(Value::Null),
+        },
+    })
+}
+
+/// `GET /links/api/fn/mnemonic/:mnemonic/related` (and `/api/projectr/creative/mnemonic/:mnemonic/related`).
+/// Returns the island that owns the mnemonic/code plus related islands.
+pub async fn mnemonic_related(
+    Path(mnemonic): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let raw = mnemonic.trim();
+    let normalized = normalize_mnemonic(raw);
+    let islands = all_islands(&state);
+    let needle = raw.to_ascii_lowercase();
+    let mut exact: Option<IslandRecord> = None;
+    let mut related: Vec<IslandRecord> = Vec::new();
+    for record in islands {
+        let code_match = record.island_code.eq_ignore_ascii_case(&normalized)
+            || record.island_code.eq_ignore_ascii_case(raw);
+        if code_match {
+            exact = Some(record);
+            continue;
+        }
+        let title_match = !needle.is_empty() && record.title.to_ascii_lowercase().contains(&needle);
+        let tag_match = record.tags.iter().any(|t| t.eq_ignore_ascii_case(raw));
+        if title_match || tag_match {
+            related.push(record);
+        }
+    }
+    let mut entries: Vec<Value> = Vec::new();
+    let mut anchor: Option<IslandRecord> = None;
+    if let Some(record) = exact {
+        let anchor_creator = record.creator.clone();
+        let anchor_mode = record.mode.clone();
+        entries.push(mnemonic_entry(&record));
+        for other in all_islands(&state) {
+            if other.island_code.eq_ignore_ascii_case(&record.island_code) {
+                continue;
+            }
+            if other.creator.eq_ignore_ascii_case(&anchor_creator) || other.mode.eq_ignore_ascii_case(&anchor_mode) {
+                if entries.len() < 13 {
+                    entries.push(mnemonic_entry(&other));
+                }
+            }
+        }
+        anchor = Some(record);
+    } else {
+        for record in related.into_iter().take(12) {
+            entries.push(mnemonic_entry(&record));
+        }
+        // Popular 1v1 islands are a useful fallback for an unknown mnemonic.
+        if entries.is_empty() {
+            for record in all_islands(&state)
+                .into_iter()
+                .filter(|r| r.tags.iter().any(|t| t.eq_ignore_ascii_case("1v1")))
+                .take(12)
+            {
+                entries.push(mnemonic_entry(&record));
+            }
+        }
+    }
+    (StatusCode::OK, Json(json!({
+        "ok": true,
+        "mnemonic": normalized,
+        "code": anchor.as_ref().map(|a| a.island_code.clone()).unwrap_or_else(|| normalized.clone()),
+        "count": entries.len(),
+        "results": entries,
+        "related": entries,
+        "hasMore": false,
+    }))).into_response()
+}
+

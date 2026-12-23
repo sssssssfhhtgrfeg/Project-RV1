@@ -1,5 +1,6 @@
 mod auto_sync;
 mod builds;
+mod fortforge;
 mod http_client;
 mod setup;
 mod updater;
@@ -7,7 +8,9 @@ mod verify;
 
 use builds::{scan_build_folders, DetectedBuild};
 use eframe::egui;
-use http_client::{backend_addr_from_url, http_request, http_request_with_timeout};
+use http_client::{
+    backend_addr_from_url, http_request, http_request_with_headers, http_request_with_timeout,
+};
 use project_r_shared::{
     is_supported_build_version, supported_season_presets, ProgressionMode, ProjectRConfig,
     TargetDevicePlatform,
@@ -30,6 +33,7 @@ enum LauncherTab {
     AdminLocker,
     ShopAiStudio,
     BackportStudio,
+    FortForge,
     SecurityShield,
     Account,
 }
@@ -75,6 +79,12 @@ struct ProjectRLauncherApp {
     console_history_preview: String,
     console_last_result: String,
     console_history_loaded: bool,
+    fortforge_search: String,
+    fortforge_platform: String,
+    fortforge_status: String,
+    fortforge_builds: Vec<project_r_shared::fortforge::FortForgeBuild>,
+    fortforge_selected: Option<usize>,
+    fortforge_preview: String,
 }
 
 impl ProjectRLauncherApp {
@@ -124,6 +134,12 @@ impl ProjectRLauncherApp {
             console_history_preview: "Click 'Refresh History' to load the console bridge queue.".to_string(),
             console_last_result: "No command sent yet.".to_string(),
             console_history_loaded: false,
+            fortforge_search: String::new(),
+            fortforge_platform: "all".to_string(),
+            fortforge_status: "Click 'Load builds' to read the public FortForge catalog. Set FORTFORGE_API_KEY for partner AES keys and rich builds.".to_string(),
+            fortforge_builds: Vec::new(),
+            fortforge_selected: None,
+            fortforge_preview: String::new(),
             config,
             active_tab: LauncherTab::StartHere,
             build_folder: r"C:\Games\Fortnite_44.10".to_string(),
@@ -343,9 +359,33 @@ impl ProjectRLauncherApp {
         self.status_log = self.console_last_result.clone();
     }
 
+    fn admin_token(&self) -> Option<String> {
+        let typed = self.admin_secret_input.trim();
+        if !typed.is_empty() {
+            return Some(typed.to_string());
+        }
+        env::var("PROJECTR_ADMIN_API_KEY")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| env::var("PROJECTR_ADMIN_TOKEN").ok().filter(|v| !v.trim().is_empty()))
+            .map(|v| v.trim().to_string())
+    }
+
     fn post_admin(&mut self, path: &str, body: &str) {
         let addr = self.config.admin_addr();
-        match http_request(&addr, "POST", path, Some(body)) {
+        let reply = match self.admin_token() {
+            Some(token) => http_request_with_headers(
+                &addr,
+                "POST",
+                path,
+                Some(body),
+                &[("Authorization", &format!("Bearer {token}"))],
+                std::time::Duration::from_secs(2),
+                std::time::Duration::from_secs(8),
+            ),
+            None => http_request(&addr, "POST", path, Some(body)),
+        };
+        match reply {
             Ok(reply) => {
                 self.status_log = format!("[Admin {}] HTTP {}: {}", path, reply.status, reply.body);
             }
@@ -369,6 +409,7 @@ impl eframe::App for ProjectRLauncherApp {
                 ui.selectable_value(&mut self.active_tab, LauncherTab::AdminLocker, "Locker");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::ShopAiStudio, "ShopAI");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::BackportStudio, "Backport");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::FortForge, "FortForge");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::SecurityShield, "Shield");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::Account, "Account");
             });
@@ -1093,6 +1134,141 @@ impl eframe::App for ProjectRLauncherApp {
                 ui.label(&self.account_status);
             }
 
+            LauncherTab::FortForge => {
+                ui.heading("FortForge Build Catalog (read-only API)");
+                ui.label("Public catalog: https://fortforge.co.uk/api/v1/builds. Set FORTFORGE_API_KEY in the environment for partner rich builds, AES keys, and mappings. Keys are never stored in the launcher.");
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Search:");
+                    ui.add(egui::TextEdit::singleline(&mut self.fortforge_search).desired_width(170.0));
+                    ui.label("Platform:");
+                    egui::ComboBox::from_id_salt("fortforge_platform")
+                        .selected_text(match self.fortforge_platform.as_str() {
+                            "all" => "All platforms",
+                            "pc" => "Windows PC / UEFN",
+                            "xbox" => "Xbox One / Series",
+                            "ps4" => "PS4",
+                            "ps5" => "PS5",
+                            "switch" => "Nintendo Switch",
+                            "ios" => "iOS",
+                            "android" => "Android",
+                            "macos" => "macOS",
+                            other => other,
+                        })
+                        .show_ui(ui, |ui| {
+                            for (id, label) in [
+                                ("all", "All platforms"),
+                                ("pc", "Windows PC / UEFN"),
+                                ("xbox", "Xbox One / Series"),
+                                ("ps4", "PS4"),
+                                ("ps5", "PS5"),
+                                ("switch", "Nintendo Switch"),
+                                ("ios", "iOS"),
+                                ("android", "Android"),
+                                ("macos", "macOS"),
+                            ] {
+                                ui.selectable_value(&mut self.fortforge_platform, id.to_string(), label);
+                            }
+                        });
+                    if ui.button("Load builds").clicked() {
+                        match fortforge::fetch_builds(&self.fortforge_search, &self.fortforge_platform, 1, 50) {
+                            Ok(page) => {
+                                let total = page.pagination.total_items;
+                                let count = page.data.len();
+                                self.fortforge_builds = page.data;
+                                self.fortforge_selected = None;
+                                self.fortforge_preview.clear();
+                                self.fortforge_status = format!("Loaded {count} build(s) of {total} from FortForge.");
+                            }
+                            Err(e) => {
+                                self.fortforge_status = format!("FortForge catalog error: {e}");
+                            }
+                        }
+                        self.status_log = self.fortforge_status.clone();
+                    }
+                });
+                ui.label(&self.fortforge_status);
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    let builds = self.fortforge_builds.clone();
+                    if builds.is_empty() {
+                        ui.label("No builds loaded yet. Search by version (for example 12.41, 44.10, OT) or leave empty for newest builds.");
+                    }
+                    for (index, build) in builds.iter().enumerate() {
+                        if ui
+                            .selectable_label(self.fortforge_selected == Some(index), build.label())
+                            .clicked()
+                        {
+                            self.fortforge_selected = Some(index);
+                            self.fortforge_preview = serde_json::to_string_pretty(build).unwrap_or_default();
+                        }
+                    }
+                });
+                let selected = self.fortforge_selected.and_then(|i| self.fortforge_builds.get(i)).cloned();
+                if let Some(build) = selected {
+                    ui.separator();
+                    ui.label(format!("Selected: {} ({})", build.title, build.id));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Use this version").clicked() {
+                            let version = build.best_version();
+                            if is_supported_build_version(&version) {
+                                self.target_version = version.clone();
+                                if let Some(device) = build.target_device() {
+                                    self.target_device = device;
+                                }
+                                self.fortforge_status = format!("Selected target version {version} for {}. Open the Play tab to prepare or launch.", self.target_device.label());
+                            } else {
+                                self.fortforge_status = format!("FortForge build {version} is outside the OT1-v44.10 launcher presets; review it manually before launching.");
+                            }
+                            self.status_log = self.fortforge_status.clone();
+                        }
+                        if ui.button("Fetch details").clicked() {
+                            match fortforge::fetch_build_detail(&build.id) {
+                                Ok(public) => {
+                                    let preview = if fortforge::api_key().is_some() {
+                                        match fortforge::fetch_rich_build(&build.id) {
+                                            Ok(rich) => serde_json::json!({"public": public, "rich": rich}),
+                                            Err(e) => serde_json::json!({"public": public, "partnerWarning": e}),
+                                        }
+                                    } else {
+                                        serde_json::json!({"public": public, "partnerWarning": "Set FORTFORGE_API_KEY for rich build data and AES keys."})
+                                    };
+                                    self.fortforge_preview = serde_json::to_string_pretty(&preview).unwrap_or_default();
+                                    self.fortforge_status = format!("Loaded details for {}.", build.title);
+                                }
+                                Err(e) => self.fortforge_status = format!("Detail lookup failed: {e}"),
+                            }
+                            self.status_log = self.fortforge_status.clone();
+                        }
+                        if ui.button("Import AES / mappings / pack").clicked() {
+                            let database_dir = PathBuf::from(&self.config.storage.database_dir);
+                            match fortforge::import_build(&build, &database_dir, true) {
+                                Ok(summary) => {
+                                    let mut lines = vec![
+                                        format!("Imported {} ({}) into {}", summary.version, summary.build_id, summary.import_dir),
+                                        format!("Engine: {} | CL: {} | AES keys: {} (main: {}, dynamic: {})", summary.engine_version.as_deref().unwrap_or("unknown"), summary.changelist.as_deref().unwrap_or("unknown"), summary.aes_key_count, summary.main_key_present, summary.dynamic_key_count),
+                                        format!("Mappings downloaded: {} | Version pack: {}", summary.mappings_downloaded, summary.version_pack_path.as_deref().unwrap_or("none")),
+                                    ];
+                                    lines.extend(summary.files.iter().map(|f| format!("File: {f}")));
+                                    lines.extend(summary.warnings.iter().map(|w| format!("Warning: {w}")));
+                                    self.fortforge_preview = lines.join("\n");
+                                    self.fortforge_status = format!("Imported {} AES key(s) for {}.", summary.aes_key_count, summary.version);
+                                }
+                                Err(e) => {
+                                    self.fortforge_preview = format!("Import failed: {e}");
+                                    self.fortforge_status = format!("Import failed: {e}");
+                                }
+                            }
+                            self.status_log = self.fortforge_status.clone();
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                    ui.monospace(if self.fortforge_preview.is_empty() { "Select a build to inspect its public record." } else { &self.fortforge_preview });
+                });
+            }
+
             LauncherTab::SecurityShield => {
                 ui.heading("ProjectR-Shield Status");
                 ui.label("Loopback Isolation: 127.0.0.1 (3551 HTTP, 3552 XMPP, 3553 Admin, 7777 GS UDP @ 60Hz). Cross-platform anti-cheat checks cheat signals only and never blocks a platform or hardware.");
@@ -1116,7 +1292,19 @@ impl eframe::App for ProjectRLauncherApp {
                 });
                 if ui.button("Query Shield Status").clicked() {
                     let addr = self.config.admin_addr();
-                    match http_request(&addr, "GET", "/api/projectr/shield/status", None) {
+                    let reply = match self.admin_token() {
+                        Some(token) => http_request_with_headers(
+                            &addr,
+                            "GET",
+                            "/api/projectr/shield/status",
+                            None,
+                            &[("Authorization", &format!("Bearer {token}"))],
+                            std::time::Duration::from_secs(2),
+                            std::time::Duration::from_secs(5),
+                        ),
+                        None => http_request(&addr, "GET", "/api/projectr/shield/status", None),
+                    };
+                    match reply {
                         Ok(r) => self.shield_status_preview = r.body,
                         Err(e) => self.shield_status_preview = e,
                     }

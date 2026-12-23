@@ -76,6 +76,28 @@ pub fn http_request_with_io_timeout(
     connect_timeout: Duration,
     read_timeout: Duration,
 ) -> Result<HttpReply, String> {
+    http_request_with_headers(
+        addr,
+        method,
+        path,
+        json_body,
+        &[],
+        connect_timeout,
+        read_timeout,
+    )
+}
+
+/// HTTP request with extra headers (for example `Authorization: Bearer ...`
+/// when calling admin, diagnostics, or telemetry routes).
+pub fn http_request_with_headers(
+    addr: &str,
+    method: &str,
+    path: &str,
+    json_body: Option<&str>,
+    headers: &[(&str, &str)],
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<HttpReply, String> {
     let mut stream = if let Ok(sock_addr) = addr.parse::<SocketAddr>() {
         TcpStream::connect_timeout(&sock_addr, connect_timeout)
     } else {
@@ -92,6 +114,13 @@ pub fn http_request_with_io_timeout(
     if !body.is_empty() || method == "POST" || method == "PUT" {
         req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    for (name, value) in headers {
+        let clean_name = name.trim();
+        let clean_value = value.trim().replace(['\r', '\n'], "");
+        if !clean_name.is_empty() && !clean_value.is_empty() {
+            req.push_str(&format!("{clean_name}: {clean_value}\r\n"));
+        }
     }
     req.push_str("\r\n");
     req.push_str(body);

@@ -37,6 +37,9 @@ pub enum KvTable {
     Replays,
     RuntimeMeta,
     Accounts,
+    OfflineProfiles,
+    OnlineProfiles,
+    Gifts,
 }
 
 impl KvTable {
@@ -57,10 +60,13 @@ impl KvTable {
             Self::Replays => "replays",
             Self::RuntimeMeta => "runtime_meta",
             Self::Accounts => "accounts",
+            Self::OfflineProfiles => "offline_profiles",
+            Self::OnlineProfiles => "online_profiles",
+            Self::Gifts => "catalog_gifts",
         }
     }
 
-    pub fn all() -> [Self; 15] {
+    pub fn all() -> [Self; 18] {
         [
             Self::Discovered,
             Self::CreativeIslands,
@@ -77,6 +83,9 @@ impl KvTable {
             Self::Replays,
             Self::RuntimeMeta,
             Self::Accounts,
+            Self::OfflineProfiles,
+            Self::OnlineProfiles,
+            Self::Gifts,
         ]
     }
 }

@@ -18,6 +18,7 @@ export type LockerCategoryFilter =
   | 'kicks'
   | 'vehicles'
   | 'jam_tracks'
+  | 'instruments'
   | 'extras';
 export type LockerSortMode = 'rarity' | 'price' | 'season' | 'alphabetical';
 
@@ -70,6 +71,10 @@ export interface CosmeticMetadata {
   exclusive: boolean;
   ogReason: string | null;
   isReleased: boolean;
+  /** Fortnite.GG numeric item ID, when the item exists in their public items map. */
+  ggId?: string | null;
+  /** Fortnite.GG CDN icon URL, used as a fallback sprite source. */
+  ggIconUrl?: string | null;
 }
 
 export type CanonicalCategory =
@@ -83,6 +88,7 @@ export type CanonicalCategory =
   | 'Kicks'
   | 'Vehicles'
   | 'Jam Tracks'
+  | 'Instruments'
   | 'Extras';
 
 export interface ResolvedLockerEntry {
@@ -124,6 +130,7 @@ export interface LockerSummary {
     kicks: number;
     vehicles: number;
     jamTracks: number;
+    instruments: number;
     extras: number;
     exclusives: number;
   };
@@ -264,7 +271,8 @@ function backendTypeToCategory(backendType: string, templateId = ''): CanonicalC
   if (bt === 'athenaitemwrap' || tid.startsWith('athenaitemwrap:')) return 'Wraps';
   if (bt.includes('shoe') || tid.startsWith('cosmeticshoes:')) return 'Kicks';
   if (bt.includes('vehicle') || tid.startsWith('vehiclecosmetics')) return 'Vehicles';
-  if (bt.includes('sparks') || bt.includes('track') || tid.startsWith('sparks')) return 'Jam Tracks';
+  if (bt === 'sparkssong' || bt.includes('track') || tid.startsWith('sparkssong:')) return 'Jam Tracks';
+  if (bt.startsWith('sparks') || tid.startsWith('sparks')) return 'Instruments';
   return 'Extras';
 }
 
@@ -289,6 +297,8 @@ function inferPriceVbucks(
   if (category === 'Wraps') return rarityKey === 'epic' ? 700 : rarityKey === 'rare' ? 500 : 300;
   if (category === 'Kicks') return 1000;
   if (category === 'Vehicles') return 1500;
+  if (category === 'Jam Tracks') return 500;
+  if (category === 'Instruments') return 1200;
   return 500;
 }
 
@@ -328,6 +338,25 @@ interface CompactMetaIndex {
   fetchedAt: string;
   itemsById: Record<string, CosmeticMetadata>;
   itemsByName: Record<string, string>;
+  providers?: {
+    fortniteApiCategories?: string[];
+    fortniteGgItems?: number;
+    fortniteGgBundles?: number;
+    fortniteGgMapped?: number;
+  };
+}
+
+/** Browser-like headers required by Fortnite.GG's public JSON endpoints. */
+const FORTNITE_GG_HEADERS: Record<string, string> = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+  Referer: 'https://fortnite.gg/',
+};
+
+export function fortniteGgIconUrl(ggId: string | number, variant: 'icon' | 'smallicon' | 'featured' = 'icon'): string {
+  const clean = String(ggId).replace(/[^0-9]/g, '');
+  return clean ? `https://fortnite.gg/img/items/${clean}/${variant}.png` : '';
 }
 
 let metaIndexMem: CompactMetaIndex | null = null;
@@ -339,12 +368,25 @@ function ensureCacheDirs() {
 
 interface FortniteApiItem {
   id?: string;
-  name?: string;
-  description?: string;
-  type?: { value?: string; backendValue?: string };
+  name?: string | null;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  devName?: string | null;
+  albumArt?: string | null;
+  cosmeticId?: string | null;
+  description?: string | null;
+  type?: { value?: string; backendValue?: string; displayValue?: string };
   rarity?: { value?: string; backendValue?: string };
   series?: { value?: string; backendValue?: string };
-  images?: { smallIcon?: string; icon?: string; featured?: string };
+  images?: {
+    smallIcon?: string;
+    icon?: string;
+    featured?: string;
+    small?: string;
+    large?: string;
+    wide?: string;
+  };
   introduction?: { chapter?: string; season?: string; text?: string; backendValue?: number };
   added?: string;
   variants?: Array<{
@@ -361,16 +403,23 @@ interface FortniteApiItem {
  * dated entry with artwork. Leaked/unreleased placeholders are excluded.
  */
 export function isCosmeticReleased(raw: FortniteApiItem, nowMs = Date.now()): boolean {
-  const name = (raw.name || '').trim().toLowerCase();
-  const desc = (raw.description || '').trim().toLowerCase();
+  const isTrack = Boolean(raw.title && (raw.artist || raw.albumArt)) || /^sid_/i.test(raw.id || '');
+  const name = String(raw.name || raw.title || raw.devName || '').trim().toLowerCase();
+  const desc = String(raw.description || '').trim().toLowerCase();
   const id = (raw.id || '').trim().toLowerCase();
   if (!name || ['tbd', 'null', 'none', 'npc', 'unnamed'].includes(name)) return false;
   if (['tbd', 'placeholder', 'test', 'unreleased', 'do not ship'].includes(desc)) return false;
-  if (/\b(unreleased|placeholder|do not ship|debug|coming soon)\b/i.test(`${name} ${desc}`)) return false;
-  if (/^(npc_|test_|dev_|debug_)/i.test(id) || /(_npc|_tbd|_placeholder|_test|_dev)$/i.test(id)) return false;
+  if (/\b(unreleased|placeholder|do not ship|debug|coming soon)\b/i.test(`${isTrack ? '' : name} ${desc}`)) return false;
+  // Fortnite-API gives every Jam Track a `sid_placeholder_NN` ID while the
+  // title, artist and album art are real. Keep those playable tracks.
+  if (!isTrack && (/^(npc_|test_|dev_|debug_)/i.test(id) || /(_npc|_tbd|_placeholder|_test|_dev)$/i.test(id))) return false;
   if (/\bnpc\b/i.test(name)) return false;
   const images = raw.images || {};
-  if (!images.icon && !images.smallIcon && !images.featured) return false;
+  const hasArtwork = Boolean(
+    images.icon || images.smallIcon || images.featured || images.small || images.large || images.wide || raw.albumArt,
+  );
+  if (!hasArtwork) return false;
+  if (isTrack) return Boolean(name && (raw.albumArt || images.small || images.large));
   if (raw.added) {
     const addedMs = Date.parse(raw.added);
     if (Number.isFinite(addedMs) && addedMs > nowMs + 24 * 60 * 60 * 1000) return false;
@@ -386,6 +435,24 @@ export function isCosmeticReleased(raw: FortniteApiItem, nowMs = Date.now()): bo
   return Boolean(raw.added && Number.isFinite(Date.parse(raw.added)));
 }
 
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<T | null> {
+  try {
+    const resp = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    if (!resp.ok) {
+      console.warn(`[cosmetics] ${url} returned HTTP ${resp.status}`);
+      return null;
+    }
+    return (await resp.json()) as T;
+  } catch (err) {
+    console.warn(`[cosmetics] ${url} failed: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
 export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMetaIndex> {
   ensureCacheDirs();
   if (!forceRefresh && metaIndexMem) return metaIndexMem;
@@ -396,7 +463,7 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
       const parsed = JSON.parse(fs.readFileSync(META_CACHE_FILE, 'utf8')) as CompactMetaIndex;
       const sample = parsed?.itemsById ? Object.values(parsed.itemsById)[0] : undefined;
       if (
-        parsed?.schemaVersion === 3 &&
+        parsed?.schemaVersion === 4 &&
         parsed?.itemsById &&
         Object.keys(parsed.itemsById).length > 100 &&
         typeof sample?.isReleased === 'boolean' && Array.isArray(sample?.variants)
@@ -416,82 +483,252 @@ export async function getCosmeticIndex(forceRefresh = false): Promise<CompactMet
   metaLoadPromise = (async () => {
     const itemsById: Record<string, CosmeticMetadata> = {};
     const itemsByName: Record<string, string> = {};
+    const nowMs = Date.now();
 
-    try {
-      const resp = await fetch('https://fortnite-api.com/v2/cosmetics/br?language=en', {
-        headers: { 'User-Agent': 'ProjectR-LockerChecker/1.0' },
-        signal: AbortSignal.timeout(15000),
-      });
-      if (resp.ok) {
-        const json = (await resp.json()) as { data?: FortniteApiItem[] };
-        for (const raw of json.data || []) {
-          if (!raw.id || !raw.name) continue;
-          const backendType = raw.type?.backendValue || 'AthenaCharacter';
-          const category = backendTypeToCategory(backendType, `${backendType}:${raw.id}`);
-          const rarityKey = normalizeRarityKey(raw.rarity?.value, raw.series?.value);
-          const excl = detectExclusive(raw.id, raw.name);
-          const seasonNum =
-            typeof raw.introduction?.backendValue === 'number'
-              ? raw.introduction.backendValue
-              : Number.parseInt(raw.introduction?.season || '1', 10) || 1;
-          const variants: CosmeticVariantChannel[] = [];
-          for (const rawChannel of raw.variants || []) {
-            const channel = String(rawChannel?.channel || '').trim().slice(0, 64);
-            if (!channel) continue;
-            const seenTags = new Set<string>();
-            const options: CosmeticVariantOption[] = [];
-            for (const opt of rawChannel.options || []) {
-              const tag = String(opt?.tag || '').trim().slice(0, 64);
-              if (!tag || seenTags.has(tag.toLowerCase())) continue;
-              seenTags.add(tag.toLowerCase());
-              options.push({
-                tag,
-                name: String(opt?.name || tag).trim().slice(0, 80) || tag,
-                image: typeof opt?.image === 'string' && /^https:\/\//.test(opt.image) ? opt.image : null,
-              });
-            }
-            if (options.length > 0) variants.push({ channel, options });
-          }
-          const maxOpts = variants.reduce((acc, v) => Math.max(acc, v.options.length), 0);
-          const styleCount = maxOpts > 1 ? Math.min(64, maxOpts) : 0;
-          const iconUrl = raw.images?.smallIcon || raw.images?.icon || raw.images?.featured || null;
-          const lowerId = raw.id.toLowerCase();
+    const [cosmeticsJson, ggItemsJson, ggBundlesJson] = await Promise.all([
+      fetchJsonWithTimeout<{ data?: Record<string, FortniteApiItem[] | { data?: FortniteApiItem[] }> | FortniteApiItem[] }>(
+        'https://fortnite-api.com/v2/cosmetics?language=en',
+        { 'User-Agent': 'ProjectR-LockerChecker/1.0' },
+        30000,
+      ),
+      fetchJsonWithTimeout<Record<string, unknown> | Array<Record<string, unknown>>>(
+        'https://fortnite.gg/api/items.json',
+        FORTNITE_GG_HEADERS,
+        20000,
+      ),
+      fetchJsonWithTimeout<Record<string, unknown> | Array<Record<string, unknown>>>(
+        'https://fortnite.gg/api/bundles.json',
+        FORTNITE_GG_HEADERS,
+        20000,
+      ),
+    ]);
 
-          const released = isCosmeticReleased(raw);
-          itemsById[lowerId] = {
-            id: raw.id,
-            templateId: `${backendType}:${raw.id}`,
-            name: raw.name,
-            backendType,
-            category,
-            rarity: rarityKey,
-            series: raw.series?.value || null,
-            iconUrl,
-            fallbackIconUrl: `https://fortnite-api.com/images/cosmetics/br/${lowerId}/icon.png`,
-            seasonNum,
-            introductionText: raw.introduction?.text || `Season ${seasonNum}`,
-            priceVbucks: inferPriceVbucks(category, rarityKey, excl.exclusive),
-            styleCount,
-            variants,
-            exclusive: excl.exclusive,
-            ogReason: excl.reason,
-            isReleased: released,
-          };
-          const normName = raw.name.toLowerCase().trim();
-          if (!(normName in itemsByName)) {
-            itemsByName[normName] = lowerId;
-          }
+    // Fortnite-API full dataset: br, tracks, instruments, cars, lego,
+    // legoKits and beans. Fall back to the BR feed if the full feed is down.
+    const categories: Record<string, FortniteApiItem[]> = {};
+    const rawData = cosmeticsJson?.data;
+    if (rawData && typeof rawData === 'object' && !Array.isArray(rawData)) {
+      for (const [key, value] of Object.entries(rawData)) {
+        if (Array.isArray(value)) categories[key] = value as FortniteApiItem[];
+        else if (value && typeof value === 'object' && Array.isArray((value as { data?: FortniteApiItem[] }).data)) {
+          categories[key] = (value as { data: FortniteApiItem[] }).data;
         }
       }
-    } catch (err) {
-      console.warn('Could not refresh fortnite-api.com index:', err instanceof Error ? err.message : err);
+    } else if (Array.isArray(rawData)) {
+      categories.br = rawData;
+    }
+    if (!Array.isArray(categories.br) || categories.br.length === 0) {
+      const brFallback = await fetchJsonWithTimeout<{ data?: FortniteApiItem[] }>(
+        'https://fortnite-api.com/v2/cosmetics/br?language=en',
+        { 'User-Agent': 'ProjectR-LockerChecker/1.0' },
+        20000,
+      );
+      if (brFallback?.data) categories.br = brFallback.data;
+    }
+
+    // Fortnite.GG public item map: `{ "ItemId": "12345" }`. Use it for GG CDN
+    // sprite fallbacks and for the GG deep-link ID.
+    const ggMap = new Map<string, string>();
+    const recordGg = (rawKey: string, rawValue: unknown) => {
+      if (!rawKey) return;
+      let value: unknown = rawValue;
+      if (value && typeof value === 'object') {
+        const obj = value as Record<string, unknown>;
+        value = obj['ggId'] ?? obj['gg_id'] ?? obj['id'] ?? obj['itemId'];
+      }
+      const ggId = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+      if (/^\d{2,12}$/.test(ggId)) ggMap.set(rawKey.trim().toLowerCase(), ggId);
+    };
+    if (Array.isArray(ggItemsJson)) {
+      for (const row of ggItemsJson) {
+        if (!row || typeof row !== 'object') continue;
+        const itemKey = String(row['itemId'] || row['key'] || row['name'] || row['id'] || '');
+        recordGg(itemKey, row['ggId'] ?? row['gg_id'] ?? row['value'] ?? row['id']);
+      }
+    } else if (ggItemsJson && typeof ggItemsJson === 'object') {
+      for (const [key, value] of Object.entries(ggItemsJson)) recordGg(key, value);
+    }
+    const ggBundleCount =
+      ggBundlesJson && typeof ggBundlesJson === 'object' && !Array.isArray(ggBundlesJson)
+        ? Object.keys(ggBundlesJson).length
+        : Array.isArray(ggBundlesJson)
+          ? ggBundlesJson.length
+          : 0;
+
+    // LEGO and Fall Guys (bean) entries are alternate styles of a BR outfit:
+    // every entry carries `cosmeticId` matching the outfit ID. Merge them as
+    // variant channels so outfit styles expose their real artwork.
+    const legoByCosmetic = new Map<string, FortniteApiItem[]>();
+    const beansByCosmetic = new Map<string, FortniteApiItem[]>();
+    const groupByCosmetic = (map: Map<string, FortniteApiItem[]>, raw: FortniteApiItem) => {
+      const cid = String(raw.cosmeticId || '').trim().toLowerCase();
+      if (!cid || !raw.id) return;
+      const list = map.get(cid) || [];
+      list.push(raw);
+      map.set(cid, list);
+    };
+    for (const raw of categories.lego || []) groupByCosmetic(legoByCosmetic, raw);
+    for (const raw of categories.beans || []) groupByCosmetic(beansByCosmetic, raw);
+
+    const categoryOrder = ['br', 'tracks', 'instruments', 'cars', 'legoKits'];
+    const extraKeys = Object.keys(categories).filter((k) => !categoryOrder.includes(k) && k !== 'lego' && k !== 'beans');
+
+    for (const catKey of [...categoryOrder, ...extraKeys]) {
+      for (const raw of categories[catKey] || []) {
+        const displayName = String(raw.name || raw.title || raw.devName || '').trim();
+        if (!raw.id || !displayName) continue;
+        const lowerId = raw.id.toLowerCase();
+        if (itemsById[lowerId]) continue;
+
+        let backendType = raw.type?.backendValue || '';
+        let category: CanonicalCategory;
+        if (catKey === 'tracks') {
+          backendType = 'SparksSong';
+          category = 'Jam Tracks';
+        } else if (catKey === 'instruments') {
+          backendType = backendType || 'SparksInstrument';
+          category = 'Instruments';
+        } else if (catKey === 'cars') {
+          backendType = backendType || 'VehicleCosmetics_Body';
+          category = 'Vehicles';
+        } else if (catKey === 'legoKits') {
+          backendType = backendType || 'JunoBuildingProp';
+          category = 'Extras';
+        } else {
+          backendType = backendType || 'AthenaCharacter';
+          category = backendTypeToCategory(backendType, `${backendType}:${raw.id}`);
+        }
+
+        const rarityKey = normalizeRarityKey(raw.rarity?.value, raw.series?.value);
+        const excl = detectExclusive(raw.id, displayName);
+        const seasonNum =
+          typeof raw.introduction?.backendValue === 'number'
+            ? raw.introduction.backendValue
+            : Number.parseInt(raw.introduction?.season || '1', 10) || 1;
+
+        const variants: CosmeticVariantChannel[] = [];
+        const mergeChannel = (channelRaw: string, opts: Array<{ tag?: string; name?: string; image?: string | null }>) => {
+          const channel = String(channelRaw || '').trim().slice(0, 64);
+          if (!channel) return;
+          let target = variants.find((v) => v.channel.toLowerCase() === channel.toLowerCase());
+          if (!target) {
+            target = { channel, options: [] };
+            variants.push(target);
+          }
+          const seenTags = new Set(target.options.map((o) => o.tag.toLowerCase()));
+          for (const opt of opts) {
+            const tag = String(opt?.tag || '').trim().slice(0, 64);
+            if (!tag || seenTags.has(tag.toLowerCase())) continue;
+            seenTags.add(tag.toLowerCase());
+            target.options.push({
+              tag,
+              name: String(opt?.name || tag).trim().slice(0, 80) || tag,
+              image: typeof opt?.image === 'string' && /^https:\/\//.test(opt.image) ? opt.image : null,
+            });
+          }
+        };
+        for (const rawChannel of raw.variants || []) {
+          mergeChannel(String(rawChannel?.channel || ''), rawChannel?.options || []);
+        }
+        // Only keep channels that ended up with at least one option.
+        for (let i = variants.length - 1; i >= 0; i -= 1) {
+          if (variants[i].options.length === 0) variants.splice(i, 1);
+        }
+
+        if (catKey === 'br') {
+          const legoEntries = legoByCosmetic.get(lowerId) || [];
+          if (legoEntries.length > 0) {
+            mergeChannel(
+              'LEGO',
+              legoEntries.map((entry, index) => ({
+                tag: entry.id,
+                name: legoEntries.length > 1 ? `LEGO Style ${index + 1}` : 'LEGO Style',
+                image: entry.images?.large || entry.images?.small || entry.images?.wide || null,
+              })),
+            );
+          }
+          const beanEntries = beansByCosmetic.get(lowerId) || [];
+          if (beanEntries.length > 0) {
+            mergeChannel(
+              'FallGuys',
+              beanEntries.map((entry, index) => ({
+                tag: entry.id,
+                name: beanEntries.length > 1 ? `Fall Guys Style ${index + 1}` : 'Fall Guys Style',
+                image: entry.images?.large || entry.images?.small || null,
+              })),
+            );
+          }
+        }
+
+        const totalOptions = variants.reduce((acc, v) => acc + v.options.length, 0);
+        const styleCount = totalOptions > 1 ? Math.min(64, totalOptions) : 0;
+        const images = raw.images || {};
+        const apiPrimary = images.smallIcon || images.icon || images.featured || images.small || images.large || images.wide || raw.albumArt || null;
+        const apiSecondary =
+          catKey === 'br'
+            ? `https://fortnite-api.com/images/cosmetics/br/${lowerId}/icon.png`
+            : images.large || images.wide || images.small || raw.albumArt || null;
+        const ggId = ggMap.get(raw.id.toLowerCase()) || ggMap.get(lowerId) || null;
+        const ggIconUrl = ggId ? fortniteGgIconUrl(ggId, 'icon') : null;
+        const iconUrl = apiPrimary || ggIconUrl || null;
+        const fallbackIconUrl =
+          catKey === 'br'
+            ? ggIconUrl || apiSecondary
+            : ggIconUrl && ggIconUrl !== iconUrl
+              ? ggIconUrl
+              : apiSecondary && apiSecondary !== iconUrl
+                ? apiSecondary
+                : null;
+
+        const released = isCosmeticReleased(raw, nowMs);
+        itemsById[lowerId] = {
+          id: raw.id,
+          templateId: `${backendType}:${raw.id}`,
+          name: displayName,
+          backendType,
+          category,
+          rarity: rarityKey,
+          series: raw.series?.value || null,
+          iconUrl,
+          fallbackIconUrl,
+          ggId,
+          ggIconUrl,
+          seasonNum,
+          introductionText:
+            raw.introduction?.text ||
+            (catKey === 'tracks'
+              ? `${raw.artist || 'Epic Games'} • ${raw.album || 'Fortnite'}`
+              : `Season ${seasonNum}`),
+          priceVbucks: inferPriceVbucks(category, rarityKey, excl.exclusive),
+          styleCount,
+          variants,
+          exclusive: excl.exclusive,
+          ogReason: excl.reason,
+          isReleased: released,
+        };
+        const normName = displayName.toLowerCase().trim();
+        if (!(normName in itemsByName)) {
+          itemsByName[normName] = lowerId;
+        }
+      }
+    }
+
+    let ggMapped = 0;
+    for (const meta of Object.values(itemsById)) {
+      if (meta.ggId) ggMapped += 1;
     }
 
     const index: CompactMetaIndex = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       fetchedAt: new Date().toISOString(),
       itemsById,
       itemsByName,
+      providers: {
+        fortniteApiCategories: Object.keys(categories),
+        fortniteGgItems: ggMap.size,
+        fortniteGgBundles: ggBundleCount,
+        fortniteGgMapped: ggMapped,
+      },
     };
 
     if (Object.keys(itemsById).length > 100) {
@@ -550,7 +787,7 @@ export function getCosmeticCacheStats(): {
   if (fs.existsSync(META_CACHE_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(META_CACHE_FILE, 'utf8')) as CompactMetaIndex;
-      if (parsed?.schemaVersion === 3 && parsed?.itemsById) {
+      if ((parsed?.schemaVersion === 3 || parsed?.schemaVersion === 4) && parsed?.itemsById) {
         metaIndexMem = parsed;
         return summarizeIndex(parsed);
       }
@@ -1260,12 +1497,17 @@ async function fetchAndCacheIcon(
     return { buffer: null, hit: true };
   }
 
-  const urls = [meta.iconUrl, meta.fallbackIconUrl].filter((u): u is string => Boolean(u));
+  const ggFeatured = meta.ggId ? fortniteGgIconUrl(meta.ggId, 'featured') : null;
+  const ggSmall = meta.ggId ? fortniteGgIconUrl(meta.ggId, 'smallicon') : null;
+  const urls = Array.from(
+    new Set([meta.iconUrl, meta.fallbackIconUrl, meta.ggIconUrl, ggFeatured, ggSmall].filter((u): u is string => Boolean(u))),
+  );
   for (const url of urls) {
     try {
+      const isGg = url.includes('fortnite.gg');
       const resp = await fetch(url, {
-        headers: { 'User-Agent': 'ProjectR-LockerChecker/1.0' },
-        signal: AbortSignal.timeout(4500),
+        headers: isGg ? FORTNITE_GG_HEADERS : { 'User-Agent': 'ProjectR-LockerChecker/1.0' },
+        signal: AbortSignal.timeout(5000),
       });
       if (!resp.ok) continue;
       const arr = Buffer.from(await resp.arrayBuffer());
@@ -1522,6 +1764,7 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
     kicks: 0,
     vehicles: 0,
     jamTracks: 0,
+    instruments: 0,
     extras: 0,
     exclusives: 0,
   };
@@ -1558,6 +1801,9 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
       case 'Jam Tracks':
         counts.jamTracks += 1;
         break;
+      case 'Instruments':
+        counts.instruments += 1;
+        break;
       case 'Extras':
         counts.extras += 1;
         break;
@@ -1588,6 +1834,8 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
         return e.meta.category === 'Vehicles';
       case 'jam_tracks':
         return e.meta.category === 'Jam Tracks';
+      case 'instruments':
+        return e.meta.category === 'Instruments';
       case 'extras':
         return e.meta.category === 'Extras';
     }
@@ -1623,6 +1871,8 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
       { cat: 'Kicks', limit: 12, accent: '#fb923c' },
       { cat: 'Vehicles', limit: 12, accent: '#22d3ee' },
       { cat: 'Jam Tracks', limit: 12, accent: '#c084fc' },
+      { cat: 'Instruments', limit: 12, accent: '#facc15' },
+      { cat: 'Extras', limit: 12, accent: '#94a3b8' },
     ];
     for (const { cat, limit, accent } of orderedCats) {
       const catItems = sortEntries(

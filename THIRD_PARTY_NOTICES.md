@@ -17,7 +17,6 @@ This document lists the direct open-source dependencies declared in this reposit
 
 | Package | Version | SPDX License | Upstream |
 | :--- | :--- | :--- | :--- |
-| `@google/genai` | `^2.4.0` | `Apache-2.0` | Google LLC (`googleapis/js-genai`) |
 | `@tailwindcss/vite` | `^4.3.3` | `MIT` | Tailwind Labs, Inc. |
 | `@types/cookie-parser` | `^1.4.10` | `MIT` | DefinitelyTyped contributors |
 | `@vitejs/plugin-react` | `^6.1.1` | `MIT` | Vite / Evan You & contributors |
@@ -58,7 +57,9 @@ This document lists the direct open-source dependencies declared in this reposit
 | :--- | :--- | :--- | :--- |
 | `ab_glyph` | `0.2` | `Apache-2.0` | `project-r-discord` |
 | `axum` | `0.7` | `MIT` | `project-r-backend` |
-| `chrono` | `0.4` | `MIT OR Apache-2.0` | `project-r-shared`, `project-r-backend` |
+| `base64` | `0.22` | `MIT OR Apache-2.0` | `project-r-backend` |
+| `chrono` | `0.4` | `MIT OR Apache-2.0` | `project-r-shared`, `project-r-backend`, `project-r-launcher` |
+| `hmac` | `0.12` | `MIT OR Apache-2.0` | `project-r-backend` |
 | `dashmap` | `6.1` | `MIT` | `project-r-backend` |
 | `eframe` | `0.29` | `MIT OR Apache-2.0` | `project-r-launcher` |
 | `futures-util` | `0.3` | `MIT OR Apache-2.0` | `project-r-backend`, `project-r-discord` |
@@ -75,6 +76,7 @@ This document lists the direct open-source dependencies declared in this reposit
 | `tokio-tungstenite` | `0.24` | `MIT` | `project-r-backend`, `project-r-discord` |
 | `toml` | `0.8` | `MIT OR Apache-2.0` | `project-r-shared` |
 | `tower-http` | `0.5` | `MIT` | `project-r-backend` |
+| `ureq` | `2.12` | `MIT OR Apache-2.0` | `project-r-backend`, `project-r-launcher` |
 | `tracing` | `0.1` | `MIT` | `project-r-backend` |
 | `tracing-subscriber` | `0.3` | `MIT` | `project-r-backend` |
 | `uuid` | `1.10` | `Apache-2.0 OR MIT` | `project-r-shared`, `project-r-backend` |
@@ -101,6 +103,8 @@ No third-party external libraries are declared; only standard Windows SDK librar
 
 ## 5. External Metadata Services (Runtime Only, Not Bundled)
 
-- **`fortnite-api.com`** (optional runtime cosmetic metadata/icon lookups cached locally in gitignored `./cache/cosmetics/`; subject to the provider's own terms and rate limits).
+- **`fortnite-api.com`** (runtime cosmetic metadata, variants/styles, LEGO/Fall Guys channels, instruments, Jam Tracks, vehicles and icons cached locally in gitignored `./cache/cosmetics/`; subject to the provider's own terms and rate limits).
+- **`fortnite.gg`** (runtime public `/api/items.json` and `/api/bundles.json` metadata, item IDs, sprites and item images for sprite fallback; subject to the provider's own terms and rate limits).
+- **`fortforge.co.uk`** (runtime read-only build catalog API via `FORTFORGE_API_BASE`; optional partner endpoints use a user-supplied `FORTFORGE_API_KEY` that is never committed or embedded; see https://fortforge.co.uk).
 - **`discord.com`** (optional OAuth2 & Discord Bot Gateway integration via user-supplied credentials stored in environment variables).
 - **Google Fonts** (`fonts.googleapis.com` / `fonts.gstatic.com`, webfont delivery in `index.html`; fonts remain under their respective SIL OFL / Apache licenses).

@@ -3729,9 +3729,11 @@ name = "project-r-backend"
 version = "0.31.40"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chrono",
  "dashmap",
  "futures-util",
+ "hmac",
  "project-r-shared",
  "project-r-shield",
  "qrcode",
@@ -3746,6 +3748,7 @@ dependencies = [
  "tower-http 0.5.2",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "uuid",
 ]
 
@@ -3781,6 +3784,7 @@ dependencies = [
 name = "project-r-launcher"
 version = "0.31.40"
 dependencies = [
+ "chrono",
  "eframe",
  "project-r-shared",
  "serde",

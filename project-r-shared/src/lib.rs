@@ -6,6 +6,7 @@ use std::path::Path;
 
 pub mod auto_update;
 pub mod eras;
+pub mod fortforge;
 pub mod hardware;
 pub mod universe;
 pub mod version_packs;

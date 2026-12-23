@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import Island1v1Creator from './components/Island1v1Creator.tsx';
 import {
   ArrowRight,
   Check,
@@ -15,7 +16,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
-type TabId = 'overview' | 'locker' | 'shop' | 'console' | 'bot' | 'updates' | 'downloads';
+type TabId = 'overview' | 'locker' | 'shop' | 'creative1v1' | 'console' | 'bot' | 'updates' | 'downloads';
 
 interface LockerItem {
   templateId: string;
@@ -277,6 +278,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'locker', label: 'Locker' },
   { id: 'shop', label: 'Shop' },
+  { id: 'creative1v1', label: '1v1 Creator' },
   { id: 'console', label: 'Console' },
   { id: 'bot', label: 'Discord bot' },
   { id: 'updates', label: 'Auto-update' },
@@ -297,13 +299,20 @@ const DOWNLOADS = [
 
 const SLOT_BY_CATEGORY: Record<string, keyof EquippedLoadout> = {
   Outfit: 'character',
+  Outfits: 'character',
   'Back Bling': 'backpack',
+  'Back Blings': 'backpack',
   Pickaxe: 'pickaxe',
+  Pickaxes: 'pickaxe',
   Glider: 'glider',
+  Gliders: 'glider',
   Emote: 'emote',
+  Emotes: 'emote',
   Wrap: 'wrap',
+  Wraps: 'wrap',
   Kicks: 'shoes',
   Vehicle: 'vehicle',
+  Vehicles: 'vehicle',
 };
 
 function errorText(value: unknown, fallback: string): string {
@@ -2331,6 +2340,8 @@ export default function App() {
             </div>
           </section>
         ) : null}
+
+        {tab === 'creative1v1' ? <Island1v1Creator /> : null}
       </main>
 
       <footer className="pr-footer">

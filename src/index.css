@@ -746,6 +746,19 @@ textarea::placeholder {
   font-size: 13px;
 }
 
+.pr-form-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pr-form-col label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
 .pr-code-line {
   display: block;
   margin: 10px 0 0;

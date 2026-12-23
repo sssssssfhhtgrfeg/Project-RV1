@@ -865,10 +865,21 @@ async function fetchBackendJson(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    // Attach the admin key on the server side only, so portal browser code can
+    // use protected backend routes without ever seeing the secret.
+    const backendAdminKey = (
+      process.env['PROJECTR_ADMIN_API_KEY'] ||
+      process.env['PROJECTR_ADMIN_TOKEN'] ||
+      ''
+    ).trim();
     const resp = await fetch(`${BACKEND_BASE_URL}${pathname}`, {
       ...init,
       signal: controller.signal,
-      headers: { Accept: 'application/json', ...(init.headers || {}) },
+      headers: {
+        Accept: 'application/json',
+        ...(backendAdminKey ? { Authorization: `Bearer ${backendAdminKey}` } : {}),
+        ...(init.headers || {}),
+      },
     });
     const text = await resp.text();
     let body: unknown = null;
@@ -1059,9 +1070,11 @@ function categoryForKind(kind: string, templateId: string): string {
   if (raw.includes('athenaitemwrap') || raw.includes('wrap_')) return 'Wrap';
   if (raw.includes('skydivecontrail') || raw.includes('contrail_')) return 'Contrail';
   if (raw.includes('cosmeticshoes') || raw.includes('shoes_')) return 'Kicks';
-  if (raw.includes('sparks') || raw.includes('music')) return 'Instrument';
+  if (raw.includes('sparkssong') || raw.includes('jamtrack')) return 'Jam Track';
+  if (raw.includes('sparks') || raw.includes('instrument') || raw.includes('music')) return 'Instrument';
   if (raw.includes('companion') || raw.includes('sidekick')) return 'Companion';
   if (raw.includes('vehicle')) return 'Vehicle';
+  if (raw.includes('juno') || raw.includes('legokit')) return 'LEGO Kit';
   if (raw.includes('weapon') || raw.includes('wid_')) return 'Weapon';
   return 'Other';
 }
@@ -1153,7 +1166,7 @@ function readReleasedCosmeticMetas(): CosmeticMetadata[] {
       schemaVersion?: number;
       itemsById?: Record<string, CosmeticMetadata>;
     };
-    if (parsed.schemaVersion !== 3 || !parsed.itemsById) return [];
+    if ((parsed.schemaVersion !== 3 && parsed.schemaVersion !== 4) || !parsed.itemsById) return [];
     return Object.values(parsed.itemsById).filter((m) => m && m.isReleased === true && m.templateId);
   } catch {
     return [];
@@ -1201,7 +1214,7 @@ function buildCosmeticsCatalogUncached(
       templateId: meta.templateId,
       name: meta.name,
       kind: meta.backendType,
-      category: categoryForKind(meta.backendType, meta.templateId),
+      category: meta.category || categoryForKind(meta.backendType, meta.templateId),
       source: 'cosmetic-index',
       owned: unlockAll,
       rarity: meta.rarity,
@@ -1283,6 +1296,38 @@ function serveCosmeticsCatalog(req: express.Request, res: express.Response) {
 
 app.get('/api/cosmetics', serveCosmeticsCatalog);
 app.get('/api/projectr/cosmetics', serveCosmeticsCatalog);
+
+// Creative 1v1 creator + mnemonic links are owned by the Rust backend. The
+// portal only proxies these requests so server.ts keeps no duplicate logic.
+async function proxyCreativeBackend(req: express.Request, res: express.Response, pathname: string, method = 'GET') {
+  const init: RequestInit = { method };
+  if (method !== 'GET' && method !== 'HEAD') {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify(req.body ?? {});
+  }
+  const backend = await fetchBackendJson(pathname, init, 6000);
+  if (!backend.ok && backend.status === 0) {
+    res.status(503).json({
+      error: 'ProjectR-Backend is offline. Start it to create or look up 1v1 creative islands.',
+      backendUrl: BACKEND_BASE_URL,
+    });
+    return;
+  }
+  res.status(backend.status || 502).json(backend.body ?? { error: 'Backend returned an empty response.' });
+}
+
+app.post('/api/projectr/creative/1v1/create', (req, res) => {
+  void proxyCreativeBackend(req, res, '/api/projectr/creative/1v1/create', 'POST');
+});
+app.get('/api/projectr/creative/1v1/:code', (req, res) => {
+  void proxyCreativeBackend(req, res, `/api/projectr/creative/1v1/${encodeURIComponent(String(req.params.code || ''))}`);
+});
+app.get('/api/projectr/creative/islands', (req, res) => {
+  void proxyCreativeBackend(req, res, '/api/projectr/creative/islands');
+});
+app.get('/links/api/fn/mnemonic/:mnemonic/related', (req, res) => {
+  void proxyCreativeBackend(req, res, `/links/api/fn/mnemonic/${encodeURIComponent(String(req.params.mnemonic || ''))}/related`);
+});
 
 // Direct allowlisted downloads for one-click installer scripts & pre-configured ProjectR.toml
 const DOWNLOAD_ALLOWLIST: Record<string, { diskPath: string; contentType: string; downloadName: string }> = {
@@ -2755,6 +2800,11 @@ function serveCompressedStatic(
 
 async function startServer() {
   const port = Number(process.env['PORT'] || 3000);
+  // Refresh the all-category Fortnite-API + Fortnite.GG index in the background
+  // when the local cache is missing, stale or an older schema.
+  void getCosmeticIndex(false).catch((err) => {
+    console.warn('Cosmetic index warmup failed:', err instanceof Error ? err.message : err);
+  });
   if (process.env['NODE_ENV'] !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
