@@ -128,6 +128,9 @@ pub mod win {
     ) -> i32;
 
     static LDR_LOAD_DLL_HOOK: OnceLock<GenericDetour<LdrLoadDllFn>> = OnceLock::new();
+    /// Original LdrLoadDll target, set before the detour is enabled so a
+    /// concurrent load during install can always pass through safely.
+    static ORIGINAL_LDR_LOAD_DLL: OnceLock<LdrLoadDllFn> = OnceLock::new();
     static ADMIN_WHITELISTED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
@@ -165,6 +168,9 @@ pub mod win {
         if let Some(detour) = LDR_LOAD_DLL_HOOK.get() {
             return detour.call(path_to_file, flags, module_file_name, module_handle);
         }
+        if let Some(original) = ORIGINAL_LDR_LOAD_DLL.get() {
+            return original(path_to_file, flags, module_file_name, module_handle);
+        }
         STATUS_ACCESS_DENIED
     }
 
@@ -179,10 +185,16 @@ pub mod win {
 
         if let Some(addr) = GetProcAddress(ntdll, PCSTR(b"LdrLoadDll\0".as_ptr())) {
             let target: LdrLoadDllFn = std::mem::transmute(addr);
+            let _ = ORIGINAL_LDR_LOAD_DLL.set(target);
+            // Store the detour before enabling it so concurrent DLL loads never
+            // hit a window where no detour is registered and get denied.
             if let Ok(detour) = GenericDetour::new(target, hooked_ldr_load_dll) {
-                if detour.enable().is_ok() {
-                    let _ = LDR_LOAD_DLL_HOOK.set(detour);
-                    count += 1;
+                if LDR_LOAD_DLL_HOOK.set(detour).is_ok() {
+                    if let Some(d) = LDR_LOAD_DLL_HOOK.get() {
+                        if d.enable().is_ok() {
+                            count += 1;
+                        }
+                    }
                 }
             }
         }

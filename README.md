@@ -145,7 +145,7 @@ No signed APK or game file is included. Android clients use signed tokens and se
 6. Read each result. A failed command shows `error`. Check the arguments and make sure both DLLs are loaded.
 7. Locker and shop edits send an XMPP `com.epicgames.mcp.profile_updated` refresh to the open lobby, so cosmetics and loadouts should update without a restart. If your build does not refresh, restart the session.
 
-See [When you load into Fortnite](#when-you-load-into-fortnite) for the full tutorial and [Console command bridge](#console-command-bridge) for the command list. Optional local portal from source: run `npm install`, then `npm run dev`, and open `http://127.0.0.1:3000`.
+See [When you load into Fortnite](#when-you-load-into-fortnite) for the full tutorial and [Console command bridge](#console-command-bridge) for the command list. Optional local portal from source: run `npm install`, then `npm run dev`, and open `http://127.0.0.1:3000`. To sync portal locker equips to the live backend profile, start the backend and portal with the same `PROJECTR_ADMIN_TOKEN`; otherwise the portal still updates its own vault and reports `backendSynced: false`.
 
 ## Play with friends (current status)
 
@@ -189,8 +189,13 @@ Anti-cheat is back for every platform and hardware, including Linux, Steam Deck,
 - `ProjectR-Shield` keeps connection plans, Root CA, LAN bridge, doctor, and version packs, plus the anti-cheat engine and config check.
 - The admin dashboard at `http://127.0.0.1:3553/admin` has the Anti-Cheat tab (heartbeats and suspicion scores), manual bans, crash reports, and moderation tools.
 - Backend endpoints: `POST /api/projectr/shield/session`, `POST /api/projectr/shield/heartbeat`, `GET /api/projectr/shield/scores`, `POST /api/projectr/shield/ban`, `DELETE /api/projectr/shield/ban/:account_id`, `POST /api/projectr/shield/crash`, and `GET /api/projectr/shield/crashes`.
-- The hook keeps the offline redirect, TLS and EOS session stubs, Pak/IoStore signature bypass, trainer, console bridge, and the injection guard. The guard blocks only known cheat module names when they load while anti-cheat is enabled; normal overlays (Steam, Discord, capture tools), OS modules, hardware drivers, Wine/Proton, CrossOver and VM modules are never blocked. Authorized admin use reads `PROJECTR_ADMIN_TOKEN` and there is no hardcoded secret.
+- The hook keeps the offline redirect, TLS and EOS session stubs, Pak/IoStore signature bypass, trainer, console bridge, and the injection guard. The guard blocks only known cheat module names when they load while anti-cheat is enabled; normal overlays (Steam, Discord, capture tools), OS modules, hardware drivers, Wine/Proton, CrossOver and VM modules are never blocked. Hook admin bypass reads `PROJECTR_ADMIN_TOKEN`; there is no hardcoded secret.
 - The admin bearer token comes from `PROJECTR_ADMIN_TOKEN` or a generated `pr_admin_*` token printed in the backend log. Signed session tokens use `PROJECTR_SHIELD_SECRET` when set; otherwise the backend creates a local install secret on first start.
+- `POST /api/projectr/shield/session` requires proof of account ownership: the admin bearer token, or a live account login/OAuth token issued for the same `accountId`. Log in or register first, or use the admin token for local operator tools. Anonymous callers cannot mint tokens.
+- `POST /api/projectr/shield/heartbeat` requires a valid signed session token for the same account and platform. Missing, expired, forged, or mismatched tokens return 401 and never change scores, heartbeats, or bans.
+- `POST /api/projectr/equip` requires the admin bearer token for every caller, including loopback relays. Give the backend and portal (and Discord bot, when used) the same `PROJECTR_ADMIN_TOKEN` so portal locker equips sync to the live profile.
+- In-game admin whitelisting in `ProjectR_GS.dll` is bound to one player ID, expires after 15 minutes, and can be revoked. `ProjectR_GS_AuthorizeAdmin` only verifies the secret and never whitelists a fixed player; use `ProjectR_GS_AuthorizeAdminForPlayer` and `ProjectR_GS_RevokeAdmin`.
+- `ProjectR_GS.dll` validates heartbeat tokens with `PROJECTR_SHIELD_SECRET`. It fails closed when the secret is empty, so set the same `PROJECTR_SHIELD_SECRET` in the launcher environment if you use C++ server-side heartbeat token validation.
 
 **Honest status:** Engine, token, platform-exemption, and config tests run in unit tests. Live enforcement inside a real Fortnite client and two-player session is not tested yet. Test with the build you supply.
 
@@ -435,7 +440,7 @@ The hook does these jobs:
 - **Disable TLS checks.** libcurl gets `CURLOPT_SSL_VERIFYPEER=0` and `CURLOPT_SSL_VERIFYHOST=0`. OpenSSL verify hooks are disabled. Redirected WinHTTP requests drop the secure flag.
 - **Patch signature checks.** Offline EOS session stubs return success. Pak and IoStore signature check exports and byte patterns are patched to return true, so modified or auto-updated seasonal files can mount locally. These are offline compatibility stubs for local preservation.
 - **Bridge console commands.** A background thread polls the local backend console queue and calls `ProjectR_GS_ApplyHostCommand` in `ProjectR_GS.dll` (see [Console command bridge](#console-command-bridge)).
-- **Guard against cheat injection.** When anti-cheat is enabled, the hook blocks only known cheat module loads by name. It never blocks OS, hardware, Linux/Wine, CrossOver, handheld overlays, VM libraries, or normal overlays such as Steam, Discord and capture tools. Admin bypass uses `PROJECTR_ADMIN_TOKEN`; there is no hardcoded secret.
+- **Guard against cheat injection.** When anti-cheat is enabled, the hook blocks only known cheat module loads by name. It never blocks OS, hardware, Linux/Wine, CrossOver, handheld overlays, VM libraries, or normal overlays such as Steam, Discord and capture tools. Hook admin bypass uses `PROJECTR_ADMIN_TOKEN`; there is no hardcoded secret.
 
 Launcher CLI helpers:
 
@@ -445,7 +450,7 @@ Launcher CLI helpers:
 
 ## Portal, site, and APIs
 
-Run the portal in dev mode with `npm run dev` (`http://127.0.0.1:3000`). It has seven tabs: Overview, Locker, Shop, Console, Discord bot, Auto-update, and Downloads. Overview has **Things to do** and **What is new** cards. Console shows the hook state, a command form, quick commands, and recent results. The Shop tab shows PNG offer tiles, the 8 PM schedule, **Rotate now**, and the **Custom shop** builder with a pool picker and an item template form.
+Run the portal in dev mode with `npm run dev` (`http://127.0.0.1:3000`). To sync portal locker equips to the live backend profile, set the same `PROJECTR_ADMIN_TOKEN` on the backend, portal, and Discord bot (the backend rejects unauthenticated `/api/projectr/equip` calls, including loopback). It has seven tabs: Overview, Locker, Shop, Console, Discord bot, Auto-update, and Downloads. Overview has **Things to do** and **What is new** cards. Console shows the hook state, a command form, quick commands, and recent results. The Shop tab shows PNG offer tiles, the 8 PM schedule, **Rotate now**, and the **Custom shop** builder with a pool picker and an item template form.
 
 The portal server adds these local APIs:
 

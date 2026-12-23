@@ -144,8 +144,20 @@ __declspec(dllexport) const char* ProjectR_GS_DiscoveryJson() {
     return cached.c_str();
 }
 
+// Legacy one-argument export: verifies the admin token only. It does not grant
+// any player a bypass. Use ProjectR_GS_AuthorizeAdminForPlayer for a scoped,
+// expiring bypass bound to one player ID.
 __declspec(dllexport) bool ProjectR_GS_AuthorizeAdmin(const char* secret) {
-    return secret && ProjectR::Server::ServerShield::Instance().AuthorizeAdminSecret(secret);
+    return secret && ProjectR::Server::ServerShield::Instance().VerifyAdminSecret(secret);
+}
+
+__declspec(dllexport) bool ProjectR_GS_AuthorizeAdminForPlayer(const char* player_id, const char* secret) {
+    return player_id && secret &&
+           ProjectR::Server::ServerShield::Instance().AuthorizeAdminSecret(player_id, secret);
+}
+
+__declspec(dllexport) void ProjectR_GS_RevokeAdmin(const char* player_id) {
+    if (player_id) ProjectR::Server::ServerShield::Instance().RevokeAdmin(player_id);
 }
 
 __declspec(dllexport) int ProjectR_GS_NetPlayerCount() {

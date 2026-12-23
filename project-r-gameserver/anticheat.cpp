@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -26,10 +27,12 @@ constexpr int kBanThreshold = 170;
 constexpr int kMaxScore = 300;
 constexpr int kDecayPerMinute = 6;
 constexpr size_t kMaxReplayProtection = 4096;
+constexpr long long kAdminAuthTtlMs = 15LL * 60 * 1000;
 
 std::atomic<uint64_t> g_violations{0};
 std::mutex g_admin_mtx;
-std::unordered_set<std::string> g_whitelisted_admins;
+// Player account ID -> steady-clock expiry (ms) for an explicit admin session.
+std::unordered_map<std::string, long long> g_whitelisted_admins;
 
 std::string LowerCopy(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -37,10 +40,37 @@ std::string LowerCopy(std::string s) {
 }
 
 std::string GetEnvString(const char* name) {
-    char buf[256]{};
-    const DWORD len = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
-    if (len > 0 && len < static_cast<DWORD>(sizeof(buf))) return std::string(buf, len);
-    return "";
+    const DWORD needed = GetEnvironmentVariableA(name, nullptr, 0);
+    if (needed == 0 || needed > 64 * 1024) return "";
+    std::string out(needed, '\0');
+    const DWORD len = GetEnvironmentVariableA(name, out.data(), needed);
+    if (len == 0 || len >= needed) return "";
+    out.resize(len);
+    return out;
+}
+
+long long SteadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+bool IsValidAccountId(const std::string& raw) {
+    if (raw.empty() || raw.size() > 64) return false;
+    for (const unsigned char c : raw) {
+        if (!(std::isalnum(c) || c == '_' || c == '-' || c == '.')) return false;
+    }
+    return true;
+}
+
+bool IsAdminWhitelistedLocked(const std::string& player_id) {
+    auto it = g_whitelisted_admins.find(player_id);
+    if (it == g_whitelisted_admins.end()) return false;
+    if (it->second <= SteadyNowMs()) {
+        g_whitelisted_admins.erase(it);
+        return false;
+    }
+    return true;
 }
 
 // Keep in sync with projectr_anticheat.toml.
@@ -290,17 +320,35 @@ int ScoreOf(const std::vector<std::string>& flags) {
     return total;
 }
 
+std::string JsonEscape(const std::string& raw) {
+    std::ostringstream os;
+    for (const unsigned char c : raw) {
+        switch (c) {
+            case '"': os << "\\\""; break;
+            case '\\': os << "\\\\"; break;
+            case '\b': os << "\\b"; break;
+            case '\f': os << "\\f"; break;
+            case '\n': os << "\\n"; break;
+            case '\r': os << "\\r"; break;
+            case '\t': os << "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    static const char* kHex = "0123456789abcdef";
+                    os << "\\u00" << kHex[(c >> 4) & 0xF] << kHex[c & 0xF];
+                } else {
+                    os << static_cast<char>(c);
+                }
+        }
+    }
+    return os.str();
+}
+
 std::string IdsJson(const std::vector<std::string>& items) {
     std::ostringstream os;
     os << "[";
     for (size_t i = 0; i < items.size(); ++i) {
         if (i) os << ",";
-        os << "\"";
-        for (char c : items[i]) {
-            if (c == '"' || c == '\\') os << '\\';
-            if (static_cast<unsigned char>(c) >= 0x20) os << c;
-        }
-        os << "\"";
+        os << "\"" << JsonEscape(items[i]) << "\"";
     }
     os << "]";
     return os.str();
@@ -484,14 +532,17 @@ std::string ServerShield::TokenSecret() const {
 
 std::string ServerShield::IssueSessionToken(const std::string& account, const std::string& platform,
                                             long long now_unix, long long ttl_seconds) const {
+    const std::string secret = TokenSecret();
+    if (secret.empty()) return ""; // Fail closed: never sign with an empty key.
+    if (!IsValidAccountId(account)) return "";
     const ClientPlatform p = DetectPlatform(platform);
     const long long exp = now_unix + (ttl_seconds > 0 ? ttl_seconds : 300);
     std::ostringstream claims;
-    claims << "{\"v\":1,\"a\":\"" << account << "\",\"p\":\"" << PlatformId(p) << "\",\"i\":" << now_unix
+    claims << "{\"v\":1,\"a\":\"" << JsonEscape(account) << "\",\"p\":\"" << PlatformId(p) << "\",\"i\":" << now_unix
            << ",\"e\":" << exp << ",\"n\":\"" << Sha256Hex(account + ":" + std::to_string(now_unix)).substr(0, 16)
            << "\",\"m\":\"" << (UsesHeartbeatMode(p) ? "console" : "pc") << "\"}";
     const std::string payload = Base64UrlEncode(claims.str());
-    return payload + "." + HmacSha256Hex(TokenSecret(), payload);
+    return payload + "." + HmacSha256Hex(secret, payload);
 }
 
 bool ServerShield::VerifySessionToken(const std::string& token, const std::string& account,
@@ -501,11 +552,14 @@ bool ServerShield::VerifySessionToken(const std::string& token, const std::strin
         if (out_reason) *out_reason = why;
         return false;
     };
+    const std::string secret = TokenSecret();
+    if (secret.empty()) return fail("Session token secret is not configured.");
+    if (!IsValidAccountId(account)) return fail("Invalid account id.");
     const size_t dot = token.find('.');
     if (dot == std::string::npos) return fail("Malformed session token.");
     const std::string payload_b64 = token.substr(0, dot);
     const std::string sig_hex = token.substr(dot + 1);
-    const std::string expected = HmacSha256Hex(TokenSecret(), payload_b64);
+    const std::string expected = HmacSha256Hex(secret, payload_b64);
     if (!ConstantTimeEquals(sig_hex, expected)) return fail("Session token signature mismatch.");
     bool ok = false;
     const std::string payload = Base64UrlDecode(payload_b64, &ok);
@@ -534,12 +588,21 @@ ServerShield& ServerShield::Instance() {
     return inst;
 }
 
-bool ServerShield::AuthorizeAdminSecret(const std::string& secret) {
+bool ServerShield::VerifyAdminSecret(const std::string& secret) const {
     const std::string expected_secret = GetEnvString("PROJECTR_ADMIN_TOKEN");
-    if (secret.empty() || expected_secret.empty() || !ConstantTimeEquals(secret, expected_secret)) return false;
+    return !secret.empty() && !expected_secret.empty() && ConstantTimeEquals(secret, expected_secret);
+}
+
+bool ServerShield::AuthorizeAdminSecret(const std::string& player_id, const std::string& secret) {
+    if (!IsValidAccountId(player_id) || !VerifyAdminSecret(secret)) return false;
     std::lock_guard<std::mutex> lock(g_admin_mtx);
-    g_whitelisted_admins.insert("ProjectR_OfflineUser");
+    g_whitelisted_admins[player_id] = SteadyNowMs() + kAdminAuthTtlMs;
     return true;
+}
+
+void ServerShield::RevokeAdmin(const std::string& player_id) {
+    std::lock_guard<std::mutex> lock(g_admin_mtx);
+    g_whitelisted_admins.erase(player_id);
 }
 
 bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
@@ -548,10 +611,13 @@ bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
                                           double delta_seconds) {
     {
         std::lock_guard<std::mutex> lock(g_admin_mtx);
-        if (g_whitelisted_admins.contains(player_id)) return true;
+        if (IsAdminWhitelistedLocked(player_id)) return true;
     }
-    if (delta_seconds <= 0.0001) return true;
-    if (std::abs(next_pos.X) > 400000.0 || std::abs(next_pos.Y) > 400000.0 || std::abs(next_pos.Z) > 200000.0) {
+    if (!std::isfinite(delta_seconds) || delta_seconds <= 0.0001) return true;
+    const bool prev_finite = std::isfinite(prev_pos.X) && std::isfinite(prev_pos.Y) && std::isfinite(prev_pos.Z);
+    const bool next_finite = std::isfinite(next_pos.X) && std::isfinite(next_pos.Y) && std::isfinite(next_pos.Z);
+    if (!prev_finite || !next_finite || std::abs(next_pos.X) > 400000.0 || std::abs(next_pos.Y) > 400000.0 ||
+        std::abs(next_pos.Z) > 200000.0) {
         g_violations.fetch_add(1);
         return false;
     }
@@ -559,6 +625,10 @@ bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
     const double dy = next_pos.Y - prev_pos.Y;
     const double dz = next_pos.Z - prev_pos.Z;
     const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!std::isfinite(dist)) {
+        g_violations.fetch_add(1);
+        return false;
+    }
     if (dist > 20000.0) return true; // server-authoritative respawn / teleport step
     double limit = kMaxValidSpeedUnitsPerSec;
     const ClientPlatform platform = ClientPlatformOf(player_id);
@@ -568,7 +638,7 @@ bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
         limit *= 1.25;
     }
     const double speed = dist / delta_seconds;
-    if (speed > limit) {
+    if (!std::isfinite(speed) || speed > limit) {
         g_violations.fetch_add(1);
         return false;
     }
@@ -580,7 +650,7 @@ bool ServerShield::ValidateFireRate(const std::string& player_id,
                                     double min_weapon_interval) {
     {
         std::lock_guard<std::mutex> lock(g_admin_mtx);
-        if (g_whitelisted_admins.contains(player_id)) return true;
+        if (IsAdminWhitelistedLocked(player_id)) return true;
     }
     if (seconds_since_last_shot < 0.0 || min_weapon_interval <= 0.0) return true;
     if (seconds_since_last_shot + 1e-6 < min_weapon_interval * 0.6) {
@@ -623,15 +693,14 @@ HeartbeatVerdict ServerShield::EvaluateHeartbeat(const HeartbeatInput& input, lo
         return v;
     }
 
-    // 1. Signed session token.
-    const std::string secret = TokenSecret();
-    if (!input.SessionToken.empty()) {
+    // 1. Signed session token is required on every platform (fail closed).
+    if (input.SessionToken.empty()) {
+        v.TokenOk = false;
+        v.Flags.push_back("invalid_session_token");
+    } else {
         std::string reason;
         v.TokenOk = VerifySessionToken(input.SessionToken, input.AccountId, platform, now_unix_ms / 1000, &reason);
         if (!v.TokenOk) v.Flags.push_back("invalid_session_token");
-    } else if (console) {
-        v.TokenOk = false;
-        v.Flags.push_back("invalid_session_token");
     }
 
     // 2. Module inspection runs on every platform. Only names in
@@ -667,44 +736,53 @@ HeartbeatVerdict ServerShield::EvaluateHeartbeat(const HeartbeatInput& input, lo
             if (f == "launched") mult = std::max(mult, 2.0);
         }
         const double ax = input.Position.X, ay = input.Position.Y, az = input.Position.Z;
-        if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az) ||
-            std::abs(ax) > 600000.0 || std::abs(ay) > 600000.0 || std::abs(az) > 600000.0) {
+        const bool next_finite = std::isfinite(ax) && std::isfinite(ay) && std::isfinite(az);
+        const bool next_out_of_bounds = !next_finite || std::abs(ax) > 600000.0 || std::abs(ay) > 600000.0 || std::abs(az) > 600000.0;
+        if (next_out_of_bounds) {
             v.Flags.push_back("world_bounds");
         }
         if (!safe_flag && input.HasPrevPosition) {
-            const double dt_s = std::max(input.MoveDtSeconds, 0.02);
-            const double dx = input.Position.X - input.PrevPosition.X;
-            const double dy = input.Position.Y - input.PrevPosition.Y;
-            const double dz = input.Position.Z - input.PrevPosition.Z;
-            const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            const double vertical = std::abs(dz);
-            double speed_limit = kMaxValidSpeedUnitsPerSec * mult;
-            double spike_allowance = 0.0;
-            if (translation) {
-                speed_limit *= 1.08;
-                const double extra_s = std::max(0.0, (dt.RawTotalMs - dt.NormalizedTotalMs) / 1000.0);
-                spike_allowance = extra_s * speed_limit * 1.5;
-            } else if (dt.Samples >= 8 && dt.MedianMs > 0.0 && dt.SpikeCount == 0) {
-                if (dt.RawTotalMs > dt_s * 1000.0 * 1.45 + 250.0) v.Flags.push_back("time_desync");
-            }
-            const double allowed = speed_limit * dt_s + kSlackUnits + spike_allowance;
-            if (dist > allowed && dist > 1.0) {
-                const double ratio = dist / std::max(allowed, 1.0);
-                const bool spike_covered = dist <= speed_limit * dt_s + spike_allowance * 2.0 + kSlackUnits * 2.0;
-                if (!(translation && spike_covered)) {
-                    if (dist > kTeleportDistance) v.Flags.push_back("teleport");
-                    else v.Flags.push_back(ratio > 2.0 ? "movement_speed" : "movement_speed_light");
+            const ProjectR::UE::FVector& prev = input.PrevPosition;
+            const bool prev_finite = std::isfinite(prev.X) && std::isfinite(prev.Y) && std::isfinite(prev.Z);
+            const double raw_dt = input.MoveDtSeconds;
+            const double dt_s = (std::isfinite(raw_dt) && raw_dt > 0.02) ? raw_dt : 0.02;
+            if (!prev_finite || !next_finite) {
+                // NaN/Inf coordinates must never slip past the speed checks.
+                if (!next_out_of_bounds) v.Flags.push_back("world_bounds");
+            } else {
+                const double dx = input.Position.X - prev.X;
+                const double dy = input.Position.Y - prev.Y;
+                const double dz = input.Position.Z - prev.Z;
+                const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                const double vertical = std::abs(dz);
+                double speed_limit = kMaxValidSpeedUnitsPerSec * mult;
+                double spike_allowance = 0.0;
+                if (translation) {
+                    speed_limit *= 1.08;
+                    const double extra_s = std::max(0.0, (dt.RawTotalMs - dt.NormalizedTotalMs) / 1000.0);
+                    spike_allowance = extra_s * speed_limit * 1.5;
+                } else if (dt.Samples >= 8 && dt.MedianMs > 0.0 && dt.SpikeCount == 0) {
+                    if (dt.RawTotalMs > dt_s * 1000.0 * 1.45 + 250.0) v.Flags.push_back("time_desync");
                 }
-            }
-            const bool vertical_exempt = [&]() {
-                for (const std::string& raw_flag : input.MovementFlags) {
-                    const std::string f = LowerCopy(raw_flag);
-                    if (f == "launched" || f == "skydiving" || f == "grappling" || f == "vehicle") return true;
+                const double allowed = speed_limit * dt_s + kSlackUnits + spike_allowance;
+                if (std::isfinite(dist) && dist > allowed && dist > 1.0) {
+                    const double ratio = dist / std::max(allowed, 1.0);
+                    const bool spike_covered = dist <= speed_limit * dt_s + spike_allowance * 2.0 + kSlackUnits * 2.0;
+                    if (!(translation && spike_covered)) {
+                        if (dist > kTeleportDistance) v.Flags.push_back("teleport");
+                        else v.Flags.push_back(ratio > 2.0 ? "movement_speed" : "movement_speed_light");
+                    }
                 }
-                return false;
-            }();
-            if (!vertical_exempt && vertical > kMaxVerticalSpeed * mult * dt_s + kSlackUnits + spike_allowance && vertical > 1.0) {
-                v.Flags.push_back("vertical_launch");
+                const bool vertical_exempt = [&]() {
+                    for (const std::string& raw_flag : input.MovementFlags) {
+                        const std::string f = LowerCopy(raw_flag);
+                        if (f == "launched" || f == "skydiving" || f == "grappling" || f == "vehicle") return true;
+                    }
+                    return false;
+                }();
+                if (!vertical_exempt && vertical > kMaxVerticalSpeed * mult * dt_s + kSlackUnits + spike_allowance && vertical > 1.0) {
+                    v.Flags.push_back("vertical_launch");
+                }
             }
         }
     }
@@ -742,7 +820,7 @@ HeartbeatVerdict ServerShield::EvaluateHeartbeat(const HeartbeatInput& input, lo
         state.UpdatedMs = now_unix_ms;
         state.Platform = platform_id;
         state.Flags = v.Flags;
-        if (!v.TokenOk && (!input.SessionToken.empty() || console)) {
+        if (!v.TokenOk) {
             v.Allowed = false;
             v.Action = "reject";
             v.Message = "Session token rejected.";
@@ -762,10 +840,10 @@ HeartbeatVerdict ServerShield::EvaluateHeartbeat(const HeartbeatInput& input, lo
         state.Action = v.Action;
         v.Suspicion = state.Score;
         std::ostringstream json;
-        json << "{\"allowed\":" << (v.Allowed ? "true" : "false") << ",\"action\":\"" << v.Action
+        json << "{\"allowed\":" << (v.Allowed ? "true" : "false") << ",\"action\":\"" << JsonEscape(v.Action)
              << "\",\"suspicion\":" << v.Suspicion << ",\"delta\":" << v.Delta << ",\"flags\":" << IdsJson(v.Flags)
-             << ",\"exemptions\":" << IdsJson(v.Exemptions) << ",\"mode\":\"" << v.Mode << "\",\"platform\":\""
-             << platform_id << "\",\"normalizedDtMs\":" << v.NormalizedDtMs << ",\"spikeCount\":" << v.SpikeCount
+             << ",\"exemptions\":" << IdsJson(v.Exemptions) << ",\"mode\":\"" << JsonEscape(v.Mode) << "\",\"platform\":\""
+             << JsonEscape(platform_id) << "\",\"normalizedDtMs\":" << v.NormalizedDtMs << ",\"spikeCount\":" << v.SpikeCount
              << ",\"tokenOk\":" << (v.TokenOk ? "true" : "false") << "}";
         state.LastVerdictJson = json.str();
         g_scores[input.AccountId] = state;
@@ -781,8 +859,8 @@ std::string ServerShield::ScoresJson() const {
     for (const auto& kv : g_scores) {
         if (!first) os << ",";
         first = false;
-        os << "{\"accountId\":\"" << kv.first << "\",\"platform\":\"" << kv.second.Platform
-           << "\",\"score\":" << kv.second.Score << ",\"action\":\"" << kv.second.Action
+        os << "{\"accountId\":\"" << JsonEscape(kv.first) << "\",\"platform\":\"" << JsonEscape(kv.second.Platform)
+           << "\",\"score\":" << kv.second.Score << ",\"action\":\"" << JsonEscape(kv.second.Action)
            << "\",\"lastFlags\":" << IdsJson(kv.second.Flags) << "}";
     }
     os << "]";

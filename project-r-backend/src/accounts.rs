@@ -109,28 +109,36 @@ fn save_account(state: &AppState, account: &StoredAccount) -> Result<(), String>
         .kv_put(KvTable::Accounts, &account_key(&account.account_id), &json)
 }
 
-fn issue_session(state: &AppState, _account_id: &str) -> Result<(String, i64), String> {
+fn issue_session(state: &AppState, account_id: &str) -> Result<(String, i64), String> {
     let token = format!("projectr_session_{}", uuid::Uuid::new_v4());
     let expires_at = Utc::now().timestamp() + SESSION_TTL_SECS;
-    let mut tokens = state
-        .xmpp_access_tokens
-        .write()
-        .map_err(|_| "Session token registry is unavailable.".to_string())?;
-    let now = Utc::now().timestamp();
-    tokens.retain(|_, expiry| *expiry > now);
-    while tokens.len() >= 5000 {
-        let oldest = tokens
-            .iter()
-            .min_by_key(|(_, expiry)| **expiry)
-            .map(|(token, _)| token.clone());
-        match oldest {
-            Some(token) => {
-                tokens.remove(&token);
+    {
+        let mut tokens = state
+            .xmpp_access_tokens
+            .write()
+            .map_err(|_| "Session token registry is unavailable.".to_string())?;
+        let now = Utc::now().timestamp();
+        tokens.retain(|_, expiry| *expiry > now);
+        while tokens.len() >= 5000 {
+            let oldest = tokens
+                .iter()
+                .min_by_key(|(_, expiry)| **expiry)
+                .map(|(token, _)| token.clone());
+            match oldest {
+                Some(token) => {
+                    tokens.remove(&token);
+                }
+                None => break,
             }
-            None => break,
         }
+        tokens.insert(token.clone(), expires_at);
+        let mut owners = state
+            .token_owners
+            .write()
+            .map_err(|_| "Session token registry is unavailable.".to_string())?;
+        owners.retain(|tok, _| tokens.contains_key(tok));
+        owners.insert(token.clone(), account_id.trim().to_string());
     }
-    tokens.insert(token.clone(), expires_at);
     Ok((token, expires_at))
 }
 
@@ -409,7 +417,7 @@ pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response
     if let Some(object) = manifest.as_object_mut() {
         object.insert(
             "downloadAvailable".to_string(),
-            json!(using_local_archive && archive_path.is_file()),
+            json!(!using_local_archive || archive_path.is_file()),
         );
     }
     (StatusCode::OK, Json(manifest)).into_response()

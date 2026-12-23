@@ -52,7 +52,6 @@ pub struct BanEntry {
 
 pub struct ShieldRuntime {
     pub engine: ShieldEngine,
-    pub token_secret: Vec<u8>,
     pub registry: Arc<crate::registry::RegistryStore>,
     pub admin_token: String,
     pub bans: Mutex<HashMap<String, BanEntry>>,
@@ -118,7 +117,6 @@ impl ShieldRuntime {
         }
 
         let engine = ShieldEngine::new(ac_cfg, token_secret.as_bytes());
-        let token_secret_bytes = token_secret.as_bytes().to_vec();
 
         // Restore manual moderation bans saved in redb.
         let mut bans = HashMap::new();
@@ -133,7 +131,6 @@ impl ShieldRuntime {
 
         Arc::new(Self {
             engine,
-            token_secret: token_secret_bytes,
             registry,
             admin_token,
             bans: Mutex::new(bans),
@@ -316,6 +313,10 @@ fn valid_account_id(raw: &str) -> bool {
 
 /// `POST /api/projectr/shield/session` — issue a signed session token.
 /// Body: `{ "accountId": "...", "platform": "optional id or UA" }`.
+///
+/// The caller must prove ownership of `accountId` with either the admin bearer
+/// token (local operator/relay) or a live account session/OAuth token issued
+/// for that same account. Anonymous callers cannot mint tokens for any account.
 pub async fn post_session(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -331,6 +332,29 @@ pub async fn post_session(
         .to_string();
     if !valid_account_id(&account_id) {
         return api_error(StatusCode::BAD_REQUEST, "Invalid accountId.").into_response();
+    }
+    if !state.shield.is_admin(&headers, None) {
+        let Some(token) = crate::bearer_token(&headers) else {
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "Account session token or admin bearer token required.",
+            )
+            .into_response();
+        };
+        match crate::token_owner(&state, token) {
+            Some(owner) if owner.eq_ignore_ascii_case(&account_id) => {}
+            Some(_) => {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "Bearer token is not bound to this accountId.",
+                )
+                .into_response();
+            }
+            None => {
+                return api_error(StatusCode::UNAUTHORIZED, "Invalid or expired account session token.")
+                    .into_response();
+            }
+        }
     }
     if state.shield.is_banned(&account_id) {
         return api_error(StatusCode::FORBIDDEN, "Account is banned by ProjectR-Shield.").into_response();
@@ -370,14 +394,51 @@ pub async fn post_heartbeat(
             return api_error(StatusCode::BAD_REQUEST, format!("Invalid heartbeat JSON: {err}")).into_response()
         }
     };
-    if report.account_id.trim().is_empty() {
-        report.account_id = "ProjectR_OfflineUser".to_string();
+    report.account_id = report.account_id.trim().to_string();
+    if report.account_id.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "accountId is required.").into_response();
     }
     if !valid_account_id(&report.account_id) {
         return api_error(StatusCode::BAD_REQUEST, "Invalid accountId.").into_response();
     }
     if report.platform.trim().is_empty() {
         report.platform = detect_platform(&headers, None).id().to_string();
+    }
+    // A heartbeat can score and auto-ban an account, so the signed session
+    // token must verify for this exact account and platform before anything is
+    // recorded. Invalid or missing tokens are rejected without touching state.
+    let platform = Platform::detect(
+        &report.platform,
+        Platform::from_id(&report.platform).map(|_| report.platform.as_str()),
+    );
+    let now_unix = Utc::now().timestamp();
+    if report.session_token.trim().is_empty() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": "Signed session token required.",
+                "allowed": false,
+                "action": "reject",
+                "tokenOk": false
+            })),
+        )
+            .into_response();
+    }
+    if let Err(why) = state
+        .shield
+        .engine
+        .verify_token(&report.session_token, &report.account_id, platform, now_unix, false)
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": why,
+                "allowed": false,
+                "action": "reject",
+                "tokenOk": false
+            })),
+        )
+            .into_response();
     }
     let verdict = state.shield.record_heartbeat(&report);
     (StatusCode::OK, Json(json!(verdict))).into_response()

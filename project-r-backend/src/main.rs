@@ -20,7 +20,7 @@ mod social;
 mod stateful;
 mod xmpp;
 
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
@@ -56,6 +56,9 @@ struct AppState {
     store: Arc<VaultStore>,
     xmpp_tx: broadcast::Sender<String>,
     xmpp_access_tokens: Arc<RwLock<HashMap<String, i64>>>,
+    /// Account ID bound to each issued session/OAuth token. Used to prove
+    /// account ownership before issuing a signed shield session token.
+    token_owners: Arc<RwLock<HashMap<String, String>>>,
     active_build_version: Arc<RwLock<String>>,
     remote_launcher: Arc<RwLock<LauncherRemoteState>>,
     target_device: Arc<RwLock<TargetDevicePlatform>>,
@@ -96,28 +99,34 @@ fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
         .unwrap_or_else(|_| state.config.project.build_version.clone())
 }
 
-fn issue_access_token(state: &AppState) -> Result<(String, i64, String), String> {
+fn issue_access_token(state: &AppState, account_id: &str) -> Result<(String, i64, String), String> {
     let token = format!("projectr_token_{}", Uuid::new_v4());
     let expires_at = Utc::now() + chrono::Duration::hours(8);
     let expires_at_unix = expires_at.timestamp();
-    let mut tokens = state
-        .xmpp_access_tokens
-        .write()
-        .map_err(|_| "XMPP access-token registry is unavailable".to_string())?;
-    let now = Utc::now().timestamp();
-    tokens.retain(|_, expiry| *expiry > now);
-    while tokens.len() >= 5000 {
-        let oldest_token = tokens
-            .iter()
-            .min_by_key(|(_, expiry)| **expiry)
-            .map(|(token, _)| token.clone());
-        if let Some(oldest_token) = oldest_token {
-            tokens.remove(&oldest_token);
-        } else {
-            break;
+    {
+        let mut tokens = state
+            .xmpp_access_tokens
+            .write()
+            .map_err(|_| "XMPP access-token registry is unavailable".to_string())?;
+        let now = Utc::now().timestamp();
+        tokens.retain(|_, expiry| *expiry > now);
+        while tokens.len() >= 5000 {
+            let oldest_token = tokens
+                .iter()
+                .min_by_key(|(_, expiry)| **expiry)
+                .map(|(token, _)| token.clone());
+            if let Some(oldest_token) = oldest_token {
+                tokens.remove(&oldest_token);
+            } else {
+                break;
+            }
+        }
+        tokens.insert(token.clone(), expires_at_unix);
+        if let Ok(mut owners) = state.token_owners.write() {
+            owners.retain(|tok, _| tokens.contains_key(tok));
+            owners.insert(token.clone(), account_id.trim().to_string());
         }
     }
-    tokens.insert(token.clone(), expires_at_unix);
     Ok((token, expires_at_unix, expires_at.to_rfc3339()))
 }
 
@@ -129,6 +138,23 @@ fn access_token_expiry(state: &AppState, token: &str) -> Option<i64> {
         .get(token)
         .copied()
         .filter(|expires_at| *expires_at > Utc::now().timestamp())
+}
+
+/// Extract a bearer token from `Authorization: Bearer <token>`.
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = raw.split_once(char::is_whitespace)?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    (!token.is_empty()).then_some(token)
+}
+
+/// Return the lowercase account ID bound to a live session/OAuth token.
+pub(crate) fn token_owner(state: &AppState, token: &str) -> Option<String> {
+    access_token_expiry(state, token)?;
+    state.token_owners.read().ok()?.get(token).cloned()
 }
 
 fn api_error(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<serde_json::Value>) {
@@ -234,7 +260,7 @@ async fn oauth_token(State(state): State<Arc<AppState>>) -> axum::response::Resp
             vault
         });
 
-    let (access_token, expires_at_unix, expires_at) = match issue_access_token(&state) {
+    let (access_token, expires_at_unix, expires_at) = match issue_access_token(&state, &vault.account_id) {
         Ok(token) => token,
         Err(err) => {
             error!("[ProjectR-Backend] Failed to issue OAuth token: {err}");
@@ -864,20 +890,15 @@ fn portal_equip_account_id(raw: Option<&str>) -> Result<String, &'static str> {
 
 /// `POST /api/projectr/equip` — portal/Discord locker equip. Updates the backend
 /// Athena profile and sends an XMPP profile refresh so the live lobby updates.
-/// Local loopback callers (the portal and Discord bot on this machine) are
-/// trusted; remote callers must present the admin bearer token.
+/// Every caller, including local relays (portal and Discord bot), must present
+/// the admin bearer token. Loopback peer addresses are not treated as auth.
 async fn portal_equip(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(req): Json<PortalEquipRequest>,
 ) -> impl IntoResponse {
-    if !peer.ip().is_loopback() && !state.shield.is_admin(&headers, None) {
-        return api_error(
-            StatusCode::UNAUTHORIZED,
-            "Admin bearer token required for non-loopback equip requests.",
-        )
-        .into_response();
+    if !state.shield.is_admin(&headers, None) {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
     let Some(mcp_slot) = portal_slot_to_mcp_slot(&req.slot) else {
         return api_error(StatusCode::BAD_REQUEST, "Unknown loadout slot.").into_response();
@@ -2308,6 +2329,7 @@ async fn oauth_verify(
     else {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Token service unavailable");
     };
+    let account_id = token_owner(&state, token).unwrap_or_else(|| "ProjectR_OfflineUser".to_string());
     (
         StatusCode::OK,
         Json(json!({
@@ -2317,13 +2339,13 @@ async fn oauth_verify(
         "client_id": "projectr_client",
         "internal_client": true,
         "client_service": "fortnite",
-        "account_id": "ProjectR_OfflineUser",
+        "account_id": account_id,
         "expires_in": expires_at.saturating_sub(Utc::now().timestamp()),
         "expires_at": expires_at_string,
         "auth_method": "password",
         "display_name": "ProjectRUser",
         "app": "fortnite",
-        "in_app_id": "ProjectR_OfflineUser"
+        "in_app_id": account_id
         })),
     )
 }
@@ -2944,6 +2966,7 @@ async fn main() {
         store,
         xmpp_tx: xmpp_tx.clone(),
         xmpp_access_tokens: Arc::new(RwLock::new(HashMap::new())),
+        token_owners: Arc::new(RwLock::new(HashMap::new())),
         registry,
         social,
         shield,

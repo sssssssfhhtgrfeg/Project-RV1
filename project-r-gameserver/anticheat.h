@@ -95,7 +95,12 @@ class ServerShield {
 public:
     static ServerShield& Instance();
 
-    bool AuthorizeAdminSecret(const std::string& secret);
+    /// Check the configured admin token without granting any player bypass.
+    bool VerifyAdminSecret(const std::string& secret) const;
+    /// Grant a 15-minute movement/fire-rate bypass for one specific player ID.
+    /// The grant expires automatically and can be revoked explicitly.
+    bool AuthorizeAdminSecret(const std::string& player_id, const std::string& secret);
+    void RevokeAdmin(const std::string& player_id);
     bool ValidatePlayerMovement(const std::string& player_id,
                                 const ProjectR::UE::FVector& prev_pos,
                                 const ProjectR::UE::FVector& next_pos,

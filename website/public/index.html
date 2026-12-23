@@ -414,6 +414,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
               <p>Anti-cheat is back and shared across Windows, handhelds, Linux/Steam Deck, Apple Silicon, virtual machines, consoles, and mobile. It only reacts to cheat signals.</p>
               <ul>
                 <li>Flags injected cheat modules, impossible movement, fire-rate, packet, and inventory anomalies, and forged session tokens</li>
+                <li>Session tokens require proof of account ownership; heartbeats need a valid signed token, and portal/Discord equip needs <code>PROJECTR_ADMIN_TOKEN</code></li>
                 <li><strong>Never blocks</strong> an OS, hardware, handheld overlay, Wine/Proton/DXVK, CrossOver/GPTK, jailbreak, or VM/hypervisor</li>
                 <li>Configured in <code>ProjectR.toml</code> <code>[anticheat]</code> + <code>projectr_anticheat.toml</code>; disable with <code>enabled = false</code> or <code>PROJECTR_ANTICHEAT_ENABLED=0</code></li>
                 <li>Admin Anti-Cheat tab, heartbeat view, manual bans, and crash reports remain</li>
