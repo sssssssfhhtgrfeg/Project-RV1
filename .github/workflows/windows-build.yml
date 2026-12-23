@@ -381,6 +381,9 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
       - name: Download Windows bundle artifact
         uses: actions/download-artifact@v4
         with:
@@ -393,6 +396,18 @@ jobs:
           name: windows-release-exes
           path: release-assets/exes
 
+      - name: Extract easy install files
+        run: |
+          mkdir -p release-assets/easy
+          unzip -j -o release-assets/ProjectR-Windows-PC-Handheld.zip \
+            "ProjectR-Windows-PC-Handheld/Install-ProjectR.bat" \
+            "ProjectR-Windows-PC-Handheld/Launch-ProjectR.bat" \
+            "ProjectR-Windows-PC-Handheld/Install-ProjectR-Cert.bat" \
+            "ProjectR-Windows-PC-Handheld/install-root-ca.ps1" \
+            "ProjectR-Windows-PC-Handheld/ProjectR.toml" \
+            "ProjectR-Windows-PC-Handheld/WINDOWS-NOTES.md" \
+            -d release-assets/easy
+
       - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -403,18 +418,24 @@ jobs:
             echo "::error::No release tag was selected. Set the release_tag workflow input."
             exit 1
           fi
+          notes=".github/RELEASE-BODY.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::Missing release notes file $notes."
+            exit 1
+          fi
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            if ! gh release create "$tag" --verify-tag --title "Project R $tag" --generate-notes; then
-              gh release view "$tag" >/dev/null 2>&1 || { echo "::error::Could not create or find release $tag."; exit 1; }
-            fi
+            gh release create "$tag" --verify-tag --title "Project R $tag" --notes-file "$notes"
+          else
+            gh release edit "$tag" --notes-file "$notes"
           fi
           shopt -s nullglob
           zip="release-assets/ProjectR-Windows-PC-Handheld.zip"
           exes=(release-assets/exes/*)
-          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ]; then
-            echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]})."
+          easy=(release-assets/easy/*)
+          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ] || [ "${#easy[@]}" -lt 5 ]; then
+            echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]}, easy files: ${#easy[@]})."
             exit 1
           fi
-          files=("$zip" "${exes[@]}")
+          files=("$zip" "${exes[@]}" "${easy[@]}")
           gh release upload "$tag" "${files[@]}" --clobber
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"

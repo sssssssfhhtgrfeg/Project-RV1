@@ -2087,16 +2087,26 @@ export default function App() {
             <div className="pr-section-head">
               <div>
                 <h1>Downloads and setup</h1>
-                <p>Install scripts, local config, and release bundles. Game files are not included.</p>
+                <p>One-click Windows bundle, install scripts, local config, and release files. Game files are not included.</p>
               </div>
-              <a
-                className="pr-btn pr-btn-primary"
-                href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <Download size={15} /> GitHub Releases
-              </a>
+              <div className="pr-inline-actions">
+                <a
+                  className="pr-btn pr-btn-primary"
+                  href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Download size={15} /> Download Windows bundle
+                </a>
+                <a
+                  className="pr-btn pr-btn-ghost"
+                  href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  All releases
+                </a>
+              </div>
             </div>
 
             <div className="pr-grid pr-grid-3">
@@ -2115,7 +2125,8 @@ export default function App() {
               <article className="pr-card">
                 <div className="pr-card-head"><h2>Start here</h2></div>
                 <ol className="pr-steps">
-                  <li>Get the release bundle or build from source. See <code>README.md</code> and <code>BUILD-WINDOWS.md</code>.</li>
+                  <li>Download the Windows bundle above and extract it, or build from source. See <code>README.md</code> and <code>BUILD-WINDOWS.md</code>.</li>
+                  <li>Double-click <code>Install-ProjectR.bat</code> in the extracted bundle, or run <code>Launch-ProjectR.bat</code> in place.</li>
                   <li>Set your Fortnite build folder in <code>ProjectR.toml</code> or the launcher, then start a session.</li>
                   <li>Add or update build files. The launcher scans them before it starts the game.</li>
                   <li>Use this portal to edit the offline profile, browse cosmetics, or rotate the local shop.</li>
