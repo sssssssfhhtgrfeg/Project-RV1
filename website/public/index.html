@@ -47,6 +47,7 @@
           <a href="#ingame">In-game</a>
           <a href="#commands">Commands</a>
           <a href="#sandbox">Sandbox</a>
+          <a href="#download">Download</a>
           <a href="#setup">Setup</a>
           <a href="#limits">Limits</a>
           <a class="nav-cta" href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
@@ -66,8 +67,8 @@
               obtained game files.
             </p>
             <div class="actions">
-              <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Download releases</a>
-              <a class="btn" href="#todo">Things to do</a>
+              <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download Windows bundle</a>
+              <a class="btn" href="#download">Easy install</a>
               <a class="btn" href="#setup">Setup steps</a>
               <a class="btn btn-quiet" href="http://127.0.0.1:3000" target="_blank" rel="noopener noreferrer">Open local portal</a>
             </div>
@@ -86,6 +87,45 @@
             <div class="summary-row"><span>Item shop</span><strong>Daily 8 PM · PNG tiles · custom</strong></div>
             <div class="summary-row"><span>Discord bot</span><strong>20 slash commands</strong></div>
           </div>
+        </div>
+      </section>
+
+      <section class="section" id="download">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Easy install</p>
+            <h2>Download and play</h2>
+            <p class="section-lead">Download the Windows bundle, extract it, run the installer, then start the launcher. You supply your own legally obtained Fortnite build files.</p>
+          </div>
+          <div class="grid-3">
+            <article class="card">
+              <h3>1. Download the bundle</h3>
+              <p>Full Windows bundle with the launcher, backend, hook, game server, configs, and install scripts.</p>
+              <div class="actions">
+                <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download Windows zip</a>
+                <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">All releases</a>
+              </div>
+            </article>
+            <article class="card">
+              <h3>2. One-click setup files</h3>
+              <p>Extract the zip, then double-click <code>Install-ProjectR.bat</code>. It copies Project R to your user folder and adds shortcuts.</p>
+              <ul>
+                <li><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Install-ProjectR.bat" target="_blank" rel="noopener noreferrer">Install-ProjectR.bat</a></li>
+                <li><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Launch-ProjectR.bat" target="_blank" rel="noopener noreferrer">Launch-ProjectR.bat</a></li>
+                <li><a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR.toml" target="_blank" rel="noopener noreferrer">ProjectR.toml</a></li>
+                <li>Optional Root CA for the LAN HTTPS bridge: <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Install-ProjectR-Cert.bat" target="_blank" rel="noopener noreferrer">Install-ProjectR-Cert.bat</a> and <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/install-root-ca.ps1" target="_blank" rel="noopener noreferrer">install-root-ca.ps1</a> (current user, no admin prompt).</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>3. Play offline</h3>
+              <p>Open <code>ProjectR-Launcher.exe</code>, select <strong>Windows Desktop (x64)</strong>, choose your build folder, click <strong>Prepare &amp; Clone Client</strong>, then click <strong>Play Offline Session</strong>.</p>
+              <div class="actions">
+                <a class="btn" href="#todo">Things to do</a>
+                <a class="btn" href="#setup">Setup steps</a>
+              </div>
+            </article>
+          </div>
+          <p class="muted">No anti-cheat runs. Ports stay on loopback by default. The optional certificate is only for the LAN HTTPS bridge or browser trust.</p>
         </div>
       </section>
 
@@ -473,13 +513,14 @@
             <h2>Four steps</h2>
           </div>
           <ol class="steps">
-            <li><strong>Get the files.</strong> Download a bundle from GitHub Releases, or build it with <code>build_release.ps1</code> on Windows or <code>build_release.sh</code> on Linux/macOS.</li>
+            <li><strong>Get the files.</strong> <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download the Windows bundle</a>, or build it with <code>build_release.ps1</code> on Windows or <code>build_release.sh</code> on Linux/macOS.</li>
             <li><strong>Pick your build folder.</strong> Open the launcher Start Here tab, choose your legally obtained Fortnite build folder, and select a target device (including <strong>Virtual Machine</strong>). No anti-cheat runs.</li>
             <li><strong>Prepare and scan.</strong> Click Prepare and Clone Client. The launcher scans new build files and writes the auto-update manifest before the game starts.</li>
             <li><strong>Play offline and use the console.</strong> Click Play Offline Session. Open Console in the launcher or portal to queue a command. Stop the session when you finish.</li>
           </ol>
           <div class="actions">
-            <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+            <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download Windows bundle</a>
+            <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">All releases</a>
             <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
             <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/BUILD-WINDOWS.md" target="_blank" rel="noopener noreferrer">Windows build guide</a>
             <a class="btn btn-quiet" href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord ↗</a>

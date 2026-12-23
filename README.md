@@ -12,11 +12,13 @@ Project R runs local Fortnite builds offline. It has a Rust backend, a C++ game 
 
 **Links:** [Website](https://project-r-b6qqdc.freebuff.site) · [Discord](https://discord.gg/EU5dTS8aTf) · [GitHub](https://github.com/sssssssfhhtgrfeg/Project-RV1) · [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases)
 
+**Easy download:** [Windows bundle](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip) · [One-click installer](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Install-ProjectR.bat) · [Optional Root CA installer](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Install-ProjectR-Cert.bat) · [All releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases)
+
 **Local-only boundary:** The backend, portal, and admin API bind to `127.0.0.1` by default. Do not expose their ports to the public internet. The private-LAN bridge is for local devices only and must stay on a private IPv4 network.
 
 ## Quick start
 
-1. Get a bundle from [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases), or build one with `build_release.ps1` on Windows or `build_release.sh` on Linux/macOS. See [`BUILD-WINDOWS.md`](BUILD-WINDOWS.md) for full Windows build steps.
+1. Download the [Windows bundle](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip), or get all files from [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases). You can also build one with `build_release.ps1` on Windows or `build_release.sh` on Linux/macOS. See [`BUILD-WINDOWS.md`](BUILD-WINDOWS.md) for full Windows build steps.
 2. Start `ProjectR-Launcher`. The **Start Here** tab shows the task list and the new tools. Pick your legally obtained Fortnite build folder in **Play**, select a target device, and click **Prepare & Clone Client**.
 3. Click **Play Offline Session**. The launcher starts the backend, runs the pre-launch auto-update scan, starts the client with the required flags, and injects `ProjectR_Hook.dll` (and `ProjectR_GS.dll` when selected).
 4. Optional local portal: run `npm install`, then `npm run dev` and open `http://127.0.0.1:3000`. Copy `.env.example` to `.env` only if you use the Discord bot or OAuth features.
@@ -49,9 +51,9 @@ Select **Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox /
 
 Local loopback play on a regular Windows PC does not need a certificate. Install `ProjectR_RootCA.crt` only for the LAN HTTPS bridge, a console or phone through this PC, or browser trust.
 
-- In the Windows bundle, double-click `Install-ProjectR-Cert.bat`. It asks for Administrator rights, generates the Root CA if it is missing, imports it into `Cert:\LocalMachine\Root`, and prints the thumbprint.
-- Manual install in an Administrator PowerShell: `Import-Certificate -FilePath .\ProjectR_RootCA.crt -CertStoreLocation Cert:\LocalMachine\Root`.
-- Current user only: `powershell -ExecutionPolicy Bypass -File .\install-root-ca.ps1 -Scope CurrentUser`.
+- In the Windows bundle, double-click `Install-ProjectR-Cert.bat`. It installs the certificate for the current Windows user with **no Administrator prompt**, generates the Root CA if it is missing, imports it into `Cert:\CurrentUser\Root`, and prints the thumbprint.
+- Current user manual install: `powershell -ExecutionPolicy Bypass -File .\install-root-ca.ps1`.
+- All users, from an already elevated PowerShell only: `Import-Certificate -FilePath .\ProjectR_RootCA.crt -CertStoreLocation Cert:\LocalMachine\Root`.
 - Keep `ProjectR_RootCA.key` private on the host PC. Never share that key.
 
 ## When you load into Fortnite

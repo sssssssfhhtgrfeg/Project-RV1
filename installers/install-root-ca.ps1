@@ -1,11 +1,13 @@
 # Installs the Project R local Root CA (ProjectR_RootCA.crt) into the Windows
 # certificate store. Run it from the Windows bundle, or pass -CertPath.
 # Local loopback play does not need this. It is for the LAN HTTPS bridge.
+# Default Scope is CurrentUser, so it does not need Administrator rights and
+# does not open a UAC prompt. Use -Scope LocalMachine only from an already
+# elevated PowerShell window to trust the certificate for all Windows users.
 param(
     [string]$CertPath = "",
     [ValidateSet("LocalMachine", "CurrentUser")]
-    [string]$Scope = "LocalMachine",
-    [switch]$Elevated
+    [string]$Scope = "CurrentUser"
 )
 
 $ErrorActionPreference = "Stop"
@@ -94,18 +96,7 @@ function Find-RootCa {
 }
 
 if ($Scope -eq "LocalMachine" -and -not (Test-IsAdmin)) {
-    $certFile = Find-RootCa -Requested $CertPath
-    Write-Host "Administrator rights are needed for LocalMachine. Opening a UAC prompt..."
-    $argList = @(
-        "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
-        "-File", ('"' + $PSCommandPath + '"'),
-        "-Scope", "LocalMachine",
-        "-CertPath", ('"' + $certFile + '"'),
-        "-Elevated"
-    )
-    $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $argList -Wait -PassThru
-    exit $proc.ExitCode
+    throw "LocalMachine scope needs an Administrator PowerShell window. Run again without -Scope LocalMachine to install for the current user with no admin prompt."
 }
 
 $certFile = Find-RootCa -Requested $CertPath

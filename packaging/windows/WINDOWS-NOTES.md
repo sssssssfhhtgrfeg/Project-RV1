@@ -77,31 +77,30 @@ Local loopback play does not need the Root CA. Install it only if you use the
 LAN HTTPS bridge, a console or phone through this PC, or a browser with the
 local certificate.
 
-1. Double-click `Install-ProjectR-Cert.bat` in the bundle folder.
-2. Click **Yes** on the UAC prompt. The script asks for Administrator rights
-   because it writes to the machine certificate store.
-3. The script uses `ProjectR_RootCA.crt` from the bundle. If it is missing, it
+1. Double-click `Install-ProjectR-Cert.bat` in the bundle folder. It installs
+   for the current Windows user with **no Administrator prompt**.
+2. The script uses `ProjectR_RootCA.crt` from the bundle. If it is missing, it
    generates one with `ProjectR-Shield.exe gen-ca ProjectR_Data\bridge`.
-4. It imports the certificate into `Cert:\LocalMachine\Root` and prints the
+3. It imports the certificate into `Cert:\CurrentUser\Root` and prints the
    subject, thumbprint and expiry date.
 
-Manual install in an Administrator PowerShell:
+Manual install for the current user:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-root-ca.ps1
+```
+
+For all users, run this in a PowerShell window that is already Administrator:
 
 ```powershell
 Import-Certificate -FilePath .\ProjectR_RootCA.crt -CertStoreLocation Cert:\LocalMachine\Root
 ```
 
-Install for the current user only (no UAC prompt):
+Check or remove the certificate later (use `Cert:\LocalMachine\Root` for all users):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install-root-ca.ps1 -Scope CurrentUser
-```
-
-Check or remove the certificate later:
-
-```powershell
-Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like '*ProjectR*' }
-Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like '*ProjectR*' } | Remove-Item
+Get-ChildItem Cert:\CurrentUser\Root | Where-Object { $_.Subject -like '*ProjectR*' }
+Get-ChildItem Cert:\CurrentUser\Root | Where-Object { $_.Subject -like '*ProjectR*' } | Remove-Item
 ```
 
 Keep `ProjectR_RootCA.key` private on the host PC. Never copy that key to
