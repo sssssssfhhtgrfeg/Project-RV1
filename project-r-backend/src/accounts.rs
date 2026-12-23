@@ -1,0 +1,349 @@
+//! Local account registration/login for the unified desktop launcher, plus the
+//! auto-updater manifest endpoint (`GET /api/projectr/updates/manifest`).
+//!
+//! Accounts are stored in the universe database (`accounts` KV table) with a
+//! salted SHA-256 password hash. A successful login issues an opaque session
+//! token that is registered in the XMPP/party access-token registry, so the
+//! same token works for the launcher, XMPP WebSocket and game clients.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::registry::KvTable;
+use crate::{api_error, AppState};
+
+const KEY_PREFIX: &str = "account:";
+const SESSION_TTL_SECS: i64 = 8 * 3600;
+const MIN_PASSWORD_LEN: usize = 4;
+const MAX_PASSWORD_LEN: usize = 128;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredAccount {
+    account_id: String,
+    display_name: String,
+    password_salt: String,
+    password_hash: String,
+    created_at_unix: i64,
+    last_login_unix: i64,
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub fn validate_account_id(raw: &str) -> Result<String, String> {
+    let id = raw.trim();
+    if id.len() < 3 || id.len() > 48 {
+        return Err("Account id must be 3 to 48 characters.".to_string());
+    }
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return Err("Account id may only contain letters, digits, '_', '-' and '.'.".to_string());
+    }
+    Ok(id.to_string())
+}
+
+pub fn validate_password(password: &str) -> Result<(), String> {
+    if password.len() < MIN_PASSWORD_LEN {
+        return Err(format!("Password must have at least {MIN_PASSWORD_LEN} characters."));
+    }
+    if password.len() > MAX_PASSWORD_LEN {
+        return Err(format!("Password must have at most {MAX_PASSWORD_LEN} characters."));
+    }
+    Ok(())
+}
+
+/// Salted SHA-256 hex digest. Local loopback accounts only; the salt is a
+/// random UUID returned per account.
+pub fn hash_password(salt: &str, password: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(salt.as_bytes());
+    hasher.update(b":");
+    hasher.update(password.as_bytes());
+    to_hex(&hasher.finalize())
+}
+
+fn account_key(account_id: &str) -> String {
+    format!("{KEY_PREFIX}{}", account_id.trim().to_ascii_lowercase())
+}
+
+fn load_account(state: &AppState, account_id: &str) -> Result<Option<StoredAccount>, String> {
+    let Some(raw) = state.registry.kv_get(KvTable::Accounts, &account_key(account_id))? else {
+        return Ok(None);
+    };
+    serde_json::from_str::<StoredAccount>(&raw)
+        .map(Some)
+        .map_err(|e| format!("Corrupt stored account: {e}"))
+}
+
+fn save_account(state: &AppState, account: &StoredAccount) -> Result<(), String> {
+    let json = serde_json::to_string(account).map_err(|e| format!("Failed to serialize account: {e}"))?;
+    state
+        .registry
+        .kv_put(KvTable::Accounts, &account_key(&account.account_id), &json)
+}
+
+fn issue_session(state: &AppState, _account_id: &str) -> Result<(String, i64), String> {
+    let token = format!("projectr_session_{}", uuid::Uuid::new_v4());
+    let expires_at = Utc::now().timestamp() + SESSION_TTL_SECS;
+    let mut tokens = state
+        .xmpp_access_tokens
+        .write()
+        .map_err(|_| "Session token registry is unavailable.".to_string())?;
+    let now = Utc::now().timestamp();
+    tokens.retain(|_, expiry| *expiry > now);
+    while tokens.len() >= 5000 {
+        let oldest = tokens
+            .iter()
+            .min_by_key(|(_, expiry)| **expiry)
+            .map(|(token, _)| token.clone());
+        match oldest {
+            Some(token) => {
+                tokens.remove(&token);
+            }
+            None => break,
+        }
+    }
+    tokens.insert(token.clone(), expires_at);
+    Ok((token, expires_at))
+}
+
+fn parse_body(body: &Bytes) -> Value {
+    serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+}
+
+fn field<'a>(payload: &'a Value, names: &[&str]) -> &'a str {
+    for name in names {
+        if let Some(v) = payload.get(*name).and_then(|v| v.as_str()) {
+            return v;
+        }
+    }
+    ""
+}
+
+async fn account_response(state: &AppState, account_id: &str, display_name: &str, token: String, expires_at: i64) -> Response {
+    let vault = state
+        .store
+        .get_or_create_account(account_id, display_name)
+        .ok();
+    let vbucks = vault.as_ref().map(|v| v.vbucks).unwrap_or(0);
+    let display = vault
+        .as_ref()
+        .map(|v| v.display_name.clone())
+        .unwrap_or_else(|| display_name.to_string());
+    (
+        StatusCode::OK,
+        Json(json!({
+            "accountId": account_id,
+            "displayName": display,
+            "sessionToken": token,
+            "access_token": token,
+            "token_type": "bearer",
+            "expiresIn": SESSION_TTL_SECS,
+            "expiresAtUnix": expires_at,
+            "vbucks": vbucks,
+        })),
+    )
+        .into_response()
+}
+
+/// `POST /api/projectr/accounts/register` — `{accountId, displayName?, password}`.
+pub async fn post_register(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let payload = parse_body(&body);
+    let account_id = match validate_account_id(field(&payload, &["accountId", "account_id"])) {
+        Ok(id) => id,
+        Err(msg) => return api_error(StatusCode::BAD_REQUEST, msg).into_response(),
+    };
+    let password = field(&payload, &["password"]);
+    if let Err(msg) = validate_password(password) {
+        return api_error(StatusCode::BAD_REQUEST, msg).into_response();
+    }
+    let raw_display = field(&payload, &["displayName", "display_name"]).trim();
+    let display_name = if raw_display.is_empty() {
+        account_id.clone()
+    } else {
+        raw_display.chars().take(48).collect::<String>()
+    };
+    match load_account(&state, &account_id) {
+        Ok(Some(_)) => {
+            return api_error(StatusCode::CONFLICT, "Account already exists.").into_response();
+        }
+        Ok(None) => {}
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+    let salt = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().timestamp();
+    let stored = StoredAccount {
+        account_id: account_id.clone(),
+        display_name: display_name.clone(),
+        password_hash: hash_password(&salt, password),
+        password_salt: salt,
+        created_at_unix: now,
+        last_login_unix: 0,
+    };
+    if let Err(e) = save_account(&state, &stored) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    match issue_session(&state, &account_id) {
+        Ok((token, expires_at)) => account_response(&state, &account_id, &display_name, token, expires_at).await,
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+/// `POST /api/projectr/accounts/login` — `{accountId, password}`.
+pub async fn post_login(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let payload = parse_body(&body);
+    let account_id = field(&payload, &["accountId", "account_id"]).trim().to_string();
+    let password = field(&payload, &["password"]);
+    if account_id.is_empty() || password.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "Account id and password are required.").into_response();
+    }
+    let mut stored = match load_account(&state, &account_id) {
+        Ok(Some(account)) => account,
+        Ok(None) => return api_error(StatusCode::UNAUTHORIZED, "Account not found.").into_response(),
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let candidate = hash_password(&stored.password_salt, password);
+    if !constant_time_eq(&candidate, &stored.password_hash) {
+        return api_error(StatusCode::UNAUTHORIZED, "Invalid password.").into_response();
+    }
+    stored.last_login_unix = Utc::now().timestamp();
+    let _ = save_account(&state, &stored);
+    match issue_session(&state, &stored.account_id) {
+        Ok((token, expires_at)) => {
+            account_response(&state, &stored.account_id, &stored.display_name, token, expires_at).await
+        }
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+/// `GET /api/projectr/accounts` — admin-only account listing.
+pub async fn list_accounts(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !state
+        .shield
+        .is_admin(&headers, query.get("token").map(|s| s.as_str()))
+    {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
+    }
+    let mut accounts = Vec::new();
+    match state.registry.kv_list_prefix(KvTable::Accounts, KEY_PREFIX) {
+        Ok(entries) => {
+            for (_, raw) in entries {
+                if let Ok(account) = serde_json::from_str::<StoredAccount>(&raw) {
+                    accounts.push(json!({
+                        "accountId": account.account_id,
+                        "displayName": account.display_name,
+                        "createdAtUnix": account.created_at_unix,
+                        "lastLoginUnix": account.last_login_unix,
+                    }));
+                }
+            }
+        }
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+    (StatusCode::OK, Json(json!({ "accounts": accounts }))).into_response()
+}
+
+/// Builds the auto-updater manifest. `version` and `url` can be overridden with
+/// `PROJECTR_RELEASE_VERSION` / `PROJECTR_UPDATE_URL`; `PROJECTR_UPDATE_SHA256`
+/// and `PROJECTR_UPDATE_NOTES` fill the optional fields.
+pub fn build_update_manifest(version: &str, url: &str, sha256: &str, notes: &str) -> Value {
+    json!({
+        "version": version,
+        "notes": notes,
+        "url": url,
+        "download_url": url,
+        "sha256": sha256,
+        "channel": "stable",
+        "platform": "multi-platform",
+        "publishedAt": Utc::now().to_rfc3339(),
+    })
+}
+
+/// `GET /api/projectr/updates/manifest` — auto-updater manifest for the launcher.
+pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response {
+    let version = std::env::var("PROJECTR_RELEASE_VERSION")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let lan_ip = state
+        .lan_host_ip
+        .read()
+        .map(|ip| ip.clone())
+        .unwrap_or_else(|_| "127.0.0.1".to_string());
+    let default_url = format!(
+        "http://{}:{}/downloads/ProjectR-Windows-PC-Handheld.zip",
+        lan_ip, state.config.network.http_eos_port
+    );
+    let url = std::env::var("PROJECTR_UPDATE_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or(default_url);
+    let sha256 = std::env::var("PROJECTR_UPDATE_SHA256").unwrap_or_default();
+    let notes = std::env::var("PROJECTR_UPDATE_NOTES")
+        .unwrap_or_else(|_| "Project R release with cross-play, hardware scaling and launcher updates.".to_string());
+    (StatusCode::OK, Json(build_update_manifest(&version, &url, &sha256, &notes))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_account_ids() {
+        assert_eq!(validate_account_id("  Player_One ").unwrap(), "Player_One");
+        assert!(validate_account_id("ab").is_err());
+        assert!(validate_account_id("bad id").is_err());
+        assert!(validate_account_id("bad/id").is_err());
+    }
+
+    #[test]
+    fn password_hash_is_salted_and_deterministic() {
+        let a = hash_password("salt-a", "secret123");
+        let b = hash_password("salt-b", "secret123");
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, b);
+        assert_eq!(a, hash_password("salt-a", "secret123"));
+        assert!(constant_time_eq(&a, &hash_password("salt-a", "secret123")));
+        assert!(!constant_time_eq(&a, &b));
+        assert!(validate_password("123").is_err());
+        assert!(validate_password("1234").is_ok());
+    }
+
+    #[test]
+    fn manifest_has_launcher_fields() {
+        let m = build_update_manifest("0.31.40", "http://127.0.0.1:3551/downloads/a.zip", "abc", "notes");
+        assert_eq!(m["version"], "0.31.40");
+        assert_eq!(m["url"], "http://127.0.0.1:3551/downloads/a.zip");
+        assert_eq!(m["download_url"], "http://127.0.0.1:3551/downloads/a.zip");
+        assert_eq!(m["sha256"], "abc");
+        assert_eq!(m["notes"], "notes");
+    }
+}

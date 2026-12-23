@@ -1124,6 +1124,9 @@ bool ReflectionResolver::GetNameProperty(const UObject* obj, const std::string& 
 
 void ReflectionResolver::ProcessEvent(UObject* obj, UObject* function, void* params) const {
     if (!obj || !function || !ProcessEventAddr_) return;
+    // Track the active object/function for the crash handler before entering
+    // game code (GetObjectPath only performs safe reads).
+    RecordReflectionOperation(GetObjectPath(obj), GetObjectPath(function));
     using ProcessEventFn = void(__fastcall*)(UObject*, UObject*, void*);
     auto fn = reinterpret_cast<ProcessEventFn>(ProcessEventAddr_);
     fn(obj, function, params);
@@ -1149,6 +1152,7 @@ bool ReflectionResolver::ResolveFunctionParams(const UObject* function, std::vec
 bool ReflectionResolver::CallFunctionOn(UObject* obj, UObject* function, const std::vector<FunctionArg>& args,
                                         std::vector<uint8_t>* out_params) const {
     if (!obj || !function || !ProcessEventAddr_) return false;
+    RecordReflectionOperation(GetObjectPath(obj), GetObjectPath(function));
     std::vector<PropertyInfo> params;
     int32_t buffer_size = 0;
     ResolveFunctionParams(function, params, buffer_size, nullptr);
@@ -1218,6 +1222,20 @@ bool ReflectionResolver::CallFunction(UObject* obj, const std::string& function_
     UObject* fn = FindFunctionInternal(obj->ClassPrivate, function_name);
     if (!fn) return false;
     return CallFunctionOn(obj, fn, args, out_params);
+}
+
+namespace {
+thread_local ReflectionOperation g_last_reflection_op;
+}
+
+void RecordReflectionOperation(const std::string& object_path, const std::string& function_name) {
+    g_last_reflection_op.ObjectPath = object_path;
+    g_last_reflection_op.FunctionName = function_name;
+    ++g_last_reflection_op.Sequence;
+}
+
+ReflectionOperation GetLastReflectionOperation() {
+    return g_last_reflection_op;
 }
 
 } // namespace ProjectR::UE

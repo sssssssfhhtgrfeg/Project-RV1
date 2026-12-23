@@ -8,29 +8,26 @@
 
 # Project R (`OT1 – v44.10`)
 
+**Links:** [Public Website](https://project-r-b6qqdc.freebuff.site) · [Discord Community](https://discord.gg/EU5dTS8aTf) · [GitHub Repository](https://github.com/sssssssfhhtgrfeg/Project-RV1) · [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases) · [Release Notes](release-notes/v31.40-multiplatform.md)
+
 > **Local-only security boundary:** The web portal and backend bind to `127.0.0.1` only. Do not expose
 > their ports through a public tunnel or port-forwarding rule. The LAN console bridge, where explicitly
 > enabled, must remain restricted to private IPv4 networks and must not be used as an admin host.
 
 > **Public website:** [project-r-b6qqdc.freebuff.site](https://project-r-b6qqdc.freebuff.site) — landing page, 20-command explorer, hardware list, and setup steps. The site is static and holds no secrets or backend. Source lives in [`website/`](website/README.md). The portal and backend stay on `127.0.0.1`.
+>
+> **Community:** Join the Project R Discord server at [discord.gg/EU5dTS8aTf](https://discord.gg/EU5dTS8aTf) for help, bug reports, and build tips.
 
 ## Quick Start
 
 Project R does not include or download Fortnite game files. You must provide a legally obtained,
 locally stored Fortnite build that you are authorized to preserve and use.
 
-1. Install Node.js and Rust for the web/desktop tools you plan to run.
-2. Clone this repository and install web dependencies with `npm install`.
-3. Copy `.env.example` to `.env`, then set only the Discord credentials and secrets you intend to use.
-4. Run `npm run dev` to start the local web portal at `http://127.0.0.1:3000`.
-5. Open the launcher, select a supported local Fortnite build folder, and choose **Prepare & Clone Client**
-   before starting an offline session.
+1. **Host:** get the launcher running with [Section 1](#1-install--setup-all-platforms--easiest-path) (Windows, Linux, or Mac).
+2. **Launcher:** pick your local Fortnite build folder, click **Prepare & Clone Client**, choose a playlist, then click **Play Offline Session**.
+3. **Optional web portal and TypeScript Discord bot:** install Node.js, run `npm install`, copy `.env.example` to `.env` and set only the keys you use, then run `npm run dev` (`http://127.0.0.1:3000`). The Rust `ProjectR-Bot` needs `DISCORD_BOT_TOKEN` when you want slash commands.
 
-The `ProjectR-Launcher` can prepare the build, select a target device, configure the offline backend,
-manage the locker and V-Bucks vault, render locker images, configure Discord, and start or stop
-a local session. The Rust backend and bot provide the local EOS/XMPP, vault, locker, matchmaking,
-Discord, and shield services. These services remain loopback-only unless a private-LAN bridge is
-explicitly configured and validated for a console or handheld.
+The `ProjectR-Launcher` prepares the build, selects a target device, starts the offline backend, manages the locker and V-Bucks vault, renders locker images, and starts or stops a local session. The backend and bot stay loopback-only unless a private-LAN bridge is enabled for consoles and phones.
 
 Offline, single-player Fortnite preservation suite supporting **Online Test Alpha (`OT1`) through Current Season (`v44.10`, Fortnite Infinite S1)** across all supported hardware:
 - **Windows Desktop (`x64`)**
@@ -46,37 +43,83 @@ Offline, single-player Fortnite preservation suite supporting **Online Test Alph
 - **Jailbroken PS4** (PS4, PS4 Slim, PS4 Pro — GoldHEN fPKG)
 - **Jailbroken PS5** (PS5, PS5 Slim, PS5 Pro — `etaHEN` + `kstuff` + **Itemzflow** unpacked loose folder)
 - **Nintendo Switch** (Switch 1 / Switch Lite / Switch OLED homebrew with Atmosphere; Switch 2 profile ready for future homebrew)
-- **iOS (iPhone / iPad)** — Chapter 1 Season 3 (`v3.5`) patched `.ipa`, OTA manifest or USB sideload, Wi-Fi proxy + Root CA
-- **Android (APK — LAN Bridge)** — patched Fortnite Android `.apk` (`assets/UE4CommandLine.txt`), own-key re-sign, Wi-Fi or private Tailscale LAN Bridge
+- **iOS (iPhone / iPad)** — all supported builds (`OT1 – v44.10`): patched `.ipa`, OTA manifest or USB sideload, Wi-Fi proxy + Root CA (LAN Bridge bundle)
+- **Android (Phone / Tablet / Chromebook)** — all supported builds (`OT1 – v44.10`): patched `.apk` (`assets/UE4CommandLine.txt`), own-key re-sign, Wi-Fi or private Tailscale LAN Bridge bundle
 
 > **Security & Isolation:** Local gameplay traffic stays on loopback (`127.0.0.1`) or your private home LAN (`192.168.x.x` / `10.x.x.x`) when Console LAN Bridge mode is enabled. Your Admin Locker API (`127.0.0.1:3553`) always remains strictly local.
 
 ---
 
-## 1. Easy Install (Just Download & Run — No Setup Needed)
+## 1. Install & Setup (all platforms — easiest path)
 
-Go to the **Releases** page on GitHub (not *Code → Download ZIP*, which only has source files) and download the file for your device:
+### Step 0 — Get the bundles
+- **Option A — build them yourself (always works):**
+  - **Windows host:** install Rust (https://rustup.rs), Visual Studio 2022 C++ Build Tools (`v143`), and the .NET 10 SDK (optional, for Backport Studio). In PowerShell at the repo root:
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -LanIp 192.168.1.50
+    ```
+  - **Linux / macOS host:** install Rust, `zip`, `tar`, and `python3`. In the repo root:
+    ```bash
+    PROJECTR_LAN_IP=192.168.1.50 bash build_release.sh
+    ```
+  - `192.168.1.50` is your host's private LAN IP. Use `127.0.0.1` for a single-PC setup.
+- **Option B — download:** get the file for your platform from [GitHub Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases) (assets exist only after someone attaches the `dist/` files to a release).
+- Both options produce seven bundles in `dist\` (or `dist/`): `ProjectR-Windows-PC-Handheld.zip`, `ProjectR-Linux-SteamDeck.tar.gz`, `ProjectR-Mac-AppleSilicon.zip`, `ProjectR-Xbox-DevMode.zip`, `ProjectR-PS4-PS5-JB.zip`, `ProjectR-iOS-iPhone-iPad.zip`, `ProjectR-Android-APK.zip`.
+- **Important for Windows:** a Windows bundle built on Linux has **no `.exe` or `.dll` files** because they need Windows + MSVC. For real Windows play, run `build_release.ps1` on Windows (or copy the binaries from `release_bin\` into the bundle).
 
-- **Windows (PC, Gaming Laptop, ROG Ally / Legion Go / MSI Claw):**
-  Download **`ProjectR-Setup-Windows-x64.exe`** → double-click → click **Install** → click **Launch Project R**. *(Portable ZIP `ProjectR-Windows-x64.zip` is also available and includes double-click `Install-ProjectR.bat`.)*
-- **Mac (Apple Silicon M1–M6+ & Intel):**
-  Download **`ProjectR-macOS-Universal.tar.gz`** → extract it → double-click **`Install-ProjectR.command`**. It clears macOS warnings, puts Project R in Applications, and opens it.
-- **Linux Desktop & Steam Deck:**
-  Download **`ProjectR-Linux-x64.tar.gz`** → extract it → run **`./install-projectr.sh`**. It adds Project R to your app menu and launches it.
+### Windows PC, laptop, or handheld (x64)
+1. Extract `ProjectR-Windows-PC-Handheld.zip`.
+2. Double-click **`Install-ProjectR.bat`**. It copies Project R to `%LOCALAPPDATA%\Programs\Project R`, adds Desktop and Start Menu shortcuts, and starts the launcher. To run without installing, double-click **`Launch-ProjectR.bat`** instead.
+3. In the launcher: click **Browse** and pick your Fortnite build folder → **Auto-Detect Version** → keep Target Device **Windows Desktop (x64)** (or **Windows Handheld** for ROG Ally / Legion Go / MSI Claw) → **Prepare & Clone Client**.
+4. Pick a playlist and bot count, then click **Play Offline Session**. Right-click `ProjectR-Launcher.exe` and choose **Run as administrator** if DLL injection or port binding fails.
+5. Admin dashboard: `http://127.0.0.1:3553/admin`. The token is `PROJECTR_ADMIN_TOKEN`, or the `pr_admin_...` token printed once in the backend log.
+6. Optional self-test from the bundle or installed folder: `.\ProjectR-E2E.exe --e2e-test --offline` and `.\ProjectR-Launcher.exe --mock-verify`.
 
-Once Project R opens: **pick your Fortnite build folder → click Play**. Everything (`ProjectR.toml`, shortcuts, Discord Client ID, and `ProjectR_Data/`) is already set up automatically.
+### Linux desktop and Steam Deck (Proton)
+1. Extract and enter the folder:
+   ```bash
+   tar -xzf ProjectR-Linux-SteamDeck.tar.gz
+   cd ProjectR-Linux-SteamDeck
+   chmod +x *.sh ProjectR-* 2>/dev/null || true
+   ```
+2. Run `./install-projectr.sh` (copies to `~/.local/share/ProjectR`, adds an app-menu entry, starts the launcher when present) or run `./launch-steamdeck.sh` directly in the folder.
+3. In the launcher: set Target Device to **Linux Desktop (Ubuntu, Fedora, Arch, Mint, Pop!_OS)** or **Steam Deck / Linux Handheld (SteamOS)**, pick your build folder, click **Prepare & Clone Client**, then **Play Offline Session**.
+4. In Steam: add `FortniteClient-Win64-Shipping.exe` as a Non-Steam Game with **Proton Experimental** or **GE-Proton**. Copy the `WINEDLLOVERRIDES=...` line that `launch-steamdeck.sh` prints into **Properties → Launch Options**.
+5. Put `ProjectR_Hook.dll` and `ProjectR_GS.dll` (from the Windows bundle) next to the game's Win64 exe inside the Proton prefix.
+
+### Mac (Apple Silicon, CrossOver / GPTK)
+1. Extract `ProjectR-Mac-AppleSilicon.zip` and run `./Install-ProjectR.command` (or use the files in the folder directly).
+2. Start the backend: run `ProjectR-Backend` if it is in the folder. If it is missing (a zip built on Linux/Windows has scripts only), build it on the Mac with `cargo build --release --workspace` and copy `target/release/ProjectR-*` into the folder, or run the backend on another LAN machine and set `PROJECTR_BACKEND_URL=http://<lan-ip>:3551`.
+3. Create a CrossOver or GPTK bottle named `ProjectR`, then patch it:
+   ```bash
+   ./patch-crossover-bottle.sh --bottle "$HOME/Library/Application Support/CrossOver/Bottles/ProjectR"
+   ```
+4. Launch the game: `./launch-crossover.sh "/path/to/FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe"`. If you build the launcher on macOS, run `./ProjectR-Launcher` and pick **Mac** as the target device.
+
+### iOS, Android, Xbox, PS4 / PS5, Switch
+1. Start the backend on your PC, Mac, Linux machine, or Chromebook. In `ProjectR.toml` (or the launcher) set `lan_bridge_enabled = true` and `lan_host_ip` to the host's private IP, then click **Play Offline Session** to start the LAN bridge.
+2. Follow the numbered steps in the bundle guide: `INSTALL-IOS.md`, `INSTALL-ANDROID.md`, `DEV-MODE-GUIDE.md`, `INSTALL-PS4-PS5-JB.md`, or Tutorial 13 for Switch below.
+3. iOS and Android work with every supported build (`OT1 – v44.10`): run `python3 patch_ios_ipa.py <in.ipa> <out.ipa> <version>` or `python3 patch_android_apk.py <in.apk> <out.apk> <version>`, then sign with your own certificate or key.
+
+> **Windows fixes in this release:** `build_release.ps1` now builds `ProjectR_Hook.dll` and `ProjectR-Launcher.exe` by default, copies `Install-ProjectR.bat`, `ProjectR-E2E.exe`, and the Backport helper when present, and lists missing files clearly. The Visual Studio solution now includes `ProjectR-E2E`. `Install-ProjectR.bat` and `Launch-ProjectR.bat` are inside the bundle, use CRLF line endings, and print clear steps when a binary is missing. See [section 7.8](#78-release-packaging-build_releasesh-build_releaseps1).
 
 ---
 
 ## 2. Building from Source (Optional)
 
 ### Windows (`x86_64-pc-windows-msvc`)
-Requires **Rust**, **.NET 10 SDK**, and **Visual Studio C++ Build Tools (`v143`)**:
+Requires **Rust** (MSVC toolchain), **Visual Studio 2022 C++ Build Tools (`v143`)**, and the **.NET 10 SDK** (optional, for Backport Studio):
 ```powershell
+# 1. Rust binaries and ProjectR_Hook.dll (cdylib)
 cargo build --release --workspace
-dotnet publish project-r-backporter/project-r-backporter.csproj -c Release -r win-x64 --self-contained false -o dist/backporter
-msbuild project-r-gameserver/project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64
-.\target\release\ProjectR-Launcher.exe --e2e-test --mock-verify
+# 2. ProjectR_GS.dll and ProjectR-E2E.exe in project-r-gameserver\x64\Release\
+msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64
+# 3. Optional Backport Studio helper next to the launcher
+dotnet publish project-r-backporter\project-r-backporter.csproj -c Release -r win-x64 --self-contained false -o target\release
+# 4. Build all seven bundles into dist\ (reuses the binaries above)
+powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -SkipRust -LanIp 192.168.1.50
+# 5. Check the result
+.\target\release\ProjectR-Launcher.exe --mock-verify
 ```
 
 ### Linux Desktop & Steam Deck (`x86_64-unknown-linux-gnu`)
@@ -107,7 +150,7 @@ cargo build --release --workspace --target aarch64-apple-darwin
 
 ### Tutorial 1: Windows Desktop (`x64`)
 1. Have an archived Fortnite PC build (`OT1 – v44.10`) on disk with `FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe`.
-2. Right-click `ProjectR-Launcher.exe` → **Run as Administrator**.
+2. Extract `ProjectR-Windows-PC-Handheld.zip` and double-click `Install-ProjectR.bat` (or `Launch-ProjectR.bat` to run in place). Right-click `ProjectR-Launcher.exe` → **Run as Administrator**.
 3. In **Play & Setup**:
    - Click **Browse** (or paste your Fortnite folder path) and click **Auto-Detect Version**.
    - Set **Target Device** to **Windows Desktop (x64)**.
@@ -136,10 +179,7 @@ cargo build --release --workspace --target aarch64-apple-darwin
 
 ### Tutorial 4: Linux Desktop (Ubuntu, Fedora, Arch, Mint, Pop!_OS)
 Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **natively**, while running the `Win64` Fortnite client on loopback (`127.0.0.1:3551`) via **Proton** or **Wine/Lutris**:
-1. Extract `ProjectR-Linux-x64.tar.gz` into `~/Applications/ProjectR/` and mark the binaries executable:
-   ```bash
-   chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot
-   ```
+1. Extract `ProjectR-Linux-SteamDeck.tar.gz`, enter the folder, and run `./install-projectr.sh` (or `chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot launch-steamdeck.sh`).
 2. Set `target_device = "linux_desktop"` in `ProjectR.toml` (or pick **Linux Desktop** inside `./ProjectR-Launcher`) and start `./ProjectR-Backend` (or click **Play Offline Session** inside `./ProjectR-Launcher` to start backend + bot on `127.0.0.1:3551`).
 3. Click **Export Device Config** to generate `ProjectR_Data/Devices/linux_desktop/DefaultEngine.ini` and `GameUserSettings.ini`.
 4. Copy both `.ini` files into your Fortnite build folder under `FortniteGame/Config/DefaultEngine.ini` and your Wine/Proton prefix's `AppData/Local/FortniteGame/Saved_ProjectR_*/Config/WindowsClient/GameUserSettings.ini`.
@@ -153,7 +193,7 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 ---
 
 ### Tutorial 5: Steam Deck & Linux Handhelds (SteamOS / Bazzite)
-1. Switch to **Desktop Mode**, extract `ProjectR-Linux-x64.tar.gz` to `~/ProjectR/`, and run `chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot`.
+1. Switch to **Desktop Mode**, extract `ProjectR-Linux-SteamDeck.tar.gz`, enter the folder, and run `chmod +x *.sh ProjectR-* && ./install-projectr.sh` (or `./launch-steamdeck.sh` directly).
 2. Start `./ProjectR-Launcher`, set **Target Device → Steam Deck / Linux Handheld (SteamOS)**, and click **Export Device Config** (writes a `1280x720` `60 FPS` DX11 Performance `GameUserSettings.ini` + `DefaultEngine.ini`).
 3. Copy `DefaultEngine.ini` into `FortniteGame/Config/DefaultEngine.ini`.
 4. Add `FortniteClient-Win64-Shipping.exe` to Steam, set Compatibility to **Proton Experimental / GE-Proton**, and paste the offline launch flags (`-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_TYPE=epic -epicportal -skippatchcheck -nossl -NOSSLPINNING`).
@@ -162,12 +202,8 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 ---
 
 ### Tutorial 6: Mac (Apple Silicon M1–M6+ & Intel macOS)
-1. Extract `ProjectR-macOS-Universal.tar.gz` into `~/Applications/ProjectR/` and clear macOS quarantine if needed:
-   ```bash
-   xattr -cr ~/Applications/ProjectR
-   chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot
-   ```
-2. Run `./ProjectR-Launcher`, choose **Target Device → Mac (Apple M1–M6+ & Intel macOS)**, select your Fortnite build folder, and click **Prepare & Clone Client**.
+1. Extract `ProjectR-Mac-AppleSilicon.zip` and run `./Install-ProjectR.command`. It copies the files to `~/Applications/Project R`, clears the macOS quarantine flag, and marks binaries and scripts executable. If the bundle has no native `ProjectR-Backend` (a zip built on Linux/Windows has scripts only), build it on the Mac with `cargo build --release --workspace` and copy `target/release/ProjectR-*` into the folder, or run the backend on another LAN machine and set `PROJECTR_BACKEND_URL=http://<lan-ip>:3551`.
+2. Start the backend (`./ProjectR-Backend`), then run `./patch-crossover-bottle.sh --bottle "$HOME/Library/Application Support/CrossOver/Bottles/ProjectR"` and `./launch-crossover.sh "/path/to/FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe"`. If you build the launcher on macOS, run `./ProjectR-Launcher` instead, choose **Target Device → Mac (Apple M1–M6+ & Intel macOS)**, select your Fortnite build folder, and click **Prepare & Clone Client**.
    - **Native Mac build** (up to `v13.40`): the launcher detects `FortniteGame/Binaries/Mac/FortniteClient-Mac-Shipping.app/Contents/MacOS/FortniteClient-Mac-Shipping`. Copy `DefaultEngine.ini` and `GameUserSettings.ini` into the build's `FortniteGame/Saved/Config/MacClient/`, then click **Play Offline Session** to launch it.
    - **Win64 build**: copy `ProjectR_Data/Devices/mac_apple/DefaultEngine.ini` into `FortniteGame/Config/DefaultEngine.ini` and launch `FortniteClient-Win64-Shipping.exe` in **CrossOver / Whisky / Apple Game Porting Toolkit (GPTK)** (enable **D3DMetal** + **MSync**) with `-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_TYPE=epic -epicportal -skippatchcheck -nossl -NOSSLPINNING`.
 
@@ -208,21 +244,21 @@ Linux runs `ProjectR-Backend`, `ProjectR-Launcher`, and `ProjectR-Bot` **nativel
 
 ---
 
-### Tutorial 9: iOS (iPhone / iPad — Chapter 1 Season 3, `v3.5`)
-1. Use a **decrypted** Chapter 1 Season 3 (`v3.5`) `.ipa`. Encrypted App Store `.ipa` files crash immediately when sideloaded.
-2. Patch `Payload/FortniteClient.app/ue4commandline.txt` inside the archive: append `-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING`, then save the file and re-sign the `.ipa` with your own certificate. You can also run the bundled script:
+### Tutorial 9: iOS (iPhone / iPad — all supported builds, `OT1 – v44.10`)
+1. Use a **decrypted** `.ipa` for your build version (any supported build `OT1 – v44.10`; Chapter 1 Season 3 `v3.5` is the common example). Encrypted App Store `.ipa` files crash immediately when sideloaded.
+2. Patch `Payload/FortniteClient.app/ue4commandline.txt` inside the archive: append `-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=<version>`, then save the file and re-sign the `.ipa` with your own certificate. You can also run the bundled script (pass your build version as the third argument):
    ```bash
-   python3 installers/patch_ios_ipa.py Fortnite-3.5-decrypted.ipa ProjectR-3.5.ipa
+   python3 installers/patch_ios_ipa.py Fortnite-3.5-decrypted.ipa ProjectR-iOS-3.5.ipa 3.5
    ```
-3. On your host PC/Mac/Linux machine, set `target_device = "ios_ch1_s3"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP (e.g. `192.168.1.50`). Select **iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)** in `ProjectR-Launcher`, click **Export Device Config**, and click **Play Offline Session**. This writes `DefaultEngine.ini`, `GameUserSettings.ini`, `ue4commandline.txt`, `manifest.plist`, and `patch_ios_ipa.py` into `ProjectR_Data/Devices/ios_ch1_s3/` and starts the LAN Bridge on `:3551` (HTTP) and `:3552` (XMPP).
+3. On your host PC/Mac/Linux machine, set `target_device = "ios_ch1_s3"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP (e.g. `192.168.1.50`). Select **iOS (iPhone / iPad — all builds OT1–44.10, LAN Bridge)** in `ProjectR-Launcher`, click **Export Device Config**, and click **Play Offline Session**. This writes `DefaultEngine.ini`, `GameUserSettings.ini`, `ue4commandline.txt`, `manifest.plist`, and `patch_ios_ipa.py` into `ProjectR_Data/Devices/ios_ch1_s3/` and starts the LAN Bridge on `:3551` (HTTP) and `:3552` (XMPP). The prebuilt bundle `ProjectR-iOS-iPhone-iPad.zip` (with `ProjectR_RootCA.crt`, `ios-proxy.json`, `hosts.txt`, the patch script, and `INSTALL-IOS.md`) is in `dist/` after `build_release.sh`.
 4. **Redirect iOS traffic:** on the iPhone/iPad, set the Wi-Fi HTTP Proxy to your host and redirect Epic domains to your host's Proxy/DNS rules (Surge, Shadowrocket, or a LAN proxy). Because `v3.5` predates the stricter SSL pinning of `v14.00`, a proxy + Root CA works without a `.dylib` patch.
 5. Generate a Root CA once and install it on the device:
    ```bash
    openssl req -x509 -newkey rsa:2048 -nodes -keyout projectr-ca.key -out projectr-root-ca.crt -days 3650 -subj "/CN=Project R Root CA"
    ```
    On iOS: **Settings → General → VPN & Device Management** to install the profile, then **Settings → General → About → Certificate Trust Settings** to enable full trust.
-6. **Host the `.ipa`:** put `ProjectR-3.5.ipa` and `projectr-root-ca.crt` in the portal `ios-dist/` folder (ignored by Git). Set `IOS_PUBLIC_BASE_URL` to your public HTTPS origin in `.env` and start the portal. The portal publishes `/api/ios/manifest.plist` and the download links shown in the **iPhone & iPad** card.
-7. **Install:** tap **Install on iOS (OTA)** in the portal (needs an Apple Developer/Enterprise-signed `.ipa`), or sideload the direct `.ipa` with Sideloadly, AltStore, SideStore, or from the launcher button / `ideviceinstaller -i ProjectR-3.5.ipa`. The launcher **Sideload .ipa over USB** button calls `ideviceinstaller` when it is installed.
+6. **Host the `.ipa`:** put `ProjectR-iOS-3.5.ipa` (or your version) and `projectr-root-ca.crt` in the portal `ios-dist/` folder (ignored by Git). Set `IOS_PUBLIC_BASE_URL` to your public HTTPS origin in `.env` and start the portal. The portal publishes `/api/ios/manifest.plist` and the download links shown in the **iPhone & iPad** card.
+7. **Install:** tap **Install on iOS (OTA)** in the portal (needs an Apple Developer/Enterprise-signed `.ipa`), or sideload the direct `.ipa` with Sideloadly, AltStore, SideStore, or from the launcher button / `ideviceinstaller -i ProjectR-iOS-3.5.ipa`. The launcher **Sideload .ipa over USB** button calls `ideviceinstaller` when it is installed.
 
 ### Tutorial 10: Always-On Backend (Chromebook Off)
 The backend must run on a device that stays on. To keep your Chromebook off, run the backend on a small always-on Ubuntu server and connect the iPhone to it through a private Tailscale network. Project R binds only to the server's Tailscale address, so no game port is open to the internet.
@@ -237,9 +273,9 @@ The backend must run on a device that stays on. To keep your Chromebook off, run
 5. On the iPhone, install **Tailscale** from the App Store and sign in with the same account. Turn the VPN on when you play.
 6. Use the printed Tailscale IP instead of the Chromebook IP everywhere in the iPhone setup: the `McpUrl` / `XmppServerUrl` values and your proxy rules. The Chromebook is no longer needed.
 
-### Tutorial 11: Android (APK — LAN Bridge)
-1. Use a Fortnite Android `.apk` that matches a supported version (for example `v5.41`, `v7.40`, `v8.51`, `v10.40`, `v12.61`, `v14.60`, or `v17.50`).
-2. On your host PC/Mac/Linux machine, set `target_device = "android"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP (or a Tailscale `100.x` address). Click **Export Device Config**, then **Play Offline Session**. This runs the LAN Bridge on `:3551` (HTTP) and `:3552` (XMPP) and writes `UE4CommandLine.txt`, `DefaultEngine.ini`, `GameUserSettings.ini`, and `patch_android_apk.py` into `ProjectR_Data/Devices/android/`.
+### Tutorial 11: Android (Phone / Tablet / Chromebook — all supported builds, LAN Bridge)
+1. Use a Fortnite Android `.apk` for any supported build (`OT1 – v44.10`; `v5.41`, `v7.40`, `v8.51`, `v10.40`, `v12.61`, `v14.60`, and `v17.50` are common examples).
+2. On your host PC/Mac/Linux machine, set `target_device = "android"`, `lan_bridge_enabled = true`, and `lan_host_ip` to your host LAN IP (or a Tailscale `100.x` address). Click **Export Device Config**, then **Play Offline Session**. This runs the LAN Bridge on `:3551` (HTTP) and `:3552` (XMPP) and writes `UE4CommandLine.txt`, `DefaultEngine.ini`, `GameUserSettings.ini`, and `patch_android_apk.py` into `ProjectR_Data/Devices/android/`. The prebuilt bundle `ProjectR-Android-APK.zip` (with `ProjectR_RootCA.crt`, `android-proxy.json`, `hosts.txt`, the patch script, and `INSTALL-ANDROID.md`) is in `dist/` after `build_release.sh`.
 3. Patch the APK. The script adds `assets/UE4CommandLine.txt` with the offline launch flags and removes the old signatures:
    ```bash
    python3 installers/patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk 5.41
@@ -252,7 +288,7 @@ The backend must run on a device that stays on. To keep your Chromebook off, run
 5. Uninstall any old Fortnite app (the signing key changes), then install `ProjectR-Fortnite-signed.apk`. Keep the phone on the same Wi-Fi as the host, or put both on a private Tailscale network. Open Fortnite while the LAN Bridge is running.
 
 ### Tutorial 12: Workstation Hardware (Desktop & Laptop)
-1. Use the native Windows x64 or Linux x64 binaries (`ProjectR-Setup-Windows-x64.exe` / `ProjectR-Windows-x64.zip` or `ProjectR-Linux-x64.tar.gz`).
+1. Use the native Windows x64 or Linux x64 bundles (`ProjectR-Windows-PC-Handheld.zip` or `ProjectR-Linux-SteamDeck.tar.gz`).
 2. In `ProjectR-Launcher`, choose **Workstation Desktop** (`workstation_desktop`, 3840×2160 DX12, 240 FPS limit) or **Workstation Laptop** (`workstation_laptop`, 2560×1600 DX12, 165 FPS limit), browse to your Fortnite build folder, and click **Prepare & Clone Client**.
 3. Click **Play Offline Session**. The backend listens on `127.0.0.1:3551` / `:3552`. On Linux, start `./ProjectR-Backend` and launch the client through Proton with the offline flags.
 
@@ -264,9 +300,12 @@ The backend must run on a device that stays on. To keep your Chromebook off, run
 
 ### Current Limitations (Read This)
 - **Real-game testing:** this repository cannot launch Fortnite or real console builds. Code checks and backend tests can pass, but zero Unreal Engine crashes on real hardware cannot be guaranteed. Test each build yourself.
-- **Creative mode:** the launcher can start the Creative playlist (`Playlist_PlaygroundV2`) and the backend counts Creative playtime rewards, but current Fortnite Creative (UEFN islands, Discovery, on-island devices, Phoning tool) is a live-service system and is not implemented here.
-- **AI, bosses, NPCs, and vendors:** `ProjectR_GS` has only a simple bot-fill placeholder (count and marker positions). It does not reproduce Fortnite boss AI, talking NPCs, or gold-bar vendors. That logic lives in the game's own server code and assets.
-- **Console modding:** jailbreak and homebrew availability depends on your firmware, hardware revision, and modchip. PS4/PS5 `fPKG`/loose-folder steps and Switch homebrew steps are guides, not tested installers.
+- **Creative mode:** the backend stores islands and favorites (`creative.rs`), the game server grants the Creative Phone, loads playsets, tracks placed actors/devices and saves islands (`creative.{h,cpp}`), and Creative playtime rewards work. Live UEFN islands, Discovery services and on-island device scripting are not reproduced.
+- **AI, bosses, NPCs, and vendors:** `bots.{h,cpp}`, `npcs.{h,cpp}` and `stw.{h,cpp}` implement bot/boss spawning, combat AI, 30 service NPCs, hireable followers, Gold-Bar vendors, hero abilities, husk waves and the Mythic Storm King through runtime reflection. These modules pass stub compilation and an offline smoke test, but they are best-effort reflection code and are not validated inside a real Fortnite process.
+- **Console modding:** jailbreak and homebrew availability depends on your firmware, hardware revision, and modchip. PS4/PS5 `fPKG`/loose-folder steps, the reference ELF URL redirector and Switch homebrew steps are guides or reference payloads, not tested installers.
+- **Windows redirect DLL name:** the native Windows redirector is the existing `ProjectR_Hook.dll` (SSL-pinning/EOS bypass plus HTTP/HTTPS/XMPP redirection). No separate `ProjectR-Client.dll` binary is shipped.
+- **Console heartbeat upload:** Console Heartbeat Mode and the signed-token checks exist in both Rust and C++. The C++ game server accepts heartbeat reports and validates tokens locally through its exports; a real console telemetry uplink still has to call `/api/projectr/shield/heartbeat` from the client or a relay.
+- **iOS and Android:** both targets accept all supported builds (`OT1 – v44.10`) in the launcher, config export, bundle builder, bridge plans, and Shield (mobile heartbeat mode, platform ids `ios` and `android`). The bundles contain configuration, the Root CA, patch scripts, and guides. No Apple-signed `.ipa` or signed `.apk` is included, and neither target was tested on a real phone or tablet.
 
 ---
 
@@ -278,7 +317,7 @@ The backend must run on a device that stays on. To keep your Chromebook off, run
 | **Admin Locker** | Switch between **Unlock All** & **Progression Mode**, set Golden Peely / Scratched 8-Ball %, edit V-Bucks, reset Refund Tickets, grant Template IDs |
 | **ProjectR-ShopAI** | View or force-rotate the 24-hour AI Item Shop catalog |
 | **Backport Studio** | Downgrade retail cosmetics & Kicks from `Paks` into `ProjectR_Data\~mods` |
-| **Security (Shield)** | Verify loopback isolation & apply admin secret (`projectr_v31_40_admin_secret`) |
+| **Security (Shield)** | Verify loopback isolation & apply admin secret (`PROJECTR_ADMIN_TOKEN`, or the legacy `projectr_v31_40_admin_secret`) |
 
 ---
 
@@ -327,6 +366,14 @@ To use Discord Rich Presence, inspect/edit **Locker & Stats** from Discord or th
 
 > **Bot experience:** The TypeScript bot and the Rust `ProjectR-Bot` share the same 20 commands. Every response has an **Open Web Portal** button and a footer. Error messages are visible only to the user who ran the command. `/search` replies privately and can take a few seconds on first use while it builds the cosmetic index. The Rust bot reads `PROJECTR_PORTAL_URL` for the portal button (default `http://127.0.0.1:3000`). **Bot Fill** is a placeholder bot count; it does not run real Creative or NPC AI.
 
+### If the bot is offline (fix and checks)
+- **What was wrong:** the `/platform` command description (103 characters) and its `host_ip` option description (136 characters) were longer than Discord's 100-character limit. Discord rejected the whole command sync with HTTP 400, so the bot showed no slash commands. Both descriptions are fixed in the Rust bot and the TypeScript portal bot, and a Rust unit test now checks every command against Discord's limits (name, description length, option order, choices).
+- **Set the token.** `ProjectR-Bot` (or `npm run dev` for the portal bot) needs `DISCORD_BOT_TOKEN`. Without it the bot now prints `DISCORD_BOT_TOKEN is not set. The slash-command gateway stays offline...` and still runs Rich Presence and its status server on `127.0.0.1:3554`.
+- **Restart and read the log.** A healthy Rust bot prints `Registered 20 Discord slash commands.` and then `Discord Bot Gateway connected and ONLINE.` Gateway close code `4004` means a bad token; `4014` means refused intents. Both are logged with a hint.
+- **Invite the bot correctly.** The invite must include the `bot` and `applications.commands` scopes (`/api/bot/invite-url` on the portal builds the link). Global commands can take up to an hour to appear in Discord after a sync; restarting the Discord app refreshes the list.
+- **Check status.** Rust bot: `curl http://127.0.0.1:3554/` (or open it in a browser) shows `discordConnected`, `discordGatewayOnline`, and `registeredCommands`. Portal: `/api/bot/config` shows `hasBotToken` and `gatewayStatus`.
+- **Still stuck?** Run `ProjectR-Bot --once` for a one-line backend/IPC check, then restart the bot or the portal. Ask in the [Discord server](https://discord.gg/EU5dTS8aTf) with the bot log lines.
+
 ## 6. Universe Stack — Multiplayer, Friends/Party, Custom Matches, STW, Creative, Metaverse
 
 Project R now ships a shared cross-build universe layer on top of the Rust backend and the C++ game server (`project-r-gameserver/ProjectR_GS.dll`).
@@ -335,7 +382,7 @@ Project R now ships a shared cross-build universe layer on top of the Rust backe
 - `project-r-shared/src/universe.rs` — curated catalog for every mode family (OT/Chapter 1 through Chapter 7+, LTMs, Creative, STW, Lego, Festival, Rocket Racing, Ballistic), era detection, playlist classifier and merge logic.
 - `registry.rs` — merges the catalog with playlists/assets discovered by the game server. Endpoints: `GET /api/projectr/playlists`, `GET /api/projectr/playlists/:id/rules`, `GET /api/projectr/registry/summary`, `POST /api/projectr/registry/discovered`; `enabled_features` now lists the active build's playlists.
 - `social.rs` + `xmpp.rs` — friends, presence, blocklist, recent players, Party V1/V2 (`/party/api/v1/Fortnite/*`), party invites/ready/emote/squad/playlist/chat. Built-in XMPP stanza server (SASL auth, bind/session, roster, presence, message relay) and XMPP notifications (`com.epicgames.social.party.notification.v0.*`).
-- `matches.rs` — custom matches with host commands (`!start`, `!kick`, `!storm 1-12`, `!gravity 0.1-5`, `!give WID_…`, `!bots 0-99`, `!end`), plus matchmaking ticket/session endpoints that map `customKey` to the dedicated game server.
+- `matches.rs` — custom matches with host commands (`!start`, `!kick`, `!storm 1-12`, `!gravity 0.1-5`, `!give WID_…`, `!bots 0-99`, `!event <name>`, `!end`), plus matchmaking ticket/session endpoints that map `customKey` to the dedicated game server. `!end` now releases the orchestrator server and clears the active event.
 - `creative.rs` — Discovery v1/v2/v3 and Creative surfaces (era-aware), favorites, history, island save/load (`/fortnite/api/game/v2/creative/island/:code/save|load`) stored in redb + JSON on disk.
 - `campaign.rs` — Save the World profile (heroes, survivors, defenders, schematics, backpack/storage, Storm Shield zones, Ventures, expeditions, power level) with mission completion, crafting, venture claims and expedition endpoints.
 - `passes.rs` — Battle Pass, OG Pass, Music Pass and LEGO Pass tracks (10,000 XP per tier, 100 tiers), tier claims and Gold Bars. Match rewards now grant XP to all four passes.
@@ -356,8 +403,92 @@ All universe data lives in `ProjectR_Data/project_r_universe.redb`.
 - `dllmain.cpp` — DLL exports: `ProjectR_GS_Init`, `Shutdown`, `SetPlaylist`, `SetBuildVersion`, `SetBotCount`, `ApplyHostCommand`, `RescanUniverse`, `PushDiscovery`, `DiscoveryJson`, `AuthorizeAdmin`, `NetPlayerCount`.
 
 ### Environment variables (game server)
-`PROJECTR_FORTNITE_DIR` (mounted build directory for asset scan), `PROJECTR_PLAYLIST`, `PROJECTR_BUILD_VERSION`, `PROJECTR_BOT_FILL`, `PROJECTR_MATCH_KEY`, `PROJECTR_CREATIVE_ISLAND`, `PROJECTR_ADMIN_SECRET`.
+`PROJECTR_FORTNITE_DIR` (mounted build directory for asset scan), `PROJECTR_PLAYLIST`, `PROJECTR_BUILD_VERSION`, `PROJECTR_BOT_FILL`, `PROJECTR_MATCH_KEY`, `PROJECTR_CREATIVE_ISLAND`, `PROJECTR_ADMIN_SECRET`, `PROJECTR_UDP_PORT`, `PROJECTR_CUSTOM_KEY`, `PROJECTR_SHIELD_SECRET`, `PROJECTR_CRASH_LOG_DIR`, `PROJECTR_PERF_PROFILE`, `PROJECTR_TICK_RATE`, `PROJECTR_CULL_DISTANCE`, `PROJECTR_AI_HZ`, `PROJECTR_HARDWARE_CORES`.
 
 ### Verification status
-- Rust: `cargo check`, `cargo test -p project-r-shared -p project-r-backend`, `cargo check -p project-r-discord` pass.
-- C++: every `.cpp` file and the full DLL link were syntax-checked with g++ 20 against Win32 stub headers, and an offline smoke harness exercised playlist rules, host commands, bots, modern gameplay, metaverse modes, STW endgame, Creative save/load and the UDP session state machine. **MSVC was not available in this environment, so the DLL was not compiled with MSBuild/`v143` and was not loaded into a real Fortnite client.** Runtime reflection pattern offsets, NetDriver hook invocation and live engine calls must be validated on a Windows machine with the matching Fortnite build.
+See [Verification Status (this release)](#8-verification-status-this-release) at the end of this document.
+
+---
+
+## 7. Production Systems — Shield, Hardware Scaling, Orchestrator, Launcher, Admin, Events/Shop, Crash Handler & E2E
+
+### 7.1 ProjectR-Shield and the platform bridge (`project-r-shield/`, `projectr_anticheat.toml`)
+- **Platforms:** `windows_pc`, `windows_handheld`, `linux_steam_deck`, `mac_apple_silicon`, `xbox_one`, `xbox_series`, `ps4`, `ps5`, `ios`, `android`. Detection uses the platform id or the User-Agent (for example `iPhone`/`iPad`/`iOS` or `Android`/`Dalvik`).
+- **PC mode:** module inspection plus heartbeat checks. **Heartbeat Mode (Xbox UWP/GDK, PS4/PS5, iOS, Android):** no Windows PE module list is expected. The server validates a signed session token and checks movement physics, combat traces, packet/bandwidth rates, inventory mutations and build/edit rates. Mobile clients use the same heartbeat mode, so they never get flagged for missing Windows module lists.
+- **Translation-layer exemptions:** Linux/Wine/Proton whitelists `winegstreamer`, `wine64-preloader`, `dxvk`/`d3d11.so`/`dxgi.so`, `vkd3d-proton`, `gamescope`, `mangohud`, `vkbasalt`, `steam-runtime` and related libraries. macOS/CrossOver/GPTK/Rosetta whitelists `libMoltenVK`, `D3DMetal`, `wine64-preloader`, `crossover`, `gptk`, `rosetta` and related libraries. Windows handheld vendor overlays (Armoury Crate, Legion Zone, MSI Center, Game Bar, overlay renderers) are exempted; blocked tools (Cheat Engine, debuggers, injectors) still score 200.
+- **Frame-time normalization:** Mac/CrossOver spikes are clamped at `median × 5 + 60 ms` with an extra movement-spike allowance; non-translation hosts clamp at `median × 3 + 25 ms`. A real speedhack, teleport, vertical launch or world-bounds jump still flags.
+- **Scoring (`projectr_anticheat.toml`):** kick at 100, ban at 170, max 300, decay 6 points per minute. Token TTL is 300 seconds.
+- **Signed tokens:** `base64url(JSON {v,a,p,i,e,n,m}) + "." + hex(HMAC-SHA256(secret, payload))`. The Rust backend and C++ `ServerShield::IssueSessionToken` / `VerifySessionToken` use the same format. The key is `PROJECTR_SHIELD_SECRET` when set; otherwise both sides use the shared local constant `projectr_local_shield_secret_v1`. Session-stage token checks enforce nonce replay protection; heartbeat reuses the same token.
+- **Bridge (`platform_bridge.rs`):** generates a local Root CA and per-host leaf certificates with `rcgen`, answers DNS A queries for Epic domains (`*.ol.epicgames.com`, `*.epicgames.dev`, ...) and terminates TLS toward the Rust backend on 3551/3552/3553. `build_connection_plan()` returns per-target plans and environment (`WINEDLLOVERRIDES`, `PROJECTR_SHIELD_PLATFORM`, DNS overrides, launch arguments, steps) for `windows_pc_handheld`, `linux_steam_deck`, `mac_apple_silicon`, `xbox_dev_mode`, `ps4_ps5_jb`, `ios` and `android`.
+  - **Windows PC and handhelds (ROG Ally, Legion Go, MSI Claw):** the native runtime redirector is the existing `ProjectR_Hook.dll` (SSL-pinning/EOS bypass, HTTP/HTTPS/XMPP redirection) injected by the launcher; `ProjectR_GS.dll` is injected alongside it. No separate `ProjectR-Client.dll` binary exists.
+  - **Linux / Steam Deck / Proton:** launch with `WINEDLLOVERRIDES="ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b"` (written into the bundle script).
+  - **Apple Silicon Mac (CrossOver / GPTK / Rosetta 2):** bundle sets bottle environment, installs the Root CA and launches through the CrossOver/GPTK script.
+  - **Xbox Dev Mode and PS4/PS5:** bundle provides `ProjectR_RootCA.crt`, bridge hosts/proxy configuration and setup guides. `tools/ps-payload/url_redirector.c` is a reference Orbis/Prospero ELF payload for URL redirect; it builds and passes an x86_64 host self-test, and has no firmware offsets.
+  - **iOS (iPhone / iPad) and Android:** bundle provides `ProjectR_RootCA.crt`, `ios-proxy.json` / `android-proxy.json`, `hosts.txt`, the `.ipa`/`.apk` patch script, example command-line files, and `INSTALL-IOS.md` / `INSTALL-ANDROID.md`. Both accept all supported builds (`OT1 – v44.10`) and use Shield mobile heartbeat mode (`ios`, `android`).
+- **Rust CLI:** `ProjectR-Shield verify-config`, `gen-ca <dir>`, `plan <target> [--lan-ip]`, `hosts`, `bridge`.
+- **HTTP API:** `POST /api/projectr/shield/session`, `POST /api/projectr/shield/heartbeat`, `GET /api/projectr/shield/scores`, `POST /api/projectr/shield/crash`, `GET /api/projectr/shield/crashes` (admin), `POST /api/projectr/shield/ban` (admin), `DELETE /api/projectr/shield/ban/:account_id` (admin), `GET /api/projectr/bridge/{plans,plan/:platform,rootca.crt,hosts,status}`.
+
+### 7.2 Hardware-adaptive scaling (`hardware_scaler.{h,cpp}`, `gameserver_net.cpp`, `gamemodes.cpp`)
+- **Tiers:** `mobile` (30 Hz, cull 100,000, AI 8 Hz, NPC 5 Hz, 48 actors; iOS, Android), `low_end_handheld` (30 Hz, cull 120,000, AI 10 Hz, NPC 6 Hz, 64 actors), `legacy_console` (30 Hz, 150,000, 10 Hz, 8 Hz, 80 actors; PS4, Xbox One, Steam Deck/Linux), `current_console` (45 Hz, 200,000, 15 Hz, 10 Hz, 120 actors; PS5, Xbox Series), `desktop` (60 Hz, 300,000, 20 Hz, 12 Hz, 200 actors), `high_end` (60 Hz, 400,000, 30 Hz, 16 Hz, 256 actors; 16+ CPU cores or explicit profile).
+- **Active-player scaling:** 20+ players scales tick/cull/AI by 0.92, 40+ by 0.80, 64+ by 0.65 (tick multiplier 0.67 and AI/NPC multiplier 0.60 below 0.75); tick rate never drops under 20 Hz.
+- **Session sync:** clients send their platform id on the optional 4th Hello line; the lowest tier in the session caps the profile. `BroadcastState()` applies `NetCullDistanceSquared`, always replicates same-team actors, sorts by distance and caps the actor list at `MaxReplicatedActors`.
+- **Server loop:** `TickLoop()` uses the effective tick rate. Bot and NPC updates run on cadence accumulators. Creative/Party Royale 15-minute rewards count elapsed seconds instead of raw ticks.
+- **Environment variables:** `PROJECTR_PERF_PROFILE` (`auto`, `mobile`, `low_end_handheld`, `legacy_console`, `current_console`, `desktop`, `high_end`), `PROJECTR_TICK_RATE`, `PROJECTR_CULL_DISTANCE`, `PROJECTR_AI_HZ`, `PROJECTR_HARDWARE_CORES`. Matching defaults live in `[performance]` of `ProjectR.toml`.
+
+### 7.3 Multi-match headless orchestrator (`orchestrator.rs`)
+- Spawns one `FortniteClient-Win64-Shipping.exe -nullrhi -nosound` per active match or `customKey` on a probed free UDP port from 7777 upward, with `PROJECTR_UDP_PORT`, playlist, match key, shield secret and admin token in its environment and a per-key log file.
+- Health loop checks child processes, restarts crashed servers up to 2 times, and releases the process on `!end`, match finish or admin delete.
+- Endpoints: `GET /api/projectr/orchestrator/status`, `GET /api/projectr/orchestrator/servers`, `POST /api/projectr/orchestrator/spawn` (admin), `DELETE /api/projectr/orchestrator/servers/:key` (admin). Settings live in `[orchestrator]` of `ProjectR.toml`.
+
+### 7.4 Unified desktop launcher (`project-r-launcher/`)
+- Rust `eframe`/`egui` GUI. Tabs: Play & Setup, Account, Admin Locker, ProjectR-ShopAI, Backport Studio, Security (Shield).
+- Multi-build folder detection (one level under the chosen roots, versions `OT1` through `44.10`), isolated launch argument `-saveddirsuffix=ProjectR`, automatic `ProjectR_Hook.dll` / `ProjectR_GS.dll` injection on Windows, local account registration/login, and an auto-updater using a configurable manifest URL (`PROJECTR_UPDATE_MANIFEST_URL`, default `http://127.0.0.1:3551/api/projectr/updates/manifest`).
+- Run `ProjectR-Launcher --mock-verify` for the non-GUI backend verification pass. Details: [`project-r-launcher/README-launcher.md`](project-r-launcher/README-launcher.md).
+
+### 7.5 Web admin and moderation dashboard (`/admin`)
+- Single-file embedded HTML/JS page served at `/admin` (HTTP port and admin port). Protected by an admin bearer token: set `PROJECTR_ADMIN_TOKEN`, or the backend generates `pr_admin_<random>` on first start, logs it once and stores it in the redb `runtime_meta` table.
+- Tabs: Overview, Servers, Players (platform icons), Anti-Cheat (live suspicion scores, heartbeats, crash reports), Replays (`.prdemo` canvas viewer), Bans, Grants, Events, Shop/Quests. Polls every 3 seconds.
+- APIs: `GET /admin/api/overview`, `POST /admin/api/grant` (V-Bucks delta/setVbucks, cosmetic grant into the Athena profile), plus the shield, event, shop, replay and orchestrator endpoints above.
+
+### 7.6 Live events, shop rotation, quests and replays
+- **Events:** 18 event ids shared by `events.rs` and `events.cpp`: `storm_surge`, `supply_drop`, `meteor_shower`, `gold_rush`, `zero_point`, `doomsday`, `galactus`, `travis_scott`, `rift_tour`, `collision`, `fracture`, `the_end`, `butter_barn`, `device`, `sky_fire`, `ice_storm`, `kamehameha`, `star_wars`. Hosts trigger them in-game with `!event <id or name>`; the server broadcasts `Event\n<name>\n<ok>` on the control channel. Modifiers adjust gravity, storm phase/radius, storm end, granted weapons or Gold Bars; periodic pulses keep mutators active; events expire after their duration. Reflected live-event actor spawning is best-effort and only runs when a real world exists.
+- **Shop and quests:** background scheduler ticks every 15 seconds; at 00:00 UTC it rotates the Item Shop, generates 4 daily quests and 5 weekly quests (ISO week) in redb, and quest progress advances from match rewards and playtime. APIs: `GET /api/projectr/shop/rotation/status`, `POST /api/projectr/shop/rotation/tick` (admin; `{"force":true}` or `{"at":"<RFC3339>"}` for deterministic tests), `GET /api/projectr/quests/:account_id`, `POST /api/projectr/quests/:account_id/progress`.
+- **Replays:** `.prdemo` JSON (`format: "prdemo/1"`, players, frames with `players` map and `events`) in the redb `replays` table. APIs: `POST /api/projectr/replays`, `GET /api/projectr/replays`, `GET /api/projectr/replays/:id`, `DELETE /api/projectr/replays/:id` (admin). A `prdemo-example` replay is seeded at startup.
+- **Accounts and manifest:** `POST /api/projectr/accounts/register`, `POST /api/projectr/accounts/login`, `GET /api/projectr/accounts` (admin), `GET /api/projectr/updates/manifest` (`version`, `notes`, `url`/`download_url`, `sha256`, overridable with `PROJECTR_RELEASE_VERSION`, `PROJECTR_UPDATE_URL`, `PROJECTR_UPDATE_SHA256`, `PROJECTR_UPDATE_NOTES`).
+
+### 7.7 Crash handler and `--e2e-test` runner (`crash_handler.{h,cpp}`, `e2e_test.{h,cpp}`, `e2e_main.cpp`)
+- **VEH:** `AddVectoredExceptionHandler` intercepts access violations, divide-by-zero, stack overflow, illegal instruction, stack buffer overrun, bounds and in-page errors. Reports include exception code/reason, fault address, pid/tid, stack frames (`RtlCaptureStackBackTrace`) and the active `UObject`/`UFunction` last executed through `ProcessEvent`/`CallFunctionOn` (tracked per thread in `ue_reflection.cpp`). The log file `ProjectR_GS_crash_<pid>_<tick>.log` is written to `PROJECTR_CRASH_LOG_DIR` (or the working directory) and the JSON report is POSTed to `/api/projectr/shield/crash`, where it is listed for admins on `/admin`.
+- **DLL exports added:** `ProjectR_GS_TriggerEvent`, `ProjectR_GS_EndEvent`, `ProjectR_GS_ActiveEventJson`, `ProjectR_GS_EventsCatalogJson`, `ProjectR_GS_PerformanceJson`, `ProjectR_GS_SetActivePlayerCount`, `ProjectR_GS_LastCrashReportPath`, `ProjectR_GS_RunE2ETest`.
+- **E2E runner:** build `project-r-e2e.vcxproj` → `ProjectR-E2E.exe --e2e-test [--offline] [--backend <ProjectR-Backend.exe>] [--url 127.0.0.1:3551] [--port 7787] [--clients 2]`. Online mode launches the backend (when `--backend` is given), waits for `/health`, checks OAuth, creates a party, joins with a second account, starts the UDP server, connects two clients (Hello with platform id / Login / Join), triggers `!event travis_scott` and verifies the hardware scaler. Offline mode drives the same UDP protocol in memory through `ProcessIncomingDatagram` and reports HTTP steps as skipped. Output is line-based PASS/FAIL/SKIP with exit code 0 on success.
+
+### 7.8 Release packaging (`build_release.sh`, `build_release.ps1`)
+Both scripts generate seven platform bundles in `dist/`:
+- `ProjectR-Windows-PC-Handheld.zip` — `Install-ProjectR.bat`, `Launch-ProjectR.bat`, launcher/backend/bot/shield `.exe` files, `ProjectR_Hook.dll`, `ProjectR_GS.dll`, `ProjectR-E2E.exe` and `project-r-backporter.exe` (when built), `ProjectR.toml`, shield config and plan. Built on Linux, it has scripts and configs only; `README-BUNDLE.txt` lists each missing binary.
+- `ProjectR-Linux-SteamDeck.tar.gz` — native backend/bot/shield/launcher binaries (when built), `install-projectr.sh`, `launch-steamdeck.sh` with `WINEDLLOVERRIDES`, configs and Root CA.
+- `ProjectR-Mac-AppleSilicon.zip` — `Install-ProjectR.command`, CrossOver bottle patcher, launch script, native binaries (when built on macOS), configs and `ProjectR_RootCA.crt`.
+- `ProjectR-Xbox-DevMode.zip` — `ProjectR_RootCA.crt`, bridge/DNS proxy configuration, plan and Dev Mode guide.
+- `ProjectR-PS4-PS5-JB.zip` — Root CA, local DNS/proxy config, plan, install guide and the ELF URL redirector payload.
+- `ProjectR-iOS-iPhone-iPad.zip` — `ProjectR_RootCA.crt`, `ios-proxy.json`, `hosts.txt`, `connection-plan.json`, `patch_ios_ipa.py`, example `ue4commandline.txt` and `INSTALL-IOS.md` (all supported builds).
+- `ProjectR-Android-APK.zip` — `ProjectR_RootCA.crt`, `android-proxy.json`, `hosts.txt`, `connection-plan.json`, `patch_android_apk.py`, example `UE4CommandLine.txt` and `INSTALL-ANDROID.md` (all supported builds).
+
+Environment (`build_release.sh`): `PROJECTR_LAN_IP` (default `127.0.0.1`), `PROJECTR_SKIP_RUST=1` (reuse existing binaries without cargo), `PROJECTR_BUILD_LAUNCHER=1` (also build the egui launcher). Switches (`build_release.ps1`): `-LanIp`, `-SkipRust`, `-SkipLauncher` (the launcher is built by default). On macOS, `build_release.sh` puts Mach-O binaries from `target/release` into the Mac zip, not into the Linux tar. Optional: `installers/ProjectR-Setup.iss` (Inno Setup 6) builds `ProjectR-Setup-Windows-x64.exe` from an extracted bundle placed in `release_pkg\`; the zip with `Install-ProjectR.bat` is the default path.
+
+## 8. Verification Status (this release)
+
+What was run and passed here (Linux cloud VM, no Windows, GPU, console, or phone):
+- **Rust tests:** `cargo test -p project-r-shared -p project-r-shield -p project-r-discord -p project-r-backend` — 7 shared, 23 shield, 1 bot and 30 backend tests pass. Shield tests now cover iOS/Android detection, mobile heartbeat mode (no module list) and platform-bound tokens. `cargo check -p project-r-launcher` passes and `ProjectR-Launcher --mock-verify` passes.
+- **Discord bot command check:** the Rust bot's `slash_command_definitions_match_discord_limits` test validates all 20 commands against Discord's limits (names, 100-character descriptions, required-before-optional order, choice counts and names). The TypeScript portal bot uses the same corrected `/platform` descriptions. `ProjectR-Bot --once` and the status server on `127.0.0.1:3554` were run; without `DISCORD_BOT_TOKEN` the bot logs that the gateway stays offline.
+- **Cross-language tokens:** Rust-issued PS5 and Mac session tokens verify in the C++ `ServerShield`, and a C++-issued PS5 token is accepted by the Rust backend heartbeat endpoint (5 interop checks passed earlier; the token format is unchanged, and iOS/Android tokens use the same format with `m: console`).
+- **Live backend smoke:** 63 HTTP checks passed against the built `ProjectR-Backend` on `127.0.0.1:3551/3553`: `/admin` page and bearer protection, platform sessions and heartbeats, bans, crash reports, bridge plans/Root CA/hosts/status, events, shop rotation, quests, replays, orchestrator, accounts and updater manifest.
+- **Mobile HTTP smoke:** 16 checks passed against the same backend: `/api/projectr/bridge/plans` lists 7 targets including `ios` and `android`; `/plan/ios` and `/plan/android` return `mode: console`, `transport: wifi_proxy_ipa` / `wifi_proxy_apk`, `PROJECTR_SHIELD_PLATFORM=ios|android`, `PROJECTR_BRIDGE_MODE=mobile` and 16 DNS overrides; iOS and Android sessions issue heartbeat-mode tokens; UA detection works from the `User-Agent` header; valid mobile heartbeats are allowed with no module list; forged tokens and an iOS token used for Android are rejected; mobile abuse still flags `fire_rate` and `damage_cap`; Windows PC stays in `pc` mode.
+- **Patch scripts:** `installers/patch_ios_ipa.py` (version `31.40`) and `installers/patch_android_apk.py` (version `44.10`) patched synthetic test archives, wrote `-projectr-version=<version>` with the offline flags, and produced valid output archives. This confirms the all-builds path.
+- **C++ (stub-compiled with g++ 20 and Win32 stub headers):** all 17 game-server `.cpp` files compile, the objects link as a shared library with 22 `ProjectR_GS_*` exports, the smoke harness passes 109/109 checks, a mobile test passes 29/29 checks (iOS/Android detection, heartbeat mode, token checks, forged-token rejection, flagged abuse, and the new `mobile` hardware tier with unchanged PS4/handheld/desktop tiers), and the rebuilt `ProjectR-E2E --e2e-test --offline` reports `3 passed, 3 skipped` (PASS).
+- **Portal and site:** `npm run lint` and `npm run build` pass. `website/` was deployed to preview, then production, and re-published; the live page was fetched and checked for the Discord invite, iOS/Android cards, seven bundles and bot fix note.
+- **Packaging:** `PROJECTR_SKIP_RUST=1 PROJECTR_LAN_IP=192.168.1.50 bash build_release.sh` produced seven bundles in `dist/` (Windows, Linux/Steam Deck, Mac, Xbox, PS4/PS5, iOS, Android). The iOS/Android bundles carry real `connection-plan.json` output from `ProjectR-Shield plan ios|android`, Root CA, proxy JSON, hosts, patch scripts, guides and examples. No signed `.ipa`/`.apk` is included, and the Linux archive carries debug-built binaries.
+- **Windows packaging and installers:** the Visual Studio solution now includes `project-r-e2e.vcxproj`; both C++ projects list the same 17 sources (DLL entry point or E2E `main`). `build_release.ps1` parses cleanly with the PowerShell parser and ran under PowerShell 7.4.6 on this Linux VM with `-SkipRust -SkipLauncher`: it generated the Root CA, wrote real `connection-plan.json` output for all seven targets, built the PS payload self-test, and created all seven bundles. This run found and fixed a real syntax bug (`"$dll:"` must be `"${dll}:"`), backslash-joined relative paths, and JSON/hosts parsing when cargo prints warnings. `cargo check --target x86_64-pc-windows-msvc -p project-r-shared` passes; the other crates need MSVC `lib.exe`/`ml64.exe` for their C dependencies (`ring`, `libudis86-sys`), so they were not cross-checked here. `bash -n` passes for all shell installers and launch scripts. `install-projectr.sh` was run from the extracted Linux bundle with temporary `HOME` folders and `PROJECTR_NO_START=1`: with the launcher present it copied the files, removed itself, and wrote a desktop entry that runs the launcher; without the launcher it wrote a desktop entry for `launch-steamdeck.sh` and printed the next steps. `Install-ProjectR.command` installed the Mac bundle into a temporary `HOME` and printed the next steps (no native binaries in a Linux-built zip); `patch-crossover-bottle.sh` patched a test bottle (Root CA copied, env file written). Both Windows `.bat` files in the zip use CRLF line endings, and `Launch-ProjectR.bat` contains the missing-backend check.
+
+What was not verified:
+- **MSVC/MSBuild (`v143`) build, PE export loading, and any real Fortnite client, console, or phone.** The Windows VEH, WinHTTP/WinSock e2e online path, UDP socket loop, launcher DLL injection and live engine reflection calls are compiled against stub headers only. Run `ProjectR-E2E.exe --e2e-test --backend ProjectR-Backend.exe` on Windows and test each build on real hardware.
+- **Real iOS/Android devices, CrossOver/GPTK/Rosetta, Steam Deck/Proton, Xbox Dev Mode and jailbroken PS4/PS5 sessions.** The bridge/TLS/DNS code and Shield rules are tested in Rust/C++ on localhost; real device trust stores, signing, and the reference ELF payload on Orbis/Prospero were not run.
+- **A live Discord gateway connection.** No bot token was available here, so the gateway and real slash-command sync were not exercised. The registration payload is validated by the unit test; restart the bot and check for `Registered 20 Discord slash commands.`
+- **`build_release.ps1` and the `.bat` installers were not run on Windows.** The script ran with PowerShell 7.4.6 on Linux (`-SkipRust -SkipLauncher`), but the Windows-only parts were not executed: the `cargo` build of the `.exe` files and `ProjectR_Hook.dll` on MSVC, `msbuild` for `ProjectR_GS.dll`/`ProjectR-E2E.exe`, `robocopy` and shortcut creation in `Install-ProjectR.bat`, and `Compress-Archive` on Windows PowerShell 5.1. Run `build_release.ps1 -LanIp <LAN IP>` on Windows, then test `Install-ProjectR.bat` and `Launch-ProjectR.bat` from the new zip. The GUI launcher windows were also not opened here (only `--mock-verify`).

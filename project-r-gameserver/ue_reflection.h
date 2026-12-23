@@ -284,4 +284,16 @@ private:
     mutable std::unordered_map<std::string, UObject*> NameCache_;
 };
 
+// Last UObject/UFunction pair executed through ProcessEvent on the calling
+// thread. The crash handler logs this so a crash report names the active
+// object and function even without a debugger.
+struct ReflectionOperation {
+    std::string ObjectPath;
+    std::string FunctionName;
+    uint64_t Sequence = 0;
+};
+
+void RecordReflectionOperation(const std::string& object_path, const std::string& function_name);
+ReflectionOperation GetLastReflectionOperation();
+
 } // namespace ProjectR::UE

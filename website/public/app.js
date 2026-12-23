@@ -3,7 +3,7 @@ const COMMANDS = [
   { name: "status", group: "Start", desc: "Bot, vault, season, playlist, and V-Bucks at a glance.", usage: "/status" },
   { name: "play", group: "Launcher", desc: "Queue an offline session with playlist, bot fill, and build version in one step.", usage: "/play playlist:Playlist_DefaultSolo bots:99 version:44.10" },
   { name: "launcher", group: "Launcher", desc: "Check status, prepare the build folder, start, or stop ProjectR-Launcher.", usage: "/launcher action:status" },
-  { name: "platform", group: "Launcher", desc: "Switch target hardware and get the matching DefaultEngine.ini.", usage: "/platform device:ps4_jailbroken" },
+  { name: "platform", group: "Launcher", desc: "Switch target hardware (PC, handheld, Linux, Mac, console, iOS, Android) and get the matching DefaultEngine.ini.", usage: "/platform device:ios_ch1_s3" },
   { name: "season", group: "Launcher", desc: "Switch the active Fortnite build version (OT1 - 44.10).", usage: "/season version:12.61" },
   { name: "seasons", group: "Launcher", desc: "List supported build versions and mark the active season.", usage: "/seasons" },
   { name: "stats", group: "Locker", desc: "View or edit career wins, eliminations, and Battle Pass level.", usage: "/stats wins:12 eliminations:140 level:85" },

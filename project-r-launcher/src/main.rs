@@ -1,9 +1,12 @@
+mod builds;
 mod http_client;
 mod setup;
+mod updater;
 mod verify;
 
+use builds::{scan_build_folders, DetectedBuild};
 use eframe::egui;
-use http_client::{http_request, http_request_with_timeout};
+use http_client::{backend_addr_from_url, http_request, http_request_with_timeout};
 use project_r_shared::{
     is_supported_build_version, supported_season_presets, ProgressionMode, ProjectRConfig,
     TargetDevicePlatform,
@@ -16,6 +19,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc;
+use updater::UpdateInfo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LauncherTab {
@@ -24,6 +28,7 @@ enum LauncherTab {
     ShopAiStudio,
     BackportStudio,
     SecurityShield,
+    Account,
 }
 
 struct ProjectRLauncherApp {
@@ -51,6 +56,18 @@ struct ProjectRLauncherApp {
     target_device: TargetDevicePlatform,
     lan_host_ip: String,
     ios_ipa_path: String,
+    detected_builds: Vec<DetectedBuild>,
+    selected_build: Option<usize>,
+    account_backend_url: String,
+    account_id_input: String,
+    account_display_name_input: String,
+    account_password_input: String,
+    logged_in_account: Option<String>,
+    account_status: String,
+    update_manifest_url: String,
+    update_status: String,
+    pending_update: Option<UpdateInfo>,
+    staged_update: Option<PathBuf>,
 }
 
 impl ProjectRLauncherApp {
@@ -83,7 +100,19 @@ impl ProjectRLauncherApp {
             progression_mode: config.project.progression_mode,
             target_device: config.platform.target_device,
             lan_host_ip: config.platform.lan_host_ip.clone(),
-            ios_ipa_path: "ProjectR-3.5.ipa".to_string(),
+            ios_ipa_path: "ProjectR-iOS.ipa".to_string(),
+            detected_builds: Vec::new(),
+            selected_build: None,
+            account_backend_url: format!("http://{}", config.http_addr()),
+            account_id_input: "ProjectRUser".to_string(),
+            account_display_name_input: "ProjectRUser".to_string(),
+            account_password_input: String::new(),
+            logged_in_account: env::var("PROJECTR_ACCOUNT_ID").ok().filter(|s| !s.trim().is_empty()),
+            account_status: "Register a local account or log in. Sessions launched after login inherit PROJECTR_ACCOUNT_ID.".to_string(),
+            update_manifest_url: updater::manifest_url_from_env(),
+            update_status: format!("Current launcher version: {}. Set PROJECTR_UPDATE_MANIFEST_URL or edit the manifest URL to check for updates.", env!("CARGO_PKG_VERSION")),
+            pending_update: None,
+            staged_update: None,
             config,
             active_tab: LauncherTab::PlaySetup,
             build_folder: r"C:\Games\Fortnite_44.10".to_string(),
@@ -131,6 +160,9 @@ impl ProjectRLauncherApp {
     }
 
     fn start_session_with_current(&mut self) {
+        if let Some(account) = &self.logged_in_account {
+            env::set_var("PROJECTR_ACCOUNT_ID", account);
+        }
         self.config.platform.target_device = self.target_device;
         self.config.platform.lan_host_ip = self.lan_host_ip.clone();
         self.config.platform.lan_bridge_enabled = self.target_device.requires_lan_bridge();
@@ -251,6 +283,7 @@ impl eframe::App for ProjectRLauncherApp {
                 ui.selectable_value(&mut self.active_tab, LauncherTab::ShopAiStudio, "ProjectR-ShopAI");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::BackportStudio, "Backport Studio");
                 ui.selectable_value(&mut self.active_tab, LauncherTab::SecurityShield, "Security (Shield)");
+                ui.selectable_value(&mut self.active_tab, LauncherTab::Account, "Account");
             });
         });
 
@@ -325,6 +358,42 @@ impl eframe::App for ProjectRLauncherApp {
                             Ok(msg) => self.status_log = msg,
                             Err(err) => self.status_log = err,
                         }
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Scan for Builds (OT1 – v44.10)").clicked() {
+                        let roots = vec![PathBuf::from(&self.build_folder)];
+                        self.detected_builds = scan_build_folders(&roots);
+                        self.selected_build = None;
+                        self.status_log = if self.detected_builds.is_empty() {
+                            "No Fortnite build folders found. Put builds under ./builds, ~/Games, C:\\Games or type the folder path.".to_string()
+                        } else {
+                            format!("Found {} build folder(s). Pick one from the list.", self.detected_builds.len())
+                        };
+                    }
+                    if !self.detected_builds.is_empty() {
+                        let builds_snapshot = self.detected_builds.clone();
+                        let selected_label = self
+                            .selected_build
+                            .and_then(|i| builds_snapshot.get(i))
+                            .map(|b| format!("{}  ({})", b.label, b.path.display()))
+                            .unwrap_or_else(|| "Select detected build…".to_string());
+                        egui::ComboBox::from_id_salt("detected_builds_combo")
+                            .width(420.0)
+                            .selected_text(selected_label)
+                            .show_ui(ui, |ui| {
+                                for (i, build) in builds_snapshot.iter().enumerate() {
+                                    let text = format!("{}  ({})", build.label, build.path.display());
+                                    if ui.selectable_label(self.selected_build == Some(i), text).clicked() {
+                                        self.selected_build = Some(i);
+                                        self.build_folder = build.path.to_string_lossy().to_string();
+                                        self.target_version = build.version.clone();
+                                        self.status_log = format!("Selected build v{} at {}", build.version, build.path.display());
+                                    }
+                                }
+                            });
                     }
                 });
 
@@ -411,6 +480,68 @@ impl eframe::App for ProjectRLauncherApp {
                         self.stop_session();
                     }
                 });
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.heading("Updates");
+                ui.horizontal(|ui| {
+                    ui.label(format!("Current launcher version: {}", env!("CARGO_PKG_VERSION")));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Manifest URL:");
+                    ui.add(egui::TextEdit::singleline(&mut self.update_manifest_url).desired_width(380.0));
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Check for Update").clicked() {
+                        match updater::check_for_update(&self.update_manifest_url, env!("CARGO_PKG_VERSION")) {
+                            Ok(info) => {
+                                self.update_status = if info.available {
+                                    format!(
+                                        "Update available: {} (current {}). {}",
+                                        info.latest_version, info.current_version, info.notes
+                                    )
+                                } else {
+                                    format!("Launcher is up to date (latest {}).", info.latest_version)
+                                };
+                                self.pending_update = Some(info);
+                            }
+                            Err(e) => {
+                                self.update_status = format!("Update check failed: {e}");
+                                self.pending_update = None;
+                            }
+                        }
+                        self.status_log = self.update_status.clone();
+                    }
+                    let can_download = self.pending_update.as_ref().map(|i| i.available).unwrap_or(false);
+                    if ui
+                        .add_enabled(can_download, egui::Button::new("Download & Install"))
+                        .clicked()
+                    {
+                        if let Some(info) = self.pending_update.clone() {
+                            let dest = env::current_exe()
+                                .ok()
+                                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                                .unwrap_or_else(|| PathBuf::from("."));
+                            match updater::download_update(&info, &dest) {
+                                Ok(path) => match updater::apply_update_windows(&path) {
+                                    Ok(msg) => {
+                                        self.update_status = msg;
+                                        self.staged_update = Some(path);
+                                    }
+                                    Err(e) => {
+                                        self.update_status = format!(
+                                            "Update staged at {} but apply failed: {e}",
+                                            path.display()
+                                        );
+                                    }
+                                },
+                                Err(e) => self.update_status = format!("Update download failed: {e}"),
+                            }
+                        }
+                        self.status_log = self.update_status.clone();
+                    }
+                });
+                ui.label(&self.update_status);
             }
 
             LauncherTab::AdminLocker => {
@@ -557,14 +688,124 @@ impl eframe::App for ProjectRLauncherApp {
                 }
             }
 
+            LauncherTab::Account => {
+                ui.heading("Account Login & Registration");
+                ui.label("Local accounts are stored by the Rust backend (redb). Logged-in sessions inherit PROJECTR_ACCOUNT_ID.");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Backend URL:");
+                    ui.add(egui::TextEdit::singleline(&mut self.account_backend_url).desired_width(260.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Account ID:");
+                    ui.add(egui::TextEdit::singleline(&mut self.account_id_input).desired_width(220.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Display Name:");
+                    ui.add(egui::TextEdit::singleline(&mut self.account_display_name_input).desired_width(220.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Password:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.account_password_input)
+                            .password(true)
+                            .desired_width(220.0),
+                    );
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Register").clicked() {
+                        match backend_addr_from_url(&self.account_backend_url) {
+                            Ok(addr) => {
+                                let account_id = self.account_id_input.trim().to_string();
+                                let display_name = if self.account_display_name_input.trim().is_empty() {
+                                    account_id.clone()
+                                } else {
+                                    self.account_display_name_input.trim().to_string()
+                                };
+                                let body = serde_json::json!({
+                                    "accountId": account_id,
+                                    "displayName": display_name,
+                                    "password": self.account_password_input,
+                                })
+                                .to_string();
+                                match http_request(&addr, "POST", "/api/projectr/accounts/register", Some(&body)) {
+                                    Ok(r) if r.status == 200 => match serde_json::from_str::<serde_json::Value>(&r.body) {
+                                        Ok(v) => {
+                                            let acc = v["accountId"].as_str().unwrap_or(&account_id).to_string();
+                                            let name = v["displayName"].as_str().unwrap_or(&display_name).to_string();
+                                            self.account_status = format!("Registered account {acc} ({name}).");
+                                        }
+                                        Err(e) => self.account_status = format!("Register returned invalid JSON: {e}"),
+                                    },
+                                    Ok(r) => self.account_status = format!("Register failed (HTTP {}): {}", r.status, r.body),
+                                    Err(e) => self.account_status = format!("Register failed: {e}"),
+                                }
+                            }
+                            Err(e) => self.account_status = e,
+                        }
+                        self.status_log = self.account_status.clone();
+                    }
+                    if ui.button("Log In").clicked() {
+                        match backend_addr_from_url(&self.account_backend_url) {
+                            Ok(addr) => {
+                                let account_id = self.account_id_input.trim().to_string();
+                                let body = serde_json::json!({
+                                    "accountId": account_id,
+                                    "password": self.account_password_input,
+                                })
+                                .to_string();
+                                match http_request(&addr, "POST", "/api/projectr/accounts/login", Some(&body)) {
+                                    Ok(r) if r.status == 200 => match serde_json::from_str::<serde_json::Value>(&r.body) {
+                                        Ok(v) => {
+                                            let acc = v["accountId"].as_str().unwrap_or(&account_id).to_string();
+                                            let name = v["displayName"].as_str().unwrap_or("").to_string();
+                                            let vbucks = v["vbucks"].as_i64().map(|n| n.to_string()).unwrap_or_else(|| "?".to_string());
+                                            let has_token = v["sessionToken"].as_str().map(|t| !t.is_empty()).unwrap_or(false);
+                                            self.logged_in_account = Some(acc.clone());
+                                            env::set_var("PROJECTR_ACCOUNT_ID", &acc);
+                                            self.account_status = format!(
+                                                "Logged in as {acc} ({name}) · V-Bucks: {vbucks} · session token: {}",
+                                                if has_token { "received" } else { "missing" }
+                                            );
+                                        }
+                                        Err(e) => self.account_status = format!("Login returned invalid JSON: {e}"),
+                                    },
+                                    Ok(r) => self.account_status = format!("Login failed (HTTP {}): {}", r.status, r.body),
+                                    Err(e) => self.account_status = format!("Login failed: {e}"),
+                                }
+                            }
+                            Err(e) => self.account_status = e,
+                        }
+                        self.status_log = self.account_status.clone();
+                    }
+                    if ui.button("Log Out").clicked() {
+                        self.logged_in_account = None;
+                        env::remove_var("PROJECTR_ACCOUNT_ID");
+                        self.account_status = "Logged out. Offline sessions use ProjectR_OfflineUser.".to_string();
+                        self.status_log = self.account_status.clone();
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(match &self.logged_in_account {
+                    Some(acc) => format!("Active account: {acc} (PROJECTR_ACCOUNT_ID is set for launched sessions)"),
+                    None => "No account logged in. Offline sessions use ProjectR_OfflineUser.".to_string(),
+                });
+                ui.label(&self.account_status);
+            }
+
             LauncherTab::SecurityShield => {
                 ui.heading("ProjectR-Shield Security");
                 ui.label("Loopback Isolation: 127.0.0.1 (3551 HTTP, 3552 XMPP, 3553 Admin, 7777 GS UDP @ 60Hz)");
                 ui.horizontal(|ui| {
-                    ui.label("Admin Secret Whitelist:");
+                    ui.label("Admin Secret (PROJECTR_ADMIN_TOKEN):");
                     ui.add(egui::TextEdit::singleline(&mut self.admin_secret_input).password(true));
                     if ui.button("Apply Secret").clicked() {
-                        if self.admin_secret_input == "projectr_v31_40_admin_secret" {
+                        let entered = self.admin_secret_input.trim();
+                        let env_token = env::var("PROJECTR_ADMIN_TOKEN").unwrap_or_default();
+                        let env_ok =
+                            !env_token.trim().is_empty() && entered == env_token.trim();
+                        if entered == "projectr_v31_40_admin_secret" || env_ok {
                             self.post_admin(
                                 "/api/projectr/shield/telemetry",
                                 "{\"event_id\":\"\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"process_name\":\"ProjectR-Launcher.exe\",\"loopback_verified\":true,\"hook_integrity_ok\":true,\"gameserver_tick_rate\":60,\"status\":\"nominal\",\"message\":\"Admin secret whitelisted via launcher\"}",

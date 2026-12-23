@@ -1,9 +1,16 @@
-; Project R — One-Click Windows Installer (Inno Setup 6)
-; Builds: ProjectR-Setup-Windows-x64.exe
-; Installs cleanly without forcing manual config editing or terminal commands.
+; Project R - Optional Windows installer (Inno Setup 6).
+;
+; Not needed for normal use: the default path is dist\ProjectR-Windows-PC-Handheld.zip
+; with Install-ProjectR.bat (copies to %LOCALAPPDATA%\Programs\Project R, adds shortcuts).
+;
+; To build a single setup .exe:
+;   1. Extract dist\ProjectR-Windows-PC-Handheld.zip so the files land in
+;      ..\release_pkg\ (the zip's top folder contents, next to this installers folder).
+;   2. Install Inno Setup 6 and run:  ISCC.exe installers\ProjectR-Setup.iss
+;   3. Output: ProjectR-Setup-Windows-x64.exe in the repository root.
 
 #define MyAppName "Project R"
-#define MyAppVersion "44.10"
+#define MyAppVersion "0.31.40"
 #define MyAppPublisher "Project R"
 #define MyAppExeName "ProjectR-Launcher.exe"
 

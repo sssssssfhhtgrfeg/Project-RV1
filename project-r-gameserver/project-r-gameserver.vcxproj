@@ -97,6 +97,10 @@
     <ClInclude Include="metaverse.h" />
     <ClInclude Include="gameplay_modern.h" />
     <ClInclude Include="gameserver_net.h" />
+    <ClInclude Include="hardware_scaler.h" />
+    <ClInclude Include="events.h" />
+    <ClInclude Include="crash_handler.h" />
+    <ClInclude Include="e2e_test.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />
@@ -112,6 +116,10 @@
     <ClCompile Include="metaverse.cpp" />
     <ClCompile Include="gameplay_modern.cpp" />
     <ClCompile Include="gameserver_net.cpp" />
+    <ClCompile Include="hardware_scaler.cpp" />
+    <ClCompile Include="events.cpp" />
+    <ClCompile Include="crash_handler.cpp" />
+    <ClCompile Include="e2e_test.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -1,0 +1,127 @@
+//! `ProjectR-Shield` command line tool.
+//!
+//! Subcommands:
+//!   verify-config [path]
+//!   gen-ca <out-dir>
+//!   plan <target> [--lan-ip IP]
+//!   hosts [--lan-ip IP]
+//!   bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]
+
+use project_r_shield::anticheat::AnticheatConfig;
+use project_r_shield::platform_bridge::{
+    build_connection_plan, hosts_file_lines, start_bridge, CertAuthority, ROOT_CA_FILE,
+};
+use std::net::{IpAddr, SocketAddr};
+
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = args.first().map(String::as_str).unwrap_or("help");
+    match command {
+        "verify-config" => {
+            let path = args
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| "projectr_anticheat.toml".to_string());
+            let cfg = AnticheatConfig::load_or_default(std::path::Path::new(&path));
+            println!(
+                "ProjectR-Shield config OK: {} linux libs, {} macOS/CrossOver libs, {} blocked names, kick={} ban={}",
+                cfg.exemptions.linux_libs.len(),
+                cfg.exemptions.macos_libs.len(),
+                cfg.exemptions.blocked_names.len(),
+                cfg.scoring.kick_threshold,
+                cfg.scoring.ban_threshold
+            );
+        }
+        "gen-ca" => {
+            let dir = args.get(1).cloned().unwrap_or_else(|| ".".to_string());
+            match CertAuthority::load_or_create(&dir) {
+                Ok(ca) => {
+                    let path = std::path::Path::new(&dir).join(ROOT_CA_FILE);
+                    println!("{}", path.display());
+                    let _ = ca;
+                }
+                Err(err) => {
+                    eprintln!("gen-ca failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "plan" => {
+            let target = args.get(1).map(String::as_str).unwrap_or("windows_pc");
+            let lan_ip = arg_value(&args, "--lan-ip").unwrap_or_else(|| "127.0.0.1".to_string());
+            let backend = arg_value(&args, "--backend-host").unwrap_or_else(|| lan_ip.clone());
+            match build_connection_plan(target, &backend, 3551, 3552, 3553, 7777, &lan_ip) {
+                Ok(plan) => println!("{}", serde_json::to_string_pretty(&plan).unwrap_or_default()),
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "hosts" => {
+            let lan_ip = arg_value(&args, "--lan-ip").unwrap_or_else(|| "127.0.0.1".to_string());
+            for line in hosts_file_lines(&lan_ip) {
+                println!("{line}");
+            }
+        }
+        "bridge" => {
+            let backend: SocketAddr = arg_value(&args, "--backend")
+                .unwrap_or_else(|| "127.0.0.1:3551".to_string())
+                .parse()
+                .expect("--backend must be host:port");
+            let lan_ip: IpAddr = arg_value(&args, "--lan-ip")
+                .unwrap_or_else(|| "127.0.0.1".to_string())
+                .parse()
+                .expect("--lan-ip must be an IP address");
+            let dns_port: u16 = arg_value(&args, "--dns-port").and_then(|v| v.parse().ok()).unwrap_or(53);
+            let http_port: u16 = arg_value(&args, "--http-port").and_then(|v| v.parse().ok()).unwrap_or(80);
+            let https_port: u16 = arg_value(&args, "--https-port").and_then(|v| v.parse().ok()).unwrap_or(443);
+            let cert_dir = arg_value(&args, "--cert-dir").unwrap_or_else(|| "./ProjectR_Data/bridge".to_string());
+            let bind: IpAddr = arg_value(&args, "--bind")
+                .unwrap_or_else(|| "0.0.0.0".to_string())
+                .parse()
+                .unwrap_or(IpAddr::from([0, 0, 0, 0]));
+            let upstream: SocketAddr = arg_value(&args, "--upstream-dns")
+                .unwrap_or_else(|| "1.1.1.1:53".to_string())
+                .parse()
+                .expect("--upstream-dns must be host:port");
+            let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+            rt.block_on(async move {
+                match start_bridge(
+                    lan_ip,
+                    SocketAddr::new(bind, dns_port),
+                    SocketAddr::new(bind, http_port),
+                    SocketAddr::new(bind, https_port),
+                    backend,
+                    upstream,
+                    &cert_dir,
+                )
+                .await
+                {
+                    Ok(handles) => {
+                        println!(
+                            "ProjectR bridge active: DNS {}:{} -> {}, HTTP {}:{}, HTTPS {}:{} -> {} (Root CA in {})",
+                            bind, dns_port, lan_ip, bind, http_port, bind, https_port, backend, cert_dir
+                        );
+                        for task in handles.tasks {
+                            let _ = task.await;
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("bridge failed: {err}");
+                        std::process::exit(1);
+                    }
+                }
+            });
+        }
+        _ => {
+            println!(
+                "ProjectR-Shield\n  verify-config [path]\n  gen-ca <out-dir>\n  plan <target> [--lan-ip IP]\n  hosts [--lan-ip IP]\n  bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]"
+            );
+        }
+    }
+}

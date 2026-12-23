@@ -1,0 +1,527 @@
+//! Automated 00:00 UTC Item Shop rotation and daily/weekly quest progression
+//! persisted in redb (universe registry + account vaults).
+
+use crate::registry::KvTable;
+use crate::{api_error, shop_ai, AppState};
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::Json;
+use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
+use project_r_shared::{AccountVault, QuestCategory, QuestProgress};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const META_LAST: &str = "shop_last_rotation_utc";
+const META_NEXT: &str = "shop_next_rotation_utc";
+const META_COUNT: &str = "shop_rotation_count";
+
+/// (slug, title, target, xp reward, vbucks reward)
+const DAILY_QUESTS: &[(&str, &str, u32, u32, i64)] = &[
+    ("play_match", "Play 3 matches", 3, 10_000, 0),
+    ("eliminations", "Eliminate 10 opponents", 10, 10_000, 0),
+    ("creative", "Spend 15 minutes in Creative", 15, 10_000, 0),
+    ("stw_mission", "Complete a Save the World mission", 1, 10_000, 0),
+];
+
+const WEEKLY_QUESTS: &[(&str, &str, u32, u32, i64)] = &[
+    ("play_match", "Play 25 matches this week", 25, 35_000, 0),
+    ("eliminations", "Eliminate 75 opponents this week", 75, 35_000, 0),
+    ("victory", "Win 5 matches this week", 5, 50_000, 0),
+    ("creative", "Spend 120 minutes in Creative this week", 120, 35_000, 0),
+    ("stw_mission", "Complete 10 Save the World missions this week", 10, 35_000, 0),
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotationReport {
+    pub rotation_id: String,
+    pub rotated_at: String,
+    pub next_rotation_utc: String,
+    pub accounts_seeded: usize,
+    pub daily_quests: usize,
+    pub weekly_quests: usize,
+    pub forced: bool,
+}
+
+/// Next 00:00 UTC boundary strictly after `now`.
+pub fn next_utc_midnight(now: DateTime<Utc>) -> DateTime<Utc> {
+    let tomorrow = now.date_naive() + Duration::days(1);
+    let naive = tomorrow.and_hms_opt(0, 0, 0).expect("valid midnight");
+    Utc.from_utc_datetime(&naive)
+}
+
+fn day_seed(now: DateTime<Utc>) -> String {
+    now.format("%Y-%m-%d").to_string()
+}
+
+fn week_seed(now: DateTime<Utc>) -> String {
+    format!("{}-W{:02}", now.iso_week().year(), now.iso_week().week())
+}
+
+/// Ensure the vault has today's daily quests and this ISO week's weekly quests.
+/// Old daily quests are dropped at the UTC day boundary; weekly quests roll
+/// over on Monday 00:00 UTC. Returns true when the quest list changed.
+pub fn ensure_quests(vault: &mut AccountVault, now: DateTime<Utc>) -> bool {
+    let mut changed = false;
+    let day = day_seed(now);
+    let week = week_seed(now);
+    let daily_prefix = format!("daily_{day}_");
+    let weekly_prefix = format!("weekly_{week}_");
+
+    let has_current_daily = vault
+        .quests
+        .iter()
+        .any(|q| q.category == QuestCategory::Daily && q.quest_id.starts_with(&daily_prefix));
+    if !has_current_daily {
+        vault.quests.retain(|q| q.category != QuestCategory::Daily);
+        for (slug, title, target, xp, vb) in DAILY_QUESTS {
+            vault.quests.push(QuestProgress {
+                quest_id: format!("{daily_prefix}{slug}"),
+                category: QuestCategory::Daily,
+                title: (*title).to_string(),
+                current: 0,
+                target: *target,
+                xp_reward: *xp,
+                vbucks_reward: *vb,
+                completed: false,
+            });
+        }
+        changed = true;
+    }
+
+    let has_current_weekly = vault
+        .quests
+        .iter()
+        .any(|q| q.category == QuestCategory::Weekly && q.quest_id.starts_with(&weekly_prefix));
+    if !has_current_weekly {
+        vault.quests.retain(|q| q.category != QuestCategory::Weekly);
+        for (slug, title, target, xp, vb) in WEEKLY_QUESTS {
+            vault.quests.push(QuestProgress {
+                quest_id: format!("{weekly_prefix}{slug}"),
+                category: QuestCategory::Weekly,
+                title: (*title).to_string(),
+                current: 0,
+                target: *target,
+                xp_reward: *xp,
+                vbucks_reward: *vb,
+                completed: false,
+            });
+        }
+        changed = true;
+    }
+    changed
+}
+
+fn apply_progress(quest: &mut QuestProgress, amount: u32) -> bool {
+    if quest.completed || amount == 0 {
+        return false;
+    }
+    quest.current = quest.current.saturating_add(amount).min(quest.target);
+    if quest.current >= quest.target {
+        quest.completed = true;
+        return true;
+    }
+    false
+}
+
+fn grant_rewards(vault: &mut AccountVault, done: Vec<(String, u32, i64)>) -> Vec<String> {
+    let mut ids = Vec::with_capacity(done.len());
+    for (id, xp, vb) in done {
+        vault.xp = vault.xp.saturating_add(u64::from(xp));
+        vault.vbucks = vault.vbucks.saturating_add(vb);
+        ids.push(id);
+    }
+    ids
+}
+
+/// Advance daily/weekly quests from a finished match or mode session.
+pub fn progress_match_quests(
+    vault: &mut AccountVault,
+    now: DateTime<Utc>,
+    eliminations: u32,
+    victory: bool,
+    creative_minutes: u32,
+    stw_mission_completed: bool,
+) -> Vec<String> {
+    ensure_quests(vault, now);
+    let mut done: Vec<(String, u32, i64)> = Vec::new();
+    for quest in vault.quests.iter_mut() {
+        if quest.completed
+            || !(quest.category == QuestCategory::Daily || quest.category == QuestCategory::Weekly)
+        {
+            continue;
+        }
+        let qid = quest.quest_id.clone();
+        let amount = if qid.ends_with("_play_match") {
+            1
+        } else if qid.ends_with("_eliminations") {
+            eliminations
+        } else if qid.ends_with("_victory") {
+            u32::from(victory)
+        } else if qid.ends_with("_creative") {
+            creative_minutes
+        } else if qid.ends_with("_stw_mission") {
+            u32::from(stw_mission_completed)
+        } else {
+            0
+        };
+        if apply_progress(quest, amount) {
+            done.push((qid, quest.xp_reward, quest.vbucks_reward));
+        }
+    }
+    grant_rewards(vault, done)
+}
+
+/// Direct admin/API quest progress by quest id (or suffix match).
+pub fn progress_quest_by_id(vault: &mut AccountVault, now: DateTime<Utc>, quest_id: &str, amount: u32) -> Option<bool> {
+    ensure_quests(vault, now);
+    let mut done: Vec<(String, u32, i64)> = Vec::new();
+    let mut found = false;
+    for quest in vault.quests.iter_mut() {
+        if quest.quest_id == quest_id || quest.quest_id.ends_with(&format!("_{quest_id}")) {
+            found = true;
+            if apply_progress(quest, amount) {
+                done.push((quest.quest_id.clone(), quest.xp_reward, quest.vbucks_reward));
+            }
+        }
+    }
+    if found {
+        let completed = grant_rewards(vault, done);
+        Some(!completed.is_empty())
+    } else {
+        None
+    }
+}
+
+fn meta_get(state: &AppState, key: &str) -> Option<String> {
+    state.registry.kv_get(KvTable::RuntimeMeta, key).ok().flatten()
+}
+
+fn rotation_count(state: &AppState) -> u64 {
+    meta_get(state, META_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// Rotate the Item Shop and reseed quests for every account at `now`.
+pub fn rotate_shop(state: &AppState, now: DateTime<Utc>, forced: bool) -> Result<RotationReport, String> {
+    let vault = state
+        .store
+        .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")?;
+    let mut catalog = shop_ai::generate_shop_rotation(&state.config, &vault);
+    catalog.rotation_id = format!("shopai_{}", day_seed(now));
+    catalog.generated_at = now;
+    let next = next_utc_midnight(now);
+    catalog.expires_at = next;
+    state.store.save_shop_catalog(&catalog)?;
+
+    let mut seeded = 0usize;
+    for account_id in state.store.list_account_ids().unwrap_or_default() {
+        let result = state.store.mutate_account(&account_id, |v| {
+            ensure_quests(v, now);
+            Ok(())
+        });
+        if result.is_ok() {
+            seeded += 1;
+        }
+    }
+    let count = rotation_count(state).saturating_add(1);
+    state.registry.kv_put(KvTable::RuntimeMeta, META_LAST, &now.to_rfc3339())?;
+    state.registry.kv_put(KvTable::RuntimeMeta, META_NEXT, &next.to_rfc3339())?;
+    state
+        .registry
+        .kv_put(KvTable::RuntimeMeta, META_COUNT, &count.to_string())?;
+    Ok(RotationReport {
+        rotation_id: catalog.rotation_id,
+        rotated_at: now.to_rfc3339(),
+        next_rotation_utc: next.to_rfc3339(),
+        accounts_seeded: seeded,
+        daily_quests: DAILY_QUESTS.len(),
+        weekly_quests: WEEKLY_QUESTS.len(),
+        forced,
+    })
+}
+
+/// Called by the scheduler and on startup. Rotates only when the stored
+/// 00:00 UTC boundary has passed (or when no boundary is stored yet).
+pub fn scheduler_tick(state: &AppState, now: DateTime<Utc>) -> Result<Option<RotationReport>, String> {
+    let due = match meta_get(state, META_NEXT).and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok()) {
+        Some(next) => now >= next.with_timezone(&Utc),
+        None => state
+            .store
+            .load_shop_catalog()
+            .ok()
+            .flatten()
+            .map(|c| c.expires_at <= now)
+            .unwrap_or(true),
+    };
+    if due {
+        rotate_shop(state, now, false).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn status(state: &AppState) -> Value {
+    let catalog = state.store.load_shop_catalog().ok().flatten();
+    let now = Utc::now();
+    let next = meta_get(state, META_NEXT)
+        .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or_else(|| next_utc_midnight(now));
+    json!({
+        "lastRotationUtc": meta_get(state, META_LAST),
+        "nextRotationUtc": next.to_rfc3339(),
+        "rotationCount": rotation_count(state),
+        "secondsUntilRotation": (next - now).num_seconds().max(0),
+        "rotationId": catalog.as_ref().map(|c| c.rotation_id.clone()),
+        "offerCount": catalog.as_ref().map(|c| c.featured.len() + c.daily.len() + c.curated_bundles.len()).unwrap_or(0),
+        "expiresAt": catalog.as_ref().map(|c| c.expires_at.to_rfc3339()),
+        "dailyQuests": DAILY_QUESTS.len(),
+        "weeklyQuests": WEEKLY_QUESTS.len(),
+        "questResetUtc": next.to_rfc3339(),
+    })
+}
+
+/// Start the background scheduler loop (checks every 15 seconds against the
+/// stored 00:00 UTC boundary).
+pub fn spawn_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        // Startup pass: rotate immediately if the stored boundary already passed.
+        match scheduler_tick(&state, Utc::now()) {
+            Ok(Some(report)) => tracing::info!(
+                "[ProjectR-Shop] Startup rotation {} ({} accounts seeded), next {}",
+                report.rotation_id, report.accounts_seeded, report.next_rotation_utc
+            ),
+            Ok(None) => {}
+            Err(err) => tracing::warn!("[ProjectR-Shop] Startup rotation failed: {err}"),
+        }
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            match scheduler_tick(&state, Utc::now()) {
+                Ok(Some(report)) => tracing::info!(
+                    "[ProjectR-Shop] 00:00 UTC rotation {} complete, next {}",
+                    report.rotation_id, report.next_rotation_utc
+                ),
+                Ok(None) => {}
+                Err(err) => tracing::warn!("[ProjectR-Shop] scheduled rotation failed: {err}"),
+            }
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// HTTP handlers
+// ---------------------------------------------------------------------------
+
+/// `GET /api/projectr/shop/rotation/status`
+pub async fn get_rotation_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(status(&state))
+}
+
+/// `POST /api/projectr/shop/rotation/tick` — admin; rotates if due unless `{"force":true}`.
+pub async fn post_rotation_tick(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    if !state.shield.is_admin(&headers, None) {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
+    }
+    let payload: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    let now = payload
+        .get("at")
+        .and_then(|v| v.as_str())
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or_else(Utc::now);
+    let result = if force {
+        rotate_shop(&state, now, true).map(Some)
+    } else {
+        scheduler_tick(&state, now)
+    };
+    match result {
+        Ok(Some(report)) => (StatusCode::OK, Json(json!({ "rotated": true, "report": report, "status": status(&state) }))).into_response(),
+        Ok(None) => (StatusCode::OK, Json(json!({ "rotated": false, "status": status(&state) }))).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    }
+}
+
+/// `GET /api/projectr/quests/:account_id`
+pub async fn get_quests(Path(account_id): Path<String>, State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    match state.store.get_or_create_account(&account_id, &account_id) {
+        Ok(vault) => {
+            let completed = vault.quests.iter().filter(|q| q.completed).count();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "accountId": vault.account_id,
+                    "quests": vault.quests,
+                    "completed": completed,
+                    "total": vault.quests.len(),
+                    "daySeed": day_seed(Utc::now()),
+                    "weekSeed": week_seed(Utc::now()),
+                    "xp": vault.xp,
+                    "vbucks": vault.vbucks,
+                })),
+            )
+            .into_response()
+        }
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestProgressRequest {
+    #[serde(default)]
+    pub quest_id: Option<String>,
+    #[serde(default)]
+    pub amount: u32,
+    #[serde(default)]
+    pub eliminations: u32,
+    #[serde(default)]
+    pub victory: bool,
+    #[serde(default)]
+    pub creative_minutes: u32,
+    #[serde(default)]
+    pub stw_mission_completed: bool,
+}
+
+/// `POST /api/projectr/quests/:account_id/progress`
+pub async fn post_quest_progress(
+    Path(account_id): Path<String>,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<QuestProgressRequest>,
+) -> impl IntoResponse {
+    let now = Utc::now();
+    let mut completed: Vec<String> = Vec::new();
+    let mut direct_result: Option<bool> = None;
+    let result = state.store.mutate_account(&account_id, |vault| {
+        if let Some(qid) = &req.quest_id {
+            direct_result = progress_quest_by_id(vault, now, qid, req.amount.max(1));
+        } else {
+            completed = progress_match_quests(
+                vault,
+                now,
+                req.eliminations,
+                req.victory,
+                req.creative_minutes,
+                req.stw_mission_completed,
+            );
+        }
+        Ok(())
+    });
+    match result {
+        Ok(vault) => (
+            StatusCode::OK,
+            Json(json!({
+                "accountId": vault.account_id,
+                "quests": vault.quests,
+                "completedNow": completed,
+                "directApplied": direct_result,
+                "xp": vault.xp,
+                "vbucks": vault.vbucks,
+            })),
+        )
+            .into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_vault() -> AccountVault {
+        let mut v = crate::catalog::build_default_vault(
+            "q1",
+            "q1",
+            project_r_shared::ProgressionMode::UnlockAll,
+            0,
+            0,
+        );
+        v.quests = Vec::new();
+        v
+    }
+
+    #[test]
+    fn next_midnight_is_utc_zero_hundred() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 23, 15, 30, 0).unwrap();
+        let next = next_utc_midnight(now);
+        assert_eq!(next.to_rfc3339(), "2026-12-24T00:00:00+00:00");
+        let exact = Utc.with_ymd_and_hms(2026, 12, 24, 0, 0, 0).unwrap();
+        assert_eq!(next_utc_midnight(exact).to_rfc3339(), "2026-12-25T00:00:00+00:00");
+    }
+
+    #[test]
+    fn daily_and_weekly_quests_roll_over_and_progress() {
+        let mut vault = test_vault();
+        let day1 = Utc.with_ymd_and_hms(2026, 12, 23, 10, 0, 0).unwrap();
+        assert!(ensure_quests(&mut vault, day1));
+        assert!(!ensure_quests(&mut vault, day1));
+        let daily1 = vault.quests.iter().filter(|q| q.category == QuestCategory::Daily).count();
+        let weekly1 = vault.quests.iter().filter(|q| q.category == QuestCategory::Weekly).count();
+        assert_eq!(daily1, DAILY_QUESTS.len());
+        assert_eq!(weekly1, WEEKLY_QUESTS.len());
+
+        // Complete one daily + advance weekly with a victory and 10 eliminations.
+        let completed = progress_match_quests(&mut vault, day1, 10, true, 15, false);
+        assert!(completed.iter().any(|id| id.ends_with("_eliminations")));
+        assert!(completed.iter().any(|id| id.ends_with("_creative")));
+        assert!(completed.iter().any(|id| id.ends_with("_play_match")) == false);
+        assert!(vault.xp >= 20_000);
+        // Matching the same match again does not double-award finished quests.
+        let repeat = progress_match_quests(&mut vault, day1, 10, true, 15, false);
+        assert!(repeat.is_empty(), "{repeat:?}");
+
+        // Next UTC day: daily quests roll over, weekly quests keep progress.
+        let day2 = Utc.with_ymd_and_hms(2026, 12, 24, 0, 0, 5).unwrap();
+        let weekly_before: Vec<(String, u32)> = vault
+            .quests
+            .iter()
+            .filter(|q| q.category == QuestCategory::Weekly)
+            .map(|q| (q.quest_id.clone(), q.current))
+            .collect();
+        assert!(ensure_quests(&mut vault, day2));
+        let daily_ids: Vec<&str> = vault
+            .quests
+            .iter()
+            .filter(|q| q.category == QuestCategory::Daily)
+            .map(|q| q.quest_id.as_str())
+            .collect();
+        assert!(daily_ids.iter().all(|id| id.starts_with("daily_2026-12-24_")));
+        let weekly_after: Vec<(String, u32)> = vault
+            .quests
+            .iter()
+            .filter(|q| q.category == QuestCategory::Weekly)
+            .map(|q| (q.quest_id.clone(), q.current))
+            .collect();
+        assert_eq!(weekly_before, weekly_after);
+
+        // Next ISO week rolls weekly quests over.
+        let next_week = Utc.with_ymd_and_hms(2026, 12, 28, 0, 0, 1).unwrap();
+        assert!(ensure_quests(&mut vault, next_week));
+        let week_id = week_seed(next_week);
+        assert!(vault
+            .quests
+            .iter()
+            .filter(|q| q.category == QuestCategory::Weekly)
+            .all(|q| q.quest_id.starts_with(&format!("weekly_{week_id}_")) && q.current == 0));
+    }
+
+    #[test]
+    fn direct_quest_progress_by_id() {
+        let mut vault = test_vault();
+        let day = Utc.with_ymd_and_hms(2026, 12, 23, 10, 0, 0).unwrap();
+        assert_eq!(progress_quest_by_id(&mut vault, day, "play_match", 2), Some(false));
+        let q = vault.quests.iter().find(|q| q.quest_id.ends_with("_play_match")).unwrap();
+        assert_eq!(q.current, 2);
+        assert_eq!(progress_quest_by_id(&mut vault, day, "play_match", 1), Some(true));
+        assert_eq!(progress_quest_by_id(&mut vault, day, "unknown_quest", 1), None);
+    }
+}

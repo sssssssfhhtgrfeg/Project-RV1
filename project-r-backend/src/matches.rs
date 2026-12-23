@@ -54,6 +54,8 @@ pub struct CustomMatch {
     pub max_teams: u16,
     #[serde(default)]
     pub bot_fill: u32,
+    #[serde(default)]
+    pub active_event: String,
     #[serde(default = "default_storm_phase")]
     pub storm_phase: u8,
     #[serde(default = "default_gravity")]
@@ -145,11 +147,13 @@ pub struct HostCommandEffect {
     pub weapon_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
 }
 
 /// Parse one host command:
 /// `!start`, `!kick <player>`, `!storm <phase>`, `!gravity <scale>`,
-/// `!give <WID>`, `!bots <count>`, `!end`.
+/// `!give <WID>`, `!bots <count>`, `!event <name>`, `!end`.
 pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
     let text = raw.trim();
     if !text.starts_with('!') {
@@ -169,6 +173,7 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
             gravity_scale: None,
             weapon_id: None,
             bot_count: None,
+            event: None,
         }),
         "!end" => Ok(HostCommandEffect {
             action: "end".to_string(),
@@ -177,6 +182,7 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
             gravity_scale: None,
             weapon_id: None,
             bot_count: None,
+            event: None,
         }),
         "!kick" => {
             let player = arg.ok_or_else(|| "Usage: !kick <player>".to_string())?;
@@ -187,6 +193,7 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
                 gravity_scale: None,
                 weapon_id: None,
                 bot_count: None,
+                event: None,
             })
         }
         "!storm" => {
@@ -204,6 +211,7 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
                 gravity_scale: None,
                 weapon_id: None,
                 bot_count: None,
+                event: None,
             })
         }
         "!gravity" => {
@@ -221,6 +229,7 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
                 gravity_scale: Some((scale * 100.0).round() / 100.0),
                 weapon_id: None,
                 bot_count: None,
+                event: None,
             })
         }
         "!give" => {
@@ -235,6 +244,7 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
                 gravity_scale: None,
                 weapon_id: Some(wid.to_string()),
                 bot_count: None,
+                event: None,
             })
         }
         "!bots" => {
@@ -252,10 +262,24 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
                 gravity_scale: None,
                 weapon_id: None,
                 bot_count: Some(count),
+                event: None,
+            })
+        }
+        "!event" => {
+            let def = crate::events::find_event(arg.ok_or_else(|| "Usage: !event <name> (for example !event rift_tour)".to_string())?)
+                .ok_or_else(|| format!("Unknown live event '{}'.", arg.unwrap_or("")))?;
+            Ok(HostCommandEffect {
+                action: "event".to_string(),
+                player: None,
+                storm_phase: None,
+                gravity_scale: None,
+                weapon_id: None,
+                bot_count: None,
+                event: Some(def.id),
             })
         }
         _ => Err(format!(
-            "Unknown host command {verb}. Use !start, !kick, !storm, !gravity, !give, !bots, or !end."
+            "Unknown host command {verb}. Use !start, !kick, !storm, !gravity, !give, !bots, !event <name>, or !end."
         )),
     }
 }
@@ -277,6 +301,7 @@ fn new_match(key: &str, host: &str, playlist: &str, region: Option<String>, udp_
         team_size: 1,
         max_teams: 100,
         bot_fill: 0,
+        active_event: String::new(),
         storm_phase: 1,
         gravity_scale: 1.0,
         started: false,
@@ -289,6 +314,17 @@ fn new_match(key: &str, host: &str, playlist: &str, region: Option<String>, udp_
         created_at: now.clone(),
         updated_at: now,
     }
+}
+
+/// Update the active live event on a stored custom match (used by `events.rs`).
+pub fn set_active_event(state: &AppState, key: &str, event_id: &str) -> Result<(), String> {
+    let normalized = normalize_key(key)?;
+    let Some(mut m) = load_match(state, &normalized) else {
+        return Err(format!("Custom match {normalized} does not exist."));
+    };
+    m.active_event = event_id.to_string();
+    m.updated_at = Utc::now().to_rfc3339();
+    save_match(state, &m)
 }
 
 fn load_match(state: &AppState, key: &str) -> Option<CustomMatch> {
@@ -399,10 +435,15 @@ pub fn apply_host_command(
         "start" => {
             m.started = true;
             m.ended = false;
+            state.orchestrator.spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port);
         }
         "end" => {
             m.ended = true;
             m.started = false;
+            m.active_event.clear();
+            // Match finished: terminate the headless server for this customKey.
+            state.orchestrator.release(key);
+            let _ = crate::events::clear_event(state, key);
         }
         "kick" => {
             if let Some(player) = &effect.player {
@@ -423,6 +464,12 @@ pub fn apply_host_command(
         "bots" => {
             if let Some(count) = effect.bot_count {
                 m.bot_fill = count;
+            }
+        }
+        "event" => {
+            if let Some(event_id) = &effect.event {
+                m.active_event = event_id.clone();
+                let _ = crate::events::trigger_event(state, Some(key), event_id, account_id);
             }
         }
         _ => {}
@@ -482,6 +529,12 @@ pub async fn create_match(
     match create_or_join(&state, raw_key, host, playlist, region) {
         Ok(m) => {
             let host_addr = effective_advertised_host(&state);
+            // Start (or reuse) the headless server process for this customKey.
+            let managed = if m.ended {
+                None
+            } else {
+                Some(state.orchestrator.spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port))
+            };
             broadcast_notification(
                 &state,
                 build_xmpp_notification("CUSTOM_MATCH_READY", host, m.view()),
@@ -493,7 +546,8 @@ pub async fn create_match(
                     "rules": m.rules_view(),
                     "serverAddress": host_addr,
                     "serverPort": m.udp_port,
-                    "hostCommands": ["!start", "!kick <player>", "!storm <phase>", "!gravity <scale>", "!give <WID>", "!bots <count>", "!end"],
+                    "server": managed,
+                    "hostCommands": ["!start", "!kick <player>", "!storm <phase>", "!gravity <scale>", "!give <WID>", "!bots <count>", "!event <name>", "!end"],
                 })),
             )
         }
@@ -740,6 +794,9 @@ pub async fn matchmaking_ticket(
                     {
                         let _ = create_or_join(&state, &m.key, player, Some(&m.playlist_id), Some(region.clone()));
                     }
+                }
+                if !m.ended {
+                    let _ = state.orchestrator.spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port);
                 }
                 match_info = Some(m);
             }

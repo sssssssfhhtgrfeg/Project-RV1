@@ -1,8 +1,16 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "gameserver_net.h"
 
 #include "anticheat.h"
 #include "bots.h"
 #include "creative.h"
+#include "events.h"
+#include "hardware_scaler.h"
 #include "gameplay_modern.h"
 #include "metaverse.h"
 #include "npcs.h"
@@ -218,8 +226,10 @@ void GameServerNet::Broadcast(NetMessageType type, const std::string& body, uint
 }
 
 uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::string& display_name,
-                                    const std::string& custom_key, const sockaddr_in& from) {
+                                    const std::string& custom_key, const sockaddr_in& from,
+                                    const std::string& platform) {
     const std::string account = account_id.empty() ? ("guest_" + std::to_string(StableHash(display_name))) : account_id;
+    const std::string platform_id = Trim(platform).empty() ? "windows_pc" : Trim(platform);
     uint32_t id = 0;
     NetPlayer welcome;
     {
@@ -235,6 +245,7 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
             existing->Addr = from;
             existing->Connected = true;
             existing->LastPacketTime = ElapsedNow();
+            existing->PlatformId = platform_id;
             if (!display_name.empty()) existing->DisplayName = display_name;
             if (!custom_key.empty()) existing->CustomKey = custom_key;
             id = existing->PlayerId;
@@ -249,6 +260,7 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
             player.Connected = true;
             player.Authorized = false;
             player.Host = Players_.empty();
+            player.PlatformId = platform_id;
             player.ConnectedAt = ElapsedNow();
             player.LastPacketTime = ElapsedNow();
             player.TeamIndex = static_cast<int>(player.PlayerId);
@@ -259,6 +271,8 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
         }
         if (MatchKey_ == "DEFAULT" && !custom_key.empty()) MatchKey_ = custom_key;
     }
+    // Tell the shield layer which platform (and translation layer) this client uses.
+    ServerShield::Instance().SetClientPlatform(account, platform_id);
     std::ostringstream os;
     os << "Welcome\n" << welcome.PlayerId << "\n" << MatchKey() << "\n"
        << GameModeManager::Instance().CurrentPlaylist() << "\n" << (welcome.Host ? 1 : 0) << "\n"
@@ -343,11 +357,13 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
 
     switch (static_cast<NetMessageType>(type)) {
         case NetMessageType::Hello: {
-            // Hello body lines: account, display name, custom key.
+            // Hello body lines: account, display name, custom key, platform id
+            // (optional 4th line; older clients fall back to windows_pc).
             const std::string account = lines.size() > 0 ? lines[0] : "";
             const std::string display = lines.size() > 1 ? lines[1] : "";
             const std::string key = lines.size() > 2 ? lines[2] : "";
-            HandleHello(account, display, key, from);
+            const std::string platform = lines.size() > 3 ? lines[3] : "";
+            HandleHello(account, display, key, from, platform);
             return true;
         }
         case NetMessageType::Login: {
@@ -603,6 +619,34 @@ void GameServerNet::RunHookTick(double delta_seconds) {
 void GameServerNet::Tick(double delta_seconds) {
     if (!IsRunning()) return;
     PumpSocket();
+
+    // Keep the hardware scaler in sync with the connected clients: the weakest
+    // platform in the session (Steam Deck, PS4, Xbox One, ...) caps the profile.
+    std::vector<std::string> platforms;
+    int connected = 0;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (const auto& p : Players_) {
+            if (!p.Connected) continue;
+            ++connected;
+            if (!p.PlatformId.empty()) platforms.push_back(p.PlatformId);
+        }
+    }
+    {
+        static std::mutex sync_mtx;
+        static std::vector<std::string> last_platforms;
+        static int last_connected = -1;
+        std::lock_guard<std::mutex> lock(sync_mtx);
+        if (last_connected != connected || last_platforms != platforms) {
+            auto& scaler = HardwareScaler::Instance();
+            scaler.ClearClientPlatforms();
+            for (const auto& id : platforms) scaler.RegisterClientPlatform(id);
+            scaler.SetActivePlayerCount(connected);
+            last_platforms = platforms;
+            last_connected = connected;
+        }
+    }
+
     if (delta_seconds > 0.0) RunHookTick(delta_seconds);
 }
 
@@ -616,11 +660,33 @@ void GameServerNet::BroadcastState(double delta_seconds) {
         }
     }
     if (snapshot.empty()) return;
+
+    auto& scaler = HardwareScaler::Instance();
+    const int max_actors = std::max(1, scaler.Current().MaxReplicatedActors);
     for (auto& receiver : snapshot) {
-        std::ostringstream os;
-        os << "State\n" << snapshot.size() << "\n";
+        struct Candidate {
+            const NetPlayer* player;
+            double dist_sq;
+        };
+        std::vector<Candidate> visible;
+        visible.reserve(snapshot.size());
         for (const auto& other : snapshot) {
             if (other.PlayerId == receiver.PlayerId) continue;
+            const bool same_team = other.TeamIndex == receiver.TeamIndex;
+            // NetCullDistance-squared relevancy, with same-team actors always relevant.
+            if (!scaler.ShouldReplicateActor(receiver.Location, other.Location, same_team)) continue;
+            const double dx = other.Location.X - receiver.Location.X;
+            const double dy = other.Location.Y - receiver.Location.Y;
+            const double dz = other.Location.Z - receiver.Location.Z;
+            visible.push_back({&other, dx * dx + dy * dy + dz * dz});
+        }
+        std::sort(visible.begin(), visible.end(),
+                  [](const Candidate& a, const Candidate& b) { return a.dist_sq < b.dist_sq; });
+        if (static_cast<int>(visible.size()) > max_actors) visible.resize(static_cast<size_t>(max_actors));
+        std::ostringstream os;
+        os << "State\n" << visible.size() << "\n";
+        for (const auto& c : visible) {
+            const NetPlayer& other = *c.player;
             os << other.PlayerId << "\n"
                << FormatDouble(other.Location.X) << "\n" << FormatDouble(other.Location.Y) << "\n"
                << FormatDouble(other.Location.Z) << "\n" << FormatDouble(other.Velocity.X) << "\n"
@@ -811,6 +877,12 @@ bool GameServerNet::OnHostCommand(uint32_t player_id, const std::string& command
         Broadcast(NetMessageType::Control, "Start\n" + gm.CurrentPlaylist(), player_id);
         SendMessage(copy, NetMessageType::Control, "Start\n" + gm.CurrentPlaylist());
         return true;
+    }
+    if (cmd == "event") {
+        const bool ok = EventsManager::Instance().Trigger(argument);
+        Broadcast(NetMessageType::Control, "Event\n" + argument + "\n" + (ok ? "1" : "0"));
+        SendMessage(copy, NetMessageType::Control, "Event\n" + argument + "\n" + (ok ? "1" : "0"));
+        return ok;
     }
     if (cmd == "kick") {
         return KickPlayerByName(argument, "Kicked by host");

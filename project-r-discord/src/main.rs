@@ -417,7 +417,7 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "platform",
-            "description": "Configure target device (PC, Workstations, Handhelds, Linux, Mac, Xbox, PS4, PS5, Switch, iOS, Android)",
+            "description": "Configure target device (PC, handheld, Linux, Mac, console, iOS, Android)",
             "type": 1,
             "options": [
                 {
@@ -439,13 +439,13 @@ fn slash_command_definitions() -> Value {
                         { "name": "Jailbroken PS4 (PS4 / Slim / Pro — GoldHEN)", "value": "ps4_jailbroken" },
                         { "name": "Jailbroken PS5 (PS5 / Slim / Pro — etaHEN + Itemzflow)", "value": "ps5_jailbroken" },
                         { "name": "Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)", "value": "switch_jailbroken" },
-                        { "name": "iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)", "value": "ios_ch1_s3" },
+                        { "name": "iOS (iPhone / iPad — all builds OT1-44.10)", "value": "ios_ch1_s3" },
                         { "name": "Android (APK — LAN Bridge)", "value": "android" }
                     ]
                 },
                 {
                     "name": "host_ip",
-                    "description": "Private LAN IP of host PC/Mac/phone (e.g. 192.168.1.50 or a Tailscale 100.x address) for Xbox Dev Mode, PS4/PS5, Switch, iOS, or Android",
+                    "description": "Private LAN IP of host (e.g. 192.168.1.50 or Tailscale 100.x) for LAN bridge targets",
                     "type": 3,
                     "required": false
                 }
@@ -2054,7 +2054,7 @@ async fn run_discord_gateway_loop(
             }
         }
         Err(e) => {
-            eprintln!("[ProjectR-Bot] {e}");
+            eprintln!("[ProjectR-Bot] Slash command registration failed (commands will not appear in Discord): {e}");
         }
     }
 
@@ -2084,11 +2084,27 @@ async fn run_discord_gateway_loop(
         let last_seq = Arc::new(Mutex::new(None::<u64>));
 
         while let Some(inbound) = read.next().await {
-            let Ok(Message::Text(raw)) = inbound else {
-                if matches!(inbound, Ok(Message::Close(_)) | Err(_)) {
+            let raw = match inbound {
+                Ok(Message::Text(text)) => text,
+                Ok(Message::Close(frame)) => {
+                    if let Some(cf) = frame {
+                        let close_code: u16 = cf.code.into();
+                        eprintln!("[ProjectR-Bot] Discord gateway closed: code {} ({})", close_code, cf.reason);
+                        if close_code == 4004 {
+                            eprintln!("[ProjectR-Bot] Invalid Discord bot token. Set DISCORD_BOT_TOKEN to a valid token and restart.");
+                        } else if close_code == 4014 {
+                            eprintln!("[ProjectR-Bot] Discord refused gateway intents (4014). Check the bot intents in the Developer Portal.");
+                        }
+                    } else {
+                        eprintln!("[ProjectR-Bot] Discord gateway closed.");
+                    }
                     break;
                 }
-                continue;
+                Ok(_) => continue,
+                Err(e) => {
+                    eprintln!("[ProjectR-Bot] Discord gateway read error: {e}");
+                    break;
+                }
             };
             let Ok(payload) = serde_json::from_str::<Value>(&raw) else {
                 continue;
@@ -2480,17 +2496,19 @@ async fn main() {
 
     if !once {
         let token_env = cfg.discord.bot_token_env.trim();
-        if let Ok(bot_token) = std::env::var(if token_env.is_empty() {
-            "DISCORD_BOT_TOKEN"
-        } else {
-            token_env
-        }) {
-            if !bot_token.trim().is_empty() {
+        let token_env = if token_env.is_empty() { "DISCORD_BOT_TOKEN" } else { token_env };
+        match std::env::var(token_env) {
+            Ok(bot_token) if !bot_token.trim().is_empty() => {
                 let gw_cfg = cfg.clone();
                 let gw_shared = shared.clone();
                 tokio::spawn(async move {
                     run_discord_gateway_loop(bot_token.trim().to_string(), gw_cfg, gw_shared).await;
                 });
+            }
+            _ => {
+                println!(
+                    "[ProjectR-Bot] {token_env} is not set. The slash-command gateway stays offline; Rich Presence and the status server still run."
+                );
             }
         }
     }
@@ -2568,5 +2586,75 @@ async fn main() {
         }
 
         tokio::time::sleep(Duration::from_secs(cfg.discord.presence_update_secs.max(5))).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_command_name(name: &str) -> bool {
+        !name.is_empty()
+            && name.len() <= 32
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+    }
+
+    #[test]
+    fn slash_command_definitions_match_discord_limits() {
+        let cmds = slash_command_definitions();
+        let arr = cmds.as_array().expect("command array");
+        assert_eq!(arr.len(), 20, "expected 20 slash commands");
+        let mut names = std::collections::HashSet::new();
+        for c in arr {
+            let name = c["name"].as_str().expect("command name");
+            assert!(valid_command_name(name), "bad command name: {name}");
+            assert!(names.insert(name.to_string()), "duplicate command: {name}");
+            let desc = c["description"].as_str().expect("description");
+            assert!(
+                !desc.is_empty() && desc.chars().count() <= 100,
+                "description too long for /{name}: {} chars",
+                desc.chars().count()
+            );
+            let opts = c["options"].as_array().cloned().unwrap_or_default();
+            assert!(opts.len() <= 25, "too many options on /{name}");
+            let mut saw_optional = false;
+            let mut opt_names = std::collections::HashSet::new();
+            for o in &opts {
+                let oname = o["name"].as_str().expect("option name");
+                assert!(valid_command_name(oname), "bad option name on /{name}: {oname}");
+                assert!(opt_names.insert(oname.to_string()), "duplicate option on /{name}: {oname}");
+                let odesc = o["description"].as_str().expect("option description");
+                assert!(
+                    !odesc.is_empty() && odesc.chars().count() <= 100,
+                    "option description too long on /{name} {oname}: {} chars",
+                    odesc.chars().count()
+                );
+                let required = o["required"].as_bool().unwrap_or(false);
+                if !required {
+                    saw_optional = true;
+                } else {
+                    assert!(!saw_optional, "required option after optional on /{name}: {oname}");
+                }
+                if let Some(choices) = o["choices"].as_array() {
+                    assert!(choices.len() <= 25, "too many choices on /{name} {oname}");
+                    for ch in choices {
+                        let cname = ch["name"].as_str().expect("choice name");
+                        assert!(
+                            cname.chars().count() <= 100,
+                            "choice name too long on /{name} {oname}: {cname}"
+                        );
+                        let cval = ch["value"].as_str().unwrap_or_default();
+                        assert!(cval.chars().count() <= 100, "choice value too long on /{name} {oname}");
+                    }
+                }
+                if o["type"].as_i64() == Some(4) {
+                    if let (Some(min), Some(max)) = (o["min_value"].as_f64(), o["max_value"].as_f64()) {
+                        assert!(min <= max, "min_value > max_value on /{name} {oname}");
+                    }
+                }
+            }
+        }
     }
 }

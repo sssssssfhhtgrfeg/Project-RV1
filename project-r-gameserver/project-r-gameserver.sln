@@ -4,6 +4,8 @@ VisualStudioVersion = 17.10.35027.167
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "project-r-gameserver", "project-r-gameserver.vcxproj", "{B6A5E7C3-2B19-4C87-9F13-8F3A4C991041}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "project-r-e2e", "project-r-e2e.vcxproj", "{D7C2F4A8-9E61-4B3D-8C52-1F6E7A2B5C90}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -14,6 +16,10 @@ Global
 		{B6A5E7C3-2B19-4C87-9F13-8F3A4C991041}.Debug|x64.Build.0 = Debug|x64
 		{B6A5E7C3-2B19-4C87-9F13-8F3A4C991041}.Release|x64.ActiveCfg = Release|x64
 		{B6A5E7C3-2B19-4C87-9F13-8F3A4C991041}.Release|x64.Build.0 = Release|x64
+		{D7C2F4A8-9E61-4B3D-8C52-1F6E7A2B5C90}.Debug|x64.ActiveCfg = Debug|x64
+		{D7C2F4A8-9E61-4B3D-8C52-1F6E7A2B5C90}.Debug|x64.Build.0 = Debug|x64
+		{D7C2F4A8-9E61-4B3D-8C52-1F6E7A2B5C90}.Release|x64.ActiveCfg = Release|x64
+		{D7C2F4A8-9E61-4B3D-8C52-1F6E7A2B5C90}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

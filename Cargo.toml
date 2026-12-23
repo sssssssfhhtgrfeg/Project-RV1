@@ -4,6 +4,7 @@ members = [
   "project-r-shared",
   "project-r-backend",
   "project-r-hook",
+  "project-r-shield",
   "project-r-launcher",
   "project-r-discord",
 ]

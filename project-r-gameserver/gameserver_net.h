@@ -87,6 +87,7 @@ struct NetPlayer {
     uint32_t LastSequence = 0;
     uint32_t AcksSent = 0;
     std::string SelectedPlaylist;
+    std::string PlatformId; // windows_pc, linux_steam_deck, mac_apple_silicon, xbox_series, ps5, ...
     ProjectR::UE::UObject* Controller = nullptr;
     ProjectR::UE::UObject* Pawn = nullptr;
 };
@@ -104,7 +105,8 @@ public:
 
     // Client session handling (also reachable for offline tests).
     uint32_t HandleHello(const std::string& account_id, const std::string& display_name,
-                         const std::string& custom_key, const sockaddr_in& from);
+                         const std::string& custom_key, const sockaddr_in& from,
+                         const std::string& platform = "");
     bool HandleLogin(uint32_t player_id, const std::string& access_token);
     bool HandleJoin(uint32_t player_id, const std::string& playlist_id, const std::string& custom_key);
     bool HandleDisconnect(uint32_t player_id);
@@ -126,7 +128,7 @@ public:
     bool ReplicateRespawn(uint32_t player_id, const FVector& location);
     void RebootMatch();
 
-    // Host actions: !start, !kick, !storm, !gravity, !give, !bots, !end.
+    // Host actions: !start, !kick, !storm, !gravity, !give, !bots, !event, !end.
     bool OnHostCommand(uint32_t player_id, const std::string& command, const std::string& argument);
 
     std::vector<NetPlayer> Players() const;

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project R — Admin &amp; Moderation</title>
+<style>
+:root{--bg:#0b0e14;--panel:#131824;--line:#243044;--text:#e6edf7;--muted:#8a9ab3;--accent:#4f8cff;--ok:#38c172;--warn:#f0b429;--bad:#ef4b5b}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:16px;margin:0;letter-spacing:.3px}header .spacer{flex:1}
+input,button,select,textarea{font:inherit;color:var(--text);background:#0e1420;border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+button{cursor:pointer;background:#1c2740}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.danger{background:#3a1620;border-color:#6b2230;color:#ffb4be}
+button:hover{filter:brightness(1.15)}button:disabled{opacity:.45;cursor:not-allowed}
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px 18px;border-bottom:1px solid var(--line);background:#0e131d}
+nav button{border-color:transparent;background:transparent;color:var(--muted)}nav button.active{background:#1b2942;color:var(--text);border-color:var(--line)}
+main{padding:18px;max-width:1400px;margin:0 auto}section{display:none}section.active{display:block}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+.card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.4px}.card .v{font-size:24px;font-weight:600;margin-top:4px}
+h2{font-size:15px;margin:0 0 10px;font-weight:600}h3{font-size:13px;margin:14px 0 6px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13px}
+th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.3px}tr:last-child td{border-bottom:none}
+.muted{color:var(--muted)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:12px;border:1px solid var(--line);background:#0f1624}
+.badge.ok{color:#9ff0c0;border-color:#1f5c3c}.badge.warn{color:#ffe08a;border-color:#6a5320}.badge.bad{color:#ffb4be;border-color:#6b2230}
+.bar{height:8px;background:#0e1420;border-radius:999px;overflow:hidden;min-width:80px}.bar>i{display:block;height:100%;background:var(--ok)}.bar.warn>i{background:var(--warn)}.bar.bad>i{background:var(--bad)}
+.pico{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
+.tag{display:inline-block;padding:1px 7px;border-radius:6px;background:#17233a;margin:1px 3px 1px 0;font-size:12px}
+#login{padding:40px 18px;max-width:420px;margin:0 auto}#login .card{display:flex;flex-direction:column;gap:10px}
+#toast{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:6px;z-index:20}
+#toast div{background:#1b2942;border:1px solid var(--line);border-radius:8px;padding:9px 13px;max-width:420px;font-size:13px}
+canvas{width:100%;max-width:720px;height:380px;background:#0a0f18;border:1px solid var(--line);border-radius:8px;display:block}
+.events{display:flex;flex-wrap:wrap;gap:6px}.events button{font-size:12px;padding:5px 9px}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[type=file]{padding:5px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Project R · Admin &amp; Moderation</h1>
+  <span id="version" class="badge"></span>
+  <span class="spacer"></span>
+  <span id="conn" class="badge">Offline</span>
+  <button id="btnRefresh">Refresh</button>
+  <button id="btnLogout" class="danger">Sign out</button>
+</header>
+<div id="login">
+  <div class="card">
+    <h2>Admin sign in</h2>
+    <p class="muted" style="margin:0">Enter the admin bearer token. On a local install it is the <span class="mono">PROJECTR_ADMIN_TOKEN</span> value, or the token printed once in the backend log on first start.</p>
+    <label for="tokenInput">Admin token</label>
+    <input id="tokenInput" type="password" autocomplete="off" placeholder="Bearer token">
+    <button id="btnLogin" class="primary">Open dashboard</button>
+    <div id="loginErr" class="muted"></div>
+  </div>
+</div>
+<div id="app" style="display:none">
+  <nav id="tabs">
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="servers">Servers</button>
+    <button data-tab="players">Players</button>
+    <button data-tab="anticheat">Anti-Cheat</button>
+    <button data-tab="replays">Replays (.prdemo)</button>
+    <button data-tab="bans">Bans</button>
+    <button data-tab="grants">V-Bucks &amp; Cosmetics</button>
+    <button data-tab="events">Live Events</button>
+    <button data-tab="shop">Shop &amp; Quests</button>
+  </nav>
+  <main>
+    <section id="tab-overview" class="active">
+      <div class="cards" id="statCards"></div>
+      <div class="grid2">
+        <div class="panel"><h2>Active custom matches</h2><div id="matchesBox" class="muted">Loading…</div></div>
+        <div class="panel"><h2>Recent crash reports</h2><div id="crashBox" class="muted">No crashes reported.</div></div>
+      </div>
+    </section>
+    <section id="tab-servers">
+      <div class="panel">
+        <h2>Headless match servers</h2>
+        <div class="row">
+          <input id="srvKey" placeholder="Custom key (e.g. SCRIMS1)" style="width:170px">
+          <input id="srvPlaylist" placeholder="Playlist_DefaultSolo" style="width:210px">
+          <button id="btnSpawnSrv" class="primary">Spawn server</button>
+          <button id="btnHealthSrv">Health check now</button>
+        </div>
+        <div id="serversBox" class="muted">Loading…</div>
+      </div>
+    </section>
+    <section id="tab-players">
+      <div class="panel"><h2>Online players &amp; heartbeats</h2><div id="playersBox" class="muted">Loading…</div></div>
+    </section>
+    <section id="tab-anticheat">
+      <div class="panel"><h2>Live anti-cheat suspicion scores</h2><div id="suspicionBox" class="muted">Loading…</div></div>
+    </section>
+    <section id="tab-replays">
+      <div class="grid2">
+        <div class="panel">
+          <h2>.prdemo replay library</h2>
+          <div class="row">
+            <input id="replayFile" type="file" accept=".prdemo,.json,application/json">
+            <button id="btnUploadReplay" class="primary">Upload .prdemo</button>
+          </div>
+          <div id="replaysBox" class="muted">Loading…</div>
+        </div>
+        <div class="panel">
+          <h2>Replay viewer</h2>
+          <div id="viewerTitle" class="muted">Select a replay to view.</div>
+          <canvas id="viewer" width="720" height="380"></canvas>
+          <div class="row">
+            <button id="btnPlay">Play</button>
+            <input id="seek" type="range" min="0" max="100" value="0" style="flex:1;min-width:140px">
+            <span id="frameInfo" class="mono muted">0 / 0</span>
+          </div>
+          <div id="viewerEvents" class="muted mono" style="font-size:12px;max-height:90px;overflow:auto"></div>
+        </div>
+      </div>
+    </section>
+    <section id="tab-bans">
+      <div class="grid2">
+        <div class="panel">
+          <h2>Add ban</h2>
+          <div class="row">
+            <input id="banAccount" placeholder="Account ID" style="width:200px">
+            <input id="banReason" placeholder="Reason" style="width:240px">
+            <button id="btnBan" class="danger">Ban account</button>
+          </div>
+        </div>
+        <div class="panel"><h2>Active bans</h2><div id="bansBox" class="muted">Loading…</div></div>
+      </div>
+    </section>
+    <section id="tab-grants">
+      <div class="panel">
+        <h2>Grant V-Bucks or a cosmetic</h2>
+        <div class="row">
+          <div><label>Account ID</label><input id="grantAccount" value="ProjectR_OfflineUser" style="width:200px"></div>
+          <div><label>V-Bucks delta</label><input id="grantVbucks" type="number" value="1000" style="width:120px"></div>
+          <div><label>Item template ID (optional)</label><input id="grantItem" placeholder="AthenaCharacter:CID_..." style="width:280px"></div>
+          <div><label>Quantity</label><input id="grantQty" type="number" value="1" min="1" style="width:80px"></div>
+          <button id="btnGrant" class="primary" style="align-self:flex-end">Apply grant</button>
+        </div>
+        <div id="grantResult" class="muted"></div>
+      </div>
+    </section>
+    <section id="tab-events">
+      <div class="panel">
+        <h2>Live map events</h2>
+        <div class="row">
+          <div><label>Target customKey (empty = GLOBAL)</label><input id="eventKey" placeholder="GLOBAL" style="width:180px"></div>
+          <button id="btnClearEvent" class="danger" style="align-self:flex-end">Clear all active events</button>
+        </div>
+        <div id="activeEventsBox" class="muted" style="margin-bottom:10px"></div>
+        <h3>Trigger event</h3>
+        <div id="eventButtons" class="events"></div>
+      </div>
+    </section>
+    <section id="tab-shop">
+      <div class="panel">
+        <h2>Item Shop rotation (00:00 UTC) &amp; quests</h2>
+        <div id="shopBox" class="muted">Loading…</div>
+        <div class="row"><button id="btnRotateShop" class="primary">Force rotation now</button></div>
+        <h3>Quest progress (by account ID)</h3>
+        <div class="row">
+          <input id="questAccount" value="ProjectR_OfflineUser" style="width:200px">
+          <button id="btnQuests">Load quests</button>
+        </div>
+        <div id="questsBox" class="muted"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const S = { token: localStorage.getItem('projectr_admin_token') || '', data: null, replays: [], replay: null, frame: 0, playing: false, timer: null, tab: 'overview' };
+const PLATFORM = {
+  windows: ['#4f8cff', 'Windows PC'], handheld: ['#5ac8fa', 'Handheld'], linux: ['#f0b429', 'Linux / Steam Deck'],
+  apple: ['#c8d0dc', 'Apple Silicon'], ios: ['#c8d0dc', 'iOS'], android: ['#3ddc84', 'Android'], xbox: ['#38c172', 'Xbox'], playstation: ['#6f7cff', 'PlayStation'], unknown: ['#8a9ab3', 'Unknown']
+};
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg, bad) { const d = document.createElement('div'); d.textContent = msg; if (bad) d.style.borderColor = '#6b2230'; $('toast').appendChild(d); setTimeout(() => d.remove(), 4200); }
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {}, { 'Authorization': 'Bearer ' + S.token });
+  if (opts.body && typeof opts.body === 'string') headers['Content-Type'] = 'application/json';
+  const res = await fetch(path, Object.assign({}, opts, { headers }));
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + res.status));
+  return data;
+}
+function platformBadge(icon, label) {
+  const p = PLATFORM[icon] || PLATFORM.unknown;
+  return '<span class="badge"><i class="pico" style="background:' + p[0] + '"></i>' + esc(label || p[1]) + '</span>';
+}
+function scoreBar(score, kick, ban) {
+  const pct = Math.min(100, Math.round(100 * score / Math.max(ban, 1)));
+  const cls = score >= ban ? 'bad' : (score >= kick ? 'warn' : '');
+  return '<div class="bar ' + cls + '" title="' + score + ' / ' + ban + '"><i style="width:' + pct + '%"></i></div>';
+}
+// ---- Auth ----
+$('btnLogin').onclick = async () => { S.token = $('tokenInput').value.trim(); if (!S.token) return; try { await refresh(); localStorage.setItem('projectr_admin_token', S.token); showApp(); } catch (e) { $('loginErr').textContent = e.message; } };
+$('tokenInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin').click(); });
+$('btnLogout').onclick = () => { localStorage.removeItem('projectr_admin_token'); S.token = ''; location.reload(); };
+function showApp() { $('login').style.display = 'none'; $('app').style.display = ''; }
+// ---- Tabs ----
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  S.tab = b.dataset.tab;
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('active', x === b));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === 'tab-' + S.tab));
+  if (S.tab === 'replays') loadReplays();
+  if (S.tab === 'shop') loadQuests();
+  render();
+});
+// ---- Data polling ----
+async function refresh() { S.data = await api('/admin/api/overview'); render(); }
+$('btnRefresh').onclick = () => refresh().then(() => toast('Refreshed')).catch(e => toast(e.message, true));
+function render() {
+  const d = S.data; if (!d) return;
+  $('version').textContent = 'v' + d.version;
+  $('conn').textContent = 'Live · ' + new Date(d.time).toLocaleTimeString(); $('conn').className = 'badge ok';
+  const s = d.shield, srv = d.servers;
+  $('statCards').innerHTML = [
+    ['Headless servers', srv.running + ' / ' + srv.maxInstances, srv.enabled ? 'orchestrator enabled' : 'orchestrator disabled'],
+    ['Heartbeat players', s.players.length, 'online or recently seen'],
+    ['Custom matches', d.matches.length, d.matches.filter(m => m.started && !m.ended).length + ' running'],
+    ['Watched accounts', s.suspicion.length, 'kick ' + s.kickThreshold + ' · ban ' + s.banThreshold],
+    ['Bans', s.bans.length, 'persisted in redb'],
+    ['Shop rotation', d.shop.rotationCount || 0, 'next in ' + Math.round((d.shop.secondsUntilRotation || 0) / 60) + ' min'],
+    ['Replays', d.replays.count, '.prdemo library'],
+    ['Crashes', d.crashes, 'game server reports']
+  ].map(c => '<div class="card"><div class="k">' + esc(c[0]) + '</div><div class="v">' + esc(c[1]) + '</div><div class="muted" style="font-size:12px">' + esc(c[2]) + '</div></div>').join('');
+  // Matches
+  $('matchesBox').innerHTML = d.matches.length ? '<table><tr><th>Key</th><th>Playlist</th><th>Players</th><th>State</th><th>Event</th><th>UDP</th></tr>' + d.matches.map(m =>
+    '<tr><td class="mono">' + esc(m.key) + '</td><td>' + esc(m.playlistId) + '</td><td>' + (m.players || []).length + '</td><td>' +
+    (m.ended ? '<span class="badge">ended</span>' : m.started ? '<span class="badge ok">running</span>' : '<span class="badge warn">lobby</span>') +
+    '</td><td>' + esc(m.activeEvent || '—') + '</td><td class="mono">' + esc(m.udpPort) + '</td></tr>').join('') + '</table>' : 'No custom matches yet.';
+  // Servers
+  $('serversBox').innerHTML = (srv.servers || []).length ? '<table><tr><th>Key</th><th>Status</th><th>UDP</th><th>PID</th><th>Restarts</th><th>Health</th><th>Command</th><th></th></tr>' + srv.servers.map(v =>
+    '<tr><td class="mono">' + esc(v.key) + '</td><td><span class="badge ' + (v.status === 'running' ? 'ok' : v.status === 'failed' || v.status === 'exited' ? 'bad' : 'warn') + '">' + esc(v.status) + '</span></td><td class="mono">' + esc(v.udpPort) + '</td><td class="mono">' + esc(v.pid ?? '—') + '</td><td>' + esc(v.restarts) + '</td><td>' + esc(v.lastCheck || '') + (v.error ? '<div class="muted mono">' + esc(v.error) + '</div>' : '') + '</td><td class="mono" style="max-width:260px;word-break:break-all">' + esc(v.command || '') + '</td><td><button class="danger" onclick="stopServer(\'' + esc(v.key) + '\')">Stop</button></td></tr>').join('') + '</table>' : 'No managed servers. Matches spawn them automatically, or use “Spawn server”.';
+  // Players
+  $('playersBox').innerHTML = s.players.length ? '<table><tr><th>Account</th><th>Platform</th><th>Mode</th><th>Playlist</th><th>Verdict</th><th>Score</th><th>Last seen</th></tr>' + s.players.map(p =>
+    '<tr><td class="mono">' + esc(p.accountId) + '</td><td>' + platformBadge(p.platformIcon, p.platform) + '</td><td>' + esc(p.mode) + '</td><td>' + esc(p.playlist || '—') + '</td><td><span class="badge ' + (p.allowed ? 'ok' : p.action === 'ban' ? 'bad' : 'warn') + '">' + esc(p.action) + '</span></td><td>' + esc(p.suspicion) + '</td><td class="muted">' + new Date(p.lastSeenUnixMs).toLocaleTimeString() + '</td></tr>').join('') + '</table>'
+    : 'No heartbeats yet. Players appear here after the game client or console posts to <span class="mono">/api/projectr/shield/heartbeat</span>.';
+  // Suspicion
+  $('suspicionBox').innerHTML = s.suspicion.length ? '<table><tr><th>Account</th><th>Platform</th><th>Score</th><th></th><th>Action</th><th>Flags</th><th></th></tr>' + s.suspicion.map(x =>
+    '<tr><td class="mono">' + esc(x.accountId) + '</td><td>' + platformBadge(x.platformIcon, x.platform) + '</td><td>' + esc(x.score) + '</td><td>' + scoreBar(x.score, s.kickThreshold, s.banThreshold) + '</td><td><span class="badge ' + (x.action === 'allow' ? 'ok' : x.action === 'ban' ? 'bad' : 'warn') + '">' + esc(x.action) + '</span></td><td>' + (x.lastFlags || []).map(f => '<span class="tag">' + esc(f) + '</span>').join('') + '</td><td>' + (x.action !== 'allow' || x.score > 0 ? '<button class="danger" onclick="quickBan(\'' + esc(x.accountId) + '\')">Ban</button>' : '') + '</td></tr>').join('') + '</table>' : 'No suspicion events recorded.';
+  // Bans
+  $('bansBox').innerHTML = s.bans.length ? '<table><tr><th>Account</th><th>Reason</th><th>Banned at</th><th></th></tr>' + s.bans.map(b =>
+    '<tr><td class="mono">' + esc(b.accountId) + '</td><td>' + esc(b.reason) + '</td><td class="muted">' + new Date(b.bannedAtUnix * 1000).toLocaleString() + '</td><td><button onclick="unban(\'' + esc(b.accountId) + '\')">Unban</button></td></tr>').join('') + '</table>' : 'No bans.';
+  // Events
+  const act = d.events.active || [];
+  $('activeEventsBox').innerHTML = act.length ? act.map(a => '<span class="tag">' + esc(a.scope) + ' → ' + esc(a.name) + ' <span class="muted">(' + esc(a.modifier) + ')</span></span>').join('') : '<span class="muted">No active live events.</span>';
+  $('eventButtons').innerHTML = (d.events.catalog || []).map(ev => '<button title="' + esc(ev.description) + '" onclick="triggerEvent(\'' + esc(ev.id) + '\')">' + esc(ev.name) + ' <span class="muted">' + esc(ev.kind) + '</span></button>').join('');
+  // Shop
+  const sh = d.shop;
+  $('shopBox').innerHTML = 'Rotation <span class="mono">' + esc(sh.rotationId || '—') + '</span> · last ' + esc(sh.lastRotationUtc || 'never') + ' · next <span class="mono">' + esc(sh.nextRotationUtc) + '</span> (' + Math.round((sh.secondsUntilRotation || 0) / 60) + ' min) · ' + esc(sh.offerCount) + ' offers · ' + esc(sh.dailyQuests) + ' daily / ' + esc(sh.weeklyQuests) + ' weekly quests';
+  // Crashes
+  const crashes = (S.crashes || []);
+  $('crashBox').innerHTML = crashes.length ? crashes.slice(0, 5).map(c => '<div style="margin-bottom:8px"><span class="badge bad">' + esc(c.reason || c.exceptionCode || 'crash') + '</span> <span class="mono">' + esc(c.object || c.objectPath || '') + ' ' + esc(c.function || c.functionName || '') + '</span><div class="muted mono" style="white-space:pre-wrap;font-size:11px">' + esc((c.stack || []).join(' ') || '') + '</div></div>').join('') : 'No crash reports.';
+}
+// ---- Actions ----
+window.stopServer = async (key) => { try { await api('/api/projectr/orchestrator/servers/' + encodeURIComponent(key), { method: 'DELETE' }); toast('Stopped ' + key); await refresh(); } catch (e) { toast(e.message, true); } };
+window.quickBan = async (acc) => { if (!confirm('Ban ' + acc + '?')) return; try { await api('/api/projectr/shield/ban', { method: 'POST', body: JSON.stringify({ accountId: acc, reason: 'Banned from admin dashboard' }) }); toast('Banned ' + acc); await refresh(); } catch (e) { toast(e.message, true); } };
+window.unban = async (acc) => { try { await api('/api/projectr/shield/ban/' + encodeURIComponent(acc), { method: 'DELETE' }); toast('Unbanned ' + acc); await refresh(); } catch (e) { toast(e.message, true); } };
+window.triggerEvent = async (id) => { const key = $('eventKey').value.trim(); try { await api('/api/projectr/events/trigger', { method: 'POST', body: JSON.stringify({ event: id, key: key || undefined }) }); toast('Triggered ' + id + (key ? ' on ' + key : ' (GLOBAL)')); await refresh(); } catch (e) { toast(e.message, true); } };
+$('btnClearEvent').onclick = async () => { try { await api('/api/projectr/events/clear', { method: 'POST', body: JSON.stringify({}) }); toast('Events cleared'); await refresh(); } catch (e) { toast(e.message, true); } };
+$('btnSpawnSrv').onclick = async () => { try { const key = $('srvKey').value.trim() || undefined; const playlistId = $('srvPlaylist').value.trim() || undefined; const v = await api('/api/projectr/orchestrator/spawn', { method: 'POST', body: JSON.stringify({ key, playlistId }) }); toast('Server ' + v.key + ': ' + v.status + ' on UDP ' + v.udpPort); await refresh(); } catch (e) { toast(e.message, true); } };
+$('btnHealthSrv').onclick = () => refresh().then(() => toast('Health snapshot updated')).catch(e => toast(e.message, true));
+$('btnBan').onclick = async () => { const accountId = $('banAccount').value.trim(); if (!accountId) return toast('Account ID required', true); try { await api('/api/projectr/shield/ban', { method: 'POST', body: JSON.stringify({ accountId, reason: $('banReason').value.trim() || 'Banned by admin' }) }); $('banAccount').value = ''; $('banReason').value = ''; toast('Banned ' + accountId); await refresh(); } catch (e) { toast(e.message, true); } };
+$('btnGrant').onclick = async () => { try { const body = { accountId: $('grantAccount').value.trim(), vbucks: parseInt($('grantVbucks').value || '0', 10) || 0, itemId: $('grantItem').value.trim(), quantity: parseInt($('grantQty').value || '1', 10) || 1 }; const r = await api('/admin/api/grant', { method: 'POST', body: JSON.stringify(body) }); $('grantResult').textContent = 'OK · ' + r.accountId + ' now has ' + r.vbucks + ' V-Bucks' + (r.grantedItem ? ' · granted ' + r.grantedItem : ''); toast('Grant applied'); await refresh(); } catch (e) { toast(e.message, true); } };
+$('btnRotateShop').onclick = async () => { try { const r = await api('/api/projectr/shop/rotation/tick', { method: 'POST', body: JSON.stringify({ force: true }) }); toast(r.rotated ? 'Rotated: ' + r.report.rotationId + ' (' + r.report.accountsSeeded + ' accounts seeded)' : 'Not due yet'); await refresh(); await loadQuests(); } catch (e) { toast(e.message, true); } };
+async function loadQuests() { const acc = $('questAccount').value.trim() || 'ProjectR_OfflineUser'; try { const r = await api('/api/projectr/quests/' + encodeURIComponent(acc)); $('questsBox').innerHTML = '<table><tr><th>Quest</th><th>Category</th><th>Progress</th><th>Reward</th><th>Done</th></tr>' + (r.quests || []).map(q => '<tr><td>' + esc(q.title) + '<div class="muted mono" style="font-size:11px">' + esc(q.quest_id) + '</div></td><td>' + esc(q.category) + '</td><td>' + esc(q.current) + ' / ' + esc(q.target) + '</td><td>' + esc(q.xp_reward) + ' XP' + (q.vbucks_reward ? ' + ' + esc(q.vbucks_reward) + ' V-Bucks' : '') + '</td><td>' + (q.completed ? '<span class="badge ok">complete</span>' : '<span class="badge warn">open</span>') + '</td></tr>').join('') + '</table>'; } catch (e) { $('questsBox').textContent = e.message; } }
+$('btnQuests').onclick = loadQuests;
+// ---- Replays ----
+async function loadReplays() {
+  try {
+    const r = await api('/api/projectr/replays'); S.replays = r.replays || [];
+    $('replaysBox').innerHTML = S.replays.length ? '<table><tr><th>ID</th><th>Playlist</th><th>Frames</th><th>Duration</th><th>Size</th><th></th></tr>' + S.replays.map(x =>
+      '<tr><td class="mono">' + esc(x.id) + '</td><td>' + esc(x.playlist) + '</td><td>' + esc(x.frameCount) + '</td><td>' + (x.durationMs / 1000).toFixed(1) + 's</td><td>' + Math.round(x.sizeBytes / 1024) + ' KB</td><td><button onclick="openReplay(\'' + esc(x.id) + '\')">View</button> <button class="danger" onclick="removeReplay(\'' + esc(x.id) + '\')">Delete</button></td></tr>').join('') + '</table>' : 'No replays yet. Upload a .prdemo file.';
+  } catch (e) { $('replaysBox').textContent = e.message; }
+}
+window.openReplay = async (id) => { try { S.replay = await api('/api/projectr/replays/' + encodeURIComponent(id)); S.frame = 0; S.playing = false; $('btnPlay').textContent = 'Play'; $('seek').max = Math.max(0, (S.replay.frames || []).length - 1); $('seek').value = 0; $('viewerTitle').textContent = id + ' · ' + (S.replay.playlist || '') + ' · ' + ((S.replay.players || []).map(p => p.accountId + ' (' + (p.platform || '?') + ')').join(', ')); drawReplay(); } catch (e) { toast(e.message, true); } };
+window.removeReplay = async (id) => { if (!confirm('Delete replay ' + id + '?')) return; try { await api('/api/projectr/replays/' + encodeURIComponent(id), { method: 'DELETE' }); toast('Replay deleted'); await loadReplays(); await refresh(); } catch (e) { toast(e.message, true); } };
+$('btnUploadReplay').onclick = async () => {
+  const file = $('replayFile').files[0]; if (!file) return toast('Choose a .prdemo file first', true);
+  try { const text = await file.text(); const r = await api('/api/projectr/replays', { method: 'POST', body: text }); toast('Uploaded ' + r.id); $('replayFile').value = ''; await loadReplays(); await refresh(); } catch (e) { toast(e.message, true); }
+};
+const COLORS = ['#4f8cff', '#38c172', '#f0b429', '#ef4b5b', '#b07cff', '#28c7d8', '#ff8a3d', '#a9b6cc'];
+function drawReplay() {
+  const c = $('viewer'), g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+  const demo = S.replay; if (!demo) return;
+  const frames = demo.frames || []; if (!frames.length) return;
+  S.frame = Math.max(0, Math.min(frames.length - 1, S.frame));
+  const players = demo.players || []; const names = players.length ? players.map(p => p.accountId) : Object.keys(frames[0].players || {});
+  // Compute bounds across all frames.
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const f of frames) for (const k of names) { const v = (f.players || {})[k]; if (Array.isArray(v)) { minX = Math.min(minX, v[0]); maxX = Math.max(maxX, v[0]); minY = Math.min(minY, v[1]); maxY = Math.max(maxY, v[1]); } }
+  if (!isFinite(minX)) { minX = 0; maxX = 100; minY = 0; maxY = 100; }
+  const pad = 34, w = c.width - pad * 2, h = c.height - pad * 2, span = Math.max(maxX - minX, maxY - minY, 1);
+  const map = (x, y) => [pad + (x - minX) / span * w, c.height - pad - (y - minY) / span * h];
+  g.strokeStyle = '#1b2942'; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const yy = pad + i * h / 4; g.beginPath(); g.moveTo(pad, yy); g.lineTo(pad + w, yy); g.stroke(); const xx = pad + i * w / 4; g.beginPath(); g.moveTo(xx, pad); g.lineTo(xx, pad + h); g.stroke(); }
+  names.forEach((k, idx) => {
+    const color = COLORS[idx % COLORS.length];
+    // trail
+    g.strokeStyle = color; g.globalAlpha = 0.35; g.lineWidth = 2; g.beginPath(); let started = false;
+    for (let i = 0; i <= S.frame; i++) { const v = (frames[i].players || {})[k]; if (!Array.isArray(v)) continue; const [px, py] = map(v[0], v[1]); if (!started) { g.moveTo(px, py); started = true; } else g.lineTo(px, py); }
+    g.stroke(); g.globalAlpha = 1;
+    // current marker + facing line
+    const cur = (frames[S.frame].players || {})[k];
+    if (Array.isArray(cur)) {
+      const [px, py] = map(cur[0], cur[1]); const yaw = (cur[3] || 0) * Math.PI / 180;
+      g.strokeStyle = color; g.lineWidth = 2; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.sin(yaw) * 16, py - Math.cos(yaw) * 16); g.stroke();
+      g.fillStyle = color; g.beginPath(); g.arc(px, py, 6, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#e6edf7'; g.font = '12px system-ui'; g.fillText(k + (cur[4] !== undefined ? ' · HP ' + Math.round(cur[4]) : ''), px + 9, py - 8);
+    }
+  });
+  const t = frames[S.frame].t || 0; g.fillStyle = '#8a9ab3'; g.font = '12px ui-monospace,monospace'; g.fillText('t=' + (t / 1000).toFixed(2) + 's  frame ' + (S.frame + 1) + '/' + frames.length, pad, 20);
+  $('frameInfo').textContent = (S.frame + 1) + ' / ' + frames.length;
+  const evs = []; for (let i = 0; i <= S.frame; i++) (frames[i].events || []).forEach(e => evs.push('[' + ((frames[i].t || 0) / 1000).toFixed(1) + 's] ' + (e.text || e.type)));
+  $('viewerEvents').innerHTML = evs.map(esc).join('<br>');
+}
+$('seek').oninput = (e) => { S.frame = parseInt(e.target.value, 10) || 0; drawReplay(); };
+$('btnPlay').onclick = () => {
+  if (!S.replay) return toast('Open a replay first', true);
+  S.playing = !S.playing; $('btnPlay').textContent = S.playing ? 'Pause' : 'Play';
+  if (S.timer) clearInterval(S.timer);
+  if (S.playing) S.timer = setInterval(() => { const n = (S.replay.frames || []).length; if (S.frame >= n - 1) { S.playing = false; $('btnPlay').textContent = 'Play'; clearInterval(S.timer); return; } S.frame++; $('seek').value = S.frame; drawReplay(); }, 90);
+};
+async function loadCrashes() { try { const r = await api('/api/projectr/shield/crashes'); S.crashes = r.crashes || []; if (S.data) render(); } catch {} }
+// ---- Boot ----
+(async function boot() {
+  if (!S.token) return;
+  try { await refresh(); showApp(); await loadCrashes(); } catch (e) { $('loginErr').textContent = 'Saved token rejected: ' + e.message; }
+  setInterval(async () => { if (document.hidden || !S.token) return; try { await refresh(); if (S.tab === 'overview') await loadCrashes(); } catch (e) { $('conn').textContent = 'Disconnected'; $('conn').className = 'badge bad'; } }, 3000);
+})();
+</script>
+</body>
+</html>
