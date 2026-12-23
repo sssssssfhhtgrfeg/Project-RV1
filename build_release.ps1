@@ -123,8 +123,9 @@ if (($env:WINDOWS_CERT_PFX_BASE64 -or $env:WINDOWS_CERT_PFX_PATH) -and (Test-Pat
     }
     if ($signTargets.Count -gt 0) {
         Write-Log "Signing $($signTargets.Count) Windows binaries (WINDOWS_CERT_PFX_* is set)..."
+        $global:LASTEXITCODE = 0
         & $signScript -Files $signTargets
-        if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: Windows code signing failed." }
+        if (-not $? -or $LASTEXITCODE -ne 0) { throw "[build_release] ERROR: Windows code signing failed." }
     } else {
         Write-Log "Code signing skipped: no Windows binaries were found to sign."
     }
@@ -399,20 +400,25 @@ if ($iscc -and (Test-Path -LiteralPath $setupIss -PathType Leaf)) {
     $releasePkg = Join-Path $Root "release_pkg"
     if (Test-Path -LiteralPath $releasePkg) { Remove-Item -LiteralPath $releasePkg -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $releasePkg | Out-Null
-    Copy-Item -Path (Join-Path $Win "*") -Destination $releasePkg -Recurse -Force
-    $setupExe = Join-Path $Root "ProjectR-Setup-Windows-x64.exe"
-    if (Test-Path -LiteralPath $setupExe) { Remove-Item -LiteralPath $setupExe -Force }
-    & $iscc $setupIss
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setupExe -PathType Leaf)) {
-        throw "[build_release] ERROR: Inno Setup failed to build ProjectR-Setup-Windows-x64.exe."
+    try {
+        Copy-Item -Path (Join-Path $Win "*") -Destination $releasePkg -Recurse -Force
+        $setupExe = Join-Path $Root "ProjectR-Setup-Windows-x64.exe"
+        if (Test-Path -LiteralPath $setupExe) { Remove-Item -LiteralPath $setupExe -Force }
+        $global:LASTEXITCODE = 0
+        & $iscc $setupIss
+        if (-not $? -or $LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setupExe -PathType Leaf)) {
+            throw "[build_release] ERROR: Inno Setup failed to build ProjectR-Setup-Windows-x64.exe."
+        }
+        Write-Log "Built ProjectR-Setup-Windows-x64.exe"
+        if (($env:WINDOWS_CERT_PFX_BASE64 -or $env:WINDOWS_CERT_PFX_PATH) -and (Test-Path -LiteralPath $signScript)) {
+            Write-Log "Signing Windows installer (WINDOWS_CERT_PFX_* is set)..."
+            $global:LASTEXITCODE = 0
+            & $signScript -Files @($setupExe)
+            if (-not $? -or $LASTEXITCODE -ne 0) { throw "[build_release] ERROR: Windows installer signing failed." }
+        }
+    } finally {
+        Remove-Item -LiteralPath $releasePkg -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Write-Log "Built ProjectR-Setup-Windows-x64.exe"
-    if (($env:WINDOWS_CERT_PFX_BASE64 -or $env:WINDOWS_CERT_PFX_PATH) -and (Test-Path -LiteralPath $signScript)) {
-        Write-Log "Signing Windows installer (WINDOWS_CERT_PFX_* is set)..."
-        & $signScript -Files @($setupExe)
-        if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: Windows installer signing failed." }
-    }
-    Remove-Item -LiteralPath $releasePkg -Recurse -Force -ErrorAction SilentlyContinue
 } else {
     Write-Log "Inno Setup 6 (ISCC.exe) not found; skipping ProjectR-Setup-Windows-x64.exe (zip bundle is ready)."
 }

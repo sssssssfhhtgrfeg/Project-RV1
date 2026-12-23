@@ -408,10 +408,12 @@ jobs:
             fi
           fi
           shopt -s nullglob
-          files=(release-assets/ProjectR-Windows-PC-Handheld.zip release-assets/exes/*)
-          if [ "${#files[@]}" -lt 2 ]; then
-            echo "::error::Missing release assets for $tag."
+          zip="release-assets/ProjectR-Windows-PC-Handheld.zip"
+          exes=(release-assets/exes/*)
+          if [ ! -f "$zip" ] || [ "${#exes[@]}" -lt 8 ]; then
+            echo "::error::Missing release assets for $tag (zip present: $([ -f "$zip" ] && echo yes || echo no), exe files: ${#exes[@]})."
             exit 1
           fi
+          files=("$zip" "${exes[@]}")
           gh release upload "$tag" "${files[@]}" --clobber
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"

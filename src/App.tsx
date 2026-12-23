@@ -607,7 +607,7 @@ export default function App() {
     try {
       return window.localStorage.getItem('projectr_github_repo') || 'sssssssfhhtgrfeg/Project-RV1';
     } catch {
-      return '';
+      return 'sssssssfhhtgrfeg/Project-RV1';
     }
   });
   const [status, setStatus] = useState<AuthStatusResponse | null>(null);
