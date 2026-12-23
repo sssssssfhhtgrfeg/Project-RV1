@@ -410,6 +410,10 @@ jobs:
     name: macOS bundle on macos-latest (Apple Silicon)
     runs-on: macos-latest
     timeout-minutes: 60
+    # The GitHub-hosted macOS runner can sit queued and get cancelled. Do not let
+    # that block the Windows/Linux/multiplayer release; the release step adds the
+    # macOS zip only when this job produced it.
+    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -440,7 +444,11 @@ jobs:
   release:
     name: Publish GitHub Release (tag + latest)
     needs: [ build-windows, bundles-linux, bundles-macos ]
-    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: |
+      always() &&
+      needs.build-windows.result == 'success' &&
+      needs.bundles-linux.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -469,6 +477,8 @@ jobs:
           path: release-assets
 
       - name: Download macOS bundle artifact
+        if: needs.bundles-macos.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: ProjectR-Mac-AppleSilicon
@@ -522,7 +532,6 @@ jobs:
           easy=(release-assets/easy/*)
           unix_assets=(
             release-assets/ProjectR-Linux-SteamDeck.tar.gz
-            release-assets/ProjectR-Mac-AppleSilicon.zip
             release-assets/ProjectR-Xbox-DevMode.zip
             release-assets/ProjectR-PS4-PS5-JB.zip
             release-assets/ProjectR-iOS-iPhone-iPad.zip
@@ -531,6 +540,16 @@ jobs:
             release-assets/ProjectR-Multiplayer-Linux-Server.tar.gz
             release-assets/ProjectR-Released-Sprites.zip
           )
+          mac_zip="release-assets/ProjectR-Mac-AppleSilicon.zip"
+          notes_file="$notes"
+          if [ -f "$mac_zip" ]; then
+            unix_assets+=("$mac_zip")
+          else
+            echo "::warning::macOS bundle is missing; publishing the release without the macOS zip."
+            notes_file="$(mktemp)"
+            cp "$notes" "$notes_file"
+            printf '\n> Note: the macOS zip is not included in this build because the macOS build job did not complete.\n' >> "$notes_file"
+          fi
           missing=0
           for f in "${unix_assets[@]}"; do
             if [ ! -f "$f" ]; then
