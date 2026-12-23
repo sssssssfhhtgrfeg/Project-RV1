@@ -314,6 +314,8 @@ ClientPlatform ServerShield::DetectPlatform(const std::string& hint_or_ua) {
     if (exact("xbox_series") || exact("xboxseries") || exact("scarlett") || exact("xbox_dev_mode")) return ClientPlatform::XboxSeries;
     if (exact("ps4") || exact("orbis") || exact("ps4_jailbroken")) return ClientPlatform::Ps4;
     if (exact("ps5") || exact("prospero") || exact("ps5_jailbroken")) return ClientPlatform::Ps5;
+    if (exact("ios") || exact("ios_ipa") || exact("ios_s3") || exact("ios_ch1_s3") || exact("ios_chapter1_s3") || exact("iphone") || exact("ipad")) return ClientPlatform::Ios;
+    if (exact("android") || exact("android_apk") || exact("apk")) return ClientPlatform::Android;
 
     auto has = [&](const char* needle) { return raw.find(needle) != std::string::npos; };
     if (has("prospero") || has("playstation 5") || has("playstation5") || has("ps5")) return ClientPlatform::Ps5;
@@ -321,6 +323,8 @@ ClientPlatform ServerShield::DetectPlatform(const std::string& hint_or_ua) {
     if (has("xbox series") || has("xboxseries") || has("scarlett")) return ClientPlatform::XboxSeries;
     if (has("xbox one") || has("xboxone") || has("durango") || has("xbox") || has("uwp") || has("gdk")) return ClientPlatform::XboxOne;
     if (has("playstation") || has("libhttp")) return ClientPlatform::Ps4;
+    if (has("iphone") || has("ipad") || has("ipod") || has("ios/") || has("cpu os")) return ClientPlatform::Ios;
+    if (has("android")) return ClientPlatform::Android;
     if (has("crossover") || has("cxoffice") || has("gptk") || has("rosetta") || has("macintosh") || has("mac os") || has("macos")) return ClientPlatform::MacAppleSilicon;
     if (has("steam deck") || has("steamdeck") || has("steamos") || has("linux") || has("x11") || has("wine") || has("proton")) return ClientPlatform::LinuxSteamDeck;
     if (has("rog ally") || has("legion go") || has("msi claw") || has("handheld")) return ClientPlatform::WindowsHandheld;
@@ -338,6 +342,8 @@ std::string ServerShield::PlatformId(ClientPlatform p) {
         case ClientPlatform::XboxSeries: return "xbox_series";
         case ClientPlatform::Ps4: return "ps4";
         case ClientPlatform::Ps5: return "ps5";
+        case ClientPlatform::Ios: return "ios";
+        case ClientPlatform::Android: return "android";
         case ClientPlatform::Other:
         default: return "other";
     }
@@ -346,6 +352,14 @@ std::string ServerShield::PlatformId(ClientPlatform p) {
 bool ServerShield::IsConsolePlatform(ClientPlatform p) {
     return p == ClientPlatform::XboxOne || p == ClientPlatform::XboxSeries ||
            p == ClientPlatform::Ps4 || p == ClientPlatform::Ps5;
+}
+
+bool ServerShield::IsMobilePlatform(ClientPlatform p) {
+    return p == ClientPlatform::Ios || p == ClientPlatform::Android;
+}
+
+bool ServerShield::UsesHeartbeatMode(ClientPlatform p) {
+    return IsConsolePlatform(p) || IsMobilePlatform(p);
 }
 
 bool ServerShield::IsTranslationPlatform(ClientPlatform p) {
@@ -455,7 +469,7 @@ std::string ServerShield::IssueSessionToken(const std::string& account, const st
     std::ostringstream claims;
     claims << "{\"v\":1,\"a\":\"" << account << "\",\"p\":\"" << PlatformId(p) << "\",\"i\":" << now_unix
            << ",\"e\":" << exp << ",\"n\":\"" << Sha256Hex(account + ":" + std::to_string(now_unix)).substr(0, 16)
-           << "\",\"m\":\"" << (IsConsolePlatform(p) ? "console" : "pc") << "\"}";
+           << "\",\"m\":\"" << (UsesHeartbeatMode(p) ? "console" : "pc") << "\"}";
     const std::string payload = Base64UrlEncode(claims.str());
     return payload + "." + HmacSha256Hex(TokenSecret(), payload);
 }
@@ -484,8 +498,8 @@ bool ServerShield::VerifySessionToken(const std::string& token, const std::strin
     if (LowerCopy(token_account) != LowerCopy(account)) return fail("Session token belongs to another account.");
     const std::string token_platform = JsonFieldString(payload, "p");
     if (token_platform != PlatformId(platform)) return fail("Session token platform mismatch.");
-    if (IsConsolePlatform(platform) && JsonFieldString(payload, "m") != "console") {
-        return fail("Console clients need a Console Heartbeat Mode token.");
+    if (UsesHeartbeatMode(platform) && JsonFieldString(payload, "m") != "console") {
+        return fail("Consoles and mobile clients need a heartbeat-mode token.");
     }
     if (out_reason) out_reason->clear();
     return true;
@@ -569,7 +583,7 @@ HeartbeatVerdict ServerShield::EvaluateHeartbeat(const HeartbeatInput& input, lo
     HeartbeatVerdict v;
     const ClientPlatform platform = DetectPlatform(input.Platform);
     const std::string platform_id = PlatformId(platform);
-    const bool console = IsConsolePlatform(platform);
+    const bool console = UsesHeartbeatMode(platform);
     const bool translation = IsTranslationPlatform(platform);
     v.PlatformId = platform_id;
     v.Mode = console ? "console" : "pc";
@@ -741,7 +755,7 @@ HeartbeatVerdict ServerShield::EvaluateHeartbeat(const HeartbeatInput& input, lo
         state.LastVerdictJson = json.str();
         g_scores[input.AccountId] = state;
     }
-    if (IsConsolePlatform(platform)) v.FlaggedModules.clear();
+    if (UsesHeartbeatMode(platform)) v.FlaggedModules.clear();
     return v;
 }
 

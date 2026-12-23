@@ -414,7 +414,7 @@ pub async fn bridge_plan(Path(platform): Path<String>, State(state): State<Arc<A
 /// `GET /api/projectr/bridge/plans`
 pub async fn bridge_plans(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let mut plans = Vec::new();
-    for target in ["windows_pc_handheld", "linux_steam_deck", "mac_apple_silicon", "xbox_dev_mode", "ps4_ps5_jb"] {
+    for target in ["windows_pc_handheld", "linux_steam_deck", "mac_apple_silicon", "xbox_dev_mode", "ps4_ps5_jb", "ios", "android"] {
         if let Ok(plan) = plan_for(&state, target) {
             plans.push(plan);
         }
@@ -472,7 +472,7 @@ pub async fn bridge_status(State(state): State<Arc<AppState>>) -> impl IntoRespo
         "certDir": b.cert_dir,
         "rootCaPresent": cert_exists,
         "rootCaUrl": "/api/projectr/bridge/rootca.crt",
-        "targets": ["windows_pc_handheld", "linux_steam_deck", "mac_apple_silicon", "xbox_dev_mode", "ps4_ps5_jb"],
+        "targets": ["windows_pc_handheld", "linux_steam_deck", "mac_apple_silicon", "xbox_dev_mode", "ps4_ps5_jb", "ios", "android"],
         "normalizeCheck": normalize_target("xbox").ok(),
     }))
 }

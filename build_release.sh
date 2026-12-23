@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Project R - cross-platform release bundle builder.
 #
-# Produces five connection bundles in dist/:
+# Produces seven connection bundles in dist/:
 #   ProjectR-Windows-PC-Handheld.zip
 #   ProjectR-Linux-SteamDeck.tar.gz
 #   ProjectR-Mac-AppleSilicon.zip
 #   ProjectR-Xbox-DevMode.zip
 #   ProjectR-PS4-PS5-JB.zip
+#   ProjectR-iOS-iPhone-iPad.zip
+#   ProjectR-Android-APK.zip
 #
 # Environment:
 #   PROJECTR_LAN_IP=192.168.1.50   LAN IP written into plans, hosts, proxy config
@@ -250,7 +252,7 @@ write_readme() { # dir title target binaries_block extras_block
         printf -- '         scores, .prdemo replay viewer, bans, V-Bucks/cosmetic grants, live events.\n\n'
         printf 'BRIDGE NOTE\n'
         printf -- '- [bridge] in ProjectR.toml is disabled by default for loopback-only PCs.\n'
-        printf -- '- For Xbox Dev Mode / PS4 / PS5, enable [bridge] with lan_ip set to the host LAN IP.\n'
+        printf -- '- For Xbox Dev Mode, PS4/PS5, iOS and Android, enable [bridge] with lan_ip set to the host LAN IP.\n'
         printf -- '  The bridge answers Epic DNS names locally and terminates HTTPS with a leaf\n'
         printf -- '  certificate signed by ProjectR_RootCA.crt. Ports 53/80/443 need elevated rights.\n\n'
         printf 'VERIFICATION\n'
@@ -586,7 +588,98 @@ write_readme "$PS" "PS4 (Orbis) / PS5 (Prospero) Jailbroken" "ps4_ps5_jb" \
 log "Built dist/ProjectR-PS4-PS5-JB.zip"
 
 # ---------------------------------------------------------------------------
-# 9. Summary
+# 9. iOS (iPhone / iPad) bundle
+# ---------------------------------------------------------------------------
+
+IOS="$STAGING/ProjectR-iOS-iPhone-iPad"
+bundle_common "$IOS" "ios"
+emit_hosts "$IOS/hosts.txt"
+cp -f "$ROOT/installers/patch_ios_ipa.py" "$IOS/patch_ios_ipa.py"
+python3 - "$IOS" "$LAN_IP" <<'PY'
+import json, os, sys
+out_dir, ip = sys.argv[1], sys.argv[2]
+os.makedirs(out_dir, exist_ok=True)
+with open(os.path.join(out_dir, "ue4commandline.txt"), "w") as f:
+    f.write("../../../FortniteGame/FortniteGame.uproject -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=3.5\n")
+try:
+    plan = json.load(open(os.path.join(out_dir, "connection-plan.json")))
+except Exception:
+    plan = {}
+overrides = plan.get("dnsOverrides") or [{"host": h, "ip": ip} for h in ["ol.epicgames.com", "epicgames.dev", "epicgames.com", "fortnite.com"]]
+out = {
+    "platform": "ios",
+    "lanIp": ip,
+    "dnsPort": 53,
+    "httpPort": 80,
+    "httpsPort": 443,
+    "backendBase": plan.get("backendBase", f"http://{ip}:3551"),
+    "xmppWs": plan.get("xmppWs", f"ws://{ip}:3552"),
+    "gameServerUdp": plan.get("gameServerUdp", f"{ip}:7777"),
+    "dnsOverrides": overrides,
+    "rootCaFile": "ProjectR_RootCA.crt",
+    "bundleIdentifier": "com.epicgames.FortniteGame",
+    "builds": "OT1 - 44.10 (any supported build; v3.5 is the common example)",
+    "notes": f"Patch a decrypted .ipa with patch_ios_ipa.py <in.ipa> <out.ipa> <version>, sign it with your own certificate, install ProjectR_RootCA.crt on the device, and point Wi-Fi proxy/DNS at {ip}. See INSTALL-IOS.md."
+}
+with open(os.path.join(out_dir, "ios-proxy.json"), "w") as f:
+    json.dump(out, f, indent=2)
+    f.write("\n")
+PY
+cp -f "$ROOT/packaging/ios/INSTALL-IOS.md" "$IOS/INSTALL-IOS.md"
+ios_extras="$(printf -- '- ios-proxy.json: lanIp = %s, backend %s:3551, XMPP %s:3552, game server UDP %s:7777, Epic DNS overrides, bundle id, and setup notes.\n- hosts.txt: Epic hostnames redirected to %s.\n- patch_ios_ipa.py: adds the offline launch flags to ue4commandline.txt inside a decrypted .ipa for any supported build (OT1 - 44.10).\n- ue4commandline.txt: example offline launch flags for a v3.5 payload; pass your own build version to patch_ios_ipa.py.\n- INSTALL-IOS.md: patch, sign, Root CA trust, Wi-Fi proxy, OTA/USB sideload, Shield mobile heartbeat mode, and honest limits.\n- No Apple-signed app or .ipa is included. You supply and sign your own legally obtained build.\n- Shield treats iOS clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list.\n' "$LAN_IP" "$LAN_IP" "$LAN_IP" "$LAN_IP" "$LAN_IP")"
+write_readme "$IOS" "iOS (iPhone / iPad — all supported builds via LAN Bridge)" "ios" \
+"$(printf -- '- No executable is included in this bundle. It contains device configuration, the Root CA, the IPA patch script, and documentation.\n- The backend runs on the host PC, Mac, Linux machine, or Chromebook on the same Wi-Fi or private Tailscale network.\n')" \
+"$ios_extras"
+(cd "$STAGING" && zip -qr "$DIST/ProjectR-iOS-iPhone-iPad.zip" "ProjectR-iOS-iPhone-iPad")
+log "Built dist/ProjectR-iOS-iPhone-iPad.zip"
+
+# ---------------------------------------------------------------------------
+# 10. Android bundle
+# ---------------------------------------------------------------------------
+
+ANDROID="$STAGING/ProjectR-Android-APK"
+bundle_common "$ANDROID" "android"
+emit_hosts "$ANDROID/hosts.txt"
+cp -f "$ROOT/installers/patch_android_apk.py" "$ANDROID/patch_android_apk.py"
+python3 - "$ANDROID" "$LAN_IP" <<'PY'
+import json, os, sys
+out_dir, ip = sys.argv[1], sys.argv[2]
+os.makedirs(out_dir, exist_ok=True)
+with open(os.path.join(out_dir, "UE4CommandLine.txt"), "w") as f:
+    f.write("../../../FortniteGame/FortniteGame.uproject -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=5.41\n")
+try:
+    plan = json.load(open(os.path.join(out_dir, "connection-plan.json")))
+except Exception:
+    plan = {}
+overrides = plan.get("dnsOverrides") or [{"host": h, "ip": ip} for h in ["ol.epicgames.com", "epicgames.dev", "epicgames.com", "fortnite.com"]]
+out = {
+    "platform": "android",
+    "lanIp": ip,
+    "dnsPort": 53,
+    "httpPort": 80,
+    "httpsPort": 443,
+    "backendBase": plan.get("backendBase", f"http://{ip}:3551"),
+    "xmppWs": plan.get("xmppWs", f"ws://{ip}:3552"),
+    "gameServerUdp": plan.get("gameServerUdp", f"{ip}:7777"),
+    "dnsOverrides": overrides,
+    "rootCaFile": "ProjectR_RootCA.crt",
+    "builds": "OT1 - 44.10 (any supported build; v5.41, v7.40, v8.51, v10.40, v12.61, v14.60 and v17.50 are common examples)",
+    "notes": f"Patch a Fortnite Android .apk with patch_android_apk.py <in.apk> <out.apk> <version>, align and sign it with your own key, install ProjectR_RootCA.crt as a user CA, and point Wi-Fi proxy/DNS (or private Tailscale) at {ip}. See INSTALL-ANDROID.md."
+}
+with open(os.path.join(out_dir, "android-proxy.json"), "w") as f:
+    json.dump(out, f, indent=2)
+    f.write("\n")
+PY
+cp -f "$ROOT/packaging/android/INSTALL-ANDROID.md" "$ANDROID/INSTALL-ANDROID.md"
+android_extras="$(printf -- '- android-proxy.json: lanIp = %s, backend %s:3551, XMPP %s:3552, game server UDP %s:7777, Epic DNS overrides, and setup notes.\n- hosts.txt: Epic hostnames redirected to %s.\n- patch_android_apk.py: adds assets/UE4CommandLine.txt with the offline launch flags for any supported build (OT1 - 44.10) and removes old signatures.\n- UE4CommandLine.txt: example launch flags for a v5.41 build; pass your own build version to patch_android_apk.py.\n- INSTALL-ANDROID.md: patch, zipalign/apksigner, Root CA trust, Wi-Fi/Tailscale bridge, Shield mobile heartbeat mode, and honest limits.\n- No signed APK or game files are included. You supply, patch, and sign your own legally obtained build.\n- Shield treats Android clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list.\n' "$LAN_IP" "$LAN_IP" "$LAN_IP" "$LAN_IP" "$LAN_IP")"
+write_readme "$ANDROID" "Android (Phone / Tablet / Chromebook — all supported builds via LAN Bridge)" "android" \
+"$(printf -- '- No executable is included in this bundle. It contains device configuration, the Root CA, the APK patch script, and documentation.\n- The backend runs on the host PC, Mac, Linux machine, or Chromebook on the same Wi-Fi or private Tailscale network.\n')" \
+"$android_extras"
+(cd "$STAGING" && zip -qr "$DIST/ProjectR-Android-APK.zip" "ProjectR-Android-APK")
+log "Built dist/ProjectR-Android-APK.zip"
+
+# ---------------------------------------------------------------------------
+# 11. Summary
 # ---------------------------------------------------------------------------
 
 ARCHIVES=(
@@ -595,6 +688,8 @@ ARCHIVES=(
     "$DIST/ProjectR-Mac-AppleSilicon.zip"
     "$DIST/ProjectR-Xbox-DevMode.zip"
     "$DIST/ProjectR-PS4-PS5-JB.zip"
+    "$DIST/ProjectR-iOS-iPhone-iPad.zip"
+    "$DIST/ProjectR-Android-APK.zip"
 )
 log "Release bundles written to $DIST:"
 for f in "${ARCHIVES[@]}"; do

@@ -175,7 +175,7 @@ const $ = (id) => document.getElementById(id);
 const S = { token: localStorage.getItem('projectr_admin_token') || '', data: null, replays: [], replay: null, frame: 0, playing: false, timer: null, tab: 'overview' };
 const PLATFORM = {
   windows: ['#4f8cff', 'Windows PC'], handheld: ['#5ac8fa', 'Handheld'], linux: ['#f0b429', 'Linux / Steam Deck'],
-  apple: ['#c8d0dc', 'Apple Silicon'], xbox: ['#38c172', 'Xbox'], playstation: ['#6f7cff', 'PlayStation'], unknown: ['#8a9ab3', 'Unknown']
+  apple: ['#c8d0dc', 'Apple Silicon'], ios: ['#c8d0dc', 'iOS'], android: ['#3ddc84', 'Android'], xbox: ['#38c172', 'Xbox'], playstation: ['#6f7cff', 'PlayStation'], unknown: ['#8a9ab3', 'Unknown']
 };
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(msg, bad) { const d = document.createElement('div'); d.textContent = msg; if (bad) d.style.borderColor = '#6b2230'; $('toast').appendChild(d); setTimeout(() => d.remove(), 4200); }

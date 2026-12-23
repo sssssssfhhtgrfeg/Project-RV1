@@ -16,6 +16,8 @@ enum class ClientPlatform {
     XboxSeries,
     Ps4,
     Ps5,
+    Ios,
+    Android,
     Other,
 };
 
@@ -25,8 +27,8 @@ struct ModuleEntry {
     bool Signed = false;
 };
 
-/// Server-side heartbeat input for one account (Console Heartbeat Mode uses
-/// the same structure for Xbox / PlayStation User-Agents).
+/// Server-side heartbeat input for one account (Heartbeat Mode uses the same
+/// structure for Xbox / PlayStation consoles and iOS / Android mobile clients).
 struct HeartbeatInput {
     std::string AccountId;
     std::string Platform;      // platform id or raw User-Agent
@@ -106,6 +108,8 @@ public:
     static ClientPlatform DetectPlatform(const std::string& hint_or_ua);
     static std::string PlatformId(ClientPlatform p);
     static bool IsConsolePlatform(ClientPlatform p);
+    static bool IsMobilePlatform(ClientPlatform p);
+    static bool UsesHeartbeatMode(ClientPlatform p);
     static bool IsTranslationPlatform(ClientPlatform p);
     static bool IsTranslationLayerWhitelisted(ClientPlatform p, const std::string& module_name_or_path);
     static NormalizedDt NormalizeFrameTimes(const std::vector<double>& samples, bool translation_layer);

@@ -25,6 +25,8 @@ pub enum Platform {
     XboxSeries,
     Ps4,
     Ps5,
+    Ios,
+    Android,
     Other,
 }
 
@@ -39,6 +41,8 @@ impl Platform {
             Self::XboxSeries => "xbox_series",
             Self::Ps4 => "ps4",
             Self::Ps5 => "ps5",
+            Self::Ios => "ios",
+            Self::Android => "android",
             Self::Other => "other",
         }
     }
@@ -53,6 +57,8 @@ impl Platform {
             Self::XboxSeries => "Xbox Series X|S",
             Self::Ps4 => "PlayStation 4",
             Self::Ps5 => "PlayStation 5",
+            Self::Ios => "iOS (iPhone / iPad)",
+            Self::Android => "Android",
             Self::Other => "Unknown",
         }
     }
@@ -65,6 +71,8 @@ impl Platform {
             Self::MacAppleSilicon => "apple",
             Self::XboxOne | Self::XboxSeries => "xbox",
             Self::Ps4 | Self::Ps5 => "playstation",
+            Self::Ios => "ios",
+            Self::Android => "android",
             Self::Other => "unknown",
         }
     }
@@ -73,15 +81,28 @@ impl Platform {
         matches!(self, Self::XboxOne | Self::XboxSeries | Self::Ps4 | Self::Ps5)
     }
 
+    /// iOS and Android clients connect over the private LAN bridge. They never
+    /// report a Windows PE module list.
+    pub fn is_mobile(self) -> bool {
+        matches!(self, Self::Ios | Self::Android)
+    }
+
+    /// Consoles and mobile clients use heartbeat mode: no module list is
+    /// expected, but signed tokens and server-side checks still apply.
+    pub fn is_heartbeat_only(self) -> bool {
+        self.is_console() || self.is_mobile()
+    }
+
     /// Linux/Wine/Proton and macOS/CrossOver/GPTK/Rosetta hosts. These use
     /// clock spike normalization instead of strict raw dt checks.
     pub fn is_translation_layer(self) -> bool {
         matches!(self, Self::Linux | Self::MacAppleSilicon)
     }
 
-    /// `pc` uses module inspection; `console` uses server-side heartbeat checks.
+    /// `pc` uses module inspection; `console` (consoles and mobile) uses
+    /// server-side heartbeat checks without a module list.
     pub fn trust_mode(self) -> &'static str {
-        if self.is_console() {
+        if self.is_heartbeat_only() {
             "console"
         } else {
             "pc"
@@ -107,6 +128,10 @@ impl Platform {
             | "xbox_dev_mode" => Some(Self::XboxSeries),
             "ps4" | "ps4_jailbroken" | "orbis" | "playstation4" => Some(Self::Ps4),
             "ps5" | "ps5_jailbroken" | "prospero" | "playstation5" => Some(Self::Ps5),
+            "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone" | "ipad" => {
+                Some(Self::Ios)
+            }
+            "android" | "android_apk" | "apk" => Some(Self::Android),
             "other" | "" => None,
             _ => None,
         }
@@ -140,6 +165,12 @@ impl Platform {
         }
         if has("playstation") || has("libhttp") {
             return Self::Ps4;
+        }
+        if has("iphone") || has("ipad") || has("ipod") || has("ios/") || has("cpu os") {
+            return Self::Ios;
+        }
+        if has("android") {
+            return Self::Android;
         }
         if has("crossover") || has("cxoffice") || has("gptk") || has("rosetta") || has("macintosh")
             || has("mac os") || has("macos") || has("apple")
@@ -619,8 +650,8 @@ impl ShieldEngine {
                 platform.id()
             ));
         }
-        if platform.is_console() && claims.m != "console" {
-            return Err("Console clients need a Console Heartbeat Mode token.".to_string());
+        if platform.is_heartbeat_only() && claims.m != "console" {
+            return Err("Consoles and mobile clients need a heartbeat-mode token.".to_string());
         }
         if check_replay {
             let mut nonces = self.nonces.lock().unwrap();
@@ -725,8 +756,8 @@ impl ShieldEngine {
         };
         let token_ok = token_result.is_ok();
 
-        // 2. Module inspection (PC hosts only). Console heartbeat mode skips it.
-        if !platform.is_console() {
+        // 2. Module inspection (PC hosts only). Console and mobile heartbeat mode skips it.
+        if !platform.is_heartbeat_only() {
             self.evaluate_modules(platform, &report.modules, &mut flags, &mut exemptions, &mut flagged_modules);
         }
 
@@ -748,8 +779,8 @@ impl ShieldEngine {
         state.updated_at_ms = now_unix_ms;
         state.platform = platform;
         state.last_flags = flags.iter().map(|f| f.code.clone()).collect();
-        if platform.is_console() {
-            // Console module reports are never expected; keep the list empty.
+        if platform.is_heartbeat_only() {
+            // Console and mobile module reports are never expected; keep the list empty.
             flagged_modules.clear();
         }
 
@@ -767,7 +798,13 @@ impl ShieldEngine {
         } else if state.score >= self.config.scoring.kick_threshold {
             (false, "kick".to_string(), "Suspicion score reached the kick threshold.".to_string())
         } else {
-            let mode = if platform.is_console() { "Console heartbeat check passed." } else { "Heartbeat accepted." };
+            let mode = if platform.is_mobile() {
+                "Mobile heartbeat check passed."
+            } else if platform.is_console() {
+                "Console heartbeat check passed."
+            } else {
+                "Heartbeat accepted."
+            };
             (true, "allow".to_string(), mode.to_string())
         };
         state.action = action.clone();
@@ -1028,7 +1065,7 @@ impl ShieldEngine {
 
         // --- Network packet rates ---
         if let Some(n) = &report.network {
-            let mult = if platform.is_console() { self.config.console.packet_rate_multiplier } else { 1.0 };
+            let mult = if platform.is_heartbeat_only() { self.config.console.packet_rate_multiplier } else { 1.0 };
             let pps_limit = (f64::from(self.config.network.max_packets_per_second) * mult).round() as u32;
             let bps_limit = (self.config.network.max_bytes_per_second as f64 * mult).round() as u64;
             if n.packets_sent_per_second > pps_limit {
@@ -1229,6 +1266,12 @@ mod tests {
         assert_eq!(Platform::detect("Xbox One UWP", None), Platform::XboxOne);
         assert_eq!(Platform::detect("PlayStation 5 libhttp/1.1 Prospero", None), Platform::Ps5);
         assert_eq!(Platform::detect("PlayStation 4 Orbis libhttp", None), Platform::Ps4);
+        assert_eq!(Platform::detect("Fortnite/++Fortnite+Release-44.10 (iPhone; CPU iPhone OS 17_5 like Mac OS X) CFNetwork/1496", None), Platform::Ios);
+        assert_eq!(Platform::detect("Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP2A)", None), Platform::Android);
+        assert_eq!(Platform::from_id("ios_ch1_s3"), Some(Platform::Ios));
+        assert_eq!(Platform::from_id("android"), Some(Platform::Android));
+        assert_eq!(Platform::Ios.trust_mode(), "console");
+        assert_eq!(Platform::Android.trust_mode(), "console");
         assert_eq!(Platform::detect("anything", Some("mac_apple_silicon")), Platform::MacAppleSilicon);
         let cfg = AnticheatConfig::default();
         assert!(cfg.console.matches_user_agent("Xbox Series X GDK/2601"));
@@ -1358,6 +1401,50 @@ mod tests {
             let v2 = e.evaluate(&report, NOW_MS + 20_000);
             assert!(v2.allowed);
             assert!(v2.flags.iter().all(|f| f.code != "untrusted_module"));
+        }
+    }
+
+    #[test]
+    fn mobile_heartbeat_mode_for_ios_and_android() {
+        for platform in [Platform::Ios, Platform::Android] {
+            let e = engine();
+            let tok = token(&e, "mobile1", platform);
+            let mut report = base_report("mobile1", platform, &tok);
+            report.source = "client".into();
+            report.frame_samples_ms = vec![16.6; 20];
+            report.movement = Some(MovementSample { pos: [100.0, 200.0, 50.0], ..Default::default() });
+            report.combat = Some(CombatSample { shots_fired: 10, min_shot_interval_ms: 110.0, max_damage_hit: 120.0, eliminations_last_minute: 3, headshots: 2, hits: 8 });
+            report.network = Some(NetworkSample { packets_sent_per_second: 120, bytes_sent_per_second: 40_000 });
+            let v = e.evaluate(&report, NOW_MS);
+            assert!(v.allowed, "{platform:?}: {:?}", v.flags);
+            assert_eq!(v.mode, "console");
+            assert_eq!(v.platform, platform.id());
+            assert!(v.flagged_modules.is_empty());
+
+            // Mobile clients never send Windows module lists; modules are ignored.
+            report.modules = vec![ModuleInfo { name: "whatever.dll".into(), ..Default::default() }];
+            let v2 = e.evaluate(&report, NOW_MS + 20_000);
+            assert!(v2.allowed, "{platform:?}: {:?}", v2.flags);
+            assert!(v2.flags.iter().all(|f| f.code != "untrusted_module"));
+
+            // Forged tokens are rejected, and real server-side violations still flag.
+            let mut forged = base_report("mobile1", platform, "forged.token");
+            let bad = e.evaluate(&forged, NOW_MS + 40_000);
+            assert!(!bad.allowed);
+            assert_eq!(bad.action, "reject");
+
+            forged.session_token = tok.clone();
+            forged.movement = Some(MovementSample { pos: [100.0, 200.0, 50.0], ..Default::default() });
+            let ok_again = e.evaluate(&forged, NOW_MS + 40_000);
+            assert!(ok_again.allowed, "{platform:?}: {:?}", ok_again.flags);
+            forged.movement = Some(MovementSample { pos: [30000.0, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
+            forged.combat = Some(CombatSample { shots_fired: 20, min_shot_interval_ms: 10.0, max_damage_hit: 9999.0, eliminations_last_minute: 80, headshots: 49, hits: 50 });
+            let bad2 = e.evaluate(&forged, NOW_MS + 40_040);
+            assert!(!bad2.allowed);
+            let codes: Vec<&str> = bad2.flags.iter().map(|f| f.code.as_str()).collect();
+            assert!(codes.contains(&"fire_rate"), "{codes:?}");
+            assert!(codes.contains(&"damage_cap"), "{codes:?}");
+            assert!(codes.contains(&"teleport") || codes.contains(&"movement_speed"), "{codes:?}");
         }
     }
 

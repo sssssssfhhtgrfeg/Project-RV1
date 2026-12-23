@@ -309,12 +309,12 @@ pub fn export_device_bridge_bundle(
             cfg.network.http_eos_port
         ),
         TargetDevicePlatform::IosChapter1S3 => format!(
-            "iOS (iPhone / iPad — Chapter 1 Season 3, v3.5) Setup\n\
-             1. Use a DECRYPTED Chapter 1 Season 3 (v3.5) .ipa. Encrypted App Store .ipa files crash at launch.\n\
-             2. Patch the .ipa before signing: append the flags in ue4commandline.txt to Payload/FortniteClient.app/ue4commandline.txt inside the archive (or run: python3 patch_ios_ipa.py Fortnite-3.5.ipa ProjectR-3.5.ipa).\n\
+            "iOS (iPhone / iPad — all supported builds OT1-44.10) Setup\n\
+             1. Use a DECRYPTED .ipa for your build version (OT1 through v44.10; v3.5 is the common example). Encrypted App Store .ipa files crash at launch.\n\
+             2. Patch the .ipa before signing: append the flags in ue4commandline.txt to Payload/FortniteClient.app/ue4commandline.txt inside the archive (or run: python3 patch_ios_ipa.py Fortnite-{build_version}-decrypted.ipa ProjectR-iOS-{build_version}.ipa {build_version}).\n\
              3. Redirect traffic: set the iPhone Wi-Fi HTTP Proxy to your host ({host_ip}) with a proxy that maps Epic domains to http://{host_ip}:{} and ws://{host_ip}:{}. Install and trust {IOS_ROOT_CA_FILE_NAME} (Settings > General > VPN & Device Management, then Settings > General > About > Certificate Trust Settings).\n\
-             4. Host ProjectR-3.5.ipa and {IOS_ROOT_CA_FILE_NAME} in the web portal ios-dist/ folder ({http_public}/ios/). The portal serves /api/ios/manifest.plist for OTA installs (itms-services://?action=download-manifest&url=...).\n\
-             5. No-certificate devices: sideload with Sideloadly, AltStore, SideStore, or: ideviceinstaller -i ProjectR-3.5.ipa\n\
+             4. Host your patched ProjectR-iOS-{build_version}.ipa and {IOS_ROOT_CA_FILE_NAME} in the web portal ios-dist/ folder ({http_public}/ios/). The portal serves /api/ios/manifest.plist for OTA installs (itms-services://?action=download-manifest&url=...).\n\
+             5. No-certificate devices: sideload with Sideloadly, AltStore, SideStore, or: ideviceinstaller -i ProjectR-iOS-{build_version}.ipa\n\
              6. Start Play Offline Session on this host. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}",
             cfg.network.http_eos_port,
             cfg.network.xmpp_ws_port,
@@ -326,7 +326,7 @@ pub fn export_device_bridge_bundle(
         ),
         TargetDevicePlatform::Android => format!(
             "Android (APK — LAN Bridge) Setup\n\
-             1. Use a Fortnite Android APK that matches a supported version (for example v5.41, v7.40, v8.51, v10.40, v12.61, v14.60, or v17.50).\n\
+             1. Use a Fortnite Android APK for any supported build (OT1 through v44.10; v5.41, v7.40, v8.51, v10.40, v12.61, v14.60, and v17.50 are common examples).\n\
              2. Patch the APK: python3 patch_android_apk.py Fortnite-android.apk ProjectR-Fortnite.apk {build_version}. The script writes assets/UE4CommandLine.txt with the Project R offline flags.\n\
              3. Re-sign the patched APK with your own key (zipalign + apksigner), uninstall any old Fortnite app, then install it on the device.\n\
              4. Start Play Offline Session on this host. Endpoint: http://{host_ip}:{} | XMPP: ws://{host_ip}:{} | GS UDP: {host_ip}:{}\n\

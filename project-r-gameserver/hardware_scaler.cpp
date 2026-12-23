@@ -42,6 +42,7 @@ struct TierPreset {
 
 TierPreset PresetFor(HardwareTier tier) {
     switch (tier) {
+        case HardwareTier::Mobile:         return {30.0, 100000.0, 8.0, 5.0, 48};
         case HardwareTier::LowEndHandheld: return {30.0, 120000.0, 10.0, 6.0, 64};
         case HardwareTier::LegacyConsole:  return {30.0, 150000.0, 10.0, 8.0, 80};
         case HardwareTier::CurrentConsole: return {45.0, 200000.0, 15.0, 10.0, 120};
@@ -53,6 +54,9 @@ TierPreset PresetFor(HardwareTier tier) {
 
 bool ParseTierName(const std::string& raw, HardwareTier& out) {
     const std::string s = LowerCopy(raw);
+    if (s == "mobile" || s == "ios" || s == "android" || s == "phone" || s == "tablet") {
+        out = HardwareTier::Mobile; return true;
+    }
     if (s == "low_end_handheld" || s == "handheld" || s == "low_end" || s == "steam_deck" || s == "rog_ally") {
         out = HardwareTier::LowEndHandheld; return true;
     }
@@ -80,6 +84,7 @@ HardwareScaler& HardwareScaler::Instance() {
 
 const char* HardwareScaler::TierName(HardwareTier tier) {
     switch (tier) {
+        case HardwareTier::Mobile: return "mobile";
         case HardwareTier::LowEndHandheld: return "low_end_handheld";
         case HardwareTier::LegacyConsole: return "legacy_console";
         case HardwareTier::CurrentConsole: return "current_console";
@@ -91,6 +96,10 @@ const char* HardwareScaler::TierName(HardwareTier tier) {
 
 HardwareTier HardwareScaler::TierForPlatform(const std::string& platform_id) {
     const std::string s = LowerCopy(platform_id);
+    if (s.find("ios") != std::string::npos || s.find("android") != std::string::npos ||
+        s.find("iphone") != std::string::npos || s.find("ipad") != std::string::npos) {
+        return HardwareTier::Mobile;
+    }
     if (s.find("handheld") != std::string::npos || s.find("rog") != std::string::npos ||
         s.find("legion") != std::string::npos || s.find("claw") != std::string::npos) {
         return HardwareTier::LowEndHandheld;

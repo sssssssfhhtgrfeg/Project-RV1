@@ -617,8 +617,8 @@ impl TargetDevicePlatform {
             Self::Ps4Jailbroken => "Jailbroken PS4 (PS4 / Slim / Pro — GoldHEN)",
             Self::Ps5Jailbroken => "Jailbroken PS5 (PS5 / Slim / Pro — etaHEN + Itemzflow)",
             Self::SwitchJailbroken => "Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)",
-            Self::IosChapter1S3 => "iOS (iPhone / iPad — Chapter 1 Season 3, v3.5)",
-            Self::Android => "Android (APK — LAN Bridge)",
+            Self::IosChapter1S3 => "iOS (iPhone / iPad — all builds OT1–44.10, LAN Bridge)",
+            Self::Android => "Android (Phone / Tablet / Chromebook — all builds OT1–44.10, LAN Bridge)",
         }
     }
 
@@ -667,10 +667,10 @@ impl TargetDevicePlatform {
                 "Homebrew Switch build (Atmosphere / LayeredFS) on Switch 1 / Lite / OLED -> Host LAN Bridge"
             }
             Self::IosChapter1S3 => {
-                "Patched ProjectR-3.5.ipa (ue4commandline.txt + -skippatchcheck) via OTA manifest.plist or USB sideload -> Host LAN Bridge"
+                "Patched .ipa for any supported build OT1–44.10 (ue4commandline.txt offline flags) via OTA manifest.plist, USB sideload, SideStore or AltStore -> Host LAN Bridge"
             }
             Self::Android => {
-                "Patched Fortnite .apk (assets/UE4CommandLine.txt launch flags, own-key re-sign) -> Host LAN Bridge"
+                "Patched Fortnite .apk for any supported build OT1–44.10 (assets/UE4CommandLine.txt launch flags, own-key re-sign) -> Host LAN Bridge"
             }
         }
     }
@@ -932,7 +932,7 @@ pub fn generate_ios_ota_manifest_plist(ipa_url: &str, build_version: &str) -> St
         <key>kind</key>\n\
         <string>software</string>\n\
         <key>title</key>\n\
-        <string>Project R — Chapter 1 Season 3 (v{version})</string>\n\
+        <string>Project R (v{version})</string>\n\
       </dict>\n\
     </dict>\n\
   </array>\n\

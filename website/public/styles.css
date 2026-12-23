@@ -1248,3 +1248,12 @@ p {
     transition: none;
   }
 }
+
+/* Inline links inside notes, FAQ answers, and the hero note. */
+.hero-note a,
+.bot-notes a,
+.faq a {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

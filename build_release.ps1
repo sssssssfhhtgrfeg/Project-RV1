@@ -1,11 +1,13 @@
 # Project R - cross-platform release bundle builder (Windows PowerShell).
 #
-# Produces the same five connection bundles as build_release.sh into dist\:
+# Produces the same seven connection bundles as build_release.sh into dist\:
 #   ProjectR-Windows-PC-Handheld.zip
 #   ProjectR-Linux-SteamDeck.tar.gz
 #   ProjectR-Mac-AppleSilicon.zip
 #   ProjectR-Xbox-DevMode.zip
 #   ProjectR-PS4-PS5-JB.zip
+#   ProjectR-iOS-iPhone-iPad.zip
+#   ProjectR-Android-APK.zip
 #
 # Notes:
 #  - Windows .exe and MSVC .dll files are bundled only when they exist
@@ -564,7 +566,80 @@ Write-BundleReadme $Ps "PS4 (Orbis) / PS5 (Prospero) Jailbroken" "ps4_ps5_jb" "-
 New-ZipBundle "ProjectR-PS4-PS5-JB" "ProjectR-PS4-PS5-JB.zip"
 
 # ---------------------------------------------------------------------------
-# 8. Summary
+# 8. iOS (iPhone / iPad) bundle
+# ---------------------------------------------------------------------------
+
+$Ios = Join-Path $Staging "ProjectR-iOS-iPhone-iPad"
+Copy-Common $Ios "ios"
+Write-Hosts (Join-Path $Ios "hosts.txt")
+Copy-Item -Force -LiteralPath (Join-Path $Root "installers\patch_ios_ipa.py") -Destination (Join-Path $Ios "patch_ios_ipa.py")
+Write-LfText (Join-Path $Ios "ue4commandline.txt") "../../../FortniteGame/FortniteGame.uproject -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=3.5`n"
+$iosPlan = $null
+try { $iosPlan = Get-Content -LiteralPath (Join-Path $Ios "connection-plan.json") -Raw | ConvertFrom-Json } catch { $iosPlan = $null }
+$iosOverrides = @()
+if ($iosPlan -and $iosPlan.dnsOverrides) { $iosOverrides = @($iosPlan.dnsOverrides) }
+if ($iosOverrides.Count -eq 0) {
+    foreach ($h in @("ol.epicgames.com", "epicgames.dev", "epicgames.com", "fortnite.com")) { $iosOverrides += [ordered]@{ host = $h; ip = $LanIp } }
+}
+$iosBackend = if ($iosPlan -and $iosPlan.backendBase) { $iosPlan.backendBase } else { "http://${LanIp}:3551" }
+$iosProxy = [ordered]@{
+    platform = "ios"
+    lanIp = $LanIp
+    dnsPort = 53
+    httpPort = 80
+    httpsPort = 443
+    backendBase = $iosBackend
+    xmppWs = "ws://${LanIp}:3552"
+    gameServerUdp = "${LanIp}:7777"
+    dnsOverrides = $iosOverrides
+    rootCaFile = "ProjectR_RootCA.crt"
+    bundleIdentifier = "com.epicgames.FortniteGame"
+    builds = "OT1 - 44.10 (any supported build; v3.5 is the common example)"
+    notes = "Patch a decrypted .ipa with patch_ios_ipa.py <in.ipa> <out.ipa> <version>, sign it with your own certificate, install ProjectR_RootCA.crt on the device, and point Wi-Fi proxy/DNS at $LanIp. See INSTALL-IOS.md."
+}
+Write-Utf8NoBom (Join-Path $Ios "ios-proxy.json") (($iosProxy | ConvertTo-Json -Depth 6) + "`n")
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\ios\INSTALL-IOS.md") -Destination (Join-Path $Ios "INSTALL-IOS.md")
+Write-BundleReadme $Ios "iOS (iPhone / iPad — all supported builds via LAN Bridge)" "ios" "- No executable is included in this bundle. It contains device configuration, the Root CA, the IPA patch script, and documentation.`r`n- The backend runs on the host PC, Mac, Linux machine, or Chromebook on the same Wi-Fi or private Tailscale network." "- ios-proxy.json: lanIp = $LanIp, backend ${LanIp}:3551, XMPP ${LanIp}:3552, game server UDP ${LanIp}:7777, Epic DNS overrides, bundle id, and setup notes.`r`n- hosts.txt: Epic hostnames redirected to $LanIp.`r`n- patch_ios_ipa.py: adds the offline launch flags to ue4commandline.txt inside a decrypted .ipa for any supported build (OT1 - 44.10).`r`n- ue4commandline.txt: example offline launch flags for a v3.5 payload; pass your own build version to patch_ios_ipa.py.`r`n- INSTALL-IOS.md: patch, sign, Root CA trust, Wi-Fi proxy, OTA/USB sideload, Shield mobile heartbeat mode, and honest limits.`r`n- Shield treats iOS clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list."
+New-ZipBundle "ProjectR-iOS-iPhone-iPad" "ProjectR-iOS-iPhone-iPad.zip"
+
+# ---------------------------------------------------------------------------
+# 9. Android bundle
+# ---------------------------------------------------------------------------
+
+$Android = Join-Path $Staging "ProjectR-Android-APK"
+Copy-Common $Android "android"
+Write-Hosts (Join-Path $Android "hosts.txt")
+Copy-Item -Force -LiteralPath (Join-Path $Root "installers\patch_android_apk.py") -Destination (Join-Path $Android "patch_android_apk.py")
+Write-LfText (Join-Path $Android "UE4CommandLine.txt") "../../../FortniteGame/FortniteGame.uproject -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=5.41`n"
+$androidPlan = $null
+try { $androidPlan = Get-Content -LiteralPath (Join-Path $Android "connection-plan.json") -Raw | ConvertFrom-Json } catch { $androidPlan = $null }
+$androidOverrides = @()
+if ($androidPlan -and $androidPlan.dnsOverrides) { $androidOverrides = @($androidPlan.dnsOverrides) }
+if ($androidOverrides.Count -eq 0) {
+    foreach ($h in @("ol.epicgames.com", "epicgames.dev", "epicgames.com", "fortnite.com")) { $androidOverrides += [ordered]@{ host = $h; ip = $LanIp } }
+}
+$androidBackend = if ($androidPlan -and $androidPlan.backendBase) { $androidPlan.backendBase } else { "http://${LanIp}:3551" }
+$androidProxy = [ordered]@{
+    platform = "android"
+    lanIp = $LanIp
+    dnsPort = 53
+    httpPort = 80
+    httpsPort = 443
+    backendBase = $androidBackend
+    xmppWs = "ws://${LanIp}:3552"
+    gameServerUdp = "${LanIp}:7777"
+    dnsOverrides = $androidOverrides
+    rootCaFile = "ProjectR_RootCA.crt"
+    builds = "OT1 - 44.10 (any supported build; v5.41, v7.40, v8.51, v10.40, v12.61, v14.60 and v17.50 are common examples)"
+    notes = "Patch a Fortnite Android .apk with patch_android_apk.py <in.apk> <out.apk> <version>, align and sign it with your own key, install ProjectR_RootCA.crt as a user CA, and point Wi-Fi proxy/DNS (or private Tailscale) at $LanIp. See INSTALL-ANDROID.md."
+}
+Write-Utf8NoBom (Join-Path $Android "android-proxy.json") (($androidProxy | ConvertTo-Json -Depth 6) + "`n")
+Copy-Item -Force -LiteralPath (Join-Path $Root "packaging\android\INSTALL-ANDROID.md") -Destination (Join-Path $Android "INSTALL-ANDROID.md")
+Write-BundleReadme $Android "Android (Phone / Tablet / Chromebook — all supported builds via LAN Bridge)" "android" "- No executable is included in this bundle. It contains device configuration, the Root CA, the APK patch script, and documentation.`r`n- The backend runs on the host PC, Mac, Linux machine, or Chromebook on the same Wi-Fi or private Tailscale network." "- android-proxy.json: lanIp = $LanIp, backend ${LanIp}:3551, XMPP ${LanIp}:3552, game server UDP ${LanIp}:7777, Epic DNS overrides, and setup notes.`r`n- hosts.txt: Epic hostnames redirected to $LanIp.`r`n- patch_android_apk.py: adds assets/UE4CommandLine.txt with the offline launch flags for any supported build (OT1 - 44.10) and removes old signatures.`r`n- UE4CommandLine.txt: example launch flags for a v5.41 build; pass your own build version to patch_android_apk.py.`r`n- INSTALL-ANDROID.md: patch, zipalign/apksigner, Root CA trust, Wi-Fi/Tailscale bridge, Shield mobile heartbeat mode, and honest limits.`r`n- Shield treats Android clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list."
+New-ZipBundle "ProjectR-Android-APK" "ProjectR-Android-APK.zip"
+
+# ---------------------------------------------------------------------------
+# 10. Summary
 # ---------------------------------------------------------------------------
 
 $archives = @(
@@ -572,7 +647,9 @@ $archives = @(
     "ProjectR-Linux-SteamDeck.tar.gz",
     "ProjectR-Mac-AppleSilicon.zip",
     "ProjectR-Xbox-DevMode.zip",
-    "ProjectR-PS4-PS5-JB.zip"
+    "ProjectR-PS4-PS5-JB.zip",
+    "ProjectR-iOS-iPhone-iPad.zip",
+    "ProjectR-Android-APK.zip"
 )
 Write-Log "Release bundles written to $Dist`:"
 foreach ($name in $archives) {

@@ -100,7 +100,7 @@ impl ProjectRLauncherApp {
             progression_mode: config.project.progression_mode,
             target_device: config.platform.target_device,
             lan_host_ip: config.platform.lan_host_ip.clone(),
-            ios_ipa_path: "ProjectR-3.5.ipa".to_string(),
+            ios_ipa_path: "ProjectR-iOS.ipa".to_string(),
             detected_builds: Vec::new(),
             selected_build: None,
             account_backend_url: format!("http://{}", config.http_addr()),

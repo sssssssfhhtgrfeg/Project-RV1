@@ -45,6 +45,7 @@
           <a href="#hardware">Hardware</a>
           <a href="#setup">Setup</a>
           <a href="#limits">Limits</a>
+          <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord</a>
           <a class="nav-cta" href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         </nav>
       </div>
@@ -69,8 +70,9 @@
                 Download releases
               </a>
               <a class="btn btn-ghost" href="#commands">Explore the 20 commands</a>
+              <a class="btn btn-ghost" href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Join our Discord ↗</a>
             </div>
-            <p class="hero-note">Free, open source, non-commercial. You supply a legally obtained Fortnite build.</p>
+            <p class="hero-note">Free, open source, non-commercial. You supply a legally obtained Fortnite build. Questions? <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Join the Project R Discord server ↗</a></p>
 
             <div class="hero-stats" aria-label="Project highlights">
               <div class="stat"><strong>OT1 – v44.10</strong><span>Build range</span></div>
@@ -211,7 +213,7 @@
                 </svg>
               </span>
               <h3>Shield, bridge &amp; admin</h3>
-              <p>ProjectR-Shield checks Windows, handheld, Linux/Steam Deck, Apple Silicon via CrossOver, Xbox, and PlayStation clients. Wine/Proton and CrossOver libraries are whitelisted, and Mac frame spikes are normalized. Console Heartbeat Mode validates signed tokens and server-side gameplay checks. A local Root CA and DNS/TLS bridge serve the console bundles. The bearer-token <code>/admin</code> dashboard shows servers, players, suspicion scores, replays, bans, grants, and events.</p>
+              <p>ProjectR-Shield checks Windows, handheld, Linux/Steam Deck, Apple Silicon via CrossOver, Xbox, PlayStation, iOS, and Android clients. Wine/Proton and CrossOver libraries are whitelisted, and Mac frame spikes are normalized. Console and mobile clients use Heartbeat Mode with signed tokens and server-side gameplay checks, so no Windows module list is needed. A local Root CA and DNS/TLS bridge serve all LAN bundles. The bearer-token <code>/admin</code> dashboard shows servers, players, suspicion scores, replays, bans, grants, and events.</p>
             </article>
 
             <article class="card" data-reveal>
@@ -223,7 +225,7 @@
                 </svg>
               </span>
               <h3>Hardware scaling &amp; orchestrator</h3>
-              <p>One headless server process spawns per match on dynamic UDP ports from 7777 upward and is released on <code>!end</code>. Tick rate, replication cull distance, actor budget, and AI/NPC frequency scale down for Steam Deck, PS4, Xbox One, and handhelds. A Vectored Exception Handler logs the active UObject/UFunction and posts crash reports, and <code>ProjectR-E2E.exe --e2e-test</code> runs the backend and two clients automatically.</p>
+              <p>One headless server process spawns per match on dynamic UDP ports from 7777 upward and is released on <code>!end</code>. Tick rate, replication cull distance, actor budget, and AI/NPC frequency scale down for phones and tablets (iOS, Android), Steam Deck, PS4, Xbox One, and handhelds. A Vectored Exception Handler logs the active UObject/UFunction and posts crash reports, and <code>ProjectR-E2E.exe --e2e-test</code> runs the backend and two clients automatically.</p>
             </article>
           </div>
         </div>
@@ -254,6 +256,7 @@
               <div class="note"><strong>Private replies</strong>/search answers privately and can take a few seconds on first use while the cosmetic index builds. Error replies are ephemeral too.</div>
               <div class="note"><strong>One command set, two bots</strong>The TypeScript portal gateway and Rust <code>ProjectR-Bot</code> expose the same 20 commands. Set <code>PROJECTR_PORTAL_URL</code> for the portal button on the Rust bot.</div>
               <div class="note"><strong>Honest labels</strong>"Bot Fill" is a placeholder bot count (0 – 99). It does not run real Creative or NPC AI.</div>
+              <div class="note"><strong>Bot offline?</strong>Set <code>DISCORD_BOT_TOKEN</code> and restart the bot or portal. Fixed: two descriptions were over Discord's 100-character limit, so command sync failed. The log now prints <code>Registered 20 Discord slash commands.</code> <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Get help on Discord ↗</a></div>
             </div>
           </div>
         </div>
@@ -285,8 +288,8 @@
             <article class="hw-card" data-reveal><div class="hw-top"><h3>PS4 (Jailbroken)</h3><span class="hw-tag guide">Guide</span></div><p>PS4, Slim, and Pro with GoldHEN fPKG. Needs the private-LAN bridge.</p></article>
             <article class="hw-card" data-reveal><div class="hw-top"><h3>PS5 (Jailbroken)</h3><span class="hw-tag guide">Guide</span></div><p>PS5, Slim, and Pro with etaHEN, kstuff, and Itemzflow loose folder installs.</p></article>
             <article class="hw-card" data-reveal><div class="hw-top"><h3>Nintendo Switch</h3><span class="hw-tag guide">Homebrew</span></div><p>Switch, Lite, and OLED with Atmosphere. A Switch 2 profile is ready for future homebrew.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>iOS (iPhone &amp; iPad)</h3><span class="hw-tag bridge">Sideload</span></div><p>Chapter 1 Season 3 (v3.5) patched IPA with OTA manifest or USB sideload, plus a Wi-Fi proxy and root CA.</p></article>
-            <article class="hw-card" data-reveal><div class="hw-top"><h3>Android</h3><span class="hw-tag bridge">LAN bridge</span></div><p>Patched Android APK with its own signing key, over Wi-Fi or a private Tailscale network.</p></article>
+            <article class="hw-card" data-reveal><div class="hw-top"><h3>iOS (iPhone &amp; iPad)</h3><span class="hw-tag bridge">LAN bridge</span></div><p>All supported builds (OT1 – v44.10). Patched IPA with OTA manifest or USB sideload, plus a Wi-Fi proxy and root CA. Bundle: <code>ProjectR-iOS-iPhone-iPad.zip</code>.</p></article>
+            <article class="hw-card" data-reveal><div class="hw-top"><h3>Android (Phone, Tablet &amp; Chromebook)</h3><span class="hw-tag bridge">LAN bridge</span></div><p>All supported builds (OT1 – v44.10). Patched APK with its own signing key, over Wi-Fi or a private Tailscale network. Bundle: <code>ProjectR-Android-APK.zip</code>.</p></article>
           </div>
         </div>
       </section>
@@ -351,7 +354,7 @@
                 <li><strong>Real vault edits:</strong> stats, V-Bucks, cosmetics, loadout, shop purchases, and Save the World missions save to your local vault.</li>
                 <li><strong>Multiplayer layer:</strong> XMPP WebSocket, friends and Party V2, custom matches with host commands, and a shared UDP game-server protocol with platform ids on Hello.</li>
                 <li><strong>20 Discord commands</strong> with the same behavior in the TypeScript and Rust bots.</li>
-                <li><strong>Five release bundles</strong> in <code>dist/</code> for Windows PC/handheld, Linux/Steam Deck, Apple Silicon Mac, Xbox Dev Mode, and jailbroken PS4/PS5.</li>
+                <li><strong>Seven release bundles</strong> in <code>dist/</code> for Windows PC/handheld, Linux/Steam Deck, Apple Silicon Mac, Xbox Dev Mode, jailbroken PS4/PS5, iOS, and Android.</li>
                 <li><strong>Your data stays home:</strong> the portal, backend, and admin API listen on <code>127.0.0.1</code>; the console bridge stays off until enabled for a private LAN.</li>
               </ul>
             </article>
@@ -364,7 +367,7 @@
               <ul>
                 <li><strong>No game files:</strong> no Fortnite binaries, assets, or leaked code are hosted here.</li>
                 <li><strong>Best-effort game server:</strong> bots, bosses, 30 service NPCs, hireable followers, STW husk waves, and Creative devices are reflection modules in <code>ProjectR_GS.dll</code>. They pass stub compilation and offline smoke tests, but they are not validated inside a real Fortnite process.</li>
-                <li><strong>No separate client DLL:</strong> Windows redirection uses the existing <code>ProjectR_Hook.dll</code> plus the LAN DNS/TLS bridge. Console bundles carry a Root CA, configuration, and a reference URL-redirector ELF; they are not tested installers.</li>
+                <li><strong>No separate client DLL:</strong> Windows redirection uses the existing <code>ProjectR_Hook.dll</code> plus the LAN DNS/TLS bridge. Console, iOS, and Android bundles carry a Root CA, configuration, patch scripts, and guides. They include no game files or signed apps and are not tested installers.</li>
                 <li><strong>No live services:</strong> nothing here connects to or disrupts commercial servers or anti-cheat.</li>
                 <li><strong>No zero-crash promise:</strong> Windows binaries were not built with MSVC in this environment, and full cross-play was not verified on real console hardware. Test each build yourself.</li>
               </ul>
@@ -387,6 +390,15 @@
                 Yes. The React portal, Rust backend, and TypeScript bot run on Node.js in ChromeOS Linux or on any home computer.
                 Open the portal on <code>127.0.0.1:3000</code> or use the Discord bot from the Discord app. Do not expose the portal
                 or backend ports to the public internet. The game client itself needs a supported local build on supported hardware.
+              </p>
+            </details>
+            <details>
+              <summary>Do iOS and Android work with all builds?</summary>
+              <p>
+                Yes. The launcher, config export, bundle builder, bridge plans, and Shield accept iOS and Android for every supported build
+                from <code>OT1</code> through <code>v44.10</code>. Patch the <code>.ipa</code> or <code>.apk</code> with the bundled script and your build
+                version, sign it yourself, and connect over the private LAN bridge. No signed app or game file is included, and neither target
+                was tested on a real phone or tablet here.
               </p>
             </details>
             <details>
@@ -418,7 +430,16 @@
               <p>
                 Create a Discord application, set the redirect URI to <code>http://127.0.0.1:3000/auth/callback</code>, add the client
                 ID and guild ID to <code>ProjectR.toml</code>, set <code>DISCORD_BOT_TOKEN</code>, and start the portal or
-                <code>ProjectR-Bot</code>. Commands sync once globally, and duplicate server overrides are cleared.
+                <code>ProjectR-Bot</code>. Commands sync once globally, and duplicate server overrides are cleared. If commands do not show up:
+                set the token, restart the bot, look for <code>Registered 20 Discord slash commands.</code> in the log, and allow up to an hour for
+                global commands to appear. The old over-long <code>/platform</code> descriptions that made Discord reject the sync are fixed.
+              </p>
+            </details>
+            <details>
+              <summary>Is there a Discord community?</summary>
+              <p>
+                Yes. Join the Project R Discord server at <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">discord.gg/EU5dTS8aTf</a>
+                for setup help, bot logs, and build tips. You can also run the bot with the 20 commands in your own server.
               </p>
             </details>
           </div>
@@ -435,6 +456,7 @@
             </div>
             <div class="hero-actions">
               <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">Open the repository ↗</a>
+              <a class="btn btn-ghost" href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Join our Discord ↗</a>
               <a class="btn btn-ghost" href="https://github.com/sssssssfhhtgrfeg/Project-RV1#readme" target="_blank" rel="noopener noreferrer">Read the README</a>
             </div>
           </div>
@@ -453,6 +475,8 @@
             <p>An independent, fan-made, non-commercial preservation project for educational research and offline local play.</p>
           </div>
           <nav class="footer-links" aria-label="Footer">
+            <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord</a>
+            <a href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">Website</a>
             <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases</a>
             <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>

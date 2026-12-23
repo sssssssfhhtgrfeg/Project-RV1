@@ -1,7 +1,7 @@
 //! Multi-platform connection and routing layer.
 //!
 //! * Builds per-platform connection plans (PC/handhelds, Linux/Steam Deck,
-//!   Apple Silicon CrossOver/GPTK, Xbox Dev Mode, PS4/PS5 JB).
+//!   Apple Silicon CrossOver/GPTK, Xbox Dev Mode, PS4/PS5 JB, iOS, Android).
 //! * Generates and serves a local Root CA (`ProjectR_RootCA.crt`) and leaf certs.
 //! * Runs a DNS override server for `*.ol.epicgames.com` / `*.epicgames.dev`
 //!   and a plain HTTP + TLS-terminating reverse proxy that forwards Epic API
@@ -98,7 +98,7 @@ pub struct ConnectionPlan {
     pub steps: Vec<String>,
 }
 
-/// Normalize user-facing platform keys to the six bridge targets.
+/// Normalize user-facing platform keys to the eight bridge targets.
 pub fn normalize_target(raw: &str) -> Result<&'static str, String> {
     let s = raw.trim().to_ascii_lowercase().replace('-', "_").replace(' ', "_");
     match s.as_str() {
@@ -108,8 +108,10 @@ pub fn normalize_target(raw: &str) -> Result<&'static str, String> {
         "mac" | "macos" | "apple_silicon" | "mac_apple_silicon" | "crossover" | "gptk" => Ok("mac_apple_silicon"),
         "xbox" | "xbox_dev_mode" | "xbox_one" | "xbox_series" => Ok("xbox_dev_mode"),
         "ps4" | "ps5" | "ps4_ps5" | "ps4_ps5_jb" | "playstation" | "orbis" | "prospero" => Ok("ps4_ps5_jb"),
+        "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone" | "ipad" => Ok("ios"),
+        "android" | "android_apk" | "apk" => Ok("android"),
         _ => Err(format!(
-            "Unknown platform '{raw}'. Use windows_pc_handheld, linux_steam_deck, mac_apple_silicon, xbox_dev_mode, or ps4_ps5_jb."
+            "Unknown platform '{raw}'. Use windows_pc_handheld, linux_steam_deck, mac_apple_silicon, xbox_dev_mode, ps4_ps5_jb, ios, or android."
         )),
     }
 }
@@ -144,7 +146,7 @@ pub fn build_connection_plan(
         "-saveddirsuffix=ProjectR".to_string(),
         format!("-projectr-backend={backend_base}"),
     ];
-    let dns_overrides: Vec<DnsOverride> = if matches!(normalized, "xbox_dev_mode" | "ps4_ps5_jb") {
+    let dns_overrides: Vec<DnsOverride> = if matches!(normalized, "xbox_dev_mode" | "ps4_ps5_jb" | "ios" | "android") {
         EPIC_HOSTS.iter().map(|h| DnsOverride { host: (*h).to_string(), ip: lan.to_string() }).collect()
     } else {
         Vec::new()
@@ -238,6 +240,44 @@ pub fn build_connection_plan(
                     format!("Set console DNS to {lan} or HTTP proxy to {lan}:{http_port}."),
                     "Install ProjectR_RootCA.crt into the custom trust store used by the redirector payload.".to_string(),
                     "Start the LAN/HTTPS bridge; Shield uses Console Heartbeat Mode for PS4/PS5 User-Agents.".to_string(),
+                ],
+            )
+        }
+        "ios" => {
+            env.insert("PROJECTR_BRIDGE_MODE".into(), "mobile".to_string());
+            env.insert("PROJECTR_BRIDGE_DNS".into(), format!("{lan}:53"));
+            env.insert("PROJECTR_SHIELD_PLATFORM".into(), "ios".to_string());
+            launch_args.push(format!("-projectr-bridge={lan}"));
+            (
+                "Project R — iOS (iPhone / iPad, any supported build)".to_string(),
+                Platform::Ios.id().to_string(),
+                "console".to_string(),
+                "wifi_proxy_ipa".to_string(),
+                vec![
+                    "Patch your decrypted .ipa with patch_ios_ipa.py (adds ue4commandline.txt offline flags) and sign it with your own certificate.".to_string(),
+                    format!("Install ProjectR_RootCA.crt on the device (Settings > General > VPN & Device Management, then Certificate Trust Settings)."),
+                    format!("Set the iPhone/iPad Wi-Fi proxy or DNS to {lan} so Epic domains reach the LAN/HTTPS bridge."),
+                    "Install with Sideloadly, AltStore, SideStore, the OTA manifest.plist, or ideviceinstaller; see INSTALL-IOS.md.".to_string(),
+                    "Shield treats iOS clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list.".to_string(),
+                ],
+            )
+        }
+        "android" => {
+            env.insert("PROJECTR_BRIDGE_MODE".into(), "mobile".to_string());
+            env.insert("PROJECTR_BRIDGE_DNS".into(), format!("{lan}:53"));
+            env.insert("PROJECTR_SHIELD_PLATFORM".into(), "android".to_string());
+            launch_args.push(format!("-projectr-bridge={lan}"));
+            (
+                "Project R — Android (Phone / Tablet / Chromebook, any supported build)".to_string(),
+                Platform::Android.id().to_string(),
+                "console".to_string(),
+                "wifi_proxy_apk".to_string(),
+                vec![
+                    "Patch your Fortnite Android .apk with patch_android_apk.py (writes assets/UE4CommandLine.txt) for your build version.".to_string(),
+                    "Align and re-sign the APK with your own key (zipalign + apksigner), then uninstall the old app and install the patched one.".to_string(),
+                    format!("Install ProjectR_RootCA.crt as a user CA on Android, or use a proxy/DNS app that points Epic domains at {lan} (Wi-Fi or private Tailscale)."),
+                    "Start the LAN/HTTPS bridge and open Fortnite while the phone stays on the same Wi-Fi or Tailscale network; see INSTALL-ANDROID.md.".to_string(),
+                    "Shield treats Android clients as mobile heartbeat mode: signed tokens plus server-side movement, combat, packet and inventory checks, no PE module list.".to_string(),
                 ],
             )
         }
@@ -858,7 +898,7 @@ mod tests {
     }
 
     #[test]
-    fn plans_cover_all_five_targets() {
+    fn plans_cover_all_targets() {
         let win = build_connection_plan("windows_pc", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
         assert_eq!(win.transport, "native_dll");
         assert!(win.launch_args.iter().any(|a| a.contains("-saveddirsuffix=ProjectR")));
@@ -882,6 +922,22 @@ mod tests {
         assert_eq!(ps.mode, "console");
         assert_eq!(ps.transport, "proxy_dns_payload");
         assert!(ps.dns_overrides.iter().any(|d| d.host == "fortnite.com"));
+
+        let ios = build_connection_plan("ios_ch1_s3", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        assert_eq!(ios.target, "ios");
+        assert_eq!(ios.platform, "ios");
+        assert_eq!(ios.mode, "console");
+        assert_eq!(ios.transport, "wifi_proxy_ipa");
+        assert_eq!(ios.environment.get("PROJECTR_SHIELD_PLATFORM").unwrap(), "ios");
+        assert!(ios.dns_overrides.iter().any(|d| d.host == "ol.epicgames.com" && d.ip == "192.168.1.50"));
+
+        let android = build_connection_plan("android", "192.168.1.50", 3551, 3552, 3553, 7777, "192.168.1.50").unwrap();
+        assert_eq!(android.target, "android");
+        assert_eq!(android.platform, "android");
+        assert_eq!(android.mode, "console");
+        assert_eq!(android.transport, "wifi_proxy_apk");
+        assert_eq!(android.environment.get("PROJECTR_SHIELD_PLATFORM").unwrap(), "android");
+        assert!(!android.hosts_lines.is_empty());
 
         assert!(build_connection_plan("dreamcast", "127.0.0.1", 1, 2, 3, 4, "127.0.0.1").is_err());
     }

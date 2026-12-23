@@ -1,9 +1,9 @@
 #pragma once
 
 // Hardware-adaptive server/client performance scaling.
-// Low-power handhelds (Steam Deck, ROG Ally, Legion Go, MSI Claw) and older
-// consoles (PS4, Xbox One) lower the tick rate, AI frequency, replication
-// distance and actor budget when they are present in the session.
+// Phones/tablets (iOS, Android), low-power handhelds (Steam Deck, ROG Ally,
+// Legion Go, MSI Claw) and older consoles (PS4, Xbox One) lower the tick rate,
+// AI frequency, replication distance and actor budget when present in a session.
 
 #include "ue_reflection.h"
 
@@ -14,11 +14,12 @@
 namespace ProjectR::Server {
 
 enum class HardwareTier {
-    LowEndHandheld = 0,
-    LegacyConsole = 1,
-    CurrentConsole = 2,
-    DesktopStandard = 3,
-    HighEnd = 4,
+    Mobile = 0,
+    LowEndHandheld = 1,
+    LegacyConsole = 2,
+    CurrentConsole = 3,
+    DesktopStandard = 4,
+    HighEnd = 5,
 };
 
 struct PerformanceSettings {
