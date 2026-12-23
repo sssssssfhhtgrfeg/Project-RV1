@@ -7,10 +7,11 @@ and the seven release bundles.
 
 > **Status:** the project files, solution, and scripts are ready. All 19 C++
 > sources compile and link as Windows binaries in a mingw-w64 cross-compile
-> (`x86_64-windows-gnu`, Zig 0.13); no MSVC build has been confirmed yet.
-> `.github/workflows/windows-build.yml` runs MSVC on `windows-latest` and
-> prints compiler errors as annotations and in `windows-build-logs`. Do not
-> remove features or exports to make it build.
+> (`x86_64-windows-gnu`, Zig 0.13), and the real MSVC (`v143`, Release|x64)
+> build, 23-export check, E2E offline/online runs and bundle check passed in
+> GitHub Actions run 51276967501. `.github/workflows/windows-build.yml` prints
+> errors as annotations and in `windows-build-logs`. Do not remove features or
+> exports to make it build.
 
 ## 0. Get the right code
 
@@ -265,12 +266,13 @@ otherwise. Stop and fix on the first failure.
 
 ## 6. Known gaps and likely first-build errors
 
-1. **MSVC compile/link errors are still possible.** The C++ compiles and links
-   for `x86_64-windows-gnu` (mingw-w64 headers, Zig 0.13), but MSVC's STL and
-   SDK headers can differ. The workflow now prints MSVC errors as annotations
-   and in `windows-build-logs`. Fix the code; keep the 23 exports and all
-   behavior. Fixed in this pass: `<winsock2.h>`/`<ws2tcpip.h>` include order,
-   `sin_addr.s_addr` initializers, missing `<cstdlib>`/`<cctype>` includes.
+1. **MSVC compile/link.** The MSVC (`v143`, Release|x64) build now passes in
+   CI (run 51276967501), as do the export check and E2E offline/online runs.
+   Fixed in this pass: `<winsock2.h>`/`<ws2tcpip.h>` include order,
+   `sin_addr.s_addr` initializers, missing `<cstdlib>`/`<cctype>` includes,
+   `inet_addr` (now `htonl(INADDR_LOOPBACK)`) and `getenv` (now
+   `GetEnvironmentVariableA`) C4996 errors. A different local SDK could still
+   show other warnings; fix them and keep the 23 exports and all behavior.
 2. **Windows Rust tests.** `project-r-backend` tests used `/bin/sh`; they now
    use `cmd /C` on Windows. Real MSVC-only Rust code (`project-r-hook`,
    `project-r-launcher` injection and updater Windows paths) still needs the
