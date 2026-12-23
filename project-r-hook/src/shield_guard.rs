@@ -77,7 +77,8 @@ pub fn admin_bypass_active() -> bool {
         return false;
     }
     if now_unix_ms() >= until {
-        ADMIN_BYPASS_UNTIL_MS.store(0, Ordering::Relaxed);
+        // Only clear the expiry we observed; a concurrent authorize wins.
+        let _ = ADMIN_BYPASS_UNTIL_MS.compare_exchange(until, 0, Ordering::SeqCst, Ordering::Relaxed);
         return false;
     }
     true
@@ -134,21 +135,37 @@ mod tests {
         assert!(!verify_admin_secret("projectr_v31_40_admin_secret"));
         assert!(!verify_admin_secret(""));
         assert!(!authorize_admin_bypass("projectr_v31_40_admin_secret"));
-        assert!(!admin_bypass_active());
+    }
+
+    struct TokenEnvGuard;
+
+    impl TokenEnvGuard {
+        fn set(value: &str) -> Self {
+            std::env::set_var("PROJECTR_ADMIN_TOKEN", value);
+            Self
+        }
+    }
+
+    impl Drop for TokenEnvGuard {
+        fn drop(&mut self) {
+            std::env::remove_var("PROJECTR_ADMIN_TOKEN");
+            revoke_admin_bypass();
+        }
     }
 
     #[test]
     fn admin_verification_is_pure_and_bypass_is_revocable() {
-        std::env::set_var("PROJECTR_ADMIN_TOKEN", "unit_test_admin_token");
+        revoke_admin_bypass();
+        let _guard = TokenEnvGuard::set("unit_test_admin_token");
         assert!(verify_admin_secret("unit_test_admin_token"));
         assert!(!admin_bypass_active(), "verification must not grant a bypass");
         assert!(!authorize_admin_bypass("wrong"));
+        assert!(!admin_bypass_active());
         assert!(authorize_admin_bypass("unit_test_admin_token"));
         assert!(admin_bypass_active());
         revoke_admin_bypass();
         assert!(!admin_bypass_active());
         assert!(verify_admin_secret("unit_test_admin_token"));
-        std::env::remove_var("PROJECTR_ADMIN_TOKEN");
     }
 
     #[test]

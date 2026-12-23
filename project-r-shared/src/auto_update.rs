@@ -111,6 +111,11 @@ pub struct AutoUpdateManifest {
     /// read or indexed again. Older manifests without this map still load.
     #[serde(default)]
     pub file_cache: BTreeMap<String, AutoUpdateScanCacheEntry>,
+    /// Source dirs walked by the scan that produced this manifest. Local only
+    /// (never serialized) so `merge_manifests` can tell which cached paths the
+    /// fresh scan actually covered.
+    #[serde(skip)]
+    pub scanned_dirs: Vec<String>,
 }
 
 impl Default for AutoUpdateManifest {
@@ -129,6 +134,7 @@ impl Default for AutoUpdateManifest {
             gameplay: AutoGameplayAssets::default(),
             counts: BTreeMap::new(),
             file_cache: BTreeMap::new(),
+            scanned_dirs: Vec::new(),
         };
         recount_manifest(&mut manifest);
         manifest
@@ -963,6 +969,7 @@ impl ScanCollector {
             gameplay: AutoGameplayAssets::default(),
             counts: BTreeMap::new(),
             file_cache: old.file_cache,
+            scanned_dirs: Vec::new(),
         };
         for asset in old.cosmetics {
             collector.insert_existing("cosmetics", asset);
@@ -1480,6 +1487,10 @@ pub fn scan_auto_update_manifest(
         }
     }
     collector.manifest.source_dirs = dirs;
+    collector.manifest.scanned_dirs = source_dirs
+        .iter()
+        .map(|dir| dir.to_string_lossy().to_string())
+        .collect();
     collector.manifest.build_version = if build_version.trim().is_empty() {
         previous.build_version.clone()
     } else {
@@ -1764,10 +1775,29 @@ pub fn merge_manifests(previous: Option<&AutoUpdateManifest>, fresh: AutoUpdateM
     merge_category(&mut merged.gameplay.vehicles, fresh.gameplay.vehicles);
     merge_category(&mut merged.gameplay.sidekicks, fresh.gameplay.sidekicks);
     merge_category(&mut merged.gameplay.abilities, fresh.gameplay.abilities);
-    // The fresh scan already carries forward every reusable entry. Replacing
-    // the cache drops entries for deleted files (for example a removed AES key
-    // file) so they cannot force rescans on every later scan.
-    merged.file_cache = fresh.file_cache;
+    // Keep previous cache entries only for files that still exist and were not
+    // covered by the fresh scan (for example a previously scanned source dir
+    // that this run did not walk). Fresh entries win. Deleted files are pruned,
+    // and a path the fresh scan covered but did not cache (such as a .utoc that
+    // timed out or had no retoc) is left out so the next scan retries it.
+    let fresh_scanned_dirs = fresh.scanned_dirs;
+    let mut cache = fresh.file_cache;
+    for (path, entry) in std::mem::take(&mut merged.file_cache) {
+        if cache.contains_key(&path) {
+            continue;
+        }
+        let file_path = Path::new(&path);
+        if !file_path.is_file() {
+            continue;
+        }
+        if !fresh_scanned_dirs.is_empty()
+            && fresh_scanned_dirs.iter().any(|dir| file_path.starts_with(dir))
+        {
+            continue;
+        }
+        cache.insert(path, entry);
+    }
+    merged.file_cache = cache;
     merged.aes_key_files.sort();
     merged.source_dirs.sort();
     recount_manifest(&mut merged);
@@ -2053,9 +2083,35 @@ mod tests {
             "deleted-key-file.aes".to_string(),
             AutoUpdateScanCacheEntry::default(),
         );
-        let merged = merge_manifests(Some(&previous), second.clone());
+        // A previous entry for the covered .utoc path must not come back either.
+        previous.file_cache.insert(utoc_key.clone(), AutoUpdateScanCacheEntry::default());
+        let mut merged = merge_manifests(Some(&previous), second.clone());
         assert!(!merged.file_cache.contains_key("deleted-key-file.aes"), "deleted cache entry must be dropped");
+        assert!(!merged.file_cache.contains_key(&utoc_key), "covered failed .utoc must stay uncached");
         assert_eq!(merged.file_cache.len(), second.file_cache.len());
+
+        // Previous source dirs not walked by the fresh scan keep their cache
+        // entries while their files still exist, and lose them once deleted.
+        let dir_a = dir.join("a");
+        let dir_b = dir.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        let file_a = dir_a.join("notes.txt");
+        let file_b = dir_b.join("notes.txt");
+        fs::write(&file_a, b"CID_7171_UnchangedHero").unwrap();
+        fs::write(&file_b, b"CID_7272_UnchangedHero").unwrap();
+        let key_a = file_a.to_string_lossy().to_string();
+        let key_b = file_b.to_string_lossy().to_string();
+        let both = scan_auto_update_manifest("45.00", &[dir_a.clone(), dir_b.clone()], None);
+        assert!(both.file_cache.contains_key(&key_a) && both.file_cache.contains_key(&key_b));
+        let only_a = scan_auto_update_manifest("45.00", &[dir_a.clone()], Some(&both));
+        let kept = merge_manifests(Some(&both), only_a.clone());
+        assert!(kept.source_dirs.iter().any(|d| d == &dir_b.to_string_lossy()));
+        assert!(kept.file_cache.contains_key(&key_b), "unscanned dir cache must be kept while file exists");
+        assert!(kept.file_cache.contains_key(&key_a));
+        fs::remove_file(&file_b).unwrap();
+        let pruned = merge_manifests(Some(&kept), only_a);
+        assert!(!pruned.file_cache.contains_key(&key_b), "deleted file in unscanned dir must be pruned");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -1726,13 +1726,20 @@ mod tests {
         assert_eq!(bad.suspicion, 0);
         assert!(bad.flagged_modules.is_empty(), "unauthenticated module list must be ignored");
         assert!(e.suspicion_snapshot().is_empty(), "reject must not create player state");
+        assert!(
+            !e.players.lock().unwrap().contains_key("victim1"),
+            "reject must not create player state or store movement"
+        );
 
         let tok = token(&e, "victim1", Platform::WindowsPc);
         let mut clean = base_report("victim1", Platform::WindowsPc, &tok);
         clean.source = "client".into();
-        clean.movement = Some(MovementSample { pos: [100.0, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
+        // Deliberately far from the forged position: a stored forged last_move
+        // would make this step huge and flag movement.
+        clean.movement = Some(MovementSample { pos: [400_000.0, 0.0, 0.0], dt_ms: 100.0, ..Default::default() });
         let ok = e.evaluate(&clean, NOW_MS + 1000);
         assert!(ok.allowed, "{:?}", ok.flags);
+        assert!(ok.flags.is_empty(), "forged movement must not become a baseline: {:?}", ok.flags);
         assert_eq!(ok.suspicion, 0);
     }
 
