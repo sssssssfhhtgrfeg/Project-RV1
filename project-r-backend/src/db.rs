@@ -8,6 +8,9 @@ use std::sync::Arc;
 const ACCOUNTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("accounts");
 const SHOP_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shop_ai");
 const TELEMETRY_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shield_telemetry");
+/// General backend state: EULA acceptances, data-router events, access grants,
+/// queue state and paired companion devices. Keys are prefixed strings.
+const STATE_TABLE: TableDefinition<&str, &str> = TableDefinition::new("backend_state");
 
 pub struct VaultStore {
     db: Database,
@@ -39,6 +42,9 @@ impl VaultStore {
             let _ = write_txn
                 .open_table(TELEMETRY_TABLE)
                 .map_err(|e| format!("Failed to init shield_telemetry table: {e}"))?;
+            let _ = write_txn
+                .open_table(STATE_TABLE)
+                .map_err(|e| format!("Failed to init backend_state table: {e}"))?;
         }
         write_txn
             .commit()
@@ -212,6 +218,91 @@ impl VaultStore {
             .commit()
             .map_err(|e| format!("redb commit failed: {e}"))?;
         Ok(())
+    }
+
+    /// Read one JSON value from the general backend state table.
+    pub fn state_get(&self, key: &str) -> Result<Option<serde_json::Value>, String> {
+        let read_txn = self
+            .db
+            .begin_read()
+            .map_err(|e| format!("redb begin_read failed: {e}"))?;
+        let table = read_txn
+            .open_table(STATE_TABLE)
+            .map_err(|e| format!("redb open_table failed: {e}"))?;
+        match table.get(key).map_err(|e| format!("redb get failed: {e}"))? {
+            Some(raw) => {
+                let value = serde_json::from_str(raw.value())
+                    .map_err(|e| format!("Corrupt backend state JSON for {key}: {e}"))?;
+                Ok(Some(value))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Write one JSON value to the general backend state table.
+    pub fn state_put(&self, key: &str, value: &serde_json::Value) -> Result<(), String> {
+        let json = serde_json::to_string(value)
+            .map_err(|e| format!("Failed to serialize backend state: {e}"))?;
+        let write_txn = self
+            .db
+            .begin_write()
+            .map_err(|e| format!("redb begin_write failed: {e}"))?;
+        {
+            let mut table = write_txn
+                .open_table(STATE_TABLE)
+                .map_err(|e| format!("redb open_table failed: {e}"))?;
+            table
+                .insert(key, json.as_str())
+                .map_err(|e| format!("redb insert failed: {e}"))?;
+        }
+        write_txn
+            .commit()
+            .map_err(|e| format!("redb commit failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Delete one key. Returns true when a value existed.
+    pub fn state_delete(&self, key: &str) -> Result<bool, String> {
+        let write_txn = self
+            .db
+            .begin_write()
+            .map_err(|e| format!("redb begin_write failed: {e}"))?;
+        let existed;
+        {
+            let mut table = write_txn
+                .open_table(STATE_TABLE)
+                .map_err(|e| format!("redb open_table failed: {e}"))?;
+            existed = table
+                .remove(key)
+                .map_err(|e| format!("redb remove failed: {e}"))?
+                .is_some();
+        }
+        write_txn
+            .commit()
+            .map_err(|e| format!("redb commit failed: {e}"))?;
+        Ok(existed)
+    }
+
+    /// List every key/value pair whose key starts with `prefix`.
+    pub fn state_list_prefix(&self, prefix: &str) -> Result<Vec<(String, serde_json::Value)>, String> {
+        let read_txn = self
+            .db
+            .begin_read()
+            .map_err(|e| format!("redb begin_read failed: {e}"))?;
+        let table = read_txn
+            .open_table(STATE_TABLE)
+            .map_err(|e| format!("redb open_table failed: {e}"))?;
+        let mut out = Vec::new();
+        for entry in table.iter().map_err(|e| format!("redb iter failed: {e}"))? {
+            let (key, val) = entry.map_err(|e| format!("redb entry failed: {e}"))?;
+            let key = key.value().to_string();
+            if key.starts_with(prefix) {
+                if let Ok(value) = serde_json::from_str(val.value()) {
+                    out.push((key, value));
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn record_shield_event(&self, event: &ShieldTelemetryEvent) -> Result<(), String> {

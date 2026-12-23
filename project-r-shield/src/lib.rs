@@ -3,6 +3,7 @@
 //! Apple Silicon through CrossOver/GPTK, Xbox Dev Mode, PS4/PS5).
 
 pub mod anticheat;
+pub mod doctor;
 pub mod platform_bridge;
 
 pub use anticheat::*;

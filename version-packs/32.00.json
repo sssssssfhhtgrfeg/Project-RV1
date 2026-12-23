@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "version": "32.00",
+  "seasonNum": 32,
+  "label": "Chapter 2 Remix (v32.00)",
+  "engineLabel": "UE 5.4",
+  "ueGeneration": "ue5_four",
+  "defaultPlaylist": "Playlist_DefaultSolo",
+  "playlists": [
+    "Playlist_DefaultSolo",
+    "Playlist_DefaultDuo",
+    "Playlist_DefaultSquad",
+    "Playlist_PlaygroundV2",
+    "Playlist_Creative_PlayOnly"
+  ],
+  "features": {
+    "locker_v4": true,
+    "iostore": true,
+    "creative_v2": true,
+    "mobile_bridge": true,
+    "shop_ai": true
+  },
+  "offlineArgs": "-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=32.00",
+  "notes": ""
+}

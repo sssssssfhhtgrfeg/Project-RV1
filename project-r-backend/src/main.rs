@@ -2,6 +2,7 @@ mod accounts;
 mod admin;
 mod campaign;
 mod catalog;
+mod companion;
 mod creative;
 mod db;
 mod events;
@@ -14,6 +15,7 @@ mod shield;
 mod shop;
 mod shop_ai;
 mod social;
+mod stateful;
 mod xmpp;
 
 use axum::extract::{Path, Query, State};
@@ -55,6 +57,7 @@ struct AppState {
     shield: Arc<shield::ShieldRuntime>,
     orchestrator: Arc<orchestrator::Orchestrator>,
     bridge_active: Arc<std::sync::atomic::AtomicBool>,
+    companion: Arc<companion::CompanionRuntime>,
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -182,13 +185,15 @@ async fn version_check(
         .cloned()
         .unwrap_or_else(|| extract_client_version(&headers, &state));
     let supported = is_supported_build_version(&req_ver);
+    let version_pack = project_r_shared::version_packs::resolve_version_pack_from_env(&req_ver).ok();
     Json(json!({
         "type": if supported { "NO_UPDATE" } else { "UNSUPPORTED_BUILD_VERSION" },
         "version": req_ver,
         "minSupportedVersion": "OT1",
         "maxSupportedVersion": "44.10",
         "supported": supported,
-        "edition": state.config.project.edition
+        "edition": state.config.project.edition,
+        "versionPack": version_pack
     }))
 }
 
@@ -202,10 +207,6 @@ async fn lightswitch_status() -> impl IntoResponse {
         "allowedActions": ["PLAY", "DOWNLOAD"],
         "banned": false
     }]))
-}
-
-async fn datarouter_stub() -> impl IntoResponse {
-    StatusCode::NO_CONTENT
 }
 
 async fn oauth_token(State(state): State<Arc<AppState>>) -> axum::response::Response {
@@ -1266,20 +1267,8 @@ async fn account_query(State(state): State<Arc<AppState>>) -> impl IntoResponse 
     }]))
 }
 
-async fn waitingroom_stub() -> impl IntoResponse {
-    StatusCode::NO_CONTENT
-}
-
 async fn try_play_on_platform() -> impl IntoResponse {
     (StatusCode::OK, "true")
-}
-
-async fn grant_access_stub() -> impl IntoResponse {
-    StatusCode::NO_CONTENT
-}
-
-async fn eula_stub() -> impl IntoResponse {
-    Json(json!({}))
 }
 
 async fn cloudstorage_user() -> impl IntoResponse {
@@ -1369,8 +1358,9 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/fortnite/api/v2/versioncheck/:platform", get(version_check))
         .route("/lightswitch/api/service/Fortnite/status", get(lightswitch_status))
         .route("/lightswitch/api/service/bulk/status", get(lightswitch_status))
-        .route("/waitingroom/api/waitingroom", get(waitingroom_stub))
-        .route("/datarouter/api/v1/public/data", post(datarouter_stub))
+        .route("/waitingroom/api/waitingroom", get(stateful::waitingroom_get))
+        .route("/datarouter/api/v1/public/data", post(stateful::datarouter_post))
+        .route("/datarouter/api/v1/public/data/clients", post(stateful::datarouter_post))
         .route("/account/api/oauth/token", post(oauth_token))
         .route("/account/api/oauth/verify", get(oauth_verify))
         .route("/account/api/oauth/sessions/kill", delete(oauth_kill_sessions))
@@ -1378,11 +1368,24 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/account/api/public/account", get(account_query))
         .route("/account/api/public/account/:account_id", get(account_info))
         .route("/account/api/public/account/:account_id/externalAuths", get(friends_list_empty))
-        .route("/eulatracking/api/public/agreements/fn/account/:account_id", get(eula_stub))
-        .route("/eulatracking/api/shared/agreements/fn", get(eula_stub))
+        .route(
+            "/eulatracking/api/public/agreements/fn/account/:account_id",
+            get(stateful::eula_account_get)
+                .post(stateful::eula_account_accept)
+                .put(stateful::eula_account_accept),
+        )
+        .route(
+            "/eulatracking/api/public/agreements/fn/account/:account_id/accept",
+            post(stateful::eula_account_accept),
+        )
+        .route("/eulatracking/api/shared/agreements/fn", get(stateful::eula_shared))
+        .route(
+            "/api/projectr/eula/:account_id",
+            get(stateful::eula_account_get).post(stateful::eula_account_accept),
+        )
         .route("/fortnite/api/game/v2/enabled_features", get(registry::enabled_features))
         .route("/fortnite/api/game/v2/tryPlayOnPlatform/account/:account_id", post(try_play_on_platform))
-        .route("/fortnite/api/game/v2/grant_access/:account_id", post(grant_access_stub))
+        .route("/fortnite/api/game/v2/grant_access/:account_id", post(stateful::grant_access))
         .route("/fortnite/api/calendar/v1/timeline", get(calendar_timeline))
         .route("/content/api/pages/fortnite-game", get(content_pages))
         .route("/fortnite/api/cloudstorage/system", get(cloudstorage_system))
@@ -1539,6 +1542,13 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/platforms", get(list_supported_platforms))
         .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
         .route("/api/projectr/shield/status", get(shield_status))
+        // LAN companion (phone / Chromebook web app)
+        .route("/companion", get(companion::companion_page))
+        .route("/companion/manifest.webmanifest", get(companion::companion_manifest))
+        .route("/companion/sw.js", get(companion::companion_sw))
+        .route("/companion/icon.svg", get(companion::companion_icon))
+        .route("/companion/api/state", get(companion::companion_state))
+        .route("/companion/api/pair/claim", post(companion::pair_claim))
         .merge(extra_routes())
         .layer(CorsLayer::permissive())
         .with_state(state)
@@ -1579,6 +1589,15 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/accounts/register", post(accounts::post_register))
         .route("/api/projectr/accounts/login", post(accounts::post_login))
         .route("/api/projectr/updates/manifest", get(accounts::get_update_manifest))
+        // v2: version packs, stateful services, companion pairing, diagnostics
+        .route("/api/projectr/versions", get(stateful::list_versions))
+        .route("/api/projectr/versions/:version", get(stateful::get_version_pack))
+        .route("/api/projectr/datarouter/events", get(stateful::list_datarouter_events))
+        .route("/api/projectr/admin/queue", post(stateful::admin_set_queue))
+        .route("/admin/api/diagnostics", get(admin::admin_diagnostics))
+        .route("/admin/api/companion/pair/start", post(companion::pair_start))
+        .route("/admin/api/companion/devices", get(companion::list_devices))
+        .route("/admin/api/companion/devices/:id", delete(companion::revoke_device))
 }
 
 fn build_admin_router(state: Arc<AppState>) -> Router {
@@ -1676,10 +1695,25 @@ async fn main() {
         shield,
         orchestrator,
         bridge_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        companion: companion::CompanionRuntime::new(),
     });
 
-    let http_addr = config.http_bind_addr();
-    let xmpp_addr = config.xmpp_bind_addr();
+    // Bind guard: loopback and private LAN only. A public address requires the
+    // operator to set PROJECTR_ALLOW_PUBLIC_BIND=1 explicitly.
+    let allow_public_bind = project_r_shared::env_allow_public_bind();
+    let requested_bind_host = std::env::var("PROJECTR_BIND_HOST")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| config.bind_host().to_string());
+    let bind_host = match project_r_shared::guarded_bind_host(&requested_bind_host, allow_public_bind) {
+        Ok(host) => host,
+        Err(err) => {
+            error!("[ProjectR-Backend] Refusing to start: {err}");
+            std::process::exit(1);
+        }
+    };
+    let http_addr = format!("{bind_host}:{}", config.network.http_eos_port);
+    let xmpp_addr = format!("{bind_host}:{}", config.network.xmpp_ws_port);
     let allow_private_lan =
         (config.platform.lan_bridge_enabled || config.platform.target_device.requires_lan_bridge())
             && is_private_lan_ipv4(&config.platform.lan_host_ip);

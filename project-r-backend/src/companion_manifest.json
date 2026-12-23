@@ -1,0 +1,19 @@
+{
+  "name": "Project R Companion",
+  "short_name": "Project R",
+  "description": "Read-only LAN companion for the Project R backend: server status, players, events, shop and inventory.",
+  "start_url": "/companion",
+  "scope": "/companion",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "icons": [
+    {
+      "src": "/companion/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -5,9 +5,11 @@
 //!   gen-ca <out-dir>
 //!   plan <target> [--lan-ip IP]
 //!   hosts [--lan-ip IP]
+//!   doctor [--config ProjectR.toml] [--packs-dir version-packs] [--cert-dir DIR] [--backend 127.0.0.1:3551] [--no-port-probe] [--json]
 //!   bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]
 
 use project_r_shield::anticheat::AnticheatConfig;
+use project_r_shield::doctor::{run_doctor, DoctorOptions};
 use project_r_shield::platform_bridge::{
     build_connection_plan, hosts_file_lines, start_bridge, CertAuthority, ROOT_CA_FILE,
 };
@@ -68,6 +70,64 @@ fn main() {
                 println!("{line}");
             }
         }
+        "versions" => {
+            let dir = arg_value(&args, "--dir")
+                .map(std::path::PathBuf::from)
+                .or_else(project_r_shared::version_packs::default_version_packs_dir);
+            let version = arg_value(&args, "--version").unwrap_or_else(|| "44.10".to_string());
+            let catalog = project_r_shared::version_packs::versions_catalog(dir.as_deref(), &version);
+            println!("{}", serde_json::to_string_pretty(&catalog).unwrap_or_default());
+        }
+        "export-version-packs" => {
+            let dir = args.get(1).cloned().unwrap_or_else(|| "version-packs".to_string());
+            if let Err(err) = std::fs::create_dir_all(&dir) {
+                eprintln!("cannot create {dir}: {err}");
+                std::process::exit(1);
+            }
+            let packs = project_r_shared::version_packs::builtin_version_packs();
+            for pack in &packs {
+                let path = std::path::Path::new(&dir).join(format!("{}.json", pack.version));
+                let body = serde_json::to_string_pretty(pack).unwrap_or_default() + "\n";
+                if let Err(err) = std::fs::write(&path, body) {
+                    eprintln!("cannot write {}: {err}", path.display());
+                    std::process::exit(1);
+                }
+            }
+            println!("Wrote {} built-in version packs to {dir}", packs.len());
+        }
+        "doctor" => {
+            let opts = DoctorOptions {
+                config_path: arg_value(&args, "--config")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| std::path::PathBuf::from("ProjectR.toml")),
+                packs_dir: arg_value(&args, "--packs-dir").map(std::path::PathBuf::from),
+                cert_dir: arg_value(&args, "--cert-dir")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| std::path::PathBuf::from("./ProjectR_Data/bridge")),
+                backend_addr: arg_value(&args, "--backend").and_then(|v| v.parse::<SocketAddr>().ok()),
+                probe_ports: !args.iter().any(|a| a == "--no-port-probe"),
+            };
+            let report = run_doctor(&opts);
+            if args.iter().any(|a| a == "--json") {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+            } else {
+                for check in &report.checks {
+                    let tag = match check.status.as_str() {
+                        "pass" => "PASS",
+                        "warn" => "WARN",
+                        _ => "FAIL",
+                    };
+                    println!("[{tag}] {}: {}", check.id, check.detail);
+                }
+                println!(
+                    "ProjectR doctor: {} passed, {} warnings, {} failed",
+                    report.passes, report.warnings, report.failures
+                );
+            }
+            if !report.ok() {
+                std::process::exit(1);
+            }
+        }
         "bridge" => {
             let backend: SocketAddr = arg_value(&args, "--backend")
                 .unwrap_or_else(|| "127.0.0.1:3551".to_string())
@@ -120,7 +180,7 @@ fn main() {
         }
         _ => {
             println!(
-                "ProjectR-Shield\n  verify-config [path]\n  gen-ca <out-dir>\n  plan <target> [--lan-ip IP]\n  hosts [--lan-ip IP]\n  bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]"
+                "ProjectR-Shield\n  verify-config [path]\n  gen-ca <out-dir>\n  plan <target> [--lan-ip IP]\n  hosts [--lan-ip IP]\n  versions [--dir version-packs] [--version 44.10]\n  export-version-packs <dir>\n  doctor [--config ProjectR.toml] [--packs-dir version-packs] [--cert-dir DIR] [--backend 127.0.0.1:3551] [--no-port-probe] [--json]\n  bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]"
             );
         }
     }

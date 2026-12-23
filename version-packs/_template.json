@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "version": "45.00",
+  "seasonNum": 45,
+  "label": "Chapter 9 Season 1 (v45.00) - template, edit before use",
+  "engineLabel": "UE 5.6",
+  "ueGeneration": "ue5_current",
+  "defaultPlaylist": "Playlist_DefaultSolo",
+  "playlists": [
+    "Playlist_DefaultSolo",
+    "Playlist_DefaultDuo",
+    "Playlist_DefaultSquad",
+    "Playlist_PlaygroundV2",
+    "Playlist_Creative_PlayOnly"
+  ],
+  "features": {
+    "locker_v4": true,
+    "iostore": true,
+    "creative_v2": true,
+    "mobile_bridge": true,
+    "shop_ai": true
+  },
+  "offlineArgs": "-epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING -projectr-version=45.00",
+  "notes": "Template only. Copy to 45.00.json, edit, then test on real hardware."
+}

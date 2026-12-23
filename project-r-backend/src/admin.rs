@@ -1,15 +1,16 @@
 //! Embedded web admin & moderation dashboard (`/admin`) and its JSON API.
 
 use crate::registry::KvTable;
-use crate::{api_error, events, shop, AppState};
+use crate::{api_error, companion, events, shop, stateful, AppState};
 use axum::body::Bytes;
 use axum::extract::{Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use project_r_shared::version_packs;
 use project_r_shared::McpItem;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 pub const ADMIN_HTML: &str = include_str!("admin_ui.html");
@@ -71,6 +72,14 @@ pub async fn admin_overview(
         })
         .collect();
     let replay_count = state.registry.kv_list(KvTable::Replays).map(|r| r.len()).unwrap_or(0);
+    let crashes = state.shield.crashes();
+    let crash_groups = group_crashes(&crashes);
+    let companion_devices = companion::list_registered_devices(&state.store)
+        .map(|d| d.len())
+        .unwrap_or(0);
+    let packs_dir = version_packs::default_version_packs_dir();
+    let active_version = stateful::active_version(&state);
+    let version_pack = version_packs::resolve_version_pack(packs_dir.as_deref(), &active_version).ok();
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "shield": {
@@ -87,7 +96,12 @@ pub async fn admin_overview(
         "shop": shop::status(&state),
         "events": events::snapshot(&state),
         "replays": { "count": replay_count },
-        "crashes": state.shield.crashes().len(),
+        "crashes": crashes.len(),
+        "crashGroupCount": crash_groups.len(),
+        "crashGroups": crash_groups.iter().take(10).collect::<Vec<_>>(),
+        "companionDevices": companion_devices,
+        "queue": stateful::queue_state_snapshot(&state),
+        "versionPack": version_pack,
         "bridge": {
             "enabled": state.config.bridge.enabled || state.bridge_active.load(std::sync::atomic::Ordering::Relaxed),
             "lanIp": state.config.bridge.lan_ip,
@@ -179,5 +193,306 @@ pub async fn admin_grant(
         )
             .into_response(),
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Crash grouping and diagnostics
+// ---------------------------------------------------------------------------
+
+fn crash_field(crash: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        crash.get(*key).and_then(|value| {
+            let text = match value {
+                Value::String(s) => s.trim().to_string(),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            };
+            if text.is_empty() || text == "null" {
+                None
+            } else {
+                Some(text)
+            }
+        })
+    })
+}
+
+fn normalize_crash_text(raw: &str) -> String {
+    let normalized: Vec<String> = raw
+        .split_whitespace()
+        .map(|token| {
+            if token.starts_with("0x") || token.starts_with("0X") {
+                "0x?".to_string()
+            } else {
+                token.to_string()
+            }
+        })
+        .collect();
+    normalized.join(" ").chars().take(140).collect()
+}
+
+/// Stable signature for a crash report. Uses an explicit signature field when
+/// present, otherwise module/function/exception code, otherwise the first line
+/// of the message or stack. Hex addresses are masked so the same fault groups
+/// together across runs.
+pub fn crash_signature(crash: &Value) -> String {
+    if let Some(sig) = crash_field(crash, &["signature", "fingerprint", "crashSignature", "crash_signature"]) {
+        return normalize_crash_text(&sig);
+    }
+    let parts: Vec<String> = ["module", "function"]
+        .iter()
+        .filter_map(|key| crash_field(crash, &[key]))
+        .collect();
+    let code = crash_field(crash, &["exceptionCode", "exception_code", "errorCode", "crashType"]);
+    let mut signature = if parts.is_empty() {
+        String::new()
+    } else {
+        normalize_crash_text(&parts.join(" | "))
+    };
+    if let Some(code) = code {
+        if !signature.is_empty() {
+            signature.push_str(" | ");
+        }
+        signature.push_str(&code.chars().take(40).collect::<String>());
+    }
+    if !signature.is_empty() {
+        return signature;
+    }
+    let message = crash_field(
+        crash,
+        &["message", "error", "reason", "stack", "stackTrace", "stack_trace", "report"],
+    )
+    .unwrap_or_else(|| "unknown crash".to_string());
+    let first_line = message.lines().next().unwrap_or("unknown crash");
+    normalize_crash_text(first_line)
+}
+
+/// Group crash reports by signature. Groups are sorted by count (highest first)
+/// and then by most recent report.
+pub fn group_crashes(crashes: &[Value]) -> Vec<Value> {
+    struct Group {
+        count: u64,
+        first_seen: String,
+        last_seen: String,
+        sample_id: Value,
+        versions: Vec<String>,
+        platforms: Vec<String>,
+    }
+    let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+    for crash in crashes {
+        let signature = crash_signature(crash);
+        let received = crash
+            .get("receivedAt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let group = groups.entry(signature).or_insert_with(|| Group {
+            count: 0,
+            first_seen: received.clone(),
+            last_seen: received.clone(),
+            sample_id: crash.get("id").cloned().unwrap_or(Value::Null),
+            versions: Vec::new(),
+            platforms: Vec::new(),
+        });
+        group.count += 1;
+        if group.first_seen.is_empty() || (!received.is_empty() && received < group.first_seen) {
+            group.first_seen = received.clone();
+        }
+        if received >= group.last_seen {
+            group.last_seen = received.clone();
+        }
+        if let Some(version) = crash_field(crash, &["buildVersion", "build_version", "version"]) {
+            if !group.versions.contains(&version) {
+                group.versions.push(version);
+            }
+        }
+        if let Some(platform) = crash_field(crash, &["platform", "os", "platformId"]) {
+            if !group.platforms.contains(&platform) {
+                group.platforms.push(platform);
+            }
+        }
+    }
+    let mut list: Vec<Value> = groups
+        .into_iter()
+        .map(|(signature, group)| {
+            json!({
+                "signature": signature,
+                "count": group.count,
+                "firstSeen": group.first_seen,
+                "lastSeen": group.last_seen,
+                "sampleId": group.sample_id,
+                "versions": group.versions,
+                "platforms": group.platforms,
+            })
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        let count_a = a["count"].as_u64().unwrap_or(0);
+        let count_b = b["count"].as_u64().unwrap_or(0);
+        count_b.cmp(&count_a).then_with(|| {
+            let last_a = a["lastSeen"].as_str().unwrap_or("");
+            let last_b = b["lastSeen"].as_str().unwrap_or("");
+            last_b.cmp(last_a)
+        })
+    });
+    list
+}
+
+/// `GET /admin/api/diagnostics` — admin only. Downloads a JSON bundle with the
+/// sanitized config, counts, grouped crashes, version pack state and which
+/// secret environment variables are set (names only, never values).
+/// No tokens, secrets or account credentials are included.
+pub async fn admin_diagnostics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if !is_authed(&state, &headers, &query) {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
+    }
+    let crashes = state.shield.crashes();
+    let crash_groups = group_crashes(&crashes);
+    let packs_dir = version_packs::default_version_packs_dir();
+    let active_version = stateful::active_version(&state);
+    let catalog = version_packs::versions_catalog(packs_dir.as_deref(), &active_version);
+    let target_device = state
+        .target_device
+        .read()
+        .map(|d| d.id().to_string())
+        .unwrap_or_else(|_| state.config.platform.target_device.id().to_string());
+    let companion_devices = companion::list_registered_devices(&state.store)
+        .map(|devices| {
+            devices
+                .into_iter()
+                .map(|d| json!({ "id": d.id, "name": d.name, "createdAt": d.created_at, "expiresAt": d.expires_at, "lastSeenAt": d.last_seen_at }))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let eula = stateful::eula_acceptances(&state);
+    let grants = stateful::access_grants(&state);
+    let datarouter_count = state
+        .store
+        .state_list_prefix(stateful::DATAROUTER_KEY_PREFIX)
+        .map(|r| r.len())
+        .unwrap_or(0);
+    let env_set = |name: &str| {
+        std::env::var(name)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+    };
+    let body = json!({
+        "generatedAt": chrono::Utc::now().to_rfc3339(),
+        "product": {
+            "name": state.config.project.name,
+            "backendVersion": env!("CARGO_PKG_VERSION"),
+            "activeVersion": active_version,
+            "supportedVersionRange": state.config.project.supported_version_range,
+            "engineVersion": state.config.project.engine_version,
+        },
+        "host": {
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+        },
+        "config": {
+            "bindHost": state.config.bind_host(),
+            "httpEosPort": state.config.network.http_eos_port,
+            "xmppWsPort": state.config.network.xmpp_ws_port,
+            "adminApiPort": state.config.network.admin_api_port,
+            "gameserverUdpPort": state.config.network.gameserver_udp_port,
+            "lanBridgeEnabled": state.config.platform.lan_bridge_enabled,
+            "lanHostIp": state.config.platform.lan_host_ip,
+            "targetDevice": target_device,
+            "bridgeEnabled": state.config.bridge.enabled,
+            "databaseDir": state.config.storage.database_dir,
+            "databaseFile": state.config.storage.database_file,
+            "progressionMode": state.config.project.progression_mode,
+        },
+        "counts": {
+            "accounts": state.store.list_account_ids().map(|a| a.len()).unwrap_or(0),
+            "bans": state.shield.bans().len(),
+            "matches": state.registry.kv_list(KvTable::Matches).map(|m| m.len()).unwrap_or(0),
+            "replays": state.registry.kv_list(KvTable::Replays).map(|r| r.len()).unwrap_or(0),
+            "crashes": crashes.len(),
+            "crashGroups": crash_groups.len(),
+            "companionDevices": companion_devices.len(),
+            "eulaAcceptances": eula.len(),
+            "accessGrants": grants.len(),
+            "datarouterEvents": datarouter_count,
+        },
+        "crashGroups": crash_groups,
+        "queue": stateful::queue_state_snapshot(&state),
+        "eulaAcceptances": eula,
+        "accessGrants": grants,
+        "companionDevices": companion_devices,
+        "versionPacks": {
+            "packsDir": catalog["packsDir"],
+            "directoryPackCount": catalog["directoryPackCount"],
+            "builtinPackCount": catalog["builtinPackCount"],
+            "totalPackCount": catalog["totalPackCount"],
+            "errors": catalog["errors"],
+            "resolved": catalog["resolved"],
+        },
+        "environment": {
+            "PROJECTR_ADMIN_TOKEN": env_set("PROJECTR_ADMIN_TOKEN"),
+            "PROJECTR_SHIELD_SECRET": env_set("PROJECTR_SHIELD_SECRET"),
+            "DISCORD_BOT_TOKEN": env_set("DISCORD_BOT_TOKEN"),
+            "PROJECTR_ALLOW_PUBLIC_BIND": env_set("PROJECTR_ALLOW_PUBLIC_BIND"),
+            "PROJECTR_VERSION_PACKS_DIR": env_set("PROJECTR_VERSION_PACKS_DIR"),
+        },
+        "notes": [
+            "This file has no tokens, secrets or passwords.",
+            "Attach it to bug reports together with the last part of the backend log.",
+        ],
+    });
+    let mut response = (StatusCode::OK, Json(body)).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"projectr-diagnostics.json\""),
+    );
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crash_signatures_mask_addresses_and_use_specific_fields() {
+        let c1 = json!({ "message": "Access violation at 0x7FF1234 in module X" });
+        let c2 = json!({ "message": "Access violation at 0x00ABCDEF in module X" });
+        assert_eq!(crash_signature(&c1), crash_signature(&c2));
+        assert!(crash_signature(&c1).contains("0x?"));
+
+        let explicit = json!({ "signature": "abort|RenderThread", "message": "other" });
+        assert_eq!(crash_signature(&explicit), "abort|RenderThread");
+
+        let fields = json!({ "module": "FortniteClient-Win64-Shipping.exe", "function": "FScene::Tick", "exceptionCode": "0xC0000005" });
+        assert_eq!(crash_signature(&fields), "FortniteClient-Win64-Shipping.exe | FScene::Tick | 0xC0000005");
+    }
+
+    #[test]
+    fn crashes_group_by_signature_and_sort_by_count() {
+        let crashes = vec![
+            json!({ "id": "a", "receivedAt": "2026-01-01T10:00:00Z", "module": "m", "function": "f1", "buildVersion": "44.10" }),
+            json!({ "id": "b", "receivedAt": "2026-01-01T11:00:00Z", "module": "m", "function": "f1", "buildVersion": "44.10", "platform": "windows_pc" }),
+            json!({ "id": "c", "receivedAt": "2026-01-01T12:00:00Z", "module": "m", "function": "f1", "buildVersion": "40.00" }),
+            json!({ "id": "d", "receivedAt": "2026-01-01T13:00:00Z", "module": "m", "function": "f2" }),
+        ];
+        let groups = group_crashes(&crashes);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["signature"], "m | f1");
+        assert_eq!(groups[0]["count"], 3);
+        assert_eq!(groups[0]["firstSeen"], "2026-01-01T10:00:00Z");
+        assert_eq!(groups[0]["lastSeen"], "2026-01-01T12:00:00Z");
+        assert_eq!(groups[0]["versions"], json!(["44.10", "40.00"]));
+        assert_eq!(groups[0]["platforms"], json!(["windows_pc"]));
+        assert_eq!(groups[1]["signature"], "m | f2");
+        assert_eq!(groups[1]["count"], 1);
+    }
+
+    #[test]
+    fn empty_crash_list_groups_to_empty() {
+        assert!(group_crashes(&[]).is_empty());
     }
 }
