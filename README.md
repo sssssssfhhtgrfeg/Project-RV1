@@ -28,7 +28,7 @@ No anti-cheat runs. Keep the backend on `127.0.0.1` unless you use the private-L
 4. Send `listassets weapons`. A `done` row with `Applied in ProjectR_GS: listassets weapons` means the command bridge works.
 5. Start or join a match. Try `god`, `infammo`, `spawnbot 10`, `spawnboss Boss_Titan`, `hirenpc`, `spawnvehicle <VehicleName>`, or `cheatscript god; infammo; timescale 1.5`.
 6. Read each result. A failed command shows `error`. Check the arguments and make sure both DLLs are loaded.
-7. Edit the locker and shop before launch. Restart the session if you change them while in game.
+7. Locker and shop edits send an XMPP `com.epicgames.mcp.profile_updated` refresh to the open lobby. If the lobby does not change, restart the session.
 
 See [When you load into Fortnite](#when-you-load-into-fortnite) for the full tutorial and [Console command bridge](#console-command-bridge) for the command list.
 
@@ -58,6 +58,21 @@ Project R has **no anti-cheat**. The anti-cheat engine, module scans, heartbeats
 - Old endpoints `POST /api/projectr/shield/session`, `POST /api/projectr/shield/heartbeat` and `GET /api/projectr/shield/scores` are removed. Manual moderation endpoints `POST /api/projectr/shield/ban`, `DELETE /api/projectr/shield/ban/:account_id`, `POST /api/projectr/shield/crash` and `GET /api/projectr/shield/crashes` remain.
 - The hook keeps the offline redirect, TLS and EOS session stubs and Pak/IoStore signature bypass. It does not block DLL loads or threads.
 - The admin bearer token comes from `PROJECTR_ADMIN_TOKEN` or a generated `pr_admin_*` token printed in the backend log. There is no default secret.
+
+## Multiplayer with friends (current status)
+
+**Not yet verified for a real two-player Fortnite session. Do not advertise friend multiplayer as finished.**
+
+What exists now:
+
+- Local friends, presence, party, invite, matchmaking ticket/session, and custom-match routes in the backend.
+- A C++ LAN UDP relay (`GameServerNet`) that shares party teams for connected relay players and test tools.
+
+Current limits:
+
+- `POST /account/api/oauth/token` always signs in as `ProjectR_OfflineUser`. Two clients on the same backend share one account. Separate backends do not share parties, friends, or matchmaking tickets.
+- No live test has joined two Fortnite clients through the backend, EOS party, or matchmaking. The C++ LAN relay is not a substitute for Fortnite replication.
+- Real friend sessions need per-client account mapping, shared session routing, and a live two-client test per Fortnite era. Until then, treat multiplayer as experimental and local-test only.
 
 ## Virtual machine support
 
@@ -94,7 +109,7 @@ Use this tutorial after the client reaches the lobby. The launcher has already s
    - `setgravity 0.5`, `timescale 1.5`, `skiptostorm 3`, `botsfreeze 1`.
    - `cheatscript god; infammo; timescale 1.5`: run several commands in one line.
 6. **Read the result.** Each command moves from `queued` to `dispatched` to `done` or `error`. If a command fails, check the arguments and make sure both DLLs are loaded in the game process.
-7. **Profile and shop changes.** Edit the locker and shop before launch. If you change them while in game, restart the session so the client loads the new profile.
+7. **Profile and shop changes.** Edit the locker and shop in the portal, Discord bot, or backend. The backend sends an XMPP `com.epicgames.mcp.profile_updated` refresh so the open lobby reloads the Athena profile. Live Fortnite hot-reload is not yet tested here; if the lobby does not change, restart the session.
 
 The live in-game call path needs a real Fortnite client with both DLLs. It was not tested in this build environment. See [Verification status and limits](#verification-status-and-limits).
 

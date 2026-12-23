@@ -1,15 +1,11 @@
 name: Linux and macOS Bundles
 
+# Build-only workflow. The single publish pipeline lives in windows-build.yml
+# so all Linux, macOS and Windows assets go into one immutable release together.
 on:
   push:
-    branches: [ main, freebuff/7594475e4c013e5a38ca830f ]
     tags: [ "v*", "V*", "[0-9]*" ]
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "Existing tag to publish release assets to (for example V4). Leave empty to build only."
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -87,83 +83,3 @@ jobs:
           path: dist/ProjectR-Mac-AppleSilicon.zip
           if-no-files-found: error
           retention-days: 14
-
-  release:
-    name: Publish GitHub Release (tag)
-    needs: [ bundles-linux, bundles-macos ]
-    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/freebuff/7594475e4c013e5a38ca830f'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-    steps:
-      - name: Checkout release notes
-        uses: actions/checkout@v4
-
-      - name: Download Linux and utility bundle artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: ProjectR-Linux-SteamDeck
-          path: release-assets
-
-      - name: Download macOS bundle artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ProjectR-Mac-AppleSilicon
-          path: release-assets
-
-      - name: Create or update the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          tag="$RELEASE_TAG"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && { [ "$GITHUB_REF" = "refs/heads/main" ] || [ "$GITHUB_REF" = "refs/heads/freebuff/7594475e4c013e5a38ca830f" ]; }; then
-            tag="latest"
-          fi
-          if [ -z "$tag" ]; then
-            echo "::error::No release tag was selected. Set the release_tag workflow input."
-            exit 1
-          fi
-          notes=".github/RELEASE-BODY.md"
-          if [ ! -f "$notes" ]; then
-            echo "::error::Missing release notes file $notes."
-            exit 1
-          fi
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            if [ "$tag" = "latest" ]; then
-              gh release create latest --target "$GITHUB_SHA" --title "Project R (latest)" --notes-file "$notes" --latest || true
-              for attempt in 1 2 3 4 5 6; do
-                gh release view latest >/dev/null 2>&1 && break
-                sleep 5
-              done
-              gh release view latest >/dev/null 2>&1 || { echo "::error::Could not create or find release latest."; exit 1; }
-            elif ! gh release create "$tag" --verify-tag --title "Project R $tag" --notes-file "$notes"; then
-              gh release view "$tag" >/dev/null 2>&1 || { echo "::error::Could not create or find release $tag."; exit 1; }
-            fi
-          elif [ "$tag" = "latest" ]; then
-            gh release edit latest --notes-file "$notes" --latest
-          else
-            gh release edit "$tag" --notes-file "$notes"
-          fi
-          files=(
-            release-assets/ProjectR-Linux-SteamDeck.tar.gz
-            release-assets/ProjectR-Mac-AppleSilicon.zip
-            release-assets/ProjectR-Xbox-DevMode.zip
-            release-assets/ProjectR-PS4-PS5-JB.zip
-            release-assets/ProjectR-iOS-iPhone-iPad.zip
-            release-assets/ProjectR-Android-APK.zip
-          )
-          missing=0
-          for f in "${files[@]}"; do
-            if [ ! -f "$f" ]; then
-              echo "::error::Missing release asset $f"
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
-          gh release upload "$tag" "${files[@]}" --clobber
-          gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"
