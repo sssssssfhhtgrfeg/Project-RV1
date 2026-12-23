@@ -964,7 +964,7 @@ export default function App() {
                     <ArrowRight size={16} />
                   </button>
                   <a className="pr-row-btn" href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">
-                    <span><strong>5. Read the website guide</strong><small>Launcher, things to do, sandbox, console bridge, and setup.</small></span>
+                    <span><strong>5. Read the website guide</strong><small>Purple platform tutorials, launcher, sandbox, console bridge, friends, and setup.</small></span>
                     <ExternalLink size={16} />
                   </a>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('downloads')}>
@@ -983,7 +983,10 @@ export default function App() {
                   <li><strong>Item shop:</strong> PNG tiles for every offer, a new automatic shop every day at 8 PM local time, manual rotates, and custom shops from the pool or any item template ID.</li>
                   <li><strong>New launcher:</strong> Start Here checklist, Console tab, pre-launch auto-update scan, one-click session, and the Locker, ShopAI, Backport, Shield, and Account tools.</li>
                   <li><strong>Console command bridge:</strong> queue a command here or in the launcher. The game hook polls the backend and calls the game server inside the running game.</li>
-                  <li><strong>New website:</strong> a short guide for the launcher, things to do, sandbox commands, console bridge examples, setup, and limits.</li>
+                  <li><strong>Purple website:</strong> platform tutorials for Windows, handhelds, Linux/Steam Deck, Apple Silicon, VMs, Xbox, PS4/PS5, iOS, and Android/Chromebook, plus in-game, friends, and anti-cheat guides.</li>
+                  <li><strong>Anti-cheat is back:</strong> enabled by default in <code>ProjectR.toml</code> <code>[anticheat]</code> + <code>projectr_anticheat.toml</code>. It only flags cheat signals and injected cheat modules; it never blocks your OS, hardware, Linux/Wine, macOS, or a VM. Disable with <code>enabled = false</code> or <code>PROJECTR_ANTICHEAT_ENABLED=0</code>.</li>
+                  <li><strong>Profile hot reload:</strong> locker and shop saves send an XMPP <code>com.epicgames.mcp.profile_updated</code> refresh to the open lobby.</li>
+                  <li><strong>Friends (experimental):</strong> solo offline play works now. Two-client Fortnite sessions are not verified yet; see the website friends section for LAN setup and limits.</li>
                   <li><strong>Auto-update index:</strong> cosmetics, passes, storefront, weapons, bots, bosses, vehicles, sidekicks, and abilities.</li>
                 </ul>
                 <div className="pr-inline-actions" style={{ marginTop: 12 }}>
@@ -1057,7 +1060,7 @@ export default function App() {
                 <li><strong>Test the bridge.</strong> Send <code>listassets weapons</code>. A done row with "Applied in ProjectR_GS" means the command reached the game server.</li>
                 <li><strong>Start or join a match</strong>, then send <code>god</code>, <code>infammo</code>, <code>spawnbot 10</code>, or <code>spawnboss Boss_Titan</code>.</li>
                 <li><strong>Check Recent commands.</strong> Errors usually mean a bad argument or a missing DLL in the game process.</li>
-                <li><strong>Profile changes:</strong> edit the locker and shop before launch. Restart the session if you change them while in game.</li>
+                <li><strong>Profile changes:</strong> locker and shop saves send an XMPP <code>com.epicgames.mcp.profile_updated</code> refresh, so the open lobby should update without a restart. If your build does not refresh, restart the session.</li>
               </ol>
               <div className="pr-inline-actions" style={{ marginTop: 12 }}>
                 <button type="button" className="pr-btn pr-btn-primary" onClick={() => setTab('console')}>
@@ -2161,6 +2164,15 @@ export default function App() {
                 <p className="pr-muted">
                   Project R is an independent, non-commercial preservation project. It is not affiliated with Epic Games
                   or any console vendor. Supply your own legally obtained build files.
+                </p>
+                <p className="pr-muted">
+                  Anti-cheat only flags cheat signals and injected cheat modules. It never blocks Windows, handhelds,
+                  Linux/Wine, macOS, virtual machines, consoles, or mobile. Rules live in <code>projectr_anticheat.toml</code>;
+                  set <code>PROJECTR_ANTICHEAT_ENABLED=0</code> or <code>enabled = false</code> to turn it off.
+                </p>
+                <p className="pr-muted">
+                  Solo offline play is ready now. Friend multiplayer is experimental and not verified with two live clients.
+                  The purple website has platform tutorials, friend LAN steps, and honest limits.
                 </p>
               </article>
             </div>

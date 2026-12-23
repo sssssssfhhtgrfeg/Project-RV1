@@ -186,7 +186,7 @@ pub fn build_connection_plan(
                     "Extract the bundle inside the VM and run ProjectR-Launcher.exe.".to_string(),
                     "Select Virtual Machine as the target device, then click Prepare & Clone Client. The VM profile uses DX11, 720p, dynamic resolution and a 45 Hz server tick.".to_string(),
                     "Keep ports 3551/3552/3553 and UDP 7777 on loopback. For host-to-VM play, use a bridged or host-only adapter with a private LAN IP.".to_string(),
-                    "No anti-cheat checks run. Give the VM 3D acceleration and at least 4 GB RAM.".to_string(),
+                    "Anti-cheat never blocks a VM or hypervisor; only cheat signals are flagged. Give the VM 3D acceleration and at least 4 GB RAM.".to_string(),
                 ],
             )
         }
@@ -206,7 +206,7 @@ pub fn build_connection_plan(
                 vec![
                     "Extract the bundle and run ./launch-steamdeck.sh.".to_string(),
                     "For Steam: add launch option WINEDLLOVERRIDES=\"ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b\" %command%.".to_string(),
-                    "No anti-cheat checks run; Proton/Wine, DXVK, VKD3D and gamescope layers are compatible.".to_string(),
+                    "Anti-cheat never blocks Linux, Proton, Wine, DXVK, VKD3D or gamescope; only cheat signals are flagged.".to_string(),
                 ],
             )
         }
@@ -226,7 +226,7 @@ pub fn build_connection_plan(
                 vec![
                     "Extract the bundle and run ./patch-crossover-bottle.sh to set bottle env and trust the Root CA.".to_string(),
                     "Launch through ./launch-crossover.sh (uses CrossOver, GPTK or Rosetta 2 game binary).".to_string(),
-                    "No anti-cheat checks run; libMoltenVK, D3DMetal, wine64-preloader and Rosetta/CrossOver frame pacing are compatible.".to_string(),
+                    "Anti-cheat never blocks macOS, CrossOver, GPTK, libMoltenVK, D3DMetal, wine64-preloader or Rosetta; only cheat signals are flagged.".to_string(),
                 ],
             )
         }
@@ -244,7 +244,7 @@ pub fn build_connection_plan(
                     "Install ProjectR_RootCA.crt in the Dev Mode certificate store or the console browser/trust store.".to_string(),
                     format!("Set the console DNS to {lan} and keep the LAN gateway unchanged."),
                     "Start the LAN/HTTPS bridge (backend bridge.enabled=true or ProjectR-Shield bridge) so *.ol.epicgames.com and *.epicgames.dev resolve to the backend.".to_string(),
-                    "Use the Dev Mode guide in DEV-MODE-GUIDE.md to deploy the UWP package. No anti-cheat checks run.".to_string(),
+                    "Use the Dev Mode guide in DEV-MODE-GUIDE.md to deploy the UWP package. Anti-cheat never blocks Xbox/UWP/GDK clients; only cheat signals are flagged.".to_string(),
                 ],
             )
         }
@@ -260,7 +260,7 @@ pub fn build_connection_plan(
                     "Run the Orbis/Prospero URL redirector payload (payload/url_redirector.elf) with the backend host.".to_string(),
                     format!("Set console DNS to {lan} or HTTP proxy to {lan}:{http_port}."),
                     "Install ProjectR_RootCA.crt into the custom trust store used by the redirector payload.".to_string(),
-                    "Start the LAN/HTTPS bridge. No anti-cheat checks run for PS4/PS5 clients.".to_string(),
+                    "Start the LAN/HTTPS bridge. Anti-cheat never blocks PS4/PS5 clients; only cheat signals are flagged.".to_string(),
                 ],
             )
         }
@@ -279,7 +279,7 @@ pub fn build_connection_plan(
                     format!("Install ProjectR_RootCA.crt on the device (Settings > General > VPN & Device Management, then Certificate Trust Settings)."),
                     format!("Set the iPhone/iPad Wi-Fi proxy or DNS to {lan} so Epic domains reach the LAN/HTTPS bridge."),
                     "Install with Sideloadly, AltStore, SideStore, the OTA manifest.plist, or ideviceinstaller; see INSTALL-IOS.md.".to_string(),
-                    "No anti-cheat checks run for iOS clients; the backend accepts the local session directly.".to_string(),
+                    "Anti-cheat never blocks iOS clients; the backend accepts the local session and only cheat signals are flagged.".to_string(),
                 ],
             )
         }
@@ -298,7 +298,7 @@ pub fn build_connection_plan(
                     "Align and re-sign the APK with your own key (zipalign + apksigner), then uninstall the old app and install the patched one.".to_string(),
                     format!("Install ProjectR_RootCA.crt as a user CA on Android, or use a proxy/DNS app that points Epic domains at {lan} (Wi-Fi or private Tailscale)."),
                     "Start the LAN/HTTPS bridge and open Fortnite while the phone stays on the same Wi-Fi or Tailscale network; see INSTALL-ANDROID.md.".to_string(),
-                    "No anti-cheat checks run for Android clients; the backend accepts the local session directly.".to_string(),
+                    "Anti-cheat never blocks Android or Chromebook clients; the backend accepts the local session and only cheat signals are flagged.".to_string(),
                 ],
             )
         }

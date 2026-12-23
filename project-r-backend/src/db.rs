@@ -29,27 +29,39 @@ impl VaultStore {
         let db = Database::create(db_path)
             .map_err(|e| format!("Failed to open redb {}: {e}", db_path.display()))?;
 
-        // Ensure all tables exist before any read transaction.
-        let write_txn = db
-            .begin_write()
-            .map_err(|e| format!("redb begin_write failed: {e}"))?;
-        {
-            let _ = write_txn
-                .open_table(ACCOUNTS_TABLE)
-                .map_err(|e| format!("Failed to init accounts table: {e}"))?;
-            let _ = write_txn
-                .open_table(SHOP_TABLE)
-                .map_err(|e| format!("Failed to init shop_ai table: {e}"))?;
-            let _ = write_txn
-                .open_table(TELEMETRY_TABLE)
-                .map_err(|e| format!("Failed to init shield_telemetry table: {e}"))?;
-            let _ = write_txn
-                .open_table(STATE_TABLE)
-                .map_err(|e| format!("Failed to init backend_state table: {e}"))?;
+        // Ensure all tables exist. On an existing database, avoid committing a
+        // write transaction at startup: a read check is enough.
+        let needs_init = {
+            let read_txn = db
+                .begin_read()
+                .map_err(|e| format!("redb begin_read failed: {e}"))?;
+            read_txn.open_table(ACCOUNTS_TABLE).is_err()
+                || read_txn.open_table(SHOP_TABLE).is_err()
+                || read_txn.open_table(TELEMETRY_TABLE).is_err()
+                || read_txn.open_table(STATE_TABLE).is_err()
+        };
+        if needs_init {
+            let write_txn = db
+                .begin_write()
+                .map_err(|e| format!("redb begin_write failed: {e}"))?;
+            {
+                let _ = write_txn
+                    .open_table(ACCOUNTS_TABLE)
+                    .map_err(|e| format!("Failed to init accounts table: {e}"))?;
+                let _ = write_txn
+                    .open_table(SHOP_TABLE)
+                    .map_err(|e| format!("Failed to init shop_ai table: {e}"))?;
+                let _ = write_txn
+                    .open_table(TELEMETRY_TABLE)
+                    .map_err(|e| format!("Failed to init shield_telemetry table: {e}"))?;
+                let _ = write_txn
+                    .open_table(STATE_TABLE)
+                    .map_err(|e| format!("Failed to init backend_state table: {e}"))?;
+            }
+            write_txn
+                .commit()
+                .map_err(|e| format!("redb commit failed: {e}"))?;
         }
-        write_txn
-            .commit()
-            .map_err(|e| format!("redb commit failed: {e}"))?;
 
         let store = Arc::new(Self {
             db,
@@ -161,6 +173,26 @@ impl VaultStore {
         mutator(&mut vault)?;
         vault.updated_at = chrono::Utc::now();
         self.save_account(&vault)?;
+        Ok(vault)
+    }
+
+    /// Like `mutate_account`, but skips the redb write and cache refresh when
+    /// the mutator reports that nothing changed. Use this for sync-on-read
+    /// paths such as OAuth start and profile queries.
+    pub fn mutate_account_changed<F>(
+        &self,
+        account_id: &str,
+        mutator: F,
+    ) -> Result<AccountVault, String>
+    where
+        F: FnOnce(&mut AccountVault) -> Result<bool, String>,
+    {
+        let _guard = self.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut vault = self.get_or_create_account(account_id, "ProjectRUser")?;
+        if mutator(&mut vault)? {
+            vault.updated_at = chrono::Utc::now();
+            self.save_account(&vault)?;
+        }
         Ok(vault)
     }
 

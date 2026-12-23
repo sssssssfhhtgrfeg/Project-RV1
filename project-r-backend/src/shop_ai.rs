@@ -534,7 +534,6 @@ fn template_for_cosmetic(asset: &AutoAsset) -> String {
 /// each new 8 PM slot or manual rotation.
 pub fn generate_manifest_shop_at(
     config: &ProjectRConfig,
-    _vault: &AccountVault,
     manifest: &AutoUpdateManifest,
     now: chrono::DateTime<Utc>,
     slot: &crate::shop::ShopSlot,
@@ -730,12 +729,11 @@ pub fn generate_manifest_shop_at(
 
 pub fn generate_manifest_shop(
     config: &ProjectRConfig,
-    vault: &AccountVault,
     manifest: &AutoUpdateManifest,
 ) -> ShopAiCatalog {
     let now = Utc::now();
     let slot = crate::shop::shop_slot(now, config.shop_ai.rotation_hour.min(23));
-    generate_manifest_shop_at(config, vault, manifest, now, &slot, 0)
+    generate_manifest_shop_at(config, manifest, now, &slot, 0)
 }
 
 fn storefront_offer_json(entry: &ShopAiEntry, tab: &str, priority: usize) -> serde_json::Value {
@@ -1002,7 +1000,7 @@ mod tests {
             path: "pakchunk0.pak".to_string(),
             source: "pak-strings".to_string(),
         });
-        let shop = generate_manifest_shop(&config, &vault, &manifest);
+        let shop = generate_manifest_shop(&config, &manifest);
         let catalog = build_storefront_catalog(&shop, &manifest);
         let storefronts = catalog["storefronts"].as_array().unwrap();
         assert_eq!(storefronts.len(), 3);
@@ -1030,13 +1028,6 @@ mod tests {
     #[test]
     fn manifest_shop_changes_per_slot_and_manual_rotation() {
         let config = ProjectRConfig::default();
-        let vault = crate::catalog::build_default_vault(
-            "tester",
-            "Tester",
-            ProgressionMode::UnlockAll,
-            0,
-            0,
-        );
         let manifest = AutoUpdateManifest {
             build_version: "45.00".to_string(),
             ..Default::default()
@@ -1049,10 +1040,10 @@ mod tests {
             opens_at_utc: slot_a.opens_at_utc + Duration::days(1),
             next_rotation_utc: slot_a.next_rotation_utc + Duration::days(1),
         };
-        let first = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_a, 0);
-        let repeat = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_a, 0);
-        let next_slot = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_b, 0);
-        let manual = generate_manifest_shop_at(&config, &vault, &manifest, now, &slot_a, 1);
+        let first = generate_manifest_shop_at(&config, &manifest, now, &slot_a, 0);
+        let repeat = generate_manifest_shop_at(&config, &manifest, now, &slot_a, 0);
+        let next_slot = generate_manifest_shop_at(&config, &manifest, now, &slot_b, 0);
+        let manual = generate_manifest_shop_at(&config, &manifest, now, &slot_a, 1);
         let signature = |shop: &ShopAiCatalog| -> Vec<String> {
             shop.daily
                 .iter()

@@ -84,6 +84,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="ue_reflection.h" />
+    <ClInclude Include="anticheat.h" />
     <ClInclude Include="version_pack.h" />
     <ClInclude Include="ue_helpers.h" />
     <ClInclude Include="ue5_reflection.hpp" />
@@ -106,6 +107,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />
+    <ClCompile Include="anticheat.cpp" />
     <ClCompile Include="ue_reflection.cpp" />
     <ClCompile Include="version_pack.cpp" />
     <ClCompile Include="playlist_registry.cpp" />

@@ -61,6 +61,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
     <button data-tab="overview" class="active">Overview</button>
     <button data-tab="servers">Servers</button>
     <button data-tab="players">Players</button>
+    <button data-tab="anticheat">Anti-Cheat</button>
     <button data-tab="replays">Replays (.prdemo)</button>
     <button data-tab="bans">Bans</button>
     <button data-tab="grants">V-Bucks &amp; Cosmetics</button>
@@ -104,7 +105,11 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}input[ty
       </div>
     </section>
     <section id="tab-players">
-      <div class="panel"><h2>Online players</h2><div id="playersBox" class="muted">Loading…</div></div>
+      <div class="panel"><h2>Online players (social presence)</h2><div id="playersBox" class="muted">Loading…</div></div>
+      <div class="panel" style="margin-top:14px"><h2>Online players &amp; heartbeats</h2><div id="heartbeatBox" class="muted">Loading…</div></div>
+    </section>
+    <section id="tab-anticheat">
+      <div class="panel"><h2>Live anti-cheat suspicion scores</h2><div id="suspicionBox" class="muted">Loading…</div></div>
     </section>
     <section id="tab-replays">
       <div class="grid2">
@@ -247,12 +252,14 @@ function render() {
   const d = S.data; if (!d) return;
   $('version').textContent = 'v' + d.version;
   $('conn').textContent = 'Live · ' + new Date(d.time).toLocaleTimeString(); $('conn').className = 'badge ok';
-  const s = d.moderation || { bans: [] }, srv = d.servers, presence = d.presence || [];
+  const s = d.moderation || { bans: [] }, ac = d.shield || { enabled: false, players: [], suspicion: [], bans: s.bans, kickThreshold: 100, banThreshold: 170 }, srv = d.servers, presence = d.presence || [];
   $('statCards').innerHTML = [
     ['Headless servers', srv.running + ' / ' + srv.maxInstances, srv.enabled ? 'orchestrator enabled' : 'orchestrator disabled'],
+    ['Heartbeat players', ac.players.length, 'online or recently seen'],
     ['Online players', presence.length, 'social presence entries'],
     ['Custom matches', d.matches.length, d.matches.filter(m => m.started && !m.ended).length + ' running'],
-    ['Bans', s.bans.length, 'manual moderation, persisted in redb'],
+    ['Watched accounts', ac.suspicion.length, 'anti-cheat ' + (ac.enabled ? 'on' : 'off') + ' · kick ' + ac.kickThreshold + ' · ban ' + ac.banThreshold],
+    ['Bans', s.bans.length, 'moderation, persisted in redb'],
     ['Shop rotation', d.shop.rotationCount || 0, 'next in ' + Math.round((d.shop.secondsUntilRotation || 0) / 60) + ' min'],
     ['Replays', d.replays.count, '.prdemo library'],
     ['Crashes', d.crashes, (d.crashGroupCount || 0) + ' group(s)'],
@@ -267,13 +274,19 @@ function render() {
   // Servers
   $('serversBox').innerHTML = (srv.servers || []).length ? '<table><tr><th>Key</th><th>Status</th><th>UDP</th><th>PID</th><th>Restarts</th><th>Health</th><th>Command</th><th></th></tr>' + srv.servers.map(v =>
     '<tr><td class="mono">' + esc(v.key) + '</td><td><span class="badge ' + (v.status === 'running' ? 'ok' : v.status === 'failed' || v.status === 'exited' ? 'bad' : 'warn') + '">' + esc(v.status) + '</span></td><td class="mono">' + esc(v.udpPort) + '</td><td class="mono">' + esc(v.pid ?? '—') + '</td><td>' + esc(v.restarts) + '</td><td>' + esc(v.lastCheck || '') + (v.error ? '<div class="muted mono">' + esc(v.error) + '</div>' : '') + '</td><td class="mono" style="max-width:260px;word-break:break-all">' + esc(v.command || '') + '</td><td><button class="danger" onclick="stopServer(\'' + esc(v.key) + '\')">Stop</button></td></tr>').join('') + '</table>' : 'No managed servers. Matches spawn them automatically, or use “Spawn server”.';
-  // Players (social presence; no anti-cheat heartbeats)
+  // Players (social presence)
   $('playersBox').innerHTML = presence.length ? '<table><tr><th>Account</th><th>Status</th><th>Playlist</th><th>Region</th><th>Last update</th><th></th></tr>' + presence.map(p => {
     const id = p.accountId || p.account_id || '—';
     const seen = p.updatedAt || p.updated_at || '';
     const seenText = seen ? new Date(seen).toLocaleTimeString() : '—';
     return '<tr><td class="mono">' + esc(id) + '</td><td>' + esc(p.status || 'online') + '</td><td>' + esc(p.playlistId || '—') + '</td><td>' + esc(p.region || '—') + '</td><td class="muted">' + esc(seenText) + '</td><td><button class="danger" onclick="quickBan(\'' + esc(id) + '\')">Ban</button></td></tr>';
   }).join('') + '</table>' : 'No players online. Presence appears here when players join social/friends services.';
+  // Anti-cheat heartbeats and suspicion scores
+  $('heartbeatBox').innerHTML = ac.players.length ? '<table><tr><th>Account</th><th>Platform</th><th>Mode</th><th>Playlist</th><th>Verdict</th><th>Score</th><th>Last seen</th></tr>' + ac.players.map(p =>
+    '<tr><td class="mono">' + esc(p.accountId) + '</td><td>' + platformBadge(p.platformIcon, p.platform) + '</td><td>' + esc(p.mode) + '</td><td>' + esc(p.playlist || '—') + '</td><td><span class="badge ' + (p.allowed ? 'ok' : p.action === 'ban' ? 'bad' : 'warn') + '">' + esc(p.action) + '</span></td><td>' + esc(p.suspicion) + '</td><td class="muted">' + new Date(p.lastSeenUnixMs).toLocaleTimeString() + '</td></tr>').join('') + '</table>'
+    : 'No heartbeats yet. Players appear here after the game client or console posts to <span class="mono">/api/projectr/shield/heartbeat</span>.';
+  $('suspicionBox').innerHTML = ac.suspicion.length ? '<table><tr><th>Account</th><th>Platform</th><th>Score</th><th></th><th>Action</th><th>Flags</th><th></th></tr>' + ac.suspicion.map(x =>
+    '<tr><td class="mono">' + esc(x.accountId) + '</td><td>' + platformBadge(x.platformIcon, x.platform) + '</td><td>' + esc(x.score) + '</td><td>' + scoreBar(x.score, ac.kickThreshold, ac.banThreshold) + '</td><td><span class="badge ' + (x.action === 'allow' ? 'ok' : x.action === 'ban' ? 'bad' : 'warn') + '">' + esc(x.action) + '</span></td><td>' + (x.lastFlags || []).map(f => '<span class="tag">' + esc(f) + '</span>').join('') + '</td><td>' + (x.action !== 'allow' || x.score > 0 ? '<button class="danger" onclick="quickBan(\'' + esc(x.accountId) + '\')">Ban</button>' : '') + '</td></tr>').join('') + '</table>' : 'No suspicion events recorded.';
   // Bans
   $('bansBox').innerHTML = s.bans.length ? '<table><tr><th>Account</th><th>Reason</th><th>Banned at</th><th></th></tr>' + s.bans.map(b =>
     '<tr><td class="mono">' + esc(b.accountId) + '</td><td>' + esc(b.reason) + '</td><td class="muted">' + new Date(b.bannedAtUnix * 1000).toLocaleString() + '</td><td><button onclick="unban(\'' + esc(b.accountId) + '\')">Unban</button></td></tr>').join('') + '</table>' : 'No bans.';

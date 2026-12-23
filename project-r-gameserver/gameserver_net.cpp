@@ -6,6 +6,7 @@
 
 #include "gameserver_net.h"
 
+#include "anticheat.h"
 #include "bots.h"
 #include "creative.h"
 #include "events.h"
@@ -65,6 +66,13 @@ std::string FormatDouble(double v) {
     return buf;
 }
 
+// Append the same "%.4f" text directly into a reusable body buffer.
+void AppendDouble(std::string& out, double v) {
+    char buf[64]{};
+    const int n = std::snprintf(buf, sizeof(buf), "%.4f", v);
+    if (n > 0) out.append(buf, static_cast<size_t>(n < static_cast<int>(sizeof(buf)) ? n : static_cast<int>(sizeof(buf)) - 1));
+}
+
 uint32_t StableHash(const std::string& s) {
     uint32_t h = 2166136261u;
     for (unsigned char c : s) {
@@ -88,6 +96,19 @@ uint32_t ReadU32(const uint8_t* p) {
 
 double ElapsedNow() {
     return GameModeManager::Instance().Runtime().Elapsed;
+}
+
+bool IsZeroEndpoint(const sockaddr_in& addr) {
+    return addr.sin_addr.s_addr == 0 && addr.sin_port == 0;
+}
+
+// Bind a player account to its UDP endpoint (IP and port). In-process hook
+// callers use an all-zero endpoint; a real network datagram never matches it.
+bool SameEndpoint(const sockaddr_in& a, const sockaddr_in& b) {
+    if (IsZeroEndpoint(a) || IsZeroEndpoint(b)) {
+        return IsZeroEndpoint(a) && IsZeroEndpoint(b);
+    }
+    return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
 }
 
 } // namespace
@@ -123,16 +144,28 @@ bool GameServerNet::Start(uint16_t udp_port) {
     ioctlsocket(sock, FIONBIO, &nonblocking);
     char key[96]{};
     const DWORD key_len = GetEnvironmentVariableA("PROJECTR_MATCH_KEY", key, static_cast<DWORD>(sizeof(key)));
+    bool duplicate_start = false;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
-        Port_ = port;
-        Socket_ = sock;
-        Running_ = true;
-        Players_.clear();
-        NextPlayerId_ = 1;
-        DatagramsReceived_ = 0;
-        DatagramsSent_ = 0;
-        if (key_len > 0 && key_len < static_cast<DWORD>(sizeof(key))) MatchKey_ = key;
+        if (Running_) {
+            // Another Start call committed while this call was binding. Drop
+            // this call's socket and WSA reference instead of leaking both.
+            duplicate_start = true;
+        } else {
+            Port_ = port;
+            Socket_ = sock;
+            Running_ = true;
+            Players_.clear();
+            NextPlayerId_ = 1;
+            DatagramsReceived_ = 0;
+            DatagramsSent_ = 0;
+            if (key_len > 0 && key_len < static_cast<DWORD>(sizeof(key))) MatchKey_ = key;
+        }
+    }
+    if (duplicate_start) {
+        closesocket(sock);
+        WSACleanup();
+        return true;
     }
     InstallReflectionHooks();
     return true;
@@ -231,6 +264,7 @@ void GameServerNet::Broadcast(NetMessageType type, const std::string& body, uint
     std::vector<NetPlayer> targets;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
+        targets.reserve(Players_.size());
         for (auto& p : Players_) {
             if (p.Connected && p.PlayerId != except_player) targets.push_back(p);
         }
@@ -257,7 +291,11 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
             }
         }
         if (existing) {
-            existing->Addr = from;
+            // Never let a different source take over an existing account id.
+            // Legitimate re-registration from the same IP and port still works.
+            if (!SameEndpoint(existing->Addr, from)) {
+                return 0;
+            }
             existing->Connected = true;
             existing->LastPacketTime = ElapsedNow();
             existing->PlatformId = platform_id;
@@ -286,6 +324,8 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
         }
         if (MatchKey_ == "DEFAULT" && !custom_key.empty()) MatchKey_ = custom_key;
     }
+    // Tell the shield layer which platform (and translation layer) this client uses.
+    ServerShield::Instance().SetClientPlatform(account, platform_id);
     std::ostringstream os;
     os << "Welcome\n" << welcome.PlayerId << "\n" << MatchKey() << "\n"
        << GameModeManager::Instance().CurrentPlaylist() << "\n" << (welcome.Host ? 1 : 0) << "\n"
@@ -315,8 +355,9 @@ bool GameServerNet::HandleJoin(uint32_t player_id, const std::string& playlist_i
         std::lock_guard<std::mutex> lock(Mutex_);
         NetPlayer* player = FindPlayerLocked(player_id);
         if (!player || !player->Connected) return false;
+        // A keyed match rejects every non-matching Join, including an empty key.
+        if (MatchKey_ != "DEFAULT" && custom_key != MatchKey_) return false;
         if (!custom_key.empty()) {
-            if (MatchKey_ != "DEFAULT" && custom_key != MatchKey_) return false;
             player->CustomKey = custom_key;
             if (MatchKey_ == "DEFAULT") {
                 MatchKey_ = custom_key;
@@ -367,16 +408,14 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
     const std::vector<std::string> lines = SplitLines(body);
     const double now = ElapsedNow();
 
-    // Bind every post-Hello packet to the source IP that registered the player.
-    // This blocks spoofed State/HostCommand packets from other LAN devices.
+    // Bind every post-Hello packet to the exact source IP and port that
+    // registered the player. This blocks spoofed State/HostCommand packets
+    // from other LAN devices and from other sockets on the same host.
     if (type != static_cast<uint8_t>(NetMessageType::Hello)) {
         std::lock_guard<std::mutex> lock(Mutex_);
         NetPlayer* player = FindPlayerLocked(player_id);
         if (!player) return false;
-        if (from.sin_addr.s_addr != 0 && player->Addr.sin_addr.s_addr != 0 &&
-            from.sin_addr.s_addr != player->Addr.sin_addr.s_addr) {
-            return false;
-        }
+        if (!SameEndpoint(from, player->Addr)) return false;
     }
 
     switch (static_cast<NetMessageType>(type)) {
@@ -387,8 +426,7 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
             const std::string display = lines.size() > 1 ? lines[1] : "";
             const std::string key = lines.size() > 2 ? lines[2] : "";
             const std::string platform = lines.size() > 3 ? lines[3] : "";
-            HandleHello(account, display, key, from, platform);
-            return true;
+            return HandleHello(account, display, key, from, platform) != 0;
         }
         case NetMessageType::Login: {
             const std::string token = lines.size() > 1 ? lines[1] : (lines.empty() ? "" : lines[0]);
@@ -415,6 +453,13 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
                 std::lock_guard<std::mutex> lock(Mutex_);
                 NetPlayer* player = FindPlayerLocked(player_id);
                 if (!player || !player->Connected) return false;
+                const double delta = std::max(0.001, now - player->LastMoveTime);
+                if (!ServerShield::Instance().ValidatePlayerMovement(player->AccountId, player->Location,
+                                                                     position, delta)) {
+                    // Rejected by the anti-cheat layer: keep the previous position.
+                    player->LastPacketTime = now;
+                    return false;
+                }
                 player->Location = position;
                 player->Rotation = rotation;
                 player->Velocity = velocity;
@@ -449,6 +494,7 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
                 std::vector<NetPlayer> targets;
                 {
                     std::lock_guard<std::mutex> lock(Mutex_);
+                    targets.reserve(Players_.size());
                     for (auto& p : Players_) {
                         if (!p.Connected) continue;
                         if (p.PlayerId != copy.PlayerId &&
@@ -673,38 +719,53 @@ void GameServerNet::BroadcastState(double delta_seconds) {
     if (snapshot.empty()) return;
 
     auto& scaler = HardwareScaler::Instance();
-    const int max_actors = std::max(1, scaler.Current().MaxReplicatedActors);
+    // One snapshot per broadcast: no mutex locks or string copies in the O(P^2) loop.
+    const auto perf = scaler.Snapshot();
+    const double cull_sq = perf->CullDistanceSquared;
+    const int max_actors = std::max(1, perf->MaxReplicatedActors);
+    struct Candidate {
+        const NetPlayer* player;
+        double dist_sq;
+    };
+    std::vector<Candidate> visible;
+    visible.reserve(snapshot.size());
+    std::string body;
+    body.reserve(64 + snapshot.size() * 96);
     for (auto& receiver : snapshot) {
-        struct Candidate {
-            const NetPlayer* player;
-            double dist_sq;
-        };
-        std::vector<Candidate> visible;
-        visible.reserve(snapshot.size());
+        visible.clear();
         for (const auto& other : snapshot) {
             if (other.PlayerId == receiver.PlayerId) continue;
-            const bool same_team = other.TeamIndex == receiver.TeamIndex;
-            // NetCullDistance-squared relevancy, with same-team actors always relevant.
-            if (!scaler.ShouldReplicateActor(receiver.Location, other.Location, same_team)) continue;
             const double dx = other.Location.X - receiver.Location.X;
             const double dy = other.Location.Y - receiver.Location.Y;
             const double dz = other.Location.Z - receiver.Location.Z;
-            visible.push_back({&other, dx * dx + dy * dy + dz * dz});
+            const double dist_sq = dx * dx + dy * dy + dz * dz;
+            // NetCullDistance-squared relevancy, with same-team actors always relevant.
+            if (other.TeamIndex != receiver.TeamIndex && dist_sq > cull_sq) continue;
+            visible.push_back({&other, dist_sq});
         }
         std::sort(visible.begin(), visible.end(),
                   [](const Candidate& a, const Candidate& b) { return a.dist_sq < b.dist_sq; });
         if (static_cast<int>(visible.size()) > max_actors) visible.resize(static_cast<size_t>(max_actors));
-        std::ostringstream os;
-        os << "State\n" << visible.size() << "\n";
+        body.clear();
+        body += "State\n";
+        body += std::to_string(visible.size());
+        body.push_back('\n');
         for (const auto& c : visible) {
             const NetPlayer& other = *c.player;
-            os << other.PlayerId << "\n"
-               << FormatDouble(other.Location.X) << "\n" << FormatDouble(other.Location.Y) << "\n"
-               << FormatDouble(other.Location.Z) << "\n" << FormatDouble(other.Velocity.X) << "\n"
-               << FormatDouble(other.Velocity.Y) << "\n" << FormatDouble(other.Velocity.Z) << "\n"
-               << other.TeamIndex << "\n" << (other.Spectating ? 1 : 0) << "\n";
+            body += std::to_string(other.PlayerId);
+            body.push_back('\n');
+            AppendDouble(body, other.Location.X); body.push_back('\n');
+            AppendDouble(body, other.Location.Y); body.push_back('\n');
+            AppendDouble(body, other.Location.Z); body.push_back('\n');
+            AppendDouble(body, other.Velocity.X); body.push_back('\n');
+            AppendDouble(body, other.Velocity.Y); body.push_back('\n');
+            AppendDouble(body, other.Velocity.Z); body.push_back('\n');
+            body += std::to_string(other.TeamIndex);
+            body.push_back('\n');
+            body.push_back(other.Spectating ? '1' : '0');
+            body.push_back('\n');
         }
-        SendMessage(receiver, NetMessageType::State, os.str());
+        SendMessage(receiver, NetMessageType::State, body);
     }
 }
 
@@ -1085,8 +1146,7 @@ bool GameServerNet::HookNotifyControlMessage(ProjectR::UE::UObject* /*connection
             const std::string account = parts.size() > 0 ? parts[0] : "";
             const std::string display = parts.size() > 1 ? parts[1] : account;
             const std::string key = parts.size() > 2 ? parts[2] : "";
-            HandleHello(account, display, key, zero);
-            return true;
+            return HandleHello(account, display, key, zero) != 0;
         }
         case NetControlMessage::Login: {
             // NMT_Login: "playerId|accessToken"

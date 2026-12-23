@@ -11,7 +11,7 @@ Desktop launcher for Project R. Built with Rust and `eframe`/`egui`.
 | Admin Locker | Progression mode, Golden Peely / 8-Ball levels, V-Bucks, refund tickets and cosmetic grants (uses the admin API on `127.0.0.1:3553`). |
 | ProjectR-ShopAI | Load today's Item Shop catalog and force a rotation (automatic shop changes daily at 8 PM local time). |
 | Backport Studio | Runs `project-r-backporter` against a retail `Paks` folder. |
-| Security (Shield) | Admin token check and ProjectR-Shield loopback/port status. No anti-cheat runs. |
+| Security (Shield) | Admin token check, loopback/port status, and cross-platform anti-cheat. Only cheat signals flag; no platform or hardware blocks. |
 
 ## Build folder detection
 

@@ -79,14 +79,21 @@ gcc -O2 -Wall -Wextra -o url_redirector.elf payload/url_redirector.c
 ./url_redirector.elf --rewrite "https://fortnite-public-service-prod11.ol.epicgames.com/fortnite/api/versioncheck" 192.168.1.50:3551
 ```
 
-## 5. No anti-cheat (PS4/PS5)
+## 5. Anti-cheat on PS4/PS5
 
-Project R has no anti-cheat engine. PlayStation User-Agents (`PlayStation`,
-`PS4`, `PS5`, `Orbis`, `Prospero`, `libhttp`) connect directly:
+Project R has cross-platform anti-cheat enabled by default. PlayStation
+User-Agents (`PlayStation`, `PS4`, `PS5`, `Orbis`, `Prospero`, `libhttp`) are
+never blocked for being PlayStation or jailbroken. Consoles use heartbeat mode:
 
-- No session tokens, heartbeats, module scans, suspicion scores, or automatic bans.
+- Signed session tokens (HMAC-SHA256) plus server-side movement, fire-rate,
+  packet, and inventory checks. No PE module scan or module list is required.
+- No automatic block for hardware, firmware, jailbreak, or Sony libraries.
 - PS4/PS5 players use the same matchmaking, party, and custom match services
-  as PC, Mac, Linux, and Xbox players.
+  as PC, Mac, Linux, and Xbox players. Manual moderation bans, crash reports,
+  heartbeats, and suspicion scores are in the admin dashboard.
+- Rules live in `projectr_anticheat.toml`; disable with `enabled = false` or
+  `PROJECTR_ANTICHEAT_ENABLED=0`. Live enforcement on a physical PS4/PS5 is not
+  tested yet.
 
 ## Limits
 

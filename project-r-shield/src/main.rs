@@ -23,9 +23,24 @@ fn main() {
     let command = args.first().map(String::as_str).unwrap_or("help");
     match command {
         "verify-config" => {
-            // Kept for compatibility with old scripts. Anti-cheat is removed
-            // from Project R, so there is no anti-cheat config to validate.
-            println!("ProjectR-Shield: anti-cheat checks are removed; no anti-cheat config is needed.");
+            let path = args
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| "projectr_anticheat.toml".to_string());
+            let cfg = project_r_shield::anticheat::AnticheatConfig::load_or_default(
+                std::path::Path::new(&path),
+            );
+            println!(
+                "ProjectR-Shield config OK: enabled={} ({}), {} linux libs, {} macOS/CrossOver libs, {} VM libs, {} blocked names, kick={} ban={}",
+                cfg.effective_enabled(),
+                if cfg.enabled { "config on" } else { "config off" },
+                cfg.exemptions.linux_libs.len(),
+                cfg.exemptions.macos_libs.len(),
+                cfg.exemptions.vm_libs.len(),
+                cfg.exemptions.blocked_names.len(),
+                cfg.scoring.kick_threshold,
+                cfg.scoring.ban_threshold
+            );
         }
         "gen-ca" => {
             let dir = args.get(1).cloned().unwrap_or_else(|| ".".to_string());

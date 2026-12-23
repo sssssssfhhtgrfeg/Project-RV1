@@ -17,7 +17,7 @@ const COMMANDS = [
   { name: 'shop', group: 'Shop', desc: "View or rotate today's shop (changes daily at 8 PM).", usage: '/shop rotate:True' },
   { name: 'buy', group: 'Shop', desc: 'Buy an offer from the current shop with offline V-Bucks.', usage: '/buy item:Star Wand' },
   { name: 'stw', group: 'Shop', desc: 'List playable Save the World missions from Stonewood to Twine Peaks.', usage: '/stw' },
-  { name: 'shield', group: 'Diagnostics', desc: 'Check loopback isolation status and port bindings.', usage: '/shield' },
+  { name: 'shield', group: 'Diagnostics', desc: 'Check anti-cheat status, loopback isolation, and port bindings.', usage: '/shield' },
   { name: 'ping', group: 'Diagnostics', desc: 'Check bot gateway, vault speed, and backend reachability.', usage: '/ping' },
 ];
 
@@ -116,15 +116,14 @@ function initCommands() {
   render();
 }
 
-async function initCopyButtons() {
+function initCopyButtons() {
+  const timers = new WeakMap();
   document.addEventListener('click', async (event) => {
     const btn = event.target instanceof HTMLElement ? event.target.closest('[data-copy]') : null;
     if (!btn) return;
     const text = btn.getAttribute('data-copy') || '';
-    const reset = () => {
-      btn.textContent = 'Copy';
-      btn.classList.remove('is-copied');
-    };
+    const previous = timers.get(btn);
+    if (previous) window.clearTimeout(previous);
     let copied = false;
     try {
       await navigator.clipboard.writeText(text);
@@ -144,14 +143,32 @@ async function initCopyButtons() {
       }
     }
     btn.textContent = copied ? 'Copied' : 'Copy failed';
-    if (copied) btn.classList.add('is-copied');
-    window.setTimeout(reset, 1400);
+    btn.classList.toggle('is-copied', copied);
+    timers.set(
+      btn,
+      window.setTimeout(() => {
+        btn.textContent = 'Copy';
+        btn.classList.remove('is-copied');
+      }, 1400),
+    );
   });
+}
+
+function openGuideFromHash() {
+  const id = window.location.hash.slice(1);
+  if (!id) return;
+  const guide = document.getElementById(id);
+  if (guide instanceof HTMLDetailsElement && !guide.open) {
+    guide.open = true;
+  }
+  if (guide) guide.scrollIntoView({ block: 'start' });
 }
 
 const year = document.querySelector('[data-year]');
 if (year) year.textContent = String(new Date().getFullYear());
 
 initNav();
-void initCopyButtons();
+initCopyButtons();
 initCommands();
+window.addEventListener('hashchange', openGuideFromHash);
+openGuideFromHash();

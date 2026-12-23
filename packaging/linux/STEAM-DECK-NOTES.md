@@ -12,7 +12,7 @@ Fortnite client through Proton or Wine.
   app-menu entry, and starts the launcher when present.
 - `launch-steamdeck.sh` — sets the Project R environment and starts the
   backend (and launcher when present).
-- `ProjectR.toml`, `ProjectR_RootCA.crt`, `connection-plan.json`.
+- `ProjectR.toml`, `projectr_anticheat.toml`, `ProjectR_RootCA.crt`, `connection-plan.json`.
 
 ## Quick start
 
@@ -51,12 +51,23 @@ WINEDLLOVERRIDES="ProjectR_Hook,ProjectR_GS=n,b;d3d11,dxgi=n,b;winegstreamer=n,b
 `WINEDLLOVERRIDES` loads the Project R DLLs as native overrides and keeps Wine's
 own `dxgi`/`d3d11` and `winegstreamer` paths predictable.
 
-## No anti-cheat on Linux / Steam Deck
+## Anti-cheat on Linux / Steam Deck
 
-Project R has no anti-cheat engine. There are no module scans, movement
-rejection, suspicion scores, or automatic bans. Proton/Wine layers such as
-`winegstreamer`, `dxvk`, `vkd3d-proton`, `gamescope`, `mangohud`, `vkbasalt`,
-`gamemode`, Steam overlay and the Steam runtime work without restrictions.
+Anti-cheat is enabled by default and supports Linux and Steam Deck. It never
+blocks Linux, Wine, Proton, or a virtual machine. Proton/Wine layers and tools
+such as `winegstreamer`, `libwine`, `ntdll.so`, `dxvk`, `d3d11.so`/`d3d12.so`,
+`vkd3d-proton`, `gamescope`, `mangohud`, `vkbasalt`, `gamemode`, Steam overlay,
+and the Steam runtime are explicitly allowed. Unknown non-cheat libraries are
+not flagged either.
+
+It only reacts to cheat signals: known injected cheat modules/tools, impossible
+movement or speed, fire-rate/damage anomalies, packet or inventory mutation
+floods, forged session tokens, and banned accounts. Session tokens use
+`PROJECTR_SHIELD_SECRET` when set; otherwise the backend creates a local secret
+on first start. Configure rules in `projectr_anticheat.toml`; disable with
+`enabled = false` or `PROJECTR_ANTICHEAT_ENABLED=0`. Honest status: engine and
+exemption tests pass locally; live enforcement inside Fortnite on Linux or
+Steam Deck hardware is not tested yet.
 
 ## Performance scaling
 

@@ -1,8 +1,9 @@
-//! ProjectR-Shield runtime for the backend: loopback isolation status,
-//! manual moderation bans, crash reports and the multi-platform bridge.
+//! ProjectR-Shield runtime for the backend: cross-platform signed session
+//! tokens, heartbeat evaluation, manual moderation bans, crash reports and the
+//! multi-platform bridge.
 //!
-//! Project R has no anti-cheat engine: there are no heartbeats, suspicion
-//! scores, module scans, speed checks, or automatic bans.
+//! The anti-cheat engine checks cheat signals only. It never blocks a platform,
+//! OS, hardware type, virtual machine or translation layer.
 
 use crate::registry::KvTable;
 use crate::{api_error, effective_advertised_host, AppState};
@@ -15,12 +16,31 @@ use chrono::Utc;
 use project_r_shield::platform_bridge::{
     build_connection_plan, hosts_file_lines, normalize_target, CertAuthority, ConnectionPlan,
 };
+use project_r_shield::anticheat::Platform;
+use project_r_shield::{AnticheatConfig, HeartbeatReport, IssuedToken, ShieldEngine, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerHeartbeat {
+    pub account_id: String,
+    pub platform: String,
+    pub platform_icon: String,
+    pub mode: String,
+    pub playlist: String,
+    pub build_version: String,
+    pub source: String,
+    pub allowed: bool,
+    pub action: String,
+    pub suspicion: i32,
+    pub flags: Vec<String>,
+    pub last_seen_unix_ms: i64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -31,14 +51,44 @@ pub struct BanEntry {
 }
 
 pub struct ShieldRuntime {
+    pub engine: ShieldEngine,
+    pub token_secret: Vec<u8>,
     pub registry: Arc<crate::registry::RegistryStore>,
     pub admin_token: String,
     pub bans: Mutex<HashMap<String, BanEntry>>,
+    pub heartbeats: Mutex<HashMap<String, PlayerHeartbeat>>,
     pub crashes: Mutex<Vec<Value>>,
 }
 
 impl ShieldRuntime {
     pub fn new(registry: Arc<crate::registry::RegistryStore>) -> Arc<Self> {
+        let config_path = std::env::var("PROJECTR_ANTICHEAT_CONFIG")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "projectr_anticheat.toml".to_string());
+        let ac_cfg = AnticheatConfig::load_or_default(std::path::Path::new(&config_path));
+
+        // The C++ game server validates the same HMAC-SHA256 tokens. Operators
+        // can set PROJECTR_SHIELD_SECRET (passed to managed servers by the
+        // orchestrator). Otherwise a random per-install secret is generated once
+        // and stored in redb. There is no hardcoded default secret.
+        let token_secret = std::env::var("PROJECTR_SHIELD_SECRET")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                registry
+                    .kv_get(KvTable::RuntimeMeta, "shield_secret")
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or_else(|| {
+                let secret = format!("pr_shield_{}", Uuid::new_v4().simple());
+                let _ = registry.kv_put(KvTable::RuntimeMeta, "shield_secret", &secret);
+                secret
+            });
+
         let admin_token = std::env::var("PROJECTR_ADMIN_TOKEN")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -56,27 +106,102 @@ impl ShieldRuntime {
                 token
             });
 
+        // Export the resolved secret to child processes (headless game servers)
+        // so they validate the same session tokens. A host-provided env value is
+        // kept as-is.
+        if std::env::var("PROJECTR_SHIELD_SECRET")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .is_none()
+        {
+            std::env::set_var("PROJECTR_SHIELD_SECRET", &token_secret);
+        }
+
+        let engine = ShieldEngine::new(ac_cfg, token_secret.as_bytes());
+        let token_secret_bytes = token_secret.as_bytes().to_vec();
+
         // Restore manual moderation bans saved in redb.
         let mut bans = HashMap::new();
         if let Ok(rows) = registry.kv_list(KvTable::Bans) {
             for (_, raw) in rows {
                 if let Ok(entry) = serde_json::from_str::<BanEntry>(&raw) {
+                    engine.ban(&entry.account_id, &entry.reason);
                     bans.insert(entry.account_id.to_ascii_lowercase(), entry);
                 }
             }
         }
 
         Arc::new(Self {
+            engine,
+            token_secret: token_secret_bytes,
             registry,
             admin_token,
             bans: Mutex::new(bans),
+            heartbeats: Mutex::new(HashMap::new()),
             crashes: Mutex::new(Vec::new()),
         })
     }
 
-    /// Manual moderation ban. This is not tied to any automatic anti-cheat.
+    pub fn now_unix_ms() -> i64 {
+        Utc::now().timestamp_millis()
+    }
+
+    pub fn anticheat_enabled(&self) -> bool {
+        self.engine.config().effective_enabled()
+    }
+
+    /// Evaluate one heartbeat and update the player snapshot. An automatic ban
+    /// verdict is persisted like a moderation ban. When automatic anti-cheat is
+    /// disabled, the engine returns allow and no automatic ban happens.
+    pub fn record_heartbeat(&self, report: &HeartbeatReport) -> Verdict {
+        let now_ms = Self::now_unix_ms();
+        let verdict = self.engine.evaluate(report, now_ms);
+        {
+            let mut guard = self.heartbeats.lock().unwrap();
+            guard.insert(
+                report.account_id.clone(),
+                PlayerHeartbeat {
+                    account_id: report.account_id.clone(),
+                    platform: verdict.platform.clone(),
+                    platform_icon: verdict.platform_icon.clone(),
+                    mode: verdict.mode.clone(),
+                    playlist: report.mode.clone(),
+                    build_version: report.build_version.clone(),
+                    source: if report.source.is_empty() { "client".to_string() } else { report.source.clone() },
+                    allowed: verdict.allowed,
+                    action: verdict.action.clone(),
+                    suspicion: verdict.suspicion,
+                    flags: verdict.flags.iter().map(|f| f.code.clone()).collect(),
+                    last_seen_unix_ms: now_ms,
+                },
+            );
+            if guard.len() > 2048 {
+                let cutoff = now_ms - 15 * 60 * 1000;
+                guard.retain(|_, hb| hb.last_seen_unix_ms >= cutoff);
+            }
+        }
+        if verdict.action == "ban" && !self.engine.is_banned(&report.account_id) {
+            let detail = verdict
+                .flags
+                .iter()
+                .map(|f| f.code.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.ban(&report.account_id, &format!("Automatic ban: {detail}"));
+        }
+        verdict
+    }
+
+    pub fn players_snapshot(&self) -> Vec<PlayerHeartbeat> {
+        let mut players: Vec<PlayerHeartbeat> = self.heartbeats.lock().unwrap().values().cloned().collect();
+        players.sort_by(|a, b| b.last_seen_unix_ms.cmp(&a.last_seen_unix_ms));
+        players
+    }
+
+    /// Manual moderation ban or automatic ban. Both are persisted in redb.
     pub fn ban(&self, account_id: &str, reason: &str) -> BanEntry {
         let key = account_id.to_ascii_lowercase();
+        self.engine.ban(account_id, reason);
         let entry = BanEntry {
             account_id: account_id.to_string(),
             reason: reason.to_string(),
@@ -91,9 +216,15 @@ impl ShieldRuntime {
 
     pub fn unban(&self, account_id: &str) -> bool {
         let key = account_id.to_ascii_lowercase();
+        self.engine.unban(account_id);
+        self.engine.reset_suspicion(account_id);
         let existed = self.bans.lock().unwrap().remove(&key).is_some();
         let _ = self.registry.kv_delete(KvTable::Bans, &key);
         existed
+    }
+
+    pub fn is_banned(&self, account_id: &str) -> bool {
+        self.engine.is_banned(account_id)
     }
 
     pub fn bans(&self) -> Vec<BanEntry> {
@@ -154,6 +285,119 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+fn detect_platform(headers: &HeaderMap, explicit: Option<&str>) -> Platform {
+    let hint = explicit
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| header_str(headers, "x-projectr-platform"));
+    if let Some(h) = hint {
+        if let Some(p) = Platform::from_id(h) {
+            return p;
+        }
+    }
+    let ua = header_str(headers, "user-agent").unwrap_or("");
+    match Platform::detect(ua, hint) {
+        Platform::Other => Platform::from_id(ua).unwrap_or(Platform::Other),
+        p => p,
+    }
+}
+
+fn valid_account_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 64
+        && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// `POST /api/projectr/shield/session` — issue a signed session token.
+/// Body: `{ "accountId": "...", "platform": "optional id or UA" }`.
+pub async fn post_session(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    let payload: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let account_id = payload
+        .get("accountId")
+        .or_else(|| payload.get("account_id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("ProjectR_OfflineUser")
+        .trim()
+        .to_string();
+    if !valid_account_id(&account_id) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid accountId.").into_response();
+    }
+    if state.shield.is_banned(&account_id) {
+        return api_error(StatusCode::FORBIDDEN, "Account is banned by ProjectR-Shield.").into_response();
+    }
+    let explicit = payload.get("platform").and_then(|v| v.as_str());
+    let platform = detect_platform(&headers, explicit);
+    let now = Utc::now().timestamp();
+    let issued: IssuedToken = state.shield.engine.issue_token(&account_id, platform, now);
+    let _ = state.store.get_or_create_account(&account_id, &account_id);
+    (StatusCode::OK, Json(json!({
+        "accountId": account_id,
+        "platform": issued.platform,
+        "platformName": platform.display_name(),
+        "platformIcon": platform.icon(),
+        "mode": issued.mode,
+        "token": issued.token,
+        "expiresAtUnix": issued.expires_at_unix,
+        "ttlSeconds": state.shield.engine.config().token_ttl_secs,
+        "anticheatEnabled": state.shield.anticheat_enabled(),
+    })))
+    .into_response()
+}
+
+/// `POST /api/projectr/shield/heartbeat` — evaluate one client/console heartbeat
+/// from any platform or hardware type. Only cheat signals can flag it.
+pub async fn post_heartbeat(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    if body.len() > 256 * 1024 {
+        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "Heartbeat payload is too large.").into_response();
+    }
+    let mut report: HeartbeatReport = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(err) => {
+            return api_error(StatusCode::BAD_REQUEST, format!("Invalid heartbeat JSON: {err}")).into_response()
+        }
+    };
+    if report.account_id.trim().is_empty() {
+        report.account_id = "ProjectR_OfflineUser".to_string();
+    }
+    if !valid_account_id(&report.account_id) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid accountId.").into_response();
+    }
+    if report.platform.trim().is_empty() {
+        report.platform = detect_platform(&headers, None).id().to_string();
+    }
+    let verdict = state.shield.record_heartbeat(&report);
+    (StatusCode::OK, Json(json!(verdict))).into_response()
+}
+
+/// `GET /api/projectr/shield/scores` — admin-only suspicion snapshot,
+/// heartbeats and bans.
+pub async fn get_scores(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    if !state.shield.is_admin(&headers, None) {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
+    }
+    Json(json!({
+        "enabled": state.shield.anticheat_enabled(),
+        "suspicion": state.shield.engine.suspicion_snapshot(),
+        "players": state.shield.players_snapshot(),
+        "bans": state.shield.bans(),
+        "kickThreshold": state.shield.engine.config().scoring.kick_threshold,
+        "banThreshold": state.shield.engine.config().scoring.ban_threshold,
+    }))
+    .into_response()
 }
 
 // ---------------------------------------------------------------------------

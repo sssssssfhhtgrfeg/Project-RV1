@@ -64,13 +64,13 @@ rustc -vV                  # the 'host:' line must say x86_64-pc-windows-msvc
 - **Running MSVC alone is not enough** for a playable Windows bundle. Run the
   Cargo step too.
 
-Both C++ projects compile the same 19 sources. Keep it that way:
+Both C++ projects compile the same 20 sources. Keep it that way:
 
 - `project-r-gameserver.vcxproj` includes `dllmain.cpp` (DLL entry + 23
   `ProjectR_GS_*` exports). It must not include `e2e_main.cpp`.
 - `project-r-e2e.vcxproj` includes `e2e_main.cpp` (`main`). It must not include
   `dllmain.cpp`.
-- Shared sources: `bots.cpp`, `crash_handler.cpp`,
+- Shared sources: `anticheat.cpp`, `bots.cpp`, `crash_handler.cpp`,
   `creative.cpp`, `e2e_test.cpp`, `events.cpp`, `gamemodes.cpp`,
   `gameplay_modern.cpp`, `gameserver_net.cpp`, `hardware_scaler.cpp`,
   `metaverse.cpp`, `npcs.cpp`, `playlist_registry.cpp`, `rewards.cpp`,
@@ -148,7 +148,7 @@ The Windows zip must contain: `ProjectR-Launcher.exe`, `ProjectR-Backend.exe`,
 `ProjectR_GS.dll`, `ProjectR-E2E.exe`, `project-r-backporter.exe` (if built),
 `Install-ProjectR.bat`, `Launch-ProjectR.bat`, `Install-ProjectR-Cert.bat`,
 `install-root-ca.ps1`, `WINDOWS-NOTES.md`, `README-BUNDLE.txt`, `ProjectR.toml`,
-`ProjectR_RootCA.crt`, `connection-plan.json`.
+`projectr_anticheat.toml`, `ProjectR_RootCA.crt`, `connection-plan.json`.
 
 `README-BUNDLE.txt` must have **no `NOT INCLUDED` lines** for the required
 files. A Linux-built bundle has scripts only; a correct Windows build fills
@@ -208,7 +208,7 @@ otherwise. Stop and fix on the first failure.
 - [ ] `dumpbin /exports target\release\ProjectR_Hook.dll` lists
       `ProjectR_Hook_VerifyExports`, `ProjectR_Hook_GetTargetUrl`, and
       `ProjectR_Hook_Init` (among the 7 `ProjectR_Hook_*` exports).
-- [ ] Copy the five files above plus `ProjectR.toml` into one test folder
+- [ ] Copy the five files above plus `ProjectR.toml` and `projectr_anticheat.toml` into one test folder
       (or use the extracted Windows zip), then run from that folder:
       ```powershell
       .\ProjectR-Launcher.exe --mock-verify

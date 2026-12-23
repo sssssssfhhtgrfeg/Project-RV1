@@ -18,7 +18,7 @@ translation prefix.
 - `ProjectR_RootCA.crt` — Root CA for the LAN HTTPS bridge (only needed when
   connecting to a LAN bridge; a local backend on `127.0.0.1` works without it).
 - `connection-plan.json` — platform connection plan.
-- `ProjectR.toml`.
+- `ProjectR.toml`, `projectr_anticheat.toml`.
 
 macOS (Mach-O) builds of the Rust backend are not produced on Linux or Windows
 hosts. If no macOS binary is present in the bundle (check `README-BUNDLE.txt`),
@@ -56,12 +56,22 @@ export PROJECTR_BACKEND_URL="http://127.0.0.1:3551"   # or http://<lan-ip>:3551
 CrossOver, Game Porting Toolkit, and Homebrew `wine64` paths. If no loader or
 game binary exists it prints the required steps and exits non-zero.
 
-## 3. No anti-cheat on Mac
+## 3. Anti-cheat on Mac
 
-Project R has no anti-cheat engine. There are no module scans, movement
-rejection, suspicion scores, or automatic bans. Translation layers such as
-`libMoltenVK`, `D3DMetal`, `wine64-preloader`, CrossOver, GPTK and Rosetta work
-without restrictions.
+Anti-cheat is enabled by default and supports Apple Silicon Macs. It never
+blocks macOS, Apple Silicon, or a virtual machine. Translation layers such as
+`libMoltenVK`, `D3DMetal`, `wine64-preloader`, `libwine`, `ntdll.so`, CrossOver,
+GPTK, and Rosetta are explicitly allowed. Unknown non-cheat libraries are not
+flagged either.
+
+It only reacts to cheat signals: known injected cheat modules/tools, impossible
+movement or speed, fire-rate/damage anomalies, packet or inventory mutation
+floods, forged session tokens, and banned accounts. Session tokens use
+`PROJECTR_SHIELD_SECRET` when set; otherwise the backend creates a local secret
+on first start. Configure rules in `projectr_anticheat.toml`; disable with
+`enabled = false` or `PROJECTR_ANTICHEAT_ENABLED=0`. Honest status: engine and
+exemption tests pass locally; live enforcement inside Fortnite on physical Mac
+hardware is not tested yet.
 
 ## Limits
 

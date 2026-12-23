@@ -174,8 +174,11 @@ bool ReflectionResolver::IsWritable(const void* ptr, size_t size) const {
         if (VirtualQuery(reinterpret_cast<LPCVOID>(cursor), &mbi, sizeof(mbi)) == 0) return false;
         if (mbi.State != MEM_COMMIT) return false;
         const DWORD protect = mbi.Protect & 0xFF;
-        if (protect == PAGE_NOACCESS || protect == PAGE_READONLY || protect == PAGE_EXECUTE_READ ||
-            protect == PAGE_GUARD || (mbi.Protect & PAGE_GUARD) != 0) {
+        // Allowlist only writable page protections. Execute-only and read-only
+        // pages must never be written through.
+        const bool writable = protect == PAGE_READWRITE || protect == PAGE_WRITECOPY ||
+                              protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY;
+        if (!writable || (mbi.Protect & PAGE_GUARD) != 0) {
             return false;
         }
         const uintptr_t region_end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;

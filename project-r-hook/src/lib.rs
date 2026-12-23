@@ -2,6 +2,7 @@ pub mod hooks_bypass;
 pub mod hooks_console;
 pub mod hooks_isolation;
 pub mod hooks_network;
+pub mod shield_guard;
 pub mod trainer;
 
 use std::ffi::{c_char, CStr, CString};
@@ -26,6 +27,7 @@ pub extern "C" fn ProjectR_Hook_Init() -> bool {
         return true;
     }
     let _ = resolve_target_url();
+    shield_guard::init_from_env();
 
     #[cfg(windows)]
     unsafe {
@@ -33,6 +35,7 @@ pub extern "C" fn ProjectR_Hook_Init() -> bool {
         count += hooks_network::win::install();
         count += hooks_isolation::win::install();
         count += hooks_bypass::win::install();
+        count += shield_guard::win::install();
         ACTIVE_HOOK_COUNT.store(count, Ordering::SeqCst);
         trainer::win::spawn_hotkey_watcher();
         hooks_console::win::start_console_bridge();
@@ -67,26 +70,19 @@ pub extern "C" fn ProjectR_Hook_GetActiveCount() -> usize {
     ACTIVE_HOOK_COUNT.load(Ordering::Relaxed)
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_VerifyAdminSecret(secret_ptr: *const c_char) -> bool {
     if secret_ptr.is_null() {
         return false;
     }
     let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
-    match std::env::var("PROJECTR_ADMIN_TOKEN") {
-        Ok(token) if !token.trim().is_empty() => constant_time_eq(secret.as_bytes(), token.trim().as_bytes()),
-        _ => false,
+    #[cfg(windows)]
+    {
+        return shield_guard::win::authorize_admin_secret(&secret);
+    }
+    #[cfg(not(windows))]
+    {
+        shield_guard::verify_admin_secret(&secret)
     }
 }
 

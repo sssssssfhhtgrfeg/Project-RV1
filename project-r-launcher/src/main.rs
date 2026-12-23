@@ -1095,7 +1095,7 @@ impl eframe::App for ProjectRLauncherApp {
 
             LauncherTab::SecurityShield => {
                 ui.heading("ProjectR-Shield Status");
-                ui.label("Loopback Isolation: 127.0.0.1 (3551 HTTP, 3552 XMPP, 3553 Admin, 7777 GS UDP @ 60Hz). No anti-cheat runs.");
+                ui.label("Loopback Isolation: 127.0.0.1 (3551 HTTP, 3552 XMPP, 3553 Admin, 7777 GS UDP @ 60Hz). Cross-platform anti-cheat checks cheat signals only and never blocks a platform or hardware.");
                 ui.horizontal(|ui| {
                     ui.label("Admin Secret (PROJECTR_ADMIN_TOKEN):");
                     ui.add(egui::TextEdit::singleline(&mut self.admin_secret_input).password(true));

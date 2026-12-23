@@ -80,7 +80,7 @@ jobs:
 
       - name: Run Rust unit tests
         run: |
-          cargo test --locked -p project-r-shared -p project-r-shield -p project-r-discord -p project-r-backend 2>&1 | Tee-Object -FilePath rust-test.log
+          cargo test --release --locked -p project-r-shared -p project-r-shield -p project-r-discord -p project-r-backend 2>&1 | Tee-Object -FilePath rust-test.log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
             $hits = Select-String -Path rust-test.log -Pattern '^error(\[|:)|panicked at|FAILED|error: test failed' | Select-Object -First 40
@@ -535,7 +535,15 @@ jobs:
           if [ "$tag" = "latest" ]; then
             base_version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
             base_version="${base_version:-0.0.0}"
-            tag="v${base_version}-build.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+            tag="v${base_version}-build.${GITHUB_RUN_NUMBER}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              if [ "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = "true" ]; then
+                gh release delete "$tag" --yes
+              else
+                echo "::error::Release $tag already exists. Immutable release assets cannot be changed; rerun with a new workflow run."
+                exit 1
+              fi
+            fi
             gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Project R v${base_version} (build ${GITHUB_RUN_NUMBER})" --notes-file "$notes"
             gh release upload "$tag" "${files[@]}" --clobber
             asset_count=$(gh release view "$tag" --json assets --jq '.assets | length')
@@ -550,8 +558,12 @@ jobs:
             fi
           else
             if gh release view "$tag" >/dev/null 2>&1; then
-              echo "::error::Release $tag already exists. Immutable release assets cannot be changed; push a new tag."
-              exit 1
+              if [ "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = "true" ]; then
+                gh release delete "$tag" --yes
+              else
+                echo "::error::Release $tag already exists. Immutable release assets cannot be changed; push a new tag."
+                exit 1
+              fi
             fi
             gh release create "$tag" --draft --verify-tag --target "$GITHUB_SHA" --title "Project R $tag" --notes-file "$notes"
             gh release upload "$tag" "${files[@]}" --clobber
