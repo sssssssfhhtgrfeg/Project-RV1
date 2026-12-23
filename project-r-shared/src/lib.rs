@@ -74,11 +74,11 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UeGeneration {
-    Ue4Legacy,     // OT1 - OT11, Alpha 0.x, v1.0 - v11.x (UE 4.10 - 4.24)
-    Ue4Late,       // v12.0 - v18.40 (UE 4.25 - 4.27)
-    Ue5Early,      // v19.0 - v27.11 (UE 5.0 - 5.3)
-    Ue5Four,       // v28.0 - v32.x (UE 5.4)
-    Ue5Current,    // v33.0 - v44.x+ (UE 5.5 - 5.6, Ch6 - Current Season)
+    Ue4Legacy,  // OT1 - OT11, Alpha 0.x, v1.0 - v11.x (UE 4.10 - 4.24)
+    Ue4Late,    // v12.0 - v18.40 (UE 4.25 - 4.27)
+    Ue5Early,   // v19.0 - v27.11 (UE 5.0 - 5.3)
+    Ue5Four,    // v28.0 - v32.x (UE 5.4)
+    Ue5Current, // v33.0 - v44.x+ (UE 5.5 - 5.6, Ch6 - Current Season)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,15 +116,26 @@ pub fn parse_major_minor(version: &str) -> (u32, u32) {
     let raw = version.trim();
     if is_ot_build_version(raw) {
         let upper = raw.to_ascii_uppercase();
-        let rest = upper.trim_start_matches("OT").trim_start_matches(['-', '_', ' ']);
+        let rest = upper
+            .trim_start_matches("OT")
+            .trim_start_matches(['-', '_', ' ']);
         let mut parts = rest.split('.');
-        let ot_num = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(1);
+        let ot_num = parts
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(1);
         return (0, ot_num);
     }
     let cleaned = raw.trim_start_matches('v').trim_start_matches('V');
     let mut parts = cleaned.split('.');
-    let major = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(44);
-    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(10);
+    let major = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(44);
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(10);
     (major, minor)
 }
 
@@ -182,7 +193,11 @@ pub fn accept_build_version(version: &str) -> bool {
 
 pub fn saved_dir_suffix_for_version(version: &str) -> String {
     if is_ot_build_version(version) {
-        let safe = version.trim().to_ascii_uppercase().replace('.', "_").replace(' ', "");
+        let safe = version
+            .trim()
+            .to_ascii_uppercase()
+            .replace('.', "_")
+            .replace(' ', "");
         return format!("Saved_ProjectR_{safe}");
     }
     let (major, minor) = parse_major_minor(version);
@@ -512,9 +527,15 @@ pub struct OfflineShopSection {
     pub seasonal_offers: usize,
 }
 
-fn default_daily_offers() -> usize { 12 }
-fn default_weekly_offers() -> usize { 8 }
-fn default_seasonal_offers() -> usize { 12 }
+fn default_daily_offers() -> usize {
+    12
+}
+fn default_weekly_offers() -> usize {
+    8
+}
+fn default_seasonal_offers() -> usize {
+    12
+}
 
 impl Default for OfflineShopSection {
     fn default() -> Self {
@@ -530,7 +551,11 @@ impl Default for OfflineShopSection {
 
 impl OfflineShopSection {
     pub fn effective_price(&self) -> i64 {
-        if self.zero_prices { 0 } else { self.price_vbucks.max(0) }
+        if self.zero_prices {
+            0
+        } else {
+            self.price_vbucks.max(0)
+        }
     }
 }
 
@@ -571,9 +596,10 @@ impl Default for DiscordSection {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetDevicePlatform {
+    #[default]
     WindowsDesktop,
     GamingLaptop,
     WorkstationDesktop,
@@ -590,12 +616,6 @@ pub enum TargetDevicePlatform {
     SwitchJailbroken,
     IosChapter1S3,
     Android,
-}
-
-impl Default for TargetDevicePlatform {
-    fn default() -> Self {
-        Self::WindowsDesktop
-    }
 }
 
 impl TargetDevicePlatform {
@@ -659,12 +679,10 @@ impl TargetDevicePlatform {
             "linux" | "linux_desktop" | "ubuntu" | "fedora" | "arch" | "proton" => {
                 Some(Self::LinuxDesktop)
             }
-            "steamos" | "steamdeck" | "steam_deck" | "handheld_linux" => {
-                Some(Self::HandheldLinux)
-            }
+            "steamos" | "steamdeck" | "steam_deck" | "handheld_linux" => Some(Self::HandheldLinux),
             "chromebook" | "chromeos" | "crostini" => Some(Self::Chromebook),
-            "mac" | "macos" | "mac_apple" | "apple_silicon" | "m1" | "m2" | "m3" | "m4"
-            | "m5" | "m6" | "macbook" | "imac" | "mac_mini" | "mac_studio" | "mac_pro" => {
+            "mac" | "macos" | "mac_apple" | "apple_silicon" | "m1" | "m2" | "m3" | "m4" | "m5"
+            | "m6" | "macbook" | "imac" | "mac_mini" | "mac_studio" | "mac_pro" => {
                 Some(Self::MacAppleSilicon)
             }
             "xbox" | "xbox_dev" | "xbox_dev_mode" | "xbox_one" | "xbox_one_x" | "xbox_one_s"
@@ -677,8 +695,9 @@ impl TargetDevicePlatform {
             }
             "switch" | "switch_jailbroken" | "nintendo_switch" | "switch_1" | "switch_lite"
             | "switch_oled" | "switch_2" => Some(Self::SwitchJailbroken),
-            "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone"
-            | "ipad" => Some(Self::IosChapter1S3),
+            "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone" | "ipad" => {
+                Some(Self::IosChapter1S3)
+            }
             "android" | "apk" | "android_apk" => Some(Self::Android),
             _ => None,
         }
@@ -688,9 +707,13 @@ impl TargetDevicePlatform {
         match self {
             Self::WindowsDesktop => "Windows Desktop (x64)",
             Self::GamingLaptop => "Gaming Laptop (144Hz–240Hz DX12)",
-            Self::WorkstationDesktop => "Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)",
+            Self::WorkstationDesktop => {
+                "Workstation Desktop (Xeon / Threadripper / RTX / Radeon Pro)"
+            }
             Self::WorkstationLaptop => "Workstation Laptop (Mobile Workstation)",
-            Self::VirtualMachine => "Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels)",
+            Self::VirtualMachine => {
+                "Virtual Machine (VMware / VirtualBox / Hyper-V / KVM / QEMU / Proxmox / Parallels)"
+            }
             Self::HandheldWindows => "Windows Handheld (ROG Ally / Legion Go / Claw)",
             Self::LinuxDesktop => "Linux Desktop (Ubuntu / Fedora / Arch / Proton)",
             Self::HandheldLinux => "Steam Deck / Linux Handheld (SteamOS / Proton)",
@@ -699,9 +722,13 @@ impl TargetDevicePlatform {
             Self::XboxDevMode => "Xbox Dev Mode (Series X|S, One X|S, One)",
             Self::Ps4Jailbroken => "Jailbroken PS4 (PS4 / Slim / Pro — GoldHEN)",
             Self::Ps5Jailbroken => "Jailbroken PS5 (PS5 / Slim / Pro — etaHEN + Itemzflow)",
-            Self::SwitchJailbroken => "Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)",
+            Self::SwitchJailbroken => {
+                "Nintendo Switch (Switch 1 / Lite / OLED / Switch 2 — Homebrew)"
+            }
             Self::IosChapter1S3 => "iOS (iPhone / iPad — all builds OT1–44.10, LAN Bridge)",
-            Self::Android => "Android (Phone / Tablet / Chromebook — all builds OT1–44.10, LAN Bridge)",
+            Self::Android => {
+                "Android (Phone / Tablet / Chromebook — all builds OT1–44.10, LAN Bridge)"
+            }
         }
     }
 
@@ -1303,7 +1330,11 @@ impl ProjectRConfig {
         let mut resolved = path.to_path_buf();
         if !resolved.exists() {
             // Also accept the lowercase `projectr.toml` spelling.
-            if path.file_name().map(|n| n == "ProjectR.toml").unwrap_or(false) {
+            if path
+                .file_name()
+                .map(|n| n == "ProjectR.toml")
+                .unwrap_or(false)
+            {
                 let alt = path.with_file_name("projectr.toml");
                 if alt.exists() {
                     resolved = alt;
@@ -1326,7 +1357,8 @@ impl ProjectRConfig {
                 Self::default()
             }
         };
-        let allow_lan = cfg.platform.lan_bridge_enabled || cfg.platform.target_device.requires_lan_bridge();
+        let allow_lan =
+            cfg.platform.lan_bridge_enabled || cfg.platform.target_device.requires_lan_bridge();
         cfg.shield.enforce_loopback_only = !allow_lan;
         cfg.network.bind_address = if allow_lan && is_private_lan_ipv4(&cfg.platform.lan_host_ip) {
             cfg.platform.lan_host_ip.clone()
@@ -1341,10 +1373,10 @@ impl ProjectRConfig {
     }
 
     pub fn bind_host(&self) -> &str {
-        if self.platform.lan_bridge_enabled || self.platform.target_device.requires_lan_bridge() {
-            if is_private_lan_ipv4(&self.platform.lan_host_ip) {
-                return self.platform.lan_host_ip.as_str();
-            }
+        if (self.platform.lan_bridge_enabled || self.platform.target_device.requires_lan_bridge())
+            && is_private_lan_ipv4(&self.platform.lan_host_ip)
+        {
+            return self.platform.lan_host_ip.as_str();
         }
         "127.0.0.1"
     }
@@ -1384,7 +1416,11 @@ impl ProjectRConfig {
     }
 
     pub fn gameserver_addr(&self) -> String {
-        format!("{}:{}", self.advertised_host(), self.network.gameserver_udp_port)
+        format!(
+            "{}:{}",
+            self.advertised_host(),
+            self.network.gameserver_udp_port
+        )
     }
 }
 
@@ -1661,6 +1697,16 @@ pub struct LockerV4Loadout {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ItemStyleOverride {
+    #[serde(default)]
+    pub active: BTreeMap<String, String>,
+    #[serde(default)]
+    pub owned: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub hidden_channels: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountVault {
     pub account_id: String,
@@ -1675,6 +1721,9 @@ pub struct AccountVault {
     pub scratched_8ball_percent: u8,
     pub stw_power_level: u32,
     pub stw_twine_peaks_unlocked: bool,
+    /// Per-cosmetic style (variant) overrides keyed by lowercase template id.
+    #[serde(default)]
+    pub item_styles: BTreeMap<String, ItemStyleOverride>,
     /// One-time special pack claims (pack_id -> claimed_at UTC). Persisted in
     /// the same redb account record as the profile so a claim and its rewards
     /// commit in one transaction.
@@ -1942,12 +1991,19 @@ mod tests {
             let parsed = TargetDevicePlatform::parse(raw).unwrap_or_else(|| panic!("{raw}"));
             assert_eq!(parsed.id(), id, "{raw}");
         }
-        assert!(TargetDevicePlatform::parse("ps4_pro").unwrap().requires_lan_bridge());
-        assert!(TargetDevicePlatform::parse("switch_oled").unwrap().requires_lan_bridge());
-        assert!(!TargetDevicePlatform::parse("workstation").unwrap().requires_lan_bridge());
+        assert!(TargetDevicePlatform::parse("ps4_pro")
+            .unwrap()
+            .requires_lan_bridge());
+        assert!(TargetDevicePlatform::parse("switch_oled")
+            .unwrap()
+            .requires_lan_bridge());
+        assert!(!TargetDevicePlatform::parse("workstation")
+            .unwrap()
+            .requires_lan_bridge());
         let vm = TargetDevicePlatform::parse("vm").unwrap();
         assert!(!vm.requires_lan_bridge());
-        let vm_ini = super::generate_device_game_user_settings_ini(vm, super::UeGeneration::Ue4Late);
+        let vm_ini =
+            super::generate_device_game_user_settings_ini(vm, super::UeGeneration::Ue4Late);
         assert!(vm_ini.contains("PreferredRHI=DX11"));
         assert!(vm_ini.contains("bUseDynamicResolution=True"));
     }
@@ -1960,19 +2016,31 @@ mod tests {
         assert!(cfg.project.is_multiplayer());
         // A multiplayer config must use progression mode, never Unlock All.
         cfg.project.progression_mode = crate::ProgressionMode::Progression;
-        assert_eq!(cfg.project.progression_mode, crate::ProgressionMode::Progression);
+        assert_eq!(
+            cfg.project.progression_mode,
+            crate::ProgressionMode::Progression
+        );
     }
 
     #[test]
     fn bind_guard_allows_private_addresses_and_refuses_public_ones() {
         use super::guarded_bind_host;
         assert_eq!(guarded_bind_host("127.0.0.1", false).unwrap(), "127.0.0.1");
-        assert_eq!(guarded_bind_host("192.168.1.50", false).unwrap(), "192.168.1.50");
-        assert_eq!(guarded_bind_host("100.64.0.9", false).unwrap(), "100.64.0.9");
+        assert_eq!(
+            guarded_bind_host("192.168.1.50", false).unwrap(),
+            "192.168.1.50"
+        );
+        assert_eq!(
+            guarded_bind_host("100.64.0.9", false).unwrap(),
+            "100.64.0.9"
+        );
         assert_eq!(guarded_bind_host("", false).unwrap(), "127.0.0.1");
         assert!(guarded_bind_host("8.8.8.8", false).is_err());
         assert!(guarded_bind_host("203.0.113.9", false).is_err());
-        assert_eq!(guarded_bind_host("203.0.113.9", true).unwrap(), "203.0.113.9");
+        assert_eq!(
+            guarded_bind_host("203.0.113.9", true).unwrap(),
+            "203.0.113.9"
+        );
         assert!(guarded_bind_host("not-an-ip", true).is_err());
     }
 }

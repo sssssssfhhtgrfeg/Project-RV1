@@ -69,34 +69,92 @@ pub mod win {
         [
             // UE5 FIoStoreTocResource / FPakSignatureFile check
             &[
-                Some(0x48), Some(0x89), Some(0x5C), Some(0x24), Some(0x08),
-                Some(0x48), Some(0x89), Some(0x74), Some(0x24), Some(0x10),
-                Some(0x57), Some(0x48), Some(0x83), Some(0xEC),
+                Some(0x48),
+                Some(0x89),
+                Some(0x5C),
+                Some(0x24),
+                Some(0x08),
+                Some(0x48),
+                Some(0x89),
+                Some(0x74),
+                Some(0x24),
+                Some(0x10),
+                Some(0x57),
+                Some(0x48),
+                Some(0x83),
+                Some(0xEC),
             ],
             // UE4 FPakPlatformFile signature verification prologue
             &[
-                Some(0x40), Some(0x55), Some(0x56), Some(0x57),
-                Some(0x41), Some(0x56), Some(0x48), Some(0x8D),
-                Some(0x6C), Some(0x24), Some(0xD9),
+                Some(0x40),
+                Some(0x55),
+                Some(0x56),
+                Some(0x57),
+                Some(0x41),
+                Some(0x56),
+                Some(0x48),
+                Some(0x8D),
+                Some(0x6C),
+                Some(0x24),
+                Some(0xD9),
             ],
             // UE5 FIoStoreReader signature verification prologue (x64)
             &[
-                Some(0x48), Some(0x89), Some(0x5C), Some(0x24), Some(0x08),
-                Some(0x48), Some(0x89), Some(0x6C), Some(0x24), Some(0x10),
-                Some(0x48), Some(0x89), Some(0x74), Some(0x24), Some(0x18),
-                Some(0x57), Some(0x41), Some(0x54), Some(0x41), Some(0x56),
+                Some(0x48),
+                Some(0x89),
+                Some(0x5C),
+                Some(0x24),
+                Some(0x08),
+                Some(0x48),
+                Some(0x89),
+                Some(0x6C),
+                Some(0x24),
+                Some(0x10),
+                Some(0x48),
+                Some(0x89),
+                Some(0x74),
+                Some(0x24),
+                Some(0x18),
+                Some(0x57),
+                Some(0x41),
+                Some(0x54),
+                Some(0x41),
+                Some(0x56),
             ],
             // UE4 FPakFile chunk signature verification prologue
             &[
-                Some(0x48), Some(0x89), Some(0x5C), Some(0x24), Some(0x10),
-                Some(0x48), Some(0x89), Some(0x6C), Some(0x24), Some(0x18),
-                Some(0x56), Some(0x57), Some(0x41), Some(0x56),
+                Some(0x48),
+                Some(0x89),
+                Some(0x5C),
+                Some(0x24),
+                Some(0x10),
+                Some(0x48),
+                Some(0x89),
+                Some(0x6C),
+                Some(0x24),
+                Some(0x18),
+                Some(0x56),
+                Some(0x57),
+                Some(0x41),
+                Some(0x56),
             ],
             // UE5 FIoStoreTocResource signature-read path (x64)
             &[
-                Some(0x48), Some(0x8B), Some(0xC4), Some(0x48), Some(0x89),
-                Some(0x58), Some(0x08), Some(0x48), Some(0x89), Some(0x68),
-                Some(0x10), Some(0x48), Some(0x89), Some(0x70), Some(0x18),
+                Some(0x48),
+                Some(0x8B),
+                Some(0xC4),
+                Some(0x48),
+                Some(0x89),
+                Some(0x58),
+                Some(0x08),
+                Some(0x48),
+                Some(0x89),
+                Some(0x68),
+                Some(0x10),
+                Some(0x48),
+                Some(0x89),
+                Some(0x70),
+                Some(0x18),
             ],
         ]
     }
@@ -131,9 +189,10 @@ pub mod win {
 
         if let Ok(eos_mod) = GetModuleHandleA(PCSTR(b"EOSSDK-Win64-Shipping.dll\0".as_ptr())) {
             if EOS_AC_BEGIN_HOOK.get().is_none() {
-                if let Some(addr) =
-                    GetProcAddress(eos_mod, PCSTR(b"EOS_AntiCheatClient_BeginSession\0".as_ptr()))
-                {
+                if let Some(addr) = GetProcAddress(
+                    eos_mod,
+                    PCSTR(b"EOS_AntiCheatClient_BeginSession\0".as_ptr()),
+                ) {
                     let target: EosGenericRetFn = std::mem::transmute(addr);
                     if let Ok(detour) = GenericDetour::new(target, stub_eos_success) {
                         if detour.enable().is_ok() {

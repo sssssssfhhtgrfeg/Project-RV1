@@ -1261,16 +1261,12 @@ export async function syncVaultAthenaFile(): Promise<{
   itemCount: number;
   unreleasedExcluded: number;
 }> {
+  // Legacy flat-file writer removed: SQLite (WAL) owned by Rust is the single
+  // source of truth. Keep the function for callers that only need counts.
   const index = await getCosmeticIndex(false);
   const built = buildVaultAthenaProfile(index);
-  try {
-    fs.mkdirSync(path.dirname(ATHENA_EXPORT_FILE), { recursive: true });
-    fs.writeFileSync(ATHENA_EXPORT_FILE, JSON.stringify(built.profile), 'utf8');
-  } catch (err) {
-    console.warn('Could not persist athena.json:', err instanceof Error ? err.message : err);
-  }
   return {
-    filePath: ATHENA_EXPORT_FILE,
+    filePath: 'rust://sqlite/athena',
     itemCount: built.itemCount,
     unreleasedExcluded: built.unreleasedExcluded,
   };
@@ -1727,12 +1723,7 @@ export async function renderLockerCollage(req: LockerRenderRequest): Promise<Loc
       (typeof rawAthena === 'string' && rawAthena.trim() === '');
     if (isBlank) {
       const built = buildVaultAthenaProfile(index);
-      try {
-        fs.mkdirSync(path.dirname(ATHENA_EXPORT_FILE), { recursive: true });
-        fs.writeFileSync(ATHENA_EXPORT_FILE, JSON.stringify(built.profile), 'utf8');
-      } catch {
-        // Non-fatal
-      }
+      // No athena.json write: Rust SQLite is the single source of truth.
       const vault = getVault();
       sourceLabel =
         vault.progressionMode === 'unlock_all'

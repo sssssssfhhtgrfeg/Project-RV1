@@ -660,24 +660,11 @@ let vaultCache: PortalVaultState | null = null;
 let vaultCacheMtimeMs = 0;
 
 function persistVault(vault: PortalVaultState): PortalVaultState {
+  // Legacy portal_vault.json flat-file writer removed. Rust SQLite (WAL) is the
+  // single source of truth; this in-memory value is only a read fallback for
+  // cosmetic/locker helper code that has not moved to the Rust proxy yet.
   vault.updatedAt = new Date().toISOString();
   vaultCache = vault;
-  try {
-    fs.mkdirSync(VAULT_DIR, { recursive: true });
-    // Write a sibling temp file and rename it so readers never see a truncated vault.
-    const tmpFile = `${VAULT_FILE}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmpFile, JSON.stringify(vault), 'utf8');
-    try {
-      fs.renameSync(tmpFile, VAULT_FILE);
-    } catch {
-      // Some Windows setups cannot replace an open file with rename; copy instead.
-      fs.copyFileSync(tmpFile, VAULT_FILE);
-      fs.rmSync(tmpFile, { force: true });
-    }
-    vaultCacheMtimeMs = fs.statSync(VAULT_FILE).mtimeMs;
-  } catch (err) {
-    console.warn('Could not persist portal_vault.json:', err);
-  }
   return vault;
 }
 

@@ -10,10 +10,10 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
 use project_r_shared::auto_update::{
-    canonical_manifest_path, canonical_sqlite_path, is_aes_key_file,
-    is_newer_build_version, load_existing_manifest, load_manifest_from, mirror_manifest_path,
-    mirror_sqlite_path, resolve_default_source_dirs, scan_auto_update_manifest, write_manifest_to,
-    AutoAsset, AutoUpdateManifest,
+    canonical_manifest_path, canonical_sqlite_path, is_aes_key_file, is_newer_build_version,
+    load_existing_manifest, load_manifest_from, mirror_manifest_path, mirror_sqlite_path,
+    resolve_default_source_dirs, scan_auto_update_manifest, write_manifest_to, AutoAsset,
+    AutoUpdateManifest,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -24,7 +24,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const ALL_CATEGORIES: [&str; 9] = [
+#[allow(dead_code)]
+const ALL_CATEGORIES: [&str; 9] = [
     "cosmetics",
     "passes",
     "storefront",
@@ -167,6 +168,7 @@ pub fn load_latest_from_sqlite(path: &Path) -> Option<AutoUpdateManifest> {
 }
 
 /// Query indexed assets by category (optionally filtering id/name/kind).
+#[allow(dead_code)]
 pub fn query_sqlite_assets(
     path: &Path,
     build_version: &str,
@@ -184,16 +186,24 @@ pub fn query_sqlite_assets(
         )
         .map_err(|e| format!("SQLite prepare failed: {e}"))?;
     let rows = stmt
-        .query_map(params![build_version, category, filter.trim().to_ascii_lowercase(), like], |row| {
-            Ok(AutoAsset {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                kind: row.get(2)?,
-                template_id: row.get(3)?,
-                path: row.get(4)?,
-                source: row.get(5)?,
-            })
-        })
+        .query_map(
+            params![
+                build_version,
+                category,
+                filter.trim().to_ascii_lowercase(),
+                like
+            ],
+            |row| {
+                Ok(AutoAsset {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    kind: row.get(2)?,
+                    template_id: row.get(3)?,
+                    path: row.get(4)?,
+                    source: row.get(5)?,
+                })
+            },
+        )
         .map_err(|e| format!("SQLite query failed: {e}"))?;
     let mut out = Vec::new();
     for row in rows {
@@ -343,7 +353,10 @@ fn collect_watch_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
-            if matches!(name.as_str(), ".git" | "node_modules" | "target" | "__pycache__") {
+            if matches!(
+                name.as_str(),
+                ".git" | "node_modules" | "target" | "__pycache__"
+            ) {
                 continue;
             }
             collect_watch_files(&path, depth + 1, out);
@@ -502,7 +515,12 @@ pub async fn post_scan(
 ) -> Response {
     let req = body.map(|b| b.0).unwrap_or_default();
     let mut extra_dirs: Vec<PathBuf> = Vec::new();
-    if let Some(folder) = req.build_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(folder) = req
+        .build_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let path = PathBuf::from(folder);
         if !path.exists() {
             return api_error(
@@ -584,33 +602,45 @@ pub async fn get_cosmetics_catalog(State(state): State<Arc<AppState>>) -> Respon
     if let Ok(cache) = state.catalog_cache.read() {
         if let Some((key, bytes)) = cache.as_ref() {
             if key == &fingerprint {
-                return (StatusCode::OK, [(header::CONTENT_TYPE, "application/json")], bytes.clone())
+                return (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    bytes.clone(),
+                )
                     .into_response();
             }
         }
     }
     let mut seen: HashSet<String> = HashSet::new();
     let mut items: Vec<Value> = Vec::new();
-    let mut push_item = |template_id: &str, id: &str, name: &str, kind: &str, path: &str, source: &str| {
-        if !seen.insert(template_id.to_string()) {
-            return;
-        }
-        items.push(json!({
-            "templateId": template_id,
-            "id": id,
-            "name": name,
-            "kind": kind,
-            "path": path,
-            "source": source,
-        }));
-    };
+    let mut push_item =
+        |template_id: &str, id: &str, name: &str, kind: &str, path: &str, source: &str| {
+            if !seen.insert(template_id.to_string()) {
+                return;
+            }
+            items.push(json!({
+                "templateId": template_id,
+                "id": id,
+                "name": name,
+                "kind": kind,
+                "path": path,
+                "source": source,
+            }));
+        };
 
     for asset in &manifest.cosmetics {
         let template = asset
             .template_id
             .clone()
             .unwrap_or_else(|| format!("AthenaCharacter:{}", asset.id));
-        push_item(&template, &asset.id, &asset.name, &asset.kind, &asset.path, &asset.source);
+        push_item(
+            &template,
+            &asset.id,
+            &asset.name,
+            &asset.kind,
+            &asset.path,
+            &asset.source,
+        );
     }
     for seed in crate::catalog::preseeded_cosmetic_catalog() {
         let (namespace, id) = seed
@@ -618,7 +648,7 @@ pub async fn get_cosmetics_catalog(State(state): State<Arc<AppState>>) -> Respon
             .split_once(':')
             .map(|(ns, id)| (ns.to_string(), id.to_string()))
             .unwrap_or_else(|| ("AthenaCharacter".to_string(), seed.template_id.to_string()));
-        push_item(&seed.template_id, &id, &id, &namespace, "", "builtin");
+        push_item(seed.template_id, &id, &id, &namespace, "", "builtin");
     }
     let manifest_items = manifest.cosmetics.len();
     let body = json!({
@@ -632,11 +662,17 @@ pub async fn get_cosmetics_catalog(State(state): State<Arc<AppState>>) -> Respon
         "passes": manifest.passes,
         "storefront": manifest.storefront,
     });
-    let bytes = axum::body::Bytes::from(serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec()));
+    let bytes =
+        axum::body::Bytes::from(serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec()));
     if let Ok(mut cache) = state.catalog_cache.write() {
         *cache = Some((fingerprint, bytes.clone()));
     }
-    (StatusCode::OK, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        bytes,
+    )
+        .into_response()
 }
 
 /// Helper for other backend modules: active build version (state -> manifest -> config).
@@ -659,9 +695,8 @@ pub fn active_build_version(state: &AppState) -> String {
 }
 
 /// Helper for other modules: category lookup from the in-memory manifest.
-pub fn manifest_assets(
-    manifest: &AutoUpdateManifest,
-) -> BTreeMap<&'static str, &Vec<AutoAsset>> {
+#[allow(dead_code)]
+pub fn manifest_assets(manifest: &AutoUpdateManifest) -> BTreeMap<&'static str, &Vec<AutoAsset>> {
     let mut map = BTreeMap::new();
     map.insert("cosmetics", &manifest.cosmetics);
     map.insert("passes", &manifest.passes);
@@ -680,7 +715,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("projectr_autoupdate_{tag}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_autoupdate_{tag}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -691,15 +727,36 @@ mod tests {
         let root = temp_dir("roundtrip");
         let paks = root.join("Paks");
         fs::create_dir_all(&paks).unwrap();
-        fs::write(paks.join("pakchunk0.pak"), b"CID_321_TestHero\0WID_TestRifle\0").unwrap();
-        fs::write(root.join("aes_keys.json"), r#"{"k":"00112233445566778899aabbccddeeff"}"#).unwrap();
+        fs::write(
+            paks.join("pakchunk0.pak"),
+            b"CID_321_TestHero\0WID_TestRifle\0",
+        )
+        .unwrap();
+        fs::write(
+            root.join("aes_keys.json"),
+            r#"{"k":"00112233445566778899aabbccddeeff"}"#,
+        )
+        .unwrap();
         let db_dir = root.join("ProjectR_Data");
         let manifest_path = root.join("data").join("auto_update_manifest.json");
 
-        let manifest = scan_and_persist("46.00", &[root.clone()], db_dir.to_str().unwrap(), Some(&manifest_path)).unwrap();
+        let manifest = scan_and_persist(
+            "46.00",
+            std::slice::from_ref(&root),
+            db_dir.to_str().unwrap(),
+            Some(&manifest_path),
+        )
+        .unwrap();
         assert_eq!(manifest.build_version, "46.00");
-        assert!(manifest.cosmetics.iter().any(|a| a.id == "CID_321_TestHero"));
-        assert!(manifest.gameplay.weapons.iter().any(|a| a.id == "WID_TestRifle"));
+        assert!(manifest
+            .cosmetics
+            .iter()
+            .any(|a| a.id == "CID_321_TestHero"));
+        assert!(manifest
+            .gameplay
+            .weapons
+            .iter()
+            .any(|a| a.id == "WID_TestRifle"));
         assert!(manifest_path.is_file());
         let sqlite = root.join("data").join("auto_update_index.sqlite");
         assert!(sqlite.is_file());
@@ -708,7 +765,12 @@ mod tests {
         let rows = query_sqlite_assets(&sqlite, "46.00", "cosmetics", "321").unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "CID_321_TestHero");
-        assert!(query_sqlite_assets(&sqlite, "46.00", "weapons", "rifle").unwrap().len() == 1);
+        assert!(
+            query_sqlite_assets(&sqlite, "46.00", "weapons", "rifle")
+                .unwrap()
+                .len()
+                == 1
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -751,14 +813,44 @@ mod tests {
     fn sqlite_index_keeps_versioned_rows() {
         let dir = temp_dir("versions");
         let sqlite = dir.join("auto_update_index.sqlite");
-        let mut m1 = AutoUpdateManifest { build_version: "44.10".to_string(), ..Default::default() };
-        m1.cosmetics.push(AutoAsset { id: "CID_1".into(), name: "CID_1".into(), kind: "AthenaCharacter".into(), template_id: Some("AthenaCharacter:CID_1".into()), path: "a.pak".into(), source: "filename".into() });
+        let mut m1 = AutoUpdateManifest {
+            build_version: "44.10".to_string(),
+            ..Default::default()
+        };
+        m1.cosmetics.push(AutoAsset {
+            id: "CID_1".into(),
+            name: "CID_1".into(),
+            kind: "AthenaCharacter".into(),
+            template_id: Some("AthenaCharacter:CID_1".into()),
+            path: "a.pak".into(),
+            source: "filename".into(),
+        });
         persist_sqlite(&sqlite, &m1).unwrap();
-        let mut m2 = AutoUpdateManifest { build_version: "45.00".to_string(), ..Default::default() };
-        m2.cosmetics.push(AutoAsset { id: "CID_2".into(), name: "CID_2".into(), kind: "AthenaCharacter".into(), template_id: Some("AthenaCharacter:CID_2".into()), path: "b.pak".into(), source: "filename".into() });
+        let mut m2 = AutoUpdateManifest {
+            build_version: "45.00".to_string(),
+            ..Default::default()
+        };
+        m2.cosmetics.push(AutoAsset {
+            id: "CID_2".into(),
+            name: "CID_2".into(),
+            kind: "AthenaCharacter".into(),
+            template_id: Some("AthenaCharacter:CID_2".into()),
+            path: "b.pak".into(),
+            source: "filename".into(),
+        });
         persist_sqlite(&sqlite, &m2).unwrap();
-        assert_eq!(query_sqlite_assets(&sqlite, "44.10", "cosmetics", "").unwrap().len(), 1);
-        assert_eq!(query_sqlite_assets(&sqlite, "45.00", "cosmetics", "").unwrap().len(), 1);
+        assert_eq!(
+            query_sqlite_assets(&sqlite, "44.10", "cosmetics", "")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            query_sqlite_assets(&sqlite, "45.00", "cosmetics", "")
+                .unwrap()
+                .len(),
+            1
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

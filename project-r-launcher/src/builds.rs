@@ -68,7 +68,8 @@ pub fn detect_version_from_name(name: &str) -> Option<String> {
     // 1. OT tokens: OT1, OT6.5, OT11.
     let mut i = 0usize;
     while i + 2 <= bytes.len() {
-        if (bytes[i] == b'o' || bytes[i] == b'O') && (bytes[i + 1] == b't' || bytes[i + 1] == b'T') {
+        if (bytes[i] == b'o' || bytes[i] == b'O') && (bytes[i + 1] == b't' || bytes[i + 1] == b'T')
+        {
             let start = i;
             let mut j = i + 2;
             let mut seen_dot = false;
@@ -76,7 +77,11 @@ pub fn detect_version_from_name(name: &str) -> Option<String> {
                 let c = bytes[j];
                 if c.is_ascii_digit() {
                     j += 1;
-                } else if c == b'.' && !seen_dot && j + 1 < bytes.len() && bytes[j + 1].is_ascii_digit() {
+                } else if c == b'.'
+                    && !seen_dot
+                    && j + 1 < bytes.len()
+                    && bytes[j + 1].is_ascii_digit()
+                {
                     seen_dot = true;
                     j += 1;
                 } else {
@@ -103,7 +108,11 @@ pub fn detect_version_from_name(name: &str) -> Option<String> {
                 let c = bytes[j];
                 if c.is_ascii_digit() {
                     j += 1;
-                } else if c == b'.' && dots < 2 && j + 1 < bytes.len() && bytes[j + 1].is_ascii_digit() {
+                } else if c == b'.'
+                    && dots < 2
+                    && j + 1 < bytes.len()
+                    && bytes[j + 1].is_ascii_digit()
+                {
                     dots += 1;
                     j += 1;
                 } else {
@@ -139,7 +148,9 @@ fn normalize_known_preset(version: &str) -> String {
     let presets = supported_season_presets();
     let mut candidates = vec![version.to_string()];
     // "3.5" matches the preset written as "3.50".
-    if version.matches('.').count() == 1 && version.split('.').nth(1).map(|p| p.len()).unwrap_or(0) == 1 {
+    if version.matches('.').count() == 1
+        && version.split('.').nth(1).map(|p| p.len()).unwrap_or(0) == 1
+    {
         candidates.push(format!("{version}0"));
     }
     for candidate in candidates {
@@ -165,7 +176,10 @@ fn detect_for_path(path: &Path) -> Option<DetectedBuild> {
     if !is_fortnite_build_dir(path) {
         return None;
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let version = detect_version_from_folder(path)
         .or_else(|| detect_version_from_name(&name))
         .filter(|v| is_supported_build_version(v))?;
@@ -184,7 +198,9 @@ pub fn scan_build_folders(roots: &[PathBuf]) -> Vec<DetectedBuild> {
     let mut seen_roots: HashSet<PathBuf> = HashSet::new();
     let mut candidates: Vec<PathBuf> = Vec::new();
     for root in all_roots {
-        let Ok(canon) = fs::canonicalize(&root) else { continue };
+        let Ok(canon) = fs::canonicalize(&root) else {
+            continue;
+        };
         if !seen_roots.insert(canon.clone()) || !canon.is_dir() {
             continue;
         }
@@ -250,11 +266,26 @@ mod tests {
 
     #[test]
     fn version_from_folder_names() {
-        assert_eq!(detect_version_from_name("Fortnite_44.10").as_deref(), Some("44.10"));
-        assert_eq!(detect_version_from_name("Fortnite OT6.5").as_deref(), Some("OT6.5"));
-        assert_eq!(detect_version_from_name("Backport_v12.61-Release").as_deref(), Some("12.61"));
-        assert_eq!(detect_version_from_name("Fortnite_3.5_Ch1S3").as_deref(), Some("3.50"));
-        assert_eq!(detect_version_from_name("Fortnite_OT11_Alpha"), Some("OT11".to_string()));
+        assert_eq!(
+            detect_version_from_name("Fortnite_44.10").as_deref(),
+            Some("44.10")
+        );
+        assert_eq!(
+            detect_version_from_name("Fortnite OT6.5").as_deref(),
+            Some("OT6.5")
+        );
+        assert_eq!(
+            detect_version_from_name("Backport_v12.61-Release").as_deref(),
+            Some("12.61")
+        );
+        assert_eq!(
+            detect_version_from_name("Fortnite_3.5_Ch1S3").as_deref(),
+            Some("3.50")
+        );
+        assert_eq!(
+            detect_version_from_name("Fortnite_OT11_Alpha"),
+            Some("OT11".to_string())
+        );
         assert_eq!(detect_version_from_name("random_folder"), None);
         // Outside the supported range.
         assert_eq!(detect_version_from_name("Fortnite_99.99"), None);
@@ -272,7 +303,7 @@ mod tests {
         // Version-less build folder must be skipped.
         make_build(&games.join("MysteryBuild"), true);
 
-        let found = scan_build_folders(&[games.clone()]);
+        let found = scan_build_folders(std::slice::from_ref(&games));
         let by_name = |name: &str| found.iter().find(|b| b.path.ends_with(name));
         let v44 = by_name("Fortnite_44.10").expect("44.10 build must be detected");
         assert_eq!(v44.version, "44.10");

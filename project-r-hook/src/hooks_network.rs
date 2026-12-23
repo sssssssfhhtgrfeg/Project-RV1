@@ -23,17 +23,29 @@ fn configured_port(env_name: &str, pick: impl Fn(&ProjectRConfig) -> u16, fallba
     }
     let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
     let port = pick(&cfg);
-    if port != 0 { port } else { fallback }
+    if port != 0 {
+        port
+    } else {
+        fallback
+    }
 }
 
 pub fn backend_http_port() -> u16 {
     static PORT: OnceLock<u16> = OnceLock::new();
-    *PORT.get_or_init(|| configured_port(HTTP_PORT_ENV, |c| c.network.http_eos_port, DEFAULT_HTTP_PORT))
+    *PORT.get_or_init(|| {
+        configured_port(
+            HTTP_PORT_ENV,
+            |c| c.network.http_eos_port,
+            DEFAULT_HTTP_PORT,
+        )
+    })
 }
 
 pub fn backend_xmpp_port() -> u16 {
     static PORT: OnceLock<u16> = OnceLock::new();
-    *PORT.get_or_init(|| configured_port(XMPP_PORT_ENV, |c| c.network.xmpp_ws_port, DEFAULT_XMPP_PORT))
+    *PORT.get_or_init(|| {
+        configured_port(XMPP_PORT_ENV, |c| c.network.xmpp_ws_port, DEFAULT_XMPP_PORT)
+    })
 }
 
 /// True for hosts that must be sent to the local offline backend:
@@ -105,14 +117,21 @@ pub fn rewrite_epic_url_with_ports(url: &str, http_port: u16, xmpp_port: u16) ->
         path_and_query.insert(0, '/');
     }
     let lower = trimmed.to_ascii_lowercase();
-    let is_xmpp = lower.starts_with("ws://")
-        || lower.starts_with("wss://")
-        || host.contains("xmpp");
+    let is_xmpp =
+        lower.starts_with("ws://") || lower.starts_with("wss://") || host.contains("xmpp");
     if is_xmpp {
-        let port = if xmpp_port == 0 { DEFAULT_XMPP_PORT } else { xmpp_port };
+        let port = if xmpp_port == 0 {
+            DEFAULT_XMPP_PORT
+        } else {
+            xmpp_port
+        };
         Some(format!("ws://127.0.0.1:{port}{path_and_query}"))
     } else {
-        let port = if http_port == 0 { DEFAULT_HTTP_PORT } else { http_port };
+        let port = if http_port == 0 {
+            DEFAULT_HTTP_PORT
+        } else {
+            http_port
+        };
         Some(format!("http://127.0.0.1:{port}{path_and_query}"))
     }
 }
@@ -126,7 +145,11 @@ pub fn rewrite_epic_url(url: &str) -> Option<String> {
 pub fn backend_port_for_host(host: &str, http_port: u16, xmpp_port: u16) -> u16 {
     let lower = host.to_ascii_lowercase();
     if lower.contains("xmpp") {
-        if xmpp_port == 0 { DEFAULT_XMPP_PORT } else { xmpp_port }
+        if xmpp_port == 0 {
+            DEFAULT_XMPP_PORT
+        } else {
+            xmpp_port
+        }
     } else if http_port == 0 {
         DEFAULT_HTTP_PORT
     } else {
@@ -158,8 +181,7 @@ pub mod win {
 
     type CurlEasySetoptFn = unsafe extern "C" fn(*mut c_void, c_int, *const c_void) -> c_int;
     type SslCtxSetVerifyFn = unsafe extern "C" fn(*mut c_void, c_int, *const c_void);
-    type WinHttpConnectFn =
-        unsafe extern "system" fn(*mut c_void, PCWSTR, u16, u32) -> *mut c_void;
+    type WinHttpConnectFn = unsafe extern "system" fn(*mut c_void, PCWSTR, u16, u32) -> *mut c_void;
     type WinHttpOpenRequestFn = unsafe extern "system" fn(
         *mut c_void,
         PCWSTR,
@@ -231,7 +253,10 @@ pub mod win {
         }
     }
 
-    pub unsafe fn pattern_scan_module(module: HMODULE, pattern: &[Option<u8>]) -> Option<*const u8> {
+    pub unsafe fn pattern_scan_module(
+        module: HMODULE,
+        pattern: &[Option<u8>],
+    ) -> Option<*const u8> {
         let base = module.0 as *const u8;
         if base.is_null() {
             return None;
@@ -314,7 +339,10 @@ pub mod win {
         let host = wide_to_string(server_name).to_ascii_lowercase();
         if super::is_redirect_host(&host) {
             let port = backend_port_for_host(&host, backend_http_port(), backend_xmpp_port());
-            let loopback: Vec<u16> = "127.0.0.1".encode_utf16().chain(std::iter::once(0)).collect();
+            let loopback: Vec<u16> = "127.0.0.1"
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
             let conn = detour.call(hsession, PCWSTR(loopback.as_ptr()), port, reserved);
             track_redirected_conn(conn);
             return conn;
@@ -337,12 +365,13 @@ pub mod win {
             // it to a path when it points at an Epic host.
             if obj.starts_with("http://") || obj.starts_with("https://") {
                 if let Some(rewritten) = rewrite_epic_url(&obj) {
-                                            if let Some(path) = rewritten
-                            .split_once("://")
-                            .and_then(|(_, r)| r.split_once('/'))
-                            .map(|(_, p)| format!("/{p}"))
-                        {
-                        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+                    if let Some(path) = rewritten
+                        .split_once("://")
+                        .and_then(|(_, r)| r.split_once('/'))
+                        .map(|(_, p)| format!("/{p}"))
+                    {
+                        let wide: Vec<u16> =
+                            path.encode_utf16().chain(std::iter::once(0)).collect();
                         let cleaned_flags = if is_redirected_conn(hconnect) {
                             flags & !WINHTTP_FLAG_SECURE
                         } else {
@@ -421,7 +450,8 @@ pub mod win {
                 }
             }
             if WINHTTP_REQ_HOOK.get().is_none() {
-                if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpOpenRequest\0".as_ptr())) {
+                if let Some(addr) = GetProcAddress(winhttp, PCSTR(b"WinHttpOpenRequest\0".as_ptr()))
+                {
                     let target: WinHttpOpenRequestFn = std::mem::transmute(addr);
                     if let Ok(detour) = GenericDetour::new(target, hooked_winhttp_open_request) {
                         if detour.enable().is_ok() {
@@ -473,10 +503,24 @@ pub mod win {
         if CURL_SETOPT_HOOK.get().is_none() {
             if let Ok(exe_mod) = GetModuleHandleA(PCSTR::null()) {
                 let curl_sig: [Option<u8>; 18] = [
-                    Some(0x89), Some(0x54), Some(0x24), Some(0x10),
-                    Some(0x4C), Some(0x89), Some(0x44), Some(0x24), Some(0x18),
-                    Some(0x4C), Some(0x89), Some(0x4C), Some(0x24), Some(0x20),
-                    Some(0x48), Some(0x83), Some(0xEC), Some(0x28),
+                    Some(0x89),
+                    Some(0x54),
+                    Some(0x24),
+                    Some(0x10),
+                    Some(0x4C),
+                    Some(0x89),
+                    Some(0x44),
+                    Some(0x24),
+                    Some(0x18),
+                    Some(0x4C),
+                    Some(0x89),
+                    Some(0x4C),
+                    Some(0x24),
+                    Some(0x20),
+                    Some(0x48),
+                    Some(0x83),
+                    Some(0xEC),
+                    Some(0x28),
                 ];
                 if let Some(found) = pattern_scan_module(exe_mod, &curl_sig) {
                     let target: CurlEasySetoptFn = std::mem::transmute(found);
@@ -501,15 +545,30 @@ mod tests {
     #[test]
     fn redirects_ol_epicgames_dev_and_akamai_hosts() {
         assert_eq!(
-            rewrite_epic_url_with_ports("https://ol.epicgames.com/fortnite/api/storefront/v2/catalog?x=1", 4001, 4002).as_deref(),
+            rewrite_epic_url_with_ports(
+                "https://ol.epicgames.com/fortnite/api/storefront/v2/catalog?x=1",
+                4001,
+                4002
+            )
+            .as_deref(),
             Some("http://127.0.0.1:4001/fortnite/api/storefront/v2/catalog?x=1")
         );
         assert_eq!(
-            rewrite_epic_url_with_ports("https://api.epicgames.dev/account/v1/accounts", 4001, 4002).as_deref(),
+            rewrite_epic_url_with_ports(
+                "https://api.epicgames.dev/account/v1/accounts",
+                4001,
+                4002
+            )
+            .as_deref(),
             Some("http://127.0.0.1:4001/account/v1/accounts")
         );
         assert_eq!(
-            rewrite_epic_url_with_ports("https://download.akamaized.net/path/file?token=abc", 4001, 4002).as_deref(),
+            rewrite_epic_url_with_ports(
+                "https://download.akamaized.net/path/file?token=abc",
+                4001,
+                4002
+            )
+            .as_deref(),
             Some("http://127.0.0.1:4001/path/file?token=abc")
         );
         assert_eq!(
@@ -525,11 +584,13 @@ mod tests {
     #[test]
     fn redirects_xmpp_to_websocket_port() {
         assert_eq!(
-            rewrite_epic_url_with_ports("wss://xmpp.ol.epicgames.com:443/xmpp", 4001, 4002).as_deref(),
+            rewrite_epic_url_with_ports("wss://xmpp.ol.epicgames.com:443/xmpp", 4001, 4002)
+                .as_deref(),
             Some("ws://127.0.0.1:4002/xmpp")
         );
         assert_eq!(
-            rewrite_epic_url_with_ports("wss://ol.epicgames.com/xmpp?token=t", 4001, 4002).as_deref(),
+            rewrite_epic_url_with_ports("wss://ol.epicgames.com/xmpp?token=t", 4001, 4002)
+                .as_deref(),
             Some("ws://127.0.0.1:4002/xmpp?token=t")
         );
     }
@@ -537,7 +598,9 @@ mod tests {
     #[test]
     fn leaves_unrelated_hosts_alone() {
         assert!(rewrite_epic_url_with_ports("https://example.com/api", 4001, 4002).is_none());
-        assert!(rewrite_epic_url_with_ports("https://evil-epicgames.com/api", 4001, 4002).is_none());
+        assert!(
+            rewrite_epic_url_with_ports("https://evil-epicgames.com/api", 4001, 4002).is_none()
+        );
         assert!(rewrite_epic_url_with_ports("https://cdn.example.net/file", 4001, 4002).is_none());
         assert!(rewrite_epic_url_with_ports("not a url", 4001, 4002).is_none());
     }
@@ -555,8 +618,14 @@ mod tests {
 
     #[test]
     fn port_selection_prefers_xmpp_for_xmpp_hosts() {
-        assert_eq!(backend_port_for_host("xmpp.ol.epicgames.com", 4001, 4002), 4002);
+        assert_eq!(
+            backend_port_for_host("xmpp.ol.epicgames.com", 4001, 4002),
+            4002
+        );
         assert_eq!(backend_port_for_host("ol.epicgames.com", 4001, 4002), 4001);
-        assert_eq!(backend_port_for_host("ol.epicgames.com", 0, 0), DEFAULT_HTTP_PORT);
+        assert_eq!(
+            backend_port_for_host("ol.epicgames.com", 0, 0),
+            DEFAULT_HTTP_PORT
+        );
     }
 }

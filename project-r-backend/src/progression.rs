@@ -174,9 +174,11 @@ pub fn load_online_profile(
 
 pub fn save_online_profile(state: &AppState, profile: &OnlineProfile) -> Result<(), String> {
     let raw = serde_json::to_string(profile).map_err(|e| e.to_string())?;
-    state
-        .registry
-        .kv_put(KvTable::OnlineProfiles, &online_key(&profile.account_id), &raw)
+    state.registry.kv_put(
+        KvTable::OnlineProfiles,
+        &online_key(&profile.account_id),
+        &raw,
+    )
 }
 
 /// Build the online profile from a committed vault snapshot when no separate
@@ -200,6 +202,7 @@ pub fn online_profile_from_vault(vault: &AccountVault) -> OnlineProfile {
 
 /// Append a server-authoritative reward commit to the online profile. This is
 /// called only after the reward request passed HMAC verification.
+#[allow(clippy::too_many_arguments)]
 pub fn record_online_reward(
     state: &AppState,
     account_id: &str,
@@ -323,8 +326,11 @@ pub async fn put_offline_override(
     }
     if let Some(level) = input.battle_pass_level_override {
         if !(1..=200).contains(&level) {
-            return api_error(StatusCode::BAD_REQUEST, "battlePassLevelOverride must be 1-200.")
-                .into_response();
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "battlePassLevelOverride must be 1-200.",
+            )
+            .into_response();
         }
     }
     if input
@@ -377,6 +383,7 @@ pub async fn delete_offline_override(
 }
 
 /// Response helper used by admin tooling.
+#[allow(dead_code)]
 pub fn separation_summary() -> Value {
     json!({
         "offlineTable": "offline_profiles",

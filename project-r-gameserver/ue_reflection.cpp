@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <unordered_set>
@@ -61,6 +62,26 @@ void AppendUtf8(std::string& out, uint32_t cp) {
         out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
         out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
     }
+}
+
+// SEH-guarded byte copy. The caller still does a VirtualQuery page check;
+// __try/__except closes the race where a page is unmapped between the check
+// and the copy. Kept free of C++ objects so MSVC does not need /EHa.
+bool GuardedMemoryCopy(void* dst, const void* src, size_t size) {
+#if defined(_MSC_VER) && !defined(PROJECTR_SYNTAX_CHECK)
+    __try {
+        std::memcpy(dst, src, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+#else
+    if (reinterpret_cast<uintptr_t>(dst) < 0x10000 || reinterpret_cast<uintptr_t>(src) < 0x10000) {
+        return false;
+    }
+    std::memcpy(dst, src, size);
+    return true;
+#endif
 }
 
 } // namespace
@@ -140,7 +161,7 @@ bool ReflectionResolver::IsReadable(const void* ptr, size_t size) const {
     if (!ptr || address > kMaxReasonablePointer || size == 0) return false;
     if (address + size < address) return false;
 #ifdef PROJECTR_SYNTAX_CHECK
-    return true; // stub harness for offline syntax checks
+    return address >= 0x10000; // stub harness for offline syntax checks
 #else
     MEMORY_BASIC_INFORMATION mbi{};
     uintptr_t cursor = address;
@@ -160,12 +181,41 @@ bool ReflectionResolver::IsReadable(const void* ptr, size_t size) const {
 #endif
 }
 
+bool ReflectionResolver::IsExecutable(const void* ptr, size_t size) const {
+#ifdef PROJECTR_SYNTAX_CHECK
+    (void)ptr;
+    (void)size;
+    return true;
+#else
+    const uintptr_t address = reinterpret_cast<uintptr_t>(ptr);
+    if (!ptr || address > kMaxReasonablePointer || size == 0) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(ptr, &mbi, sizeof(mbi)) == 0) return false;
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD) != 0) return false;
+    const DWORD protect = mbi.Protect & 0xFF;
+    return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ ||
+           protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY;
+#endif
+}
+
+bool ReflectionResolver::ReadBytes(const void* ptr, void* out, size_t size) const {
+    if (!ptr || !out || size == 0) return false;
+    if (!IsReadable(ptr, size)) return false;
+    return GuardedMemoryCopy(out, ptr, size);
+}
+
+bool ReflectionResolver::WriteBytes(void* ptr, const void* in, size_t size) const {
+    if (!ptr || !in || size == 0) return false;
+    if (!IsWritable(ptr, size)) return false;
+    return GuardedMemoryCopy(ptr, in, size);
+}
+
 bool ReflectionResolver::IsWritable(const void* ptr, size_t size) const {
     const uintptr_t address = reinterpret_cast<uintptr_t>(ptr);
     if (!ptr || address > kMaxReasonablePointer || size == 0) return false;
     if (address + size < address) return false;
 #ifdef PROJECTR_SYNTAX_CHECK
-    return true; // stub harness for offline syntax checks
+    return address >= 0x10000; // stub harness for offline syntax checks
 #else
     MEMORY_BASIC_INFORMATION mbi{};
     uintptr_t cursor = address;
@@ -200,7 +250,8 @@ ReflectionResolver& ReflectionResolver::Instance() {
 
 uintptr_t ReflectionResolver::ResolveRipRelative(uintptr_t instr_addr, int disp_offset, int instr_len) {
     if (!instr_addr) return 0;
-    const int32_t disp = *reinterpret_cast<const int32_t*>(instr_addr + disp_offset);
+    int32_t disp = 0;
+    if (!Read(reinterpret_cast<const void*>(instr_addr + disp_offset), disp)) return 0;
     return static_cast<uintptr_t>(static_cast<int64_t>(instr_addr + instr_len) + static_cast<int64_t>(disp));
 }
 
@@ -253,6 +304,7 @@ bool ReflectionResolver::IsObjectPointerPlausible(const UObject* obj) const {
     const uintptr_t addr = reinterpret_cast<uintptr_t>(obj);
     if (addr < 0x10000 || (addr & 0x7) != 0) return false;
     if (!IsReadable(obj, sizeof(UObject))) return false;
+    if (obj->InternalIndex < 0 || obj->InternalIndex > 50'000'000) return false;
     const uintptr_t vtable = reinterpret_cast<uintptr_t>(obj->VTable);
     if (vtable < ImageBase_ || vtable >= ImageBase_ + ImageSize_) return false;
     const uintptr_t cls = reinterpret_cast<uintptr_t>(obj->ClassPrivate);
@@ -348,54 +400,61 @@ bool ReflectionResolver::ProbeNamePool(uintptr_t addr) {
 }
 
 bool ReflectionResolver::ProbeObjectArray(uintptr_t addr) {
-    if (!IsReadable(reinterpret_cast<const void*>(addr), 0x40)) return false;
-    for (uint32_t offset : {0u, 0x10u}) {
-        const uintptr_t base = addr + offset;
-        // Chunked layout: FUObjectItem** Objects; int32 MaxElements; int32 NumElements; int32 MaxChunks; int32 NumChunks
-        {
-            uintptr_t chunks = 0;
-            int32_t max_elements = 0, num_elements = 0, max_chunks = 0, num_chunks = 0;
-            if (Read(reinterpret_cast<const void*>(base + 0x00), chunks) && chunks > 0x10000 &&
-                Read(reinterpret_cast<const void*>(base + 0x10), max_elements) &&
-                Read(reinterpret_cast<const void*>(base + 0x14), num_elements) &&
-                Read(reinterpret_cast<const void*>(base + 0x18), max_chunks) &&
-                Read(reinterpret_cast<const void*>(base + 0x1C), num_chunks)) {
-                if (max_elements >= 1000 && max_elements <= 50'000'000 && num_elements > 0 &&
-                    num_elements <= max_elements && num_chunks >= 1 && num_chunks <= 512 &&
-                    max_chunks >= num_chunks && max_chunks <= 4096 &&
-                    IsReadable(reinterpret_cast<const void*>(chunks), static_cast<size_t>(num_chunks) * 8)) {
-                    uintptr_t chunk0 = 0;
-                    if (Read(reinterpret_cast<const void*>(chunks), chunk0) && chunk0 &&
-                        IsReadable(reinterpret_cast<const void*>(chunk0), sizeof(FUObjectItem))) {
-                        UObject* obj0 = nullptr;
-                        Read(reinterpret_cast<const void*>(chunk0), obj0);
-                        if (IsObjectPointerPlausible(obj0)) {
-                            ObjectLayout_ = EObjectArrayLayout::Chunked64k;
-                            ObjectArrayOffset_ = offset;
-                            return true;
-                        }
-                    }
-                }
-            }
+    if (!IsReadable(reinterpret_cast<const void*>(addr), 0x48)) return false;
+    auto plausible_first = [&](uintptr_t items_or_chunk, bool chunked, int32_t num_elements) {
+        if (chunked) {
+            const int32_t chunks_needed = (num_elements + kChunkSize - 1) / kChunkSize;
+            if (chunks_needed < 1 || chunks_needed > 512) return false;
+            if (!IsReadable(reinterpret_cast<const void*>(items_or_chunk), static_cast<size_t>(chunks_needed) * 8)) return false;
+        } else if (!IsReadable(reinterpret_cast<const void*>(items_or_chunk), sizeof(FUObjectItem) * 2)) {
+            return false;
         }
-        // Legacy contiguous layout: FUObjectItem* Objects; int32 MaxElements; int32 NumElements
+        uintptr_t chunk = 0;
+        if (!Read(reinterpret_cast<const void*>(items_or_chunk), chunk) || !chunk) return false;
+        if (chunked && !IsReadable(reinterpret_cast<const void*>(chunk), sizeof(FUObjectItem) * 2)) return false;
+        const uintptr_t first_item = chunked ? chunk : items_or_chunk;
+        UObject* obj0 = nullptr;
+        UObject* obj1 = nullptr;
+        if (!Read(reinterpret_cast<const void*>(first_item), obj0) || !IsObjectPointerPlausible(obj0)) return false;
+        if (!Read(reinterpret_cast<const void*>(first_item + sizeof(FUObjectItem)), obj1) ||
+            !IsObjectPointerPlausible(obj1)) return false;
+        // Real object slots at the start of the array have small internal indexes.
+        if (obj0->InternalIndex > 4096 || obj1->InternalIndex > 4096) return false;
+        return true;
+    };
+    for (uint32_t offset : {0x10u, 0x0u}) {
+        const uintptr_t base = addr + offset;
+        // UE4.25+/UE5 FChunkedFixedUObjectArray: Objects, MaxElements(+0x08),
+        // NumElements(+0x0C), MaxChunks(+0x10), NumChunks(+0x14).
+        for (uint32_t num_off : {0x0Cu, 0x14u}) {
+            const uint32_t max_off = (num_off == 0x0Cu) ? 0x08u : 0x10u;
+            uintptr_t ptr = 0;
+            int32_t max_elements = 0, num_elements = 0;
+            if (!Read(reinterpret_cast<const void*>(base), ptr) || ptr <= 0x10000) continue;
+            if (!Read(reinterpret_cast<const void*>(base + max_off), max_elements) ||
+                !Read(reinterpret_cast<const void*>(base + num_off), num_elements)) continue;
+            if (max_elements < 1000 || max_elements > 50'000'000 || num_elements <= 0 ||
+                num_elements > max_elements) continue;
+            if (!plausible_first(ptr, true, num_elements)) continue;
+            ObjectLayout_ = EObjectArrayLayout::Chunked64k;
+            ObjectArrayOffset_ = offset;
+            ObjectCountOffset_ = static_cast<uint8_t>(num_off);
+            return true;
+        }
+        // Legacy contiguous layout (UE4 <= 4.24): FUObjectItem* Objects;
+        // int32 MaxElements; int32 NumElements.
         {
             uintptr_t items = 0;
             int32_t max_elements = 0, num_elements = 0;
-            if (Read(reinterpret_cast<const void*>(base + 0x00), items) && items > 0x10000 &&
+            if (Read(reinterpret_cast<const void*>(base), items) && items > 0x10000 &&
                 Read(reinterpret_cast<const void*>(base + 0x08), max_elements) &&
-                Read(reinterpret_cast<const void*>(base + 0x0C), num_elements)) {
-                if (max_elements >= 1000 && max_elements <= 50'000'000 && num_elements > 0 &&
-                    num_elements <= max_elements &&
-                    IsReadable(reinterpret_cast<const void*>(items), sizeof(FUObjectItem))) {
-                    UObject* obj0 = nullptr;
-                    Read(reinterpret_cast<const void*>(items), obj0);
-                    if (IsObjectPointerPlausible(obj0)) {
-                        ObjectLayout_ = EObjectArrayLayout::LegacyContiguous;
-                        ObjectArrayOffset_ = offset;
-                        return true;
-                    }
-                }
+                Read(reinterpret_cast<const void*>(base + 0x0C), num_elements) &&
+                max_elements >= 1000 && max_elements <= 50'000'000 && num_elements > 0 &&
+                num_elements <= max_elements && plausible_first(items, false, num_elements)) {
+                ObjectLayout_ = EObjectArrayLayout::LegacyContiguous;
+                ObjectArrayOffset_ = offset;
+                ObjectCountOffset_ = 0x0C;
+                return true;
             }
         }
     }
@@ -404,12 +463,16 @@ bool ReflectionResolver::ProbeObjectArray(uintptr_t addr) {
 
 bool ReflectionResolver::ProbeProcessEvent(uintptr_t addr) {
     if (!addr) return false;
-    if (!IsReadable(reinterpret_cast<const void*>(addr), 3)) return false;
-    // ProcessEvent starts with a prologue that pushes registers (40 55 56 57 or 48 89 5C 24 ...).
-    const uint8_t* code = reinterpret_cast<const uint8_t*>(addr);
+    uint8_t code[16]{};
+    if (!IsExecutable(reinterpret_cast<const void*>(addr), sizeof(code))) return false;
+    if (!ReadBytes(reinterpret_cast<const void*>(addr), code, sizeof(code))) return false;
+    // ProcessEvent prologues across UE4.16-UE5.5: register pushes or the
+    // mov [rsp+..]/mov rax,rsp frame setup used by newer builds.
     const bool push_prologue = code[0] == 0x40 && code[1] == 0x55 && code[2] == 0x56;
     const bool mov_prologue = code[0] == 0x48 && code[1] == 0x89 && code[2] == 0x5C;
-    return push_prologue || mov_prologue;
+    const bool mov_rax_prologue = code[0] == 0x48 && code[1] == 0x8B && code[2] == 0xC4;
+    const bool mov_rbx_prologue = code[0] == 0x4C && code[1] == 0x8B && code[2] == 0xDC;
+    return push_prologue || mov_prologue || mov_rax_prologue || mov_rbx_prologue;
 }
 
 bool ReflectionResolver::ProbeVersionFamily() {
@@ -439,6 +502,7 @@ bool ReflectionResolver::InitializeRuntime() {
     ObjectLayout_ = EObjectArrayLayout::Unknown;
     NameLayout_ = ENamePoolLayout::Unknown;
     ObjectArrayOffset_ = 0;
+    ObjectCountOffset_ = 0x0C;
     {
         std::lock_guard<std::mutex> lock(g_cache_mutex);
         NameCache_.clear();
@@ -507,15 +571,26 @@ bool ReflectionResolver::InitializeRuntime() {
     const char* process_event_patterns[] = {
         "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC", // UE4.25+ / UE5 push prologue
         "40 55 56 57 41 54 41 55 41 56 41 57 48 83 EC",
-        "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 41 56 41 57 48 83 EC", // UE5.4+ mov prologue
+        "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 41 56 41 57 48 83 EC", // UE4.27/UE5 mov prologue
+        "48 8B C4 48 89 58 08 48 89 70 10 48 89 78 18 55 41 54 41 55", // UE5.3+ frame prologue
+        "4C 8B DC 49 89 5B 08 49 89 6B 10 49 89 73 18", // UE5.4+ rbx frame prologue
         "40 55 56 41 54 41 55 41 56 41 57 48 8D",       // shorter prologue fallback
     };
     for (const char* pat : process_event_patterns) {
-        const uintptr_t hit = FindPattern(pat);
-        if (hit && ProbeProcessEvent(hit)) {
-            ProcessEventAddr_ = hit;
-            break;
+        uintptr_t cursor = ImageBase_;
+        uintptr_t remaining = ImageSize_;
+        for (int attempt = 0; attempt < 8 && remaining > 0x40; ++attempt) {
+            const uintptr_t hit = FindPatternRange(pat, cursor, static_cast<size_t>(remaining));
+            if (!hit) break;
+            if (ProbeProcessEvent(hit)) {
+                ProcessEventAddr_ = hit;
+                break;
+            }
+            const uintptr_t next = hit + 1;
+            remaining -= static_cast<uintptr_t>(next - cursor);
+            cursor = next;
         }
+        if (ProcessEventAddr_) break;
     }
 
     const bool ready = ObjectLayout_ != EObjectArrayLayout::Unknown && NameLayout_ != ENamePoolLayout::Unknown;
@@ -524,6 +599,42 @@ bool ReflectionResolver::InitializeRuntime() {
         ProbeVersionFamily();
     }
     return ready;
+}
+
+std::string ReflectionResolver::ReflectionStatusJson() const {
+    const char* object_layout = "unknown";
+    switch (ObjectLayout_) {
+        case EObjectArrayLayout::LegacyContiguous: object_layout = "legacyContiguous"; break;
+        case EObjectArrayLayout::Chunked64k: object_layout = "chunked64k"; break;
+        default: break;
+    }
+    const char* name_layout = "unknown";
+    switch (NameLayout_) {
+        case ENamePoolLayout::TNameEntryArray: name_layout = "tNameEntryArray"; break;
+        case ENamePoolLayout::FNamePool: name_layout = "fNamePool"; break;
+        default: break;
+    }
+    const char* family = "unknown";
+    switch (VersionFamily_) {
+        case EUeVersionFamily::Ue4Legacy: family = "ue4Legacy"; break;
+        case EUeVersionFamily::Ue4Late: family = "ue4Late"; break;
+        case EUeVersionFamily::Ue5Early: family = "ue5Early"; break;
+        case EUeVersionFamily::Ue5Modern: family = "ue5Modern"; break;
+        default: break;
+    }
+    char buf[512]{};
+    std::snprintf(
+        buf, sizeof(buf),
+        "{\"initialized\":%s,\"imageBase\":\"0x%llX\",\"imageSize\":%llu,\"gObjects\":\"0x%llX\",\"gNames\":\"0x%llX\",\"processEvent\":\"0x%llX\",\"processEventReady\":%s,\"objectLayout\":\"%s\",\"nameLayout\":\"%s\",\"versionFamily\":\"%s\",\"objectCount\":%d,\"objectCountOffset\":%u}",
+        Initialized_ ? "true" : "false",
+        static_cast<unsigned long long>(ImageBase_),
+        static_cast<unsigned long long>(ImageSize_),
+        static_cast<unsigned long long>(GObjectsAddr_),
+        static_cast<unsigned long long>(GNamesAddr_),
+        static_cast<unsigned long long>(ProcessEventAddr_),
+        ProcessEventAddr_ ? "true" : "false", object_layout, name_layout, family, NumObjects(),
+        static_cast<unsigned>(ObjectCountOffset_));
+    return std::string(buf);
 }
 
 // ---------------------------------------------------------------------------
@@ -645,11 +756,7 @@ int32_t ReflectionResolver::NumObjects() const {
     if (!GObjectsAddr_ || ObjectLayout_ == EObjectArrayLayout::Unknown) return 0;
     const uintptr_t base = GObjectsAddr_ + ObjectArrayOffset_;
     int32_t count = 0;
-    if (ObjectLayout_ == EObjectArrayLayout::Chunked64k) {
-        Read(reinterpret_cast<const void*>(base + 0x14), count);
-    } else {
-        Read(reinterpret_cast<const void*>(base + 0x0C), count);
-    }
+    Read(reinterpret_cast<const void*>(base + ObjectCountOffset_), count);
     return count > 0 && count <= 50'000'000 ? count : 0;
 }
 
@@ -1126,6 +1233,27 @@ bool ReflectionResolver::GetStringProperty(const UObject* obj, const std::string
     if (value.empty()) return false;
     out = value;
     return true;
+}
+
+bool ReflectionResolver::SetStringProperty(UObject* obj, const std::string& name, const std::string& value) const {
+    PropertyInfo info;
+    if (!obj || !obj->ClassPrivate || value.empty() || value.size() > 512) return false;
+    if (!FindProperty(obj->ClassPrivate, name, info) || info.Offset < 0) return false;
+    if (info.Size < static_cast<int32_t>(sizeof(FString))) return false;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(obj) + static_cast<uintptr_t>(info.Offset);
+    if (!IsWritable(reinterpret_cast<const void*>(addr), sizeof(FString))) return false;
+    // Keep the wide buffer alive for the immediate OnRep call and any copy the
+    // engine performs during the same thread slice.
+    thread_local std::wstring wide_buffer;
+    wide_buffer.clear();
+    wide_buffer.reserve(value.size() + 1);
+    for (unsigned char c : value) wide_buffer.push_back(static_cast<wchar_t>(c));
+    wide_buffer.push_back(L'\0');
+    FString temp{};
+    temp.Data = wide_buffer.data();
+    temp.NumElements = static_cast<int32_t>(wide_buffer.size());
+    temp.MaxElements = temp.NumElements;
+    return Write(reinterpret_cast<void*>(addr), temp);
 }
 
 bool ReflectionResolver::GetVectorProperty(const UObject* obj, const std::string& name, FVector& out) const {

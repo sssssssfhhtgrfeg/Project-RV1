@@ -86,9 +86,7 @@ fn verify_hook_dll_exports(exe_dir: &Path) -> Result<(), String> {
             std::mem::transmute(target_fn_addr);
         let target_url = std::ffi::CStr::from_ptr(target_fn()).to_string_lossy();
 
-        println!(
-            "[OK] ProjectR_Hook.dll verified: exports={export_count}, target={target_url}"
-        );
+        println!("[OK] ProjectR_Hook.dll verified: exports={export_count}, target={target_url}");
 
         let _ = FreeLibrary(hmod);
     }
@@ -169,7 +167,10 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
             "/fortnite/api/game/v2/profile/ProjectR_OfflineUser/client/QueryProfile?profileId=athena",
             Some("{}"),
         )?;
-        if athena.status != 200 || !athena.body.contains("CID_694_Athena_Commando_M_BananaAgent_Gold")
+        if athena.status != 200
+            || !athena
+                .body
+                .contains("CID_694_Athena_Commando_M_BananaAgent_Gold")
         {
             return Err("Athena 100% Unlock All profile verification failed".to_string());
         }
@@ -200,7 +201,12 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         println!("[OK] Chapter 5 Locker V4 endpoint verified");
 
         // Verify ProjectR-ShopAI catalog + Buy + Refund flow
-        let shop = http_request(&http_addr, "GET", "/fortnite/api/storefront/v2/catalog", None)?;
+        let shop = http_request(
+            &http_addr,
+            "GET",
+            "/fortnite/api/storefront/v2/catalog",
+            None,
+        )?;
         if shop.status != 200 {
             return Err(format!("ShopAI catalog returned {}", shop.status));
         }
@@ -257,7 +263,10 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
             Some("{\"amount\":15000}"),
         )?;
         if admin_res.status != 200 {
-            return Err(format!("Admin API set_vbucks returned {}", admin_res.status));
+            return Err(format!(
+                "Admin API set_vbucks returned {}",
+                admin_res.status
+            ));
         }
         println!("[OK] Admin Locker API (127.0.0.1:3553) verified");
 
@@ -269,7 +278,10 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
             Some("{\"mode\":\"battle_royale\",\"eliminations\":4,\"victory_royale\":true,\"creative_minutes\":0,\"stw_mission_completed\":false}"),
         )?;
         if reward_res.status != 200 {
-            return Err(format!("Match reward endpoint returned {}", reward_res.status));
+            return Err(format!(
+                "Match reward endpoint returned {}",
+                reward_res.status
+            ));
         }
         println!("[OK] Match Reward (+50/elim, +500/win) endpoint verified");
 
@@ -282,7 +294,9 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         {
             return Err("Supported seasons (OT1 - 44.10) endpoint verification failed".to_string());
         }
-        for ver in ["44.10", "31.40", "27.00", "14.60", "12.61", "8.51", "3.50", "OT11", "OT6.5", "OT1"] {
+        for ver in [
+            "44.10", "31.40", "27.00", "14.60", "12.61", "8.51", "3.50", "OT11", "OT6.5", "OT1",
+        ] {
             let vc = http_request(
                 &http_addr,
                 "GET",
@@ -311,7 +325,12 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         if ch2_slot.status != 200 {
             return Err("Legacy Ch2-4 SetCosmeticLockerSlot failed".to_string());
         }
-        let timeline = http_request(&http_addr, "GET", "/fortnite/api/calendar/v1/timeline", None)?;
+        let timeline = http_request(
+            &http_addr,
+            "GET",
+            "/fortnite/api/calendar/v1/timeline",
+            None,
+        )?;
         if timeline.status != 200 || !timeline.body.contains("seasonNumber") {
             return Err("Calendar timeline endpoint failed".to_string());
         }
@@ -324,9 +343,15 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
         if ticket.status != 200 || !ticket.body.contains("127.0.0.1") {
             return Err("Matchmaking ticket endpoint failed".to_string());
         }
-        println!("[OK] Multi-season support (OT1 - v44.10) & legacy/current boot endpoints verified");
+        println!(
+            "[OK] Multi-season support (OT1 - v44.10) & legacy/current boot endpoints verified"
+        );
 
-        let bot_bin = exe_dir.join(if cfg!(windows) { "ProjectR-Bot.exe" } else { "ProjectR-Bot" });
+        let bot_bin = exe_dir.join(if cfg!(windows) {
+            "ProjectR-Bot.exe"
+        } else {
+            "ProjectR-Bot"
+        });
         if bot_bin.exists() {
             let status = Command::new(&bot_bin)
                 .arg("--once")

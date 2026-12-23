@@ -510,6 +510,55 @@ fn slash_command_definitions() -> Value {
             ]
         },
         {
+            "name": "link",
+            "description": "Link your Discord account to a Project R account (creates one if omitted)",
+            "type": 1,
+            "options": [
+                {
+                    "name": "account_id",
+                    "description": "Existing Project R account ID to link (optional)",
+                    "type": 3,
+                    "required": false
+                }
+            ]
+        },
+        {
+            "name": "profile",
+            "description": "Show your linked account display name, role, V-Bucks and claimed packs",
+            "type": 1
+        },
+        {
+            "name": "pack",
+            "description": "Grant a Special Pack to your linked account with GiftBox delivery",
+            "type": 1,
+            "options": [
+                {
+                    "name": "pack_id",
+                    "description": "Special pack to grant",
+                    "type": 3,
+                    "required": true,
+                    "choices": [
+                        { "name": "First-Time Join Pack", "value": "first_time_join" },
+                        { "name": "Christmas Pack 2026", "value": "christmas_pack_2026" },
+                        { "name": "New Year's Pack 2027", "value": "new_years_pack_2027" }
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "devname",
+            "description": "Set your linked account display name (bracketed names for devs/bot owner)",
+            "type": 1,
+            "options": [
+                {
+                    "name": "name",
+                    "description": "New display name (3-32 chars; [EPIC] tags require dev role)",
+                    "type": 3,
+                    "required": true
+                }
+            ]
+        },
+        {
             "name": "help",
             "description": "Show every Project R command, categories, and quick tips",
             "type": 1
@@ -812,7 +861,10 @@ const LOADOUT_SLOTS: &[(&str, &str, &str)] = &[
 
 fn season_milestones() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("44.10", "v44.10 — Current Season (Fortnite Infinite S1 / Winterfest)"),
+        (
+            "44.10",
+            "v44.10 — Current Season (Fortnite Infinite S1 / Winterfest)",
+        ),
         ("31.40", "v31.40 — Chapter 5 Season 4 (Absolute Doom)"),
         ("27.00", "v27.00 — Fortnite OG"),
         ("17.50", "v17.50 — Chapter 2 Season 7 (Invasion)"),
@@ -918,7 +970,9 @@ async fn post_news_to_discord(
                 .map(|c| c.trim().to_string())
                 .filter(|c| !c.is_empty())
         })
-        .ok_or_else(|| "Set DISCORD_NEWS_CHANNEL_ID or pass channel_id to post news.".to_string())?;
+        .ok_or_else(|| {
+            "Set DISCORD_NEWS_CHANNEL_ID or pass channel_id to post news.".to_string()
+        })?;
     if !channel.chars().all(|c| c.is_ascii_digit()) {
         return Err("News channel ID must be numeric.".to_string());
     }
@@ -936,7 +990,9 @@ async fn post_news_to_discord(
         return Err(format!("Discord returned {} ({msg}).", status.as_u16()));
     }
     let msg_id = body["id"].as_str().unwrap_or("unknown");
-    Ok(format!("Posted news embed to <#{channel}> (message `{msg_id}`)."))
+    Ok(format!(
+        "Posted news embed to <#{channel}> (message `{msg_id}`)."
+    ))
 }
 
 fn admin_token() -> Option<String> {
@@ -970,6 +1026,7 @@ async fn execute_slash_command(
     command_name: &str,
     options: &[Value],
     invoker: &str,
+    invoker_id: &str,
 ) -> (String, String, u32) {
     let http_base = format!("http://{}", cfg.http_addr());
     let admin_base = format!("http://{}", cfg.admin_addr());
@@ -980,6 +1037,224 @@ async fn execute_slash_command(
     const COLOR_RED: u32 = 0xDC2626;
 
     match command_name {
+        "link" => {
+            if invoker_id.is_empty() || !invoker_id.chars().all(|c| c.is_ascii_digit()) {
+                return (
+                    "Link Failed".to_string(),
+                    "Could not read your Discord user ID from this interaction.".to_string(),
+                    COLOR_RED,
+                );
+            }
+            let mut payload = json!({ "discordId": invoker_id, "username": invoker });
+            if let Some(account_id) =
+                opt_str(options, "account_id").filter(|s| !s.trim().is_empty())
+            {
+                payload["accountId"] = json!(account_id.trim());
+            }
+            match admin_http
+                .post(format!("{admin_base}/api/admin/discord/link"))
+                .json(&payload)
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body: Value = resp.json().await.unwrap_or_default();
+                    if status.is_success() {
+                        (
+                            "Discord Account Linked".to_string(),
+                            format!(
+                                "**Account:** `{}`\n**Display Name:** `{}`\n**Role:** `{}`\n**Bot Owner:** `{}`",
+                                body["accountId"].as_str().unwrap_or("?"),
+                                body["displayName"].as_str().unwrap_or("?"),
+                                body["role"].as_str().unwrap_or("player"),
+                                if body["isBotOwner"].as_bool().unwrap_or(false) { "yes" } else { "no" }
+                            ),
+                            COLOR_GREEN,
+                        )
+                    } else {
+                        (
+                            "Link Failed".to_string(),
+                            body["error"]
+                                .as_str()
+                                .unwrap_or("Backend rejected the link request.")
+                                .to_string(),
+                            COLOR_RED,
+                        )
+                    }
+                }
+                Err(e) => (
+                    "Backend Offline".to_string(),
+                    format!("Could not reach the Rust backend: {e}"),
+                    COLOR_RED,
+                ),
+            }
+        }
+        "profile" => {
+            match admin_http
+                .get(format!(
+                    "{admin_base}/api/admin/discord/lookup?discordId={invoker_id}"
+                ))
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body: Value = resp.json().await.unwrap_or_default();
+                    if status.is_success() {
+                        let account = &body["account"];
+                        let packs = account["claimedSpecialPacks"]
+                            .as_array()
+                            .map(|a| {
+                                if a.is_empty() {
+                                    "none".to_string()
+                                } else {
+                                    a.iter()
+                                        .filter_map(|p| p["packId"].as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                }
+                            })
+                            .unwrap_or_else(|| "none".to_string());
+                        (
+                            format!("Project R Profile — {}", account["displayName"].as_str().unwrap_or("Unknown")),
+                            format!(
+                                "**Account:** `{}`\n**Role:** `{}` | **Bot Owner:** `{}`\n**Mode:** `{}`\n**V-Bucks:** `{}` | **BP Level:** `{}`\n**Claimed Packs:** {}",
+                                account["accountId"].as_str().unwrap_or("?"),
+                                account["role"].as_str().unwrap_or("player"),
+                                if account["isBotOwner"].as_bool().unwrap_or(false) { "yes" } else { "no" },
+                                account["progressionMode"].as_str().unwrap_or("Progression"),
+                                account["vbucks"].as_i64().unwrap_or(0),
+                                account["battlePassLevel"].as_i64().unwrap_or(1),
+                                packs
+                            ),
+                            COLOR_GREEN,
+                        )
+                    } else {
+                        (
+                            "Profile Not Linked".to_string(),
+                            body["error"]
+                                .as_str()
+                                .unwrap_or("Use /link first to connect your Discord account.")
+                                .to_string(),
+                            COLOR_RED,
+                        )
+                    }
+                }
+                Err(e) => (
+                    "Backend Offline".to_string(),
+                    format!("Could not reach the Rust backend: {e}"),
+                    COLOR_RED,
+                ),
+            }
+        }
+        "pack" => {
+            if invoker_id.is_empty() || !invoker_id.chars().all(|c| c.is_ascii_digit()) {
+                return (
+                    "Pack Failed".to_string(),
+                    "Could not read your Discord user ID from this interaction.".to_string(),
+                    COLOR_RED,
+                );
+            }
+            let Some(pack_id) = opt_str(options, "pack_id") else {
+                return (
+                    "Pack Failed".to_string(),
+                    "Choose a pack to grant.".to_string(),
+                    COLOR_RED,
+                );
+            };
+            match admin_http
+                .post(format!("{admin_base}/api/admin/packs/grant"))
+                .json(&json!({ "discordId": invoker_id, "packId": pack_id }))
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body: Value = resp.json().await.unwrap_or_default();
+                    if status.is_success() {
+                        (
+                            format!("Special Pack Granted — {pack_id}"),
+                            format!(
+                                "**Account:** `{}`\n**Grants:** `{}` item grants\n**V-Bucks Balance:** `{}`\n**GiftBox:** `{}` (XMPP refresh sent)",
+                                body["accountId"].as_str().unwrap_or("?"),
+                                body["itemCount"].as_u64().unwrap_or(0),
+                                body["vbucks"].as_i64().unwrap_or(0),
+                                body["giftBoxTemplate"].as_str().unwrap_or("GiftBox:GB_MakeGood")
+                            ),
+                            COLOR_GREEN,
+                        )
+                    } else {
+                        (
+                            "Pack Failed".to_string(),
+                            body["error"]
+                                .as_str()
+                                .unwrap_or("Backend rejected the pack grant.")
+                                .to_string(),
+                            COLOR_RED,
+                        )
+                    }
+                }
+                Err(e) => (
+                    "Backend Offline".to_string(),
+                    format!("Could not reach the Rust backend: {e}"),
+                    COLOR_RED,
+                ),
+            }
+        }
+        "devname" => {
+            if invoker_id.is_empty() || !invoker_id.chars().all(|c| c.is_ascii_digit()) {
+                return (
+                    "Display Name Failed".to_string(),
+                    "Could not read your Discord user ID from this interaction.".to_string(),
+                    COLOR_RED,
+                );
+            }
+            let Some(name) = opt_str(options, "name") else {
+                return (
+                    "Display Name Failed".to_string(),
+                    "Provide a display name.".to_string(),
+                    COLOR_RED,
+                );
+            };
+            match admin_http
+                .post(format!("{admin_base}/api/admin/account/display-name"))
+                .json(&json!({ "discordId": invoker_id, "displayName": name }))
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body: Value = resp.json().await.unwrap_or_default();
+                    if status.is_success() {
+                        (
+                            "Display Name Updated".to_string(),
+                            format!(
+                                "**Account:** `{}`\n**Display Name:** `{}`\n**Role:** `{}`\nXMPP profile refresh sent.",
+                                body["accountId"].as_str().unwrap_or("?"),
+                                body["displayName"].as_str().unwrap_or("?"),
+                                body["role"].as_str().unwrap_or("player")
+                            ),
+                            COLOR_GREEN,
+                        )
+                    } else {
+                        (
+                            "Display Name Rejected".to_string(),
+                            body["error"]
+                                .as_str()
+                                .unwrap_or("Backend rejected the display name.")
+                                .to_string(),
+                            COLOR_RED,
+                        )
+                    }
+                }
+                Err(e) => (
+                    "Backend Offline".to_string(),
+                    format!("Could not reach the Rust backend: {e}"),
+                    COLOR_RED,
+                ),
+            }
+        }
         "status" => {
             let health = client.get(format!("{http_base}/health")).send().await;
             let vault = admin_http
@@ -1022,7 +1297,9 @@ async fn execute_slash_command(
                 }
                 _ => {
                     let v = load_or_init_portal_vault(cfg);
-                    let ver = v["buildVersion"].as_str().unwrap_or(&cfg.project.build_version);
+                    let ver = v["buildVersion"]
+                        .as_str()
+                        .unwrap_or(&cfg.project.build_version);
                     let mode = v["progressionMode"].as_str().unwrap_or("unlock_all");
                     let vbucks = v["vbucks"].as_i64().unwrap_or(cfg.economy.starting_vbucks);
                     let level = v["battlePassLevel"].as_i64().unwrap_or(200);
@@ -1063,7 +1340,9 @@ async fn execute_slash_command(
             }
 
             let name = v["displayName"].as_str().unwrap_or("ProjectRPlayer");
-            let ver = v["buildVersion"].as_str().unwrap_or(&cfg.project.build_version);
+            let ver = v["buildVersion"]
+                .as_str()
+                .unwrap_or(&cfg.project.build_version);
             let mode = v["progressionMode"].as_str().unwrap_or("unlock_all");
             let vbucks = v["vbucks"].as_i64().unwrap_or(13500);
             let level = v["battlePassLevel"].as_i64().unwrap_or(200);
@@ -1087,7 +1366,10 @@ async fn execute_slash_command(
             )
         }
         "season" => {
-            let version = opt_str(options, "version").unwrap_or("44.10").trim().trim_start_matches(['v', 'V']);
+            let version = opt_str(options, "version")
+                .unwrap_or("44.10")
+                .trim()
+                .trim_start_matches(['v', 'V']);
             if !is_supported_build_version(version) {
                 return (
                     "Unsupported Season".to_string(),
@@ -1118,7 +1400,8 @@ async fn execute_slash_command(
                 }
                 _ => (
                     format!("Switched Vault Season to v{version}"),
-                    "Saved directly to `portal_vault.json` without needing the game launched.".to_string(),
+                    "Saved directly to `portal_vault.json` without needing the game launched."
+                        .to_string(),
                     COLOR_GREEN,
                 ),
             }
@@ -1192,7 +1475,11 @@ async fn execute_slash_command(
                 slash_command_count(),
                 v["buildVersion"].as_str().unwrap_or("44.10")
             );
-            ("Project R Bot — Command Guide".to_string(), desc, COLOR_GOLD)
+            (
+                "Project R Bot — Command Guide".to_string(),
+                desc,
+                COLOR_GOLD,
+            )
         }
         "play" => {
             let playlist_opt = opt_str(options, "playlist");
@@ -1240,15 +1527,14 @@ async fn execute_slash_command(
                 "build_version": ver_opt,
                 "requested_by": invoker
             });
-            let queued_live = match admin_http
-                .post(format!("{admin_base}/api/projectr/launcher/remote"))
-                .json(&payload)
-                .send()
-                .await
-            {
-                Ok(r) if r.status().is_success() => true,
-                _ => false,
-            };
+            let queued_live = matches!(
+                admin_http
+                    .post(format!("{admin_base}/api/projectr/launcher/remote"))
+                    .json(&payload)
+                    .send()
+                    .await,
+                Ok(r) if r.status().is_success()
+            );
             let raw_ver = v["buildVersion"].as_str().unwrap_or("44.10");
             let ver_label = if raw_ver.to_ascii_lowercase().starts_with("ot") {
                 raw_ver.to_uppercase()
@@ -1274,7 +1560,11 @@ async fn execute_slash_command(
         }
         "seasons" => {
             let v = load_or_init_portal_vault(cfg);
-            let raw_current = v["buildVersion"].as_str().unwrap_or("44.10").trim().to_lowercase();
+            let raw_current = v["buildVersion"]
+                .as_str()
+                .unwrap_or("44.10")
+                .trim()
+                .to_lowercase();
             let current = raw_current.trim_start_matches('v').to_string();
             let mut lines = Vec::new();
             for (ver, label) in season_milestones() {
@@ -1355,7 +1645,8 @@ async fn execute_slash_command(
                 if tid.chars().count() > 160 {
                     return (
                         "Invalid Template ID".to_string(),
-                        "Template IDs are 1 - 160 characters long. Find IDs with `/search`.".to_string(),
+                        "Template IDs are 1 - 160 characters long. Find IDs with `/search`."
+                            .to_string(),
                         COLOR_RED,
                     );
                 }
@@ -1627,7 +1918,11 @@ async fn execute_slash_command(
             let title = offer["title"].as_str().unwrap_or("Item").to_string();
             let offer_id = offer["offerId"].as_str().unwrap_or("").to_string();
             let price = offer["priceVbucks"].as_i64().unwrap_or(0);
-            let template_id = offer["templateId"].as_str().unwrap_or("").trim().to_string();
+            let template_id = offer["templateId"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if template_id.is_empty() {
                 return (
                     "Shop Offer Incomplete".to_string(),
@@ -1732,7 +2027,8 @@ async fn execute_slash_command(
 
             let playlist_opt = opt_str(options, "playlist");
             let bots_opt = opt_i64(options, "bots").map(|b| b.clamp(0, 99) as u32);
-            let ver_opt = opt_str(options, "version").map(|v| v.trim().trim_start_matches(['v', 'V']).to_string());
+            let ver_opt = opt_str(options, "version")
+                .map(|v| v.trim().trim_start_matches(['v', 'V']).to_string());
             if let Some(ref ver) = ver_opt {
                 if !is_supported_build_version(ver) {
                     return (
@@ -1829,7 +2125,8 @@ async fn execute_slash_command(
                 }
                 _ => (
                     format!("Locker Mode Saved: {mode}"),
-                    "Saved directly to `portal_vault.json` without needing the game launched.".to_string(),
+                    "Saved directly to `portal_vault.json` without needing the game launched."
+                        .to_string(),
                     COLOR_GREEN,
                 ),
             }
@@ -1846,7 +2143,14 @@ async fn execute_slash_command(
             let mut v = load_or_init_portal_vault(cfg);
             let exists = v["grantedItems"]
                 .as_array()
-                .map(|arr| arr.iter().any(|x| x["templateId"].as_str().map(|s| s.eq_ignore_ascii_case(tid)).unwrap_or(false)))
+                .map(|arr| {
+                    arr.iter().any(|x| {
+                        x["templateId"]
+                            .as_str()
+                            .map(|s| s.eq_ignore_ascii_case(tid))
+                            .unwrap_or(false)
+                    })
+                })
                 .unwrap_or(false);
             if !exists {
                 let season_added = v["buildVersion"].as_str().unwrap_or("44.10").to_string();
@@ -1879,13 +2183,17 @@ async fn execute_slash_command(
                 ),
                 _ => (
                     "Cosmetic Granted to Vault".to_string(),
-                    format!("Added `{tid}` to `portal_vault.json` without needing the game launched."),
+                    format!(
+                        "Added `{tid}` to `portal_vault.json` without needing the game launched."
+                    ),
                     COLOR_GREEN,
                 ),
             }
         }
         "vbucks" => {
-            let amount = opt_i64(options, "amount").unwrap_or(13500).clamp(0, 1_000_000);
+            let amount = opt_i64(options, "amount")
+                .unwrap_or(13500)
+                .clamp(0, 1_000_000);
             let mut v = load_or_init_portal_vault(cfg);
             v["vbucks"] = json!(amount);
             save_portal_vault(&mut v, &actor);
@@ -1903,7 +2211,9 @@ async fn execute_slash_command(
                 ),
                 _ => (
                     "V-Bucks Saved to Vault".to_string(),
-                    format!("Balance set to **{amount} V-Bucks** without needing the game launched."),
+                    format!(
+                        "Balance set to **{amount} V-Bucks** without needing the game launched."
+                    ),
                     COLOR_GREEN,
                 ),
             }
@@ -1980,7 +2290,9 @@ async fn execute_slash_command(
                             }
                         }
                     }
-                    let summary = s["curator_summary"].as_str().unwrap_or("ProjectR-ShopAI Catalog");
+                    let summary = s["curator_summary"]
+                        .as_str()
+                        .unwrap_or("ProjectR-ShopAI Catalog");
                     (
                         if rotate {
                             "ProjectR-ShopAI Rotated".to_string()
@@ -2047,10 +2359,10 @@ async fn execute_slash_command(
                     let body: Value = r.json().await.unwrap_or_default();
                     (
                         "Offline Mode Rejected".to_string(),
-                        format!(
-                            "{}",
-                            body["error"].as_str().unwrap_or("This backend edition only allows progression mode.")
-                        ),
+                        body["error"]
+                            .as_str()
+                            .unwrap_or("This backend edition only allows progression mode.")
+                            .to_string(),
                         COLOR_RED,
                     )
                 }
@@ -2078,7 +2390,7 @@ async fn execute_slash_command(
                         .send()
                         .await
                         .ok()
-                        .and_then(|resp| if resp.status().is_success() { Some(resp) } else { None });
+                        .filter(|resp| resp.status().is_success());
                     let vault_json: Value = match vault {
                         Some(resp) => resp.json().await.unwrap_or_default(),
                         None => Value::Null,
@@ -2104,7 +2416,11 @@ async fn execute_slash_command(
         "multiplayer" => {
             let action = opt_str(options, "action").unwrap_or("status");
             let site = "https://project-r-multiplayer-42pxnu.freebuff.site";
-            let edition = if cfg.project.is_multiplayer() { "multiplayer" } else { "offline" };
+            let edition = if cfg.project.is_multiplayer() {
+                "multiplayer"
+            } else {
+                "offline"
+            };
             if action == "queue" || action == "stop" {
                 let launcher_action = if action == "stop" { "stop" } else { "launch" };
                 let payload = json!({
@@ -2156,7 +2472,9 @@ async fn execute_slash_command(
             let stw_action = opt_str(options, "action").unwrap_or("missions");
             if stw_action == "profile" {
                 return match admin_http
-                    .get(format!("{admin_base}/api/projectr/stw/campaign/ProjectR_OfflineUser"))
+                    .get(format!(
+                        "{admin_base}/api/projectr/stw/campaign/ProjectR_OfflineUser"
+                    ))
                     .send()
                     .await
                 {
@@ -2225,35 +2543,38 @@ async fn execute_slash_command(
                 .send()
                 .await
             {
-            Ok(r) if r.status().is_success() => {
-                let s: Value = r.json().await.unwrap_or_default();
-                let pl = s["powerLevel"].as_u64().unwrap_or(145);
-                let mut lines = Vec::new();
-                if let Some(missions) = s["missions"].as_array() {
-                    for m in missions {
-                        let zone = m["zone_name"].as_str().unwrap_or("Zone");
-                        let name = m["mission_name"].as_str().unwrap_or("Mission");
-                        let vb = m["vbucks_reward"].as_i64().unwrap_or(200);
-                        lines.push(format!("• **{zone}**: {name} (`+{vb} V-Bucks`)"));
+                Ok(r) if r.status().is_success() => {
+                    let s: Value = r.json().await.unwrap_or_default();
+                    let pl = s["powerLevel"].as_u64().unwrap_or(145);
+                    let mut lines = Vec::new();
+                    if let Some(missions) = s["missions"].as_array() {
+                        for m in missions {
+                            let zone = m["zone_name"].as_str().unwrap_or("Zone");
+                            let name = m["mission_name"].as_str().unwrap_or("Mission");
+                            let vb = m["vbucks_reward"].as_i64().unwrap_or(200);
+                            lines.push(format!("• **{zone}**: {name} (`+{vb} V-Bucks`)"));
+                        }
                     }
+                    (
+                        format!("Save the World — Power Level {pl}"),
+                        format!(
+                            "Twine Peaks & 144 Schematics Unlocked:\n\n{}",
+                            lines.join("\n")
+                        ),
+                        COLOR_GOLD,
+                    )
                 }
-                (
-                    format!("Save the World — Power Level {pl}"),
-                    format!("Twine Peaks & 144 Schematics Unlocked:\n\n{}", lines.join("\n")),
-                    COLOR_GOLD,
-                )
-            }
-            _ => {
-                let v = load_or_init_portal_vault(cfg);
-                let pl = v["stwPowerLevel"].as_u64().unwrap_or(145);
-                (
+                _ => {
+                    let v = load_or_init_portal_vault(cfg);
+                    let pl = v["stwPowerLevel"].as_u64().unwrap_or(145);
+                    (
                     format!("Save the World — Power Level {pl}"),
                     "Twine Peaks & 144 Schematics Unlocked:\n\n• **Stonewood**: Fight the Storm (PL 5) (`+50 V-Bucks`)\n• **Plankerton**: Ride the Lightning (PL 34) (`+75 V-Bucks`)\n• **Canny Valley**: Deliver the Bomb (PL 70) (`+100 V-Bucks`)\n• **Twine Peaks**: Category 4 Storm (PL 145) (`+200 V-Bucks`)\n• **Twine Peaks**: Mythic Storm King (PL 140) (`+250 V-Bucks`)".to_string(),
                     COLOR_GOLD,
                 )
+                }
             }
-            }
-        },
+        }
         "shield" => match admin_http
             .get(format!("{admin_base}/api/projectr/shield/status"))
             .send()
@@ -2495,7 +2816,10 @@ async fn run_discord_gateway_loop(
                 Ok(Message::Close(frame)) => {
                     if let Some(cf) = frame {
                         let close_code: u16 = cf.code.into();
-                        eprintln!("[ProjectR-Bot] Discord gateway closed: code {} ({})", close_code, cf.reason);
+                        eprintln!(
+                            "[ProjectR-Bot] Discord gateway closed: code {} ({})",
+                            close_code, cf.reason
+                        );
                         if close_code == 4004 {
                             eprintln!("[ProjectR-Bot] Invalid Discord bot token. Set DISCORD_BOT_TOKEN to a valid token and restart.");
                         } else if close_code == 4014 {
@@ -2595,6 +2919,10 @@ async fn run_discord_gateway_loop(
                                     .as_str()
                                     .or_else(|| data["user"]["username"].as_str())
                                     .unwrap_or("DiscordUser");
+                                let invoker_id = data["member"]["user"]["id"]
+                                    .as_str()
+                                    .or_else(|| data["user"]["id"].as_str())
+                                    .unwrap_or("");
 
                                 let cb_url = format!(
                                     "{DISCORD_API_BASE}/interactions/{id}/{token_str}/callback"
@@ -2620,10 +2948,13 @@ async fn run_discord_gateway_loop(
                                 }
 
                                 if cmd_name == "locker" && opt_str(&options, "mode").is_none() {
-                                    let index = locker_image::load_or_fetch_metadata_index(&rest_client).await;
+                                    let index =
+                                        locker_image::load_or_fetch_metadata_index(&rest_client)
+                                            .await;
                                     let source = opt_str(&options, "source").unwrap_or("account");
                                     let target = opt_str(&options, "target").unwrap_or("");
-                                    let theme = if opt_str(&options, "theme") == Some("fortnite_gg") {
+                                    let theme = if opt_str(&options, "theme") == Some("fortnite_gg")
+                                    {
                                         locker_image::LockerTheme::FortniteGg
                                     } else {
                                         locker_image::LockerTheme::Ak47
@@ -2631,7 +2962,9 @@ async fn run_discord_gateway_loop(
                                     let sort = match opt_str(&options, "sort") {
                                         Some("price") => locker_image::LockerSort::Price,
                                         Some("season") => locker_image::LockerSort::Season,
-                                        Some("alphabetical") => locker_image::LockerSort::Alphabetical,
+                                        Some("alphabetical") => {
+                                            locker_image::LockerSort::Alphabetical
+                                        }
                                         _ => locker_image::LockerSort::Rarity,
                                     };
                                     let exclusives_only = options
@@ -2645,95 +2978,146 @@ async fn run_discord_gateway_loop(
                                         .and_then(|o| o["value"].as_str())
                                         .unwrap_or("all");
 
-                                    let loaded: Result<(String, u32, Vec<locker_image::LockerRenderEntry>), String> =
-                                        match source {
-                                            "fortnite_gg" => locker_image::parse_fortnite_gg_locker(&rest_client, target, &index)
-                                                .await
-                                                .map(|(n, e)| (n, 1, e)),
-                                            "athena_json" | "athena" if !target.trim().is_empty() => {
-                                                let trimmed = target.trim();
-                                                if trimmed.starts_with('{') {
-                                                    locker_image::parse_athena_profile_json(trimmed, &index)
-                                                } else {
-                                                    std::fs::read_to_string(trimmed)
-                                                        .map_err(|e| format!("Could not read {trimmed}: {e}"))
-                                                        .and_then(|txt| locker_image::parse_athena_profile_json(&txt, &index))
-                                                }
+                                    let loaded: Result<
+                                        (String, u32, Vec<locker_image::LockerRenderEntry>),
+                                        String,
+                                    > = match source {
+                                        "fortnite_gg" => locker_image::parse_fortnite_gg_locker(
+                                            &rest_client,
+                                            target,
+                                            &index,
+                                        )
+                                        .await
+                                        .map(|(n, e)| (n, 1, e)),
+                                        "athena_json" | "athena" if !target.trim().is_empty() => {
+                                            let trimmed = target.trim();
+                                            if trimmed.starts_with('{') {
+                                                locker_image::parse_athena_profile_json(
+                                                    trimmed, &index,
+                                                )
+                                            } else {
+                                                std::fs::read_to_string(trimmed)
+                                                    .map_err(|e| {
+                                                        format!("Could not read {trimmed}: {e}")
+                                                    })
+                                                    .and_then(|txt| {
+                                                        locker_image::parse_athena_profile_json(
+                                                            &txt, &index,
+                                                        )
+                                                    })
                                             }
-                                            "athena_json" | "athena" => {
-                                                let default_athena = "ProjectR_Data/athena.json";
-                                                if let Ok(txt) = std::fs::read_to_string(default_athena) {
-                                                    locker_image::parse_athena_profile_json(&txt, &index)
-                                                } else {
-                                                    let v = load_or_init_portal_vault(&cfg_clone);
-                                                    let is_unlock_all = v["progressionMode"].as_str() == Some("unlock_all");
-                                                    let mut items = Vec::new();
-                                                    if is_unlock_all && !index.is_empty() {
-                                                        for meta in index.values() {
-                                                            items.push(locker_image::LockerRenderEntry {
-                                                                unlocked_styles: meta.style_count,
-                                                                meta: meta.clone(),
-                                                            });
-                                                        }
-                                                    } else if let Some(arr) = v["grantedItems"].as_array() {
-                                                        for it in arr {
-                                                            if let Some(tid) = it["templateId"].as_str() {
-                                                                let raw_id = tid.split(':').nth(1).unwrap_or(tid);
-                                                                if let Some(meta) = index.get(&raw_id.to_lowercase()) {
-                                                                    items.push(locker_image::LockerRenderEntry {
-                                                                        unlocked_styles: meta.style_count,
-                                                                        meta: meta.clone(),
-                                                                    });
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    Ok((
-                                                        v["displayName"].as_str().unwrap_or("ProjectRPlayer").to_string(),
-                                                        if is_unlock_all {
-                                                            v["battlePassLevel"].as_u64().unwrap_or(1000).max(1000) as u32
-                                                        } else {
-                                                            v["battlePassLevel"].as_u64().unwrap_or(1) as u32
-                                                        },
-                                                        items,
-                                                    ))
-                                                }
-                                            }
-                                            _ => {
+                                        }
+                                        "athena_json" | "athena" => {
+                                            let default_athena = "ProjectR_Data/athena.json";
+                                            if let Ok(txt) = std::fs::read_to_string(default_athena)
+                                            {
+                                                locker_image::parse_athena_profile_json(
+                                                    &txt, &index,
+                                                )
+                                            } else {
                                                 let v = load_or_init_portal_vault(&cfg_clone);
-                                                let is_unlock_all = v["progressionMode"].as_str() == Some("unlock_all");
+                                                let is_unlock_all = v["progressionMode"].as_str()
+                                                    == Some("unlock_all");
                                                 let mut items = Vec::new();
                                                 if is_unlock_all && !index.is_empty() {
                                                     for meta in index.values() {
-                                                        items.push(locker_image::LockerRenderEntry {
-                                                            unlocked_styles: meta.style_count,
-                                                            meta: meta.clone(),
-                                                        });
+                                                        items.push(
+                                                            locker_image::LockerRenderEntry {
+                                                                unlocked_styles: meta.style_count,
+                                                                meta: meta.clone(),
+                                                            },
+                                                        );
                                                     }
-                                                } else if let Some(arr) = v["grantedItems"].as_array() {
+                                                } else if let Some(arr) =
+                                                    v["grantedItems"].as_array()
+                                                {
                                                     for it in arr {
-                                                        if let Some(tid) = it["templateId"].as_str() {
-                                                            let raw_id = tid.split(':').nth(1).unwrap_or(tid);
-                                                            if let Some(meta) = index.get(&raw_id.to_lowercase()) {
+                                                        if let Some(tid) = it["templateId"].as_str()
+                                                        {
+                                                            let raw_id = tid
+                                                                .split(':')
+                                                                .nth(1)
+                                                                .unwrap_or(tid);
+                                                            if let Some(meta) =
+                                                                index.get(&raw_id.to_lowercase())
+                                                            {
                                                                 items.push(locker_image::LockerRenderEntry {
-                                                                    unlocked_styles: meta.style_count,
-                                                                    meta: meta.clone(),
-                                                                });
+                                                                        unlocked_styles: meta.style_count,
+                                                                        meta: meta.clone(),
+                                                                    });
                                                             }
                                                         }
                                                     }
                                                 }
                                                 Ok((
-                                                    v["displayName"].as_str().unwrap_or("ProjectRPlayer").to_string(),
+                                                    v["displayName"]
+                                                        .as_str()
+                                                        .unwrap_or("ProjectRPlayer")
+                                                        .to_string(),
                                                     if is_unlock_all {
-                                                        v["battlePassLevel"].as_u64().unwrap_or(1000).max(1000) as u32
+                                                        v["battlePassLevel"]
+                                                            .as_u64()
+                                                            .unwrap_or(1000)
+                                                            .max(1000)
+                                                            as u32
                                                     } else {
-                                                        v["battlePassLevel"].as_u64().unwrap_or(1) as u32
+                                                        v["battlePassLevel"].as_u64().unwrap_or(1)
+                                                            as u32
                                                     },
                                                     items,
                                                 ))
                                             }
-                                        };
+                                        }
+                                        _ => {
+                                            let v = load_or_init_portal_vault(&cfg_clone);
+                                            let is_unlock_all =
+                                                v["progressionMode"].as_str() == Some("unlock_all");
+                                            let mut items = Vec::new();
+                                            if is_unlock_all && !index.is_empty() {
+                                                for meta in index.values() {
+                                                    items.push(locker_image::LockerRenderEntry {
+                                                        unlocked_styles: meta.style_count,
+                                                        meta: meta.clone(),
+                                                    });
+                                                }
+                                            } else if let Some(arr) = v["grantedItems"].as_array() {
+                                                for it in arr {
+                                                    if let Some(tid) = it["templateId"].as_str() {
+                                                        let raw_id =
+                                                            tid.split(':').nth(1).unwrap_or(tid);
+                                                        if let Some(meta) =
+                                                            index.get(&raw_id.to_lowercase())
+                                                        {
+                                                            items.push(
+                                                                locker_image::LockerRenderEntry {
+                                                                    unlocked_styles: meta
+                                                                        .style_count,
+                                                                    meta: meta.clone(),
+                                                                },
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Ok((
+                                                v["displayName"]
+                                                    .as_str()
+                                                    .unwrap_or("ProjectRPlayer")
+                                                    .to_string(),
+                                                if is_unlock_all {
+                                                    v["battlePassLevel"]
+                                                        .as_u64()
+                                                        .unwrap_or(1000)
+                                                        .max(1000)
+                                                        as u32
+                                                } else {
+                                                    v["battlePassLevel"].as_u64().unwrap_or(1)
+                                                        as u32
+                                                },
+                                                items,
+                                            ))
+                                        }
+                                    };
 
                                     let patch_url = format!(
                                         "{DISCORD_API_BASE}/webhooks/{app_id}/{token_str}/messages/@original"
@@ -2744,17 +3128,31 @@ async fn run_discord_gateway_loop(
                                                 entries.retain(|e| e.meta.exclusive);
                                             } else {
                                                 match category {
-                                                    "outfits" => entries.retain(|e| e.meta.category == "Outfits"),
-                                                    "back_blings" => entries.retain(|e| e.meta.category == "Back Blings"),
-                                                    "pickaxes" => entries.retain(|e| e.meta.category == "Pickaxes"),
-                                                    "gliders" => entries.retain(|e| e.meta.category == "Gliders"),
-                                                    "emotes" => entries.retain(|e| e.meta.category == "Emotes"),
-                                                    "wraps" => entries.retain(|e| e.meta.category == "Wraps"),
-                                                    "kicks" => entries.retain(|e| e.meta.category == "Kicks"),
-                                                    "vehicles" => entries.retain(|e| e.meta.category == "Vehicles"),
-                                                    "jam_tracks" => entries.retain(|e| e.meta.category == "Jam Tracks"),
-                                                    "extras" => entries.retain(|e| e.meta.category == "Extras"),
-                                                    "exclusives" => entries.retain(|e| e.meta.exclusive),
+                                                    "outfits" => entries
+                                                        .retain(|e| e.meta.category == "Outfits"),
+                                                    "back_blings" => entries.retain(|e| {
+                                                        e.meta.category == "Back Blings"
+                                                    }),
+                                                    "pickaxes" => entries
+                                                        .retain(|e| e.meta.category == "Pickaxes"),
+                                                    "gliders" => entries
+                                                        .retain(|e| e.meta.category == "Gliders"),
+                                                    "emotes" => entries
+                                                        .retain(|e| e.meta.category == "Emotes"),
+                                                    "wraps" => entries
+                                                        .retain(|e| e.meta.category == "Wraps"),
+                                                    "kicks" => entries
+                                                        .retain(|e| e.meta.category == "Kicks"),
+                                                    "vehicles" => entries
+                                                        .retain(|e| e.meta.category == "Vehicles"),
+                                                    "jam_tracks" => entries.retain(|e| {
+                                                        e.meta.category == "Jam Tracks"
+                                                    }),
+                                                    "extras" => entries
+                                                        .retain(|e| e.meta.category == "Extras"),
+                                                    "exclusives" => {
+                                                        entries.retain(|e| e.meta.exclusive)
+                                                    }
                                                     _ => {}
                                                 }
                                             }
@@ -2783,12 +3181,17 @@ async fn run_discord_gateway_loop(
                                                         "attachments": [{ "id": 0, "filename": out.filename }],
                                                         "components": portal_components()
                                                     });
-                                                    let part = reqwest::multipart::Part::bytes(out.bytes)
-                                                        .file_name(out.filename.clone());
+                                                    let part =
+                                                        reqwest::multipart::Part::bytes(out.bytes)
+                                                            .file_name(out.filename.clone());
                                                     let form = reqwest::multipart::Form::new()
                                                         .text("payload_json", payload.to_string())
                                                         .part("files[0]", part);
-                                                    let _ = rest_client.patch(&patch_url).multipart(form).send().await;
+                                                    let _ = rest_client
+                                                        .patch(&patch_url)
+                                                        .multipart(form)
+                                                        .send()
+                                                        .await;
                                                 }
                                                 Err(e) => {
                                                     let _ = rest_client
@@ -2816,6 +3219,7 @@ async fn run_discord_gateway_loop(
                                     cmd_name,
                                     &options,
                                     invoker,
+                                    invoker_id,
                                 )
                                 .await;
 
@@ -2825,11 +3229,7 @@ async fn run_discord_gateway_loop(
                                     "embeds": [build_embed(title, desc, color)],
                                     "components": portal_components()
                                 });
-                                let _ = rest_client
-                                    .patch(&patch_url)
-                                    .json(&data)
-                                    .send()
-                                    .await;
+                                let _ = rest_client.patch(&patch_url).json(&data).send().await;
                             });
                         }
                     }
@@ -2883,7 +3283,11 @@ async fn main() {
 
     if !once {
         let token_env = cfg.discord.bot_token_env.trim();
-        let token_env = if token_env.is_empty() { "DISCORD_BOT_TOKEN" } else { token_env };
+        let token_env = if token_env.is_empty() {
+            "DISCORD_BOT_TOKEN"
+        } else {
+            token_env
+        };
         match std::env::var(token_env) {
             Ok(bot_token) if !bot_token.trim().is_empty() => {
                 let gw_cfg = cfg.clone();
@@ -2966,8 +3370,16 @@ async fn main() {
         if once {
             println!(
                 "[ProjectR-Bot] Backend={} | DiscordIPC={}",
-                if health.is_some() { "online" } else { "offline" },
-                if discord_ipc_ok { "connected" } else { "not_running" }
+                if health.is_some() {
+                    "online"
+                } else {
+                    "offline"
+                },
+                if discord_ipc_ok {
+                    "connected"
+                } else {
+                    "not_running"
+                }
             );
             return;
         }
@@ -2992,7 +3404,7 @@ mod tests {
     fn slash_command_definitions_match_discord_limits() {
         let cmds = slash_command_definitions();
         let arr = cmds.as_array().expect("command array");
-        assert_eq!(arr.len(), 24, "expected 24 slash commands");
+        assert_eq!(arr.len(), 28, "expected 28 slash commands");
         let mut names = std::collections::HashSet::new();
         for c in arr {
             let name = c["name"].as_str().expect("command name");
@@ -3010,8 +3422,14 @@ mod tests {
             let mut opt_names = std::collections::HashSet::new();
             for o in &opts {
                 let oname = o["name"].as_str().expect("option name");
-                assert!(valid_command_name(oname), "bad option name on /{name}: {oname}");
-                assert!(opt_names.insert(oname.to_string()), "duplicate option on /{name}: {oname}");
+                assert!(
+                    valid_command_name(oname),
+                    "bad option name on /{name}: {oname}"
+                );
+                assert!(
+                    opt_names.insert(oname.to_string()),
+                    "duplicate option on /{name}: {oname}"
+                );
                 let odesc = o["description"].as_str().expect("option description");
                 assert!(
                     !odesc.is_empty() && odesc.chars().count() <= 100,
@@ -3022,7 +3440,10 @@ mod tests {
                 if !required {
                     saw_optional = true;
                 } else {
-                    assert!(!saw_optional, "required option after optional on /{name}: {oname}");
+                    assert!(
+                        !saw_optional,
+                        "required option after optional on /{name}: {oname}"
+                    );
                 }
                 if let Some(choices) = o["choices"].as_array() {
                     assert!(choices.len() <= 25, "too many choices on /{name} {oname}");
@@ -3033,11 +3454,16 @@ mod tests {
                             "choice name too long on /{name} {oname}: {cname}"
                         );
                         let cval = ch["value"].as_str().unwrap_or_default();
-                        assert!(cval.chars().count() <= 100, "choice value too long on /{name} {oname}");
+                        assert!(
+                            cval.chars().count() <= 100,
+                            "choice value too long on /{name} {oname}"
+                        );
                     }
                 }
                 if o["type"].as_i64() == Some(4) {
-                    if let (Some(min), Some(max)) = (o["min_value"].as_f64(), o["max_value"].as_f64()) {
+                    if let (Some(min), Some(max)) =
+                        (o["min_value"].as_f64(), o["max_value"].as_f64())
+                    {
                         assert!(min <= max, "min_value > max_value on /{name} {oname}");
                     }
                 }

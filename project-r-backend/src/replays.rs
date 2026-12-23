@@ -22,7 +22,11 @@ const MAX_REPLAY_FRAMES: usize = 20_000;
 
 fn summarize(raw: &str, id: &str) -> Option<Value> {
     let demo: Value = serde_json::from_str(raw).ok()?;
-    let frames = demo.get("frames").and_then(|f| f.as_array()).map(|a| a.len()).unwrap_or(0);
+    let frames = demo
+        .get("frames")
+        .and_then(|f| f.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     Some(json!({
         "id": id,
         "format": demo.get("format").and_then(|v| v.as_str()).unwrap_or("prdemo/1"),
@@ -53,14 +57,26 @@ pub async fn post_replay(State(state): State<Arc<AppState>>, body: Bytes) -> imp
     };
     let format = demo.get("format").and_then(|v| v.as_str()).unwrap_or("");
     if !format.starts_with("prdemo/") {
-        return api_error(StatusCode::BAD_REQUEST, "Replay format must start with 'prdemo/'.").into_response();
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Replay format must start with 'prdemo/'.",
+        )
+        .into_response();
     }
-    let frames = demo.get("frames").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let frames = demo
+        .get("frames")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     if frames.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "Replay has no frames.").into_response();
     }
     if frames.len() > MAX_REPLAY_FRAMES {
-        return api_error(StatusCode::BAD_REQUEST, format!("Replay exceeds {MAX_REPLAY_FRAMES} frames.")).into_response();
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!("Replay exceeds {MAX_REPLAY_FRAMES} frames."),
+        )
+        .into_response();
     }
     let id = format!("prdemo-{}", Uuid::new_v4().simple());
     if let Some(obj) = demo.as_object_mut() {
@@ -94,13 +110,20 @@ pub async fn list_replays(State(state): State<Arc<AppState>>) -> impl IntoRespon
 }
 
 /// `GET /api/projectr/replays/:id` — full `.prdemo` document.
-pub async fn get_replay(Path(id): Path<String>, State(state): State<Arc<AppState>>) -> impl IntoResponse {
+pub async fn get_replay(
+    Path(id): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
     match state.registry.kv_get(KvTable::Replays, &id) {
         Ok(Some(raw)) => match serde_json::from_str::<Value>(&raw) {
             Ok(demo) => (StatusCode::OK, Json(demo)).into_response(),
-            Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+            Err(err) => {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response()
+            }
         },
-        Ok(None) => api_error(StatusCode::NOT_FOUND, format!("Replay {id} not found.")).into_response(),
+        Ok(None) => {
+            api_error(StatusCode::NOT_FOUND, format!("Replay {id} not found.")).into_response()
+        }
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }
@@ -115,7 +138,11 @@ pub async fn delete_replay(
         return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
     }
     match state.registry.kv_delete(KvTable::Replays, &id) {
-        Ok(removed) => (StatusCode::OK, Json(json!({ "ok": true, "removed": removed, "id": id }))).into_response(),
+        Ok(removed) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "removed": removed, "id": id })),
+        )
+            .into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }

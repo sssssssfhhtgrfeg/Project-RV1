@@ -52,7 +52,10 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.bytes()
+        .zip(b.bytes())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
 }
 
 pub fn validate_account_id(raw: &str) -> Result<String, String> {
@@ -71,10 +74,14 @@ pub fn validate_account_id(raw: &str) -> Result<String, String> {
 
 pub fn validate_password(password: &str) -> Result<(), String> {
     if password.len() < MIN_PASSWORD_LEN {
-        return Err(format!("Password must have at least {MIN_PASSWORD_LEN} characters."));
+        return Err(format!(
+            "Password must have at least {MIN_PASSWORD_LEN} characters."
+        ));
     }
     if password.len() > MAX_PASSWORD_LEN {
-        return Err(format!("Password must have at most {MAX_PASSWORD_LEN} characters."));
+        return Err(format!(
+            "Password must have at most {MAX_PASSWORD_LEN} characters."
+        ));
     }
     Ok(())
 }
@@ -94,7 +101,10 @@ fn account_key(account_id: &str) -> String {
 }
 
 fn load_account(state: &AppState, account_id: &str) -> Result<Option<StoredAccount>, String> {
-    let Some(raw) = state.registry.kv_get(KvTable::Accounts, &account_key(account_id))? else {
+    let Some(raw) = state
+        .registry
+        .kv_get(KvTable::Accounts, &account_key(account_id))?
+    else {
         return Ok(None);
     };
     serde_json::from_str::<StoredAccount>(&raw)
@@ -103,7 +113,8 @@ fn load_account(state: &AppState, account_id: &str) -> Result<Option<StoredAccou
 }
 
 fn save_account(state: &AppState, account: &StoredAccount) -> Result<(), String> {
-    let json = serde_json::to_string(account).map_err(|e| format!("Failed to serialize account: {e}"))?;
+    let json =
+        serde_json::to_string(account).map_err(|e| format!("Failed to serialize account: {e}"))?;
     state
         .registry
         .kv_put(KvTable::Accounts, &account_key(&account.account_id), &json)
@@ -155,7 +166,13 @@ fn field<'a>(payload: &'a Value, names: &[&str]) -> &'a str {
     ""
 }
 
-async fn account_response(state: &AppState, account_id: &str, display_name: &str, token: String, expires_at: i64) -> Response {
+async fn account_response(
+    state: &AppState,
+    account_id: &str,
+    display_name: &str,
+    token: String,
+    expires_at: i64,
+) -> Response {
     let vault = state
         .store
         .get_or_create_account(account_id, display_name)
@@ -219,7 +236,9 @@ pub async fn post_register(State(state): State<Arc<AppState>>, body: Bytes) -> R
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
     match issue_session(&state, &account_id) {
-        Ok((token, expires_at)) => account_response(&state, &account_id, &display_name, token, expires_at).await,
+        Ok((token, expires_at)) => {
+            account_response(&state, &account_id, &display_name, token, expires_at).await
+        }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
@@ -227,14 +246,22 @@ pub async fn post_register(State(state): State<Arc<AppState>>, body: Bytes) -> R
 /// `POST /api/projectr/accounts/login` — `{accountId, password}`.
 pub async fn post_login(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let payload = parse_body(&body);
-    let account_id = field(&payload, &["accountId", "account_id"]).trim().to_string();
+    let account_id = field(&payload, &["accountId", "account_id"])
+        .trim()
+        .to_string();
     let password = field(&payload, &["password"]);
     if account_id.is_empty() || password.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "Account id and password are required.").into_response();
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Account id and password are required.",
+        )
+        .into_response();
     }
     let mut stored = match load_account(&state, &account_id) {
         Ok(Some(account)) => account,
-        Ok(None) => return api_error(StatusCode::UNAUTHORIZED, "Account not found.").into_response(),
+        Ok(None) => {
+            return api_error(StatusCode::UNAUTHORIZED, "Account not found.").into_response()
+        }
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     };
     let candidate = hash_password(&stored.password_salt, password);
@@ -245,7 +272,14 @@ pub async fn post_login(State(state): State<Arc<AppState>>, body: Bytes) -> Resp
     let _ = save_account(&state, &stored);
     match issue_session(&state, &stored.account_id) {
         Ok((token, expires_at)) => {
-            account_response(&state, &stored.account_id, &stored.display_name, token, expires_at).await
+            account_response(
+                &state,
+                &stored.account_id,
+                &stored.display_name,
+                token,
+                expires_at,
+            )
+            .await
         }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
@@ -335,10 +369,17 @@ pub fn file_sha256(path: &Path) -> Option<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
 }
 
-static LOCAL_SHA_CACHE: OnceLock<Mutex<Option<(PathBuf, u64, u128, String)>>> = OnceLock::new();
+type ShaCacheEntry = (PathBuf, u64, u128, String);
+static LOCAL_SHA_CACHE: OnceLock<Mutex<Option<ShaCacheEntry>>> = OnceLock::new();
 
 /// SHA-256 of a local archive, cached by path, size and modification time and
 /// computed on the blocking pool so repeated launcher manifest polls never
@@ -355,10 +396,7 @@ async fn local_archive_sha256(path: &Path) -> Option<String> {
         .ok()?
         .as_nanos();
     let path_buf = path.to_path_buf();
-    if let Ok(guard) = LOCAL_SHA_CACHE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-    {
+    if let Ok(guard) = LOCAL_SHA_CACHE.get_or_init(|| Mutex::new(None)).lock() {
         if let Some((cached_path, cached_len, cached_mtime, cached_sha)) = guard.as_ref() {
             if cached_path == &path_buf
                 && *cached_len == metadata.len()
@@ -373,10 +411,7 @@ async fn local_archive_sha256(path: &Path) -> Option<String> {
         .await
         .ok()
         .flatten()?;
-    if let Ok(mut guard) = LOCAL_SHA_CACHE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-    {
+    if let Ok(mut guard) = LOCAL_SHA_CACHE.get_or_init(|| Mutex::new(None)).lock() {
         *guard = Some((path_buf, metadata.len(), mtime_nanos, sha256.clone()));
     }
     Some(sha256)
@@ -408,11 +443,14 @@ pub async fn get_update_manifest(State(state): State<Arc<AppState>>) -> Response
         .filter(|v| !v.is_empty());
     let sha256 = match configured_sha {
         Some(sha) => sha,
-        None if using_local_archive => local_archive_sha256(&archive_path).await.unwrap_or_default(),
+        None if using_local_archive => local_archive_sha256(&archive_path)
+            .await
+            .unwrap_or_default(),
         None => String::new(),
     };
-    let notes = std::env::var("PROJECTR_UPDATE_NOTES")
-        .unwrap_or_else(|_| "Project R release with cross-play, hardware scaling and launcher updates.".to_string());
+    let notes = std::env::var("PROJECTR_UPDATE_NOTES").unwrap_or_else(|_| {
+        "Project R release with cross-play, hardware scaling and launcher updates.".to_string()
+    });
     let mut manifest = build_update_manifest(&version, &url, &sha256, &notes);
     if let Some(object) = manifest.as_object_mut() {
         object.insert(
@@ -437,8 +475,11 @@ pub async fn get_download(UrlPath(file): UrlPath<String>) -> Response {
     let file_handle = match tokio::fs::File::open(&path).await {
         Ok(file) => file,
         Err(_) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Download could not be opened.")
-                .into_response()
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Download could not be opened.",
+            )
+            .into_response()
         }
     };
     let content_length = file_handle.metadata().await.ok().map(|meta| meta.len());
@@ -469,8 +510,11 @@ pub async fn get_download(UrlPath(file): UrlPath<String>) -> Response {
     {
         Ok(response) => response,
         Err(_) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Could not build download response.")
-                .into_response()
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not build download response.",
+            )
+            .into_response()
         }
     };
     if let Some(length) = content_length {
@@ -480,7 +524,9 @@ pub async fn get_download(UrlPath(file): UrlPath<String>) -> Response {
                 .insert(axum::http::header::CONTENT_LENGTH, value);
         }
     }
-    if let Ok(value) = axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
+    if let Ok(value) =
+        axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{file}\""))
+    {
         response
             .headers_mut()
             .insert(axum::http::header::CONTENT_DISPOSITION, value);
@@ -542,7 +588,12 @@ mod tests {
 
     #[test]
     fn manifest_has_launcher_fields() {
-        let m = build_update_manifest("0.31.40", "http://127.0.0.1:3551/downloads/a.zip", "abc", "notes");
+        let m = build_update_manifest(
+            "0.31.40",
+            "http://127.0.0.1:3551/downloads/a.zip",
+            "abc",
+            "notes",
+        );
         assert_eq!(m["version"], "0.31.40");
         assert_eq!(m["url"], "http://127.0.0.1:3551/downloads/a.zip");
         assert_eq!(m["download_url"], "http://127.0.0.1:3551/downloads/a.zip");

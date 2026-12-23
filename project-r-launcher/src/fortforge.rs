@@ -70,7 +70,8 @@ fn get_json(url: &str, key: Option<&str>) -> Result<Value, String> {
     match req.call() {
         Ok(resp) => {
             let text = resp.into_string().map_err(|e| e.to_string())?;
-            serde_json::from_str::<Value>(&text).map_err(|e| format!("Invalid JSON from {url}: {e}"))
+            serde_json::from_str::<Value>(&text)
+                .map_err(|e| format!("Invalid JSON from {url}: {e}"))
         }
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();
@@ -79,7 +80,10 @@ fn get_json(url: &str, key: Option<&str>) -> Result<Value, String> {
                 404 => " (build not found)",
                 _ => "",
             };
-            Err(format!("FortForge HTTP {code}{hint}: {}", body.chars().take(240).collect::<String>()))
+            Err(format!(
+                "FortForge HTTP {code}{hint}: {}",
+                body.chars().take(240).collect::<String>()
+            ))
         }
         Err(e) => Err(format!("FortForge request failed: {e}")),
     }
@@ -129,7 +133,9 @@ pub fn fetch_rich_build(id: &str) -> Result<Value, String> {
 /// Fetch partner AES keys (`builds:read:aes`) and normalize them.
 pub fn fetch_aes_keys(id: &str) -> Result<(Value, FortForgeAesBundle), String> {
     let key = api_key().ok_or_else(|| {
-        format!("{FORTFORGE_API_KEY_ENV} is not set. Add a FortForge partner key to import AES keys.")
+        format!(
+            "{FORTFORGE_API_KEY_ENV} is not set. Add a FortForge partner key to import AES keys."
+        )
     })?;
     let id = safe_segment(id).ok_or_else(|| "Invalid FortForge build id.".to_string())?;
     let url = format!("{}/api/v1/builds/{}/aes", api_base(), url_encode(&id));
@@ -138,6 +144,7 @@ pub fn fetch_aes_keys(id: &str) -> Result<(Value, FortForgeAesBundle), String> {
     Ok((raw, bundle))
 }
 
+#[allow(dead_code)] // Kept as a public partner-API helper for future change-feed UI.
 pub fn fetch_change_feed() -> Result<Value, String> {
     let key = api_key().ok_or_else(|| {
         format!("{FORTFORGE_API_KEY_ENV} is not set. Add a FortForge partner key to read the change feed.")
@@ -157,6 +164,7 @@ pub struct ImportSummary {
     pub aes_key_count: usize,
     pub main_key_present: bool,
     pub dynamic_key_count: usize,
+    #[allow(dead_code)] // Surfaced in the ImportSummary JSON shape for future UI.
     pub mappings_url: Option<String>,
     pub mappings_downloaded: bool,
     pub version_pack_path: Option<String>,
@@ -258,11 +266,18 @@ pub fn import_build(
     let mappings_url = rich
         .as_ref()
         .and_then(|v| string_field(v, &["mappings_file_url", "mappingsFileUrl", "mappings_url"]))
-        .or_else(|| string_field(&public_detail, &["mappings_file_url", "mappingsFileUrl", "mappings_url"]));
+        .or_else(|| {
+            string_field(
+                &public_detail,
+                &["mappings_file_url", "mappingsFileUrl", "mappings_url"],
+            )
+        });
 
     let mut dir_name = format!(
         "{}-{}",
-        version.trim_start_matches('v').replace(['.', '/', '\\'], "_"),
+        version
+            .trim_start_matches('v')
+            .replace(['.', '/', '\\'], "_"),
         build_id.chars().take(8).collect::<String>()
     );
     if !dir_name
@@ -289,29 +304,38 @@ pub fn import_build(
         "publicDetail": public_detail,
         "rich": rich,
     });
-    fs::write(&metadata_path, serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("Failed to write {}: {e}", metadata_path.display()))?;
+    fs::write(
+        &metadata_path,
+        serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("Failed to write {}: {e}", metadata_path.display()))?;
     files.push(metadata_path.display().to_string());
 
-    let mut aes_file: Option<String> = None;
     if aes_key_count(&aes_bundle) > 0 {
         let path = import_dir.join("aes_keys.json");
         let doc = aes_keys_document(&build_id, &version, changelist.as_deref(), &aes_bundle);
-        fs::write(&path, serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        fs::write(
+            &path,
+            serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
         files.push(path.display().to_string());
-        aes_file = Some(path.display().to_string());
     }
 
     let mut version_pack_path: Option<String> = None;
     if let Some(pack) = project_r_shared::version_packs::synth_version_pack(&version) {
         let path = import_dir.join("version-pack.json");
-        fs::write(&path, serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        fs::write(
+            &path,
+            serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
         files.push(path.display().to_string());
         version_pack_path = Some(path.display().to_string());
     } else {
-        warnings.push(format!("No built-in/synthesized version pack for {version}."));
+        warnings.push(format!(
+            "No built-in/synthesized version pack for {version}."
+        ));
     }
 
     let mut mappings_downloaded = false;
@@ -354,7 +378,9 @@ pub fn import_build(
 pub fn import_dir_for(database_dir: &Path, version: &str, build_id: &str) -> PathBuf {
     let dir_name = format!(
         "{}-{}",
-        version.trim_start_matches('v').replace(['.', '/', '\\'], "_"),
+        version
+            .trim_start_matches('v')
+            .replace(['.', '/', '\\'], "_"),
         build_id.chars().take(8).collect::<String>()
     );
     database_dir.join("fortforge_imports").join(dir_name)

@@ -44,12 +44,14 @@ pub struct CosmeticMeta {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // Renderer metadata kept for future style badges and JSON output.
 pub struct LockerRenderEntry {
     pub meta: CosmeticMeta,
     pub unlocked_styles: u32,
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // Summary fields kept for callers that log or export render totals.
 pub struct LockerRenderOutput {
     pub bytes: Vec<u8>,
     pub filename: String,
@@ -68,12 +70,33 @@ fn ensure_cache_dirs() {
 fn is_exclusive_id(id: &str, name: &str) -> bool {
     let hay = format!("{id} {name}").to_lowercase();
     [
-        "cid_028_", "renegade raider", "aerial assault trooper", "pickaxe_lockjaw",
-        "raider's revenge", "glider_id_001_shark", "mako", "black knight",
-        "black shield", "ghoul trooper", "skull trooper", "galaxy", "ikonik",
-        "wonder", "honor guard", "wildcat", "double helix", "eon",
-        "stealth reflex", "royale bomber", "psycho bandit", "travis scott",
-        "minty", "glow", "dark vertex", "midas_gold", "bananaagent_gold",
+        "cid_028_",
+        "renegade raider",
+        "aerial assault trooper",
+        "pickaxe_lockjaw",
+        "raider's revenge",
+        "glider_id_001_shark",
+        "mako",
+        "black knight",
+        "black shield",
+        "ghoul trooper",
+        "skull trooper",
+        "galaxy",
+        "ikonik",
+        "wonder",
+        "honor guard",
+        "wildcat",
+        "double helix",
+        "eon",
+        "stealth reflex",
+        "royale bomber",
+        "psycho bandit",
+        "travis scott",
+        "minty",
+        "glow",
+        "dark vertex",
+        "midas_gold",
+        "bananaagent_gold",
     ]
     .iter()
     .any(|needle| hay.contains(needle))
@@ -112,19 +135,71 @@ fn rarity_colors(rarity: &str, exclusive: bool) -> (Rgba<u8>, Rgba<u8>, Rgba<u8>
         );
     }
     match rarity.to_lowercase().as_str() {
-        "icon" => (Rgba([27, 137, 168, 255]), Rgba([12, 44, 56, 255]), Rgba([54, 214, 244, 255])),
-        "marvel" => (Rgba([158, 31, 39, 255]), Rgba([53, 10, 13, 255]), Rgba([239, 59, 69, 255])),
-        "dc" => (Rgba([52, 85, 148, 255]), Rgba([17, 29, 54, 255]), Rgba([91, 142, 240, 255])),
-        "gaminglegends" => (Rgba([78, 63, 158, 255]), Rgba([28, 21, 64, 255]), Rgba([142, 125, 255, 255])),
-        "starwars" => (Rgba([30, 66, 159, 255]), Rgba([11, 24, 61, 255]), Rgba([96, 165, 250, 255])),
-        "dark" => (Rgba([120, 38, 156, 255]), Rgba([39, 11, 53, 255]), Rgba([217, 70, 239, 255])),
-        "slurp" => (Rgba([14, 127, 160, 255]), Rgba([8, 44, 57, 255]), Rgba([46, 229, 247, 255])),
-        "frozen" => (Rgba([46, 134, 184, 255]), Rgba([15, 45, 64, 255]), Rgba([125, 211, 252, 255])),
-        "legendary" => (Rgba([199, 108, 33, 255]), Rgba([66, 32, 6, 255]), Rgba([245, 158, 11, 255])),
-        "epic" => (Rgba([126, 48, 184, 255]), Rgba([40, 13, 64, 255]), Rgba([192, 132, 252, 255])),
-        "rare" => (Rgba([28, 120, 194, 255]), Rgba([8, 39, 66, 255]), Rgba([56, 189, 248, 255])),
-        "uncommon" => (Rgba([62, 142, 44, 255]), Rgba([19, 46, 13, 255]), Rgba([110, 231, 85, 255])),
-        _ => (Rgba([100, 116, 139, 255]), Rgba([30, 41, 59, 255]), Rgba([148, 163, 184, 255])),
+        "icon" => (
+            Rgba([27, 137, 168, 255]),
+            Rgba([12, 44, 56, 255]),
+            Rgba([54, 214, 244, 255]),
+        ),
+        "marvel" => (
+            Rgba([158, 31, 39, 255]),
+            Rgba([53, 10, 13, 255]),
+            Rgba([239, 59, 69, 255]),
+        ),
+        "dc" => (
+            Rgba([52, 85, 148, 255]),
+            Rgba([17, 29, 54, 255]),
+            Rgba([91, 142, 240, 255]),
+        ),
+        "gaminglegends" => (
+            Rgba([78, 63, 158, 255]),
+            Rgba([28, 21, 64, 255]),
+            Rgba([142, 125, 255, 255]),
+        ),
+        "starwars" => (
+            Rgba([30, 66, 159, 255]),
+            Rgba([11, 24, 61, 255]),
+            Rgba([96, 165, 250, 255]),
+        ),
+        "dark" => (
+            Rgba([120, 38, 156, 255]),
+            Rgba([39, 11, 53, 255]),
+            Rgba([217, 70, 239, 255]),
+        ),
+        "slurp" => (
+            Rgba([14, 127, 160, 255]),
+            Rgba([8, 44, 57, 255]),
+            Rgba([46, 229, 247, 255]),
+        ),
+        "frozen" => (
+            Rgba([46, 134, 184, 255]),
+            Rgba([15, 45, 64, 255]),
+            Rgba([125, 211, 252, 255]),
+        ),
+        "legendary" => (
+            Rgba([199, 108, 33, 255]),
+            Rgba([66, 32, 6, 255]),
+            Rgba([245, 158, 11, 255]),
+        ),
+        "epic" => (
+            Rgba([126, 48, 184, 255]),
+            Rgba([40, 13, 64, 255]),
+            Rgba([192, 132, 252, 255]),
+        ),
+        "rare" => (
+            Rgba([28, 120, 194, 255]),
+            Rgba([8, 39, 66, 255]),
+            Rgba([56, 189, 248, 255]),
+        ),
+        "uncommon" => (
+            Rgba([62, 142, 44, 255]),
+            Rgba([19, 46, 13, 255]),
+            Rgba([110, 231, 85, 255]),
+        ),
+        _ => (
+            Rgba([100, 116, 139, 255]),
+            Rgba([30, 41, 59, 255]),
+            Rgba([148, 163, 184, 255]),
+        ),
     }
 }
 
@@ -193,9 +268,15 @@ pub async fn load_or_fetch_metadata_index(client: &Client) -> HashMap<String, Co
         if let Ok(val) = resp.json::<Value>().await {
             if let Some(arr) = val["data"].as_array() {
                 for item in arr {
-                    let Some(id) = item["id"].as_str() else { continue };
-                    let Some(name) = item["name"].as_str() else { continue };
-                    let bt = item["type"]["backendValue"].as_str().unwrap_or("AthenaCharacter");
+                    let Some(id) = item["id"].as_str() else {
+                        continue;
+                    };
+                    let Some(name) = item["name"].as_str() else {
+                        continue;
+                    };
+                    let bt = item["type"]["backendValue"]
+                        .as_str()
+                        .unwrap_or("AthenaCharacter");
                     let rarity = item["series"]["value"]
                         .as_str()
                         .or_else(|| item["rarity"]["value"].as_str())
@@ -213,9 +294,13 @@ pub async fn load_or_fetch_metadata_index(client: &Client) -> HashMap<String, Co
                                 .as_str()
                                 .or_else(|| item["images"]["icon"].as_str())
                                 .map(ToString::to_string),
-                            season_num: item["introduction"]["backendValue"].as_u64().unwrap_or(1) as u32,
+                            season_num: item["introduction"]["backendValue"].as_u64().unwrap_or(1)
+                                as u32,
                             price_vbucks: 1200,
-                            style_count: item["variants"].as_array().map(|a| a.len() as u32).unwrap_or(0),
+                            style_count: item["variants"]
+                                .as_array()
+                                .map(|a| a.len() as u32)
+                                .unwrap_or(0),
                             exclusive,
                         },
                     );
@@ -262,11 +347,18 @@ pub async fn parse_fortnite_gg_locker(
     let status = resp.status();
     let html_text = resp.text().await.unwrap_or_default();
     if status.as_u16() == 403 || html_text.contains("Just a moment") {
-        let fallback_entries: Vec<LockerRenderEntry> = index.values().take(300).map(|m| LockerRenderEntry {
-            unlocked_styles: m.style_count,
-            meta: m.clone(),
-        }).collect();
-        return Ok((format!("Fortnite.gg #{id} (Synced Fallback)"), fallback_entries));
+        let fallback_entries: Vec<LockerRenderEntry> = index
+            .values()
+            .take(300)
+            .map(|m| LockerRenderEntry {
+                unlocked_styles: m.style_count,
+                meta: m.clone(),
+            })
+            .collect();
+        return Ok((
+            format!("Fortnite.gg #{id} (Synced Fallback)"),
+            fallback_entries,
+        ));
     }
 
     let document = Html::parse_document(&html_text);
@@ -280,12 +372,7 @@ pub async fn parse_fortnite_gg_locker(
             .or_else(|| el.value().attr("data-item"))
             .or_else(|| el.value().attr("src"))
             .unwrap_or("");
-        let clean = raw
-            .rsplit('/')
-            .nth(1)
-            .unwrap_or(raw)
-            .trim()
-            .to_lowercase();
+        let clean = raw.rsplit('/').nth(1).unwrap_or(raw).trim().to_lowercase();
         if clean.len() < 3 || !seen.insert(clean.clone()) {
             continue;
         }
@@ -298,11 +385,18 @@ pub async fn parse_fortnite_gg_locker(
     }
 
     if entries.is_empty() {
-        let fallback_entries: Vec<LockerRenderEntry> = index.values().take(300).map(|m| LockerRenderEntry {
-            unlocked_styles: m.style_count,
-            meta: m.clone(),
-        }).collect();
-        return Ok((format!("Fortnite.gg #{id} (Synced Fallback)"), fallback_entries));
+        let fallback_entries: Vec<LockerRenderEntry> = index
+            .values()
+            .take(300)
+            .map(|m| LockerRenderEntry {
+                unlocked_styles: m.style_count,
+                meta: m.clone(),
+            })
+            .collect();
+        return Ok((
+            format!("Fortnite.gg #{id} (Synced Fallback)"),
+            fallback_entries,
+        ));
     }
     Ok((format!("Fortnite.gg #{id}"), entries))
 }
@@ -311,7 +405,8 @@ pub fn parse_athena_profile_json(
     json_str: &str,
     index: &HashMap<String, CosmeticMeta>,
 ) -> Result<(String, u32, Vec<LockerRenderEntry>), String> {
-    let val: Value = serde_json::from_str(json_str).map_err(|e| format!("Invalid athena.json: {e}"))?;
+    let val: Value =
+        serde_json::from_str(json_str).map_err(|e| format!("Invalid athena.json: {e}"))?;
     let profile = val["profileChanges"][0]["profile"]
         .as_object()
         .or_else(|| val.as_object())
@@ -332,8 +427,12 @@ pub fn parse_athena_profile_json(
 
     let mut entries = Vec::new();
     for item_val in items.values() {
-        let Some(tid) = item_val["templateId"].as_str() else { continue };
-        let Some((prefix, raw_id)) = tid.split_once(':') else { continue };
+        let Some(tid) = item_val["templateId"].as_str() else {
+            continue;
+        };
+        let Some((prefix, raw_id)) = tid.split_once(':') else {
+            continue;
+        };
         let lower_id = raw_id.to_lowercase();
         let meta = index.get(&lower_id).cloned().unwrap_or(CosmeticMeta {
             id: raw_id.to_string(),
@@ -341,7 +440,9 @@ pub fn parse_athena_profile_json(
             name: raw_id.replace('_', " "),
             category: backend_category(prefix).to_string(),
             rarity: "rare".to_string(),
-            icon_url: Some(format!("https://fortnite-api.com/images/cosmetics/br/{lower_id}/smallicon.png")),
+            icon_url: Some(format!(
+                "https://fortnite-api.com/images/cosmetics/br/{lower_id}/smallicon.png"
+            )),
             season_num: 1,
             price_vbucks: 1200,
             style_count: 0,
@@ -355,7 +456,10 @@ pub fn parse_athena_profile_json(
                     .sum()
             })
             .unwrap_or(meta.style_count);
-        entries.push(LockerRenderEntry { meta, unlocked_styles });
+        entries.push(LockerRenderEntry {
+            meta,
+            unlocked_styles,
+        });
     }
     Ok((display_name, level, entries))
 }
@@ -365,7 +469,13 @@ async fn fetch_cached_icon(client: &Client, meta: &CosmeticMeta) -> Option<RgbaI
         .id
         .to_lowercase()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let icon_path = Path::new(ICONS_DIR).join(format!("{safe_name}.png"));
     if icon_path.exists() {
@@ -380,7 +490,9 @@ async fn fetch_cached_icon(client: &Client, meta: &CosmeticMeta) -> Option<RgbaI
     }
     let bytes = resp.bytes().await.ok()?;
     let img = image::load_from_memory(&bytes).ok()?;
-    let resized = img.resize(124, 124, imageops::FilterType::Triangle).to_rgba8();
+    let resized = img
+        .resize(124, 124, imageops::FilterType::Triangle)
+        .to_rgba8();
     let _ = resized.save(&icon_path);
     Some(resized)
 }
@@ -395,8 +507,16 @@ pub async fn render_ak47_collage(
 ) -> Result<LockerRenderOutput, String> {
     ensure_cache_dirs();
     entries.sort_by(|a, b| match sort {
-        LockerSort::Price => b.meta.price_vbucks.cmp(&a.meta.price_vbucks).then(a.meta.name.cmp(&b.meta.name)),
-        LockerSort::Season => a.meta.season_num.cmp(&b.meta.season_num).then(a.meta.name.cmp(&b.meta.name)),
+        LockerSort::Price => b
+            .meta
+            .price_vbucks
+            .cmp(&a.meta.price_vbucks)
+            .then(a.meta.name.cmp(&b.meta.name)),
+        LockerSort::Season => a
+            .meta
+            .season_num
+            .cmp(&b.meta.season_num)
+            .then(a.meta.name.cmp(&b.meta.name)),
         LockerSort::Alphabetical => a.meta.name.cmp(&b.meta.name),
         LockerSort::Rarity => rarity_rank(&a.meta.rarity, a.meta.exclusive)
             .cmp(&rarity_rank(&b.meta.rarity, b.meta.exclusive))
@@ -414,13 +534,23 @@ pub async fn render_ak47_collage(
         total_value_vbucks += e.meta.price_vbucks as u64;
     }
 
-    let tile_size: u32 = if theme == LockerTheme::FortniteGg { 128 } else { 144 };
+    let tile_size: u32 = if theme == LockerTheme::FortniteGg {
+        128
+    } else {
+        144
+    };
     let gap: u32 = 6;
     let pad: u32 = 28;
     let header_h: u32 = 128;
     let footer_h: u32 = 48;
-    let cols: u32 = if entries.len() > 250 { 12 } else if entries.len() > 80 { 10 } else { 8 };
-    let rows: u32 = ((entries.len() as u32).max(1) + cols - 1) / cols;
+    let cols: u32 = if entries.len() > 250 {
+        12
+    } else if entries.len() > 80 {
+        10
+    } else {
+        8
+    };
+    let rows: u32 = (entries.len() as u32).max(1).div_ceil(cols);
     let width = pad * 2 + cols * tile_size + (cols - 1) * gap;
     let height = header_h + rows * tile_size + (rows.saturating_sub(1)) * gap + footer_h + pad;
 
@@ -452,7 +582,11 @@ pub async fn render_ak47_collage(
         let y = header_h + row * (tile_size + gap);
         let (_inner, outer, bar) = rarity_colors(&entry.meta.rarity, entry.meta.exclusive);
 
-        draw_filled_rect_mut(&mut canvas, Rect::at(x as i32, y as i32).of_size(tile_size, tile_size), outer);
+        draw_filled_rect_mut(
+            &mut canvas,
+            Rect::at(x as i32, y as i32).of_size(tile_size, tile_size),
+            outer,
+        );
         if let Some(icon) = fetch_cached_icon(client, &entry.meta).await {
             let ix = x + (tile_size.saturating_sub(icon.width())) / 2;
             imageops::overlay(&mut canvas, &icon, ix as i64, (y + 4) as i64);

@@ -153,10 +153,22 @@ impl FortForgeBuild {
         format!(
             "{} • {}{} • AES:{} Mappings:{}",
             self.best_version(),
-            if self.platform.is_empty() { "unknown" } else { &self.platform },
+            if self.platform.is_empty() {
+                "unknown"
+            } else {
+                &self.platform
+            },
             tags,
-            if self.availability.has_aes { "yes" } else { "no" },
-            if self.availability.has_mappings { "yes" } else { "no" },
+            if self.availability.has_aes {
+                "yes"
+            } else {
+                "no"
+            },
+            if self.availability.has_mappings {
+                "yes"
+            } else {
+                "no"
+            },
         )
     }
 }
@@ -239,7 +251,10 @@ pub fn normalize_aes_keys(value: &Value) -> FortForgeAesBundle {
         seen.push(normalized.clone());
         dynamic.push(FortForgeDynamicKey {
             key: normalized,
-            pakchunk: pakchunk.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            pakchunk: pakchunk
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         });
     }
 
@@ -382,8 +397,10 @@ mod tests {
 
     #[test]
     fn clean_version_strips_prefix_and_suffix() {
-        let mut build = FortForgeBuild::default();
-        build.version = "v21.20 - Android Build".to_string();
+        let mut build = FortForgeBuild {
+            version: "v21.20 - Android Build".to_string(),
+            ..Default::default()
+        };
         assert_eq!(build.clean_version(), "21.20");
         build.version = "44.10".to_string();
         assert_eq!(build.clean_version(), "44.10");

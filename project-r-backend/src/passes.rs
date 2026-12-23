@@ -151,7 +151,11 @@ impl PassProgress {
 /// Offline sandbox claim: raises the track level/XP to at least `tier` and
 /// records the tier as claimed. Used by MCP PurchaseCatalogEntry /
 /// ClaimMfaEnabled so tiers can be claimed without grinding XP.
-pub fn offline_claim_tier_on(progress: &mut PassProgress, kind: PassKind, tier: u32) -> Result<(), String> {
+pub fn offline_claim_tier_on(
+    progress: &mut PassProgress,
+    kind: PassKind,
+    tier: u32,
+) -> Result<(), String> {
     if tier == 0 || tier > MAX_TIER {
         return Err(format!("Tier must be between 1 and {MAX_TIER}."));
     }
@@ -189,7 +193,9 @@ pub fn load_passes(state: &AppState, account_id: &str) -> PassProgress {
 pub fn save_passes(state: &AppState, progress: &PassProgress) -> Result<(), String> {
     let raw = serde_json::to_string(progress)
         .map_err(|e| format!("Failed to serialize pass progress: {e}"))?;
-    state.registry.kv_put(KvTable::Passes, &progress.account_id, &raw)
+    state
+        .registry
+        .kv_put(KvTable::Passes, &progress.account_id, &raw)
 }
 
 /// `GET /api/projectr/passes/:account_id`
@@ -216,7 +222,10 @@ pub async fn post_pass_xp(
     Json(req): Json<GrantXpRequest>,
 ) -> impl IntoResponse {
     if req.xp == 0 || req.xp > 1_000_000 {
-        return api_error(StatusCode::BAD_REQUEST, "XP must be between 1 and 1,000,000.");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "XP must be between 1 and 1,000,000.",
+        );
     }
     let mut progress = load_passes(&state, &account_id);
     progress.grant_xp(req.xp.min(1_000_000));

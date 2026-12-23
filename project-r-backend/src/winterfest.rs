@@ -28,20 +28,90 @@ fn valid_account(account_id: &str) -> bool {
 /// optional template grant data; claiming records it in the cabin ledger.
 fn presents() -> Vec<Value> {
     let items: [(&str, &str, &str, &str); 14] = [
-        ("day-01", "Snowflake Spray", "Rare", "AthenaSpray:SPRAY_Winterfest_Snowflake"),
-        ("day-02", "Yule Log Music Pack", "Epic", "AthenaMusicPack:MusicPack_Winterfest_YuleLog"),
-        ("day-03", "Frosty Wrap", "Rare", "AthenaItemWrap:Wrap_Winterfest_Frosty"),
-        ("day-04", "Cabin Contrail", "Rare", "AthenaSkyDiveContrail:Contrail_Winterfest_Cabin"),
-        ("day-05", "Gingerbread Emoji", "Uncommon", "AthenaEmoji:Emoji_Winterfest_Gingerbread"),
-        ("day-06", "Snowball Toy", "Rare", "AthenaToy:Toy_Winterfest_Snowball"),
-        ("day-07", "Winterfest Loading Screen", "Uncommon", "AthenaLoadingScreen:LoadingScreen_Winterfest_Cabin"),
-        ("day-08", "Candy Cane Pickaxe", "Epic", "AthenaPickaxe:Pickaxe_ID_Winterfest_CandyCane"),
-        ("day-09", "Sleigh Bell Glider", "Epic", "AthenaGlider:Glider_ID_Winterfest_SleighBell"),
-        ("day-10", "Elf Outfit", "Epic", "AthenaCharacter:CID_Winterfest_Elf"),
-        ("day-11", "Reindeer Back Bling", "Epic", "AthenaBackpack:BID_Winterfest_Reindeer"),
-        ("day-12", "Fireplace Emote", "Epic", "AthenaDance:EID_Winterfest_Fireplace"),
-        ("day-13", "Lantern Kicks", "Epic", "CosmeticShoes:Shoes_Winterfest_Lantern"),
-        ("day-14", "Ugly Sweater Outfit", "Legendary", "AthenaCharacter:CID_Winterfest_UglySweater"),
+        (
+            "day-01",
+            "Snowflake Spray",
+            "Rare",
+            "AthenaSpray:SPRAY_Winterfest_Snowflake",
+        ),
+        (
+            "day-02",
+            "Yule Log Music Pack",
+            "Epic",
+            "AthenaMusicPack:MusicPack_Winterfest_YuleLog",
+        ),
+        (
+            "day-03",
+            "Frosty Wrap",
+            "Rare",
+            "AthenaItemWrap:Wrap_Winterfest_Frosty",
+        ),
+        (
+            "day-04",
+            "Cabin Contrail",
+            "Rare",
+            "AthenaSkyDiveContrail:Contrail_Winterfest_Cabin",
+        ),
+        (
+            "day-05",
+            "Gingerbread Emoji",
+            "Uncommon",
+            "AthenaEmoji:Emoji_Winterfest_Gingerbread",
+        ),
+        (
+            "day-06",
+            "Snowball Toy",
+            "Rare",
+            "AthenaToy:Toy_Winterfest_Snowball",
+        ),
+        (
+            "day-07",
+            "Winterfest Loading Screen",
+            "Uncommon",
+            "AthenaLoadingScreen:LoadingScreen_Winterfest_Cabin",
+        ),
+        (
+            "day-08",
+            "Candy Cane Pickaxe",
+            "Epic",
+            "AthenaPickaxe:Pickaxe_ID_Winterfest_CandyCane",
+        ),
+        (
+            "day-09",
+            "Sleigh Bell Glider",
+            "Epic",
+            "AthenaGlider:Glider_ID_Winterfest_SleighBell",
+        ),
+        (
+            "day-10",
+            "Elf Outfit",
+            "Epic",
+            "AthenaCharacter:CID_Winterfest_Elf",
+        ),
+        (
+            "day-11",
+            "Reindeer Back Bling",
+            "Epic",
+            "AthenaBackpack:BID_Winterfest_Reindeer",
+        ),
+        (
+            "day-12",
+            "Fireplace Emote",
+            "Epic",
+            "AthenaDance:EID_Winterfest_Fireplace",
+        ),
+        (
+            "day-13",
+            "Lantern Kicks",
+            "Epic",
+            "CosmeticShoes:Shoes_Winterfest_Lantern",
+        ),
+        (
+            "day-14",
+            "Ugly Sweater Outfit",
+            "Legendary",
+            "AthenaCharacter:CID_Winterfest_UglySweater",
+        ),
     ];
     items
         .into_iter()
@@ -168,7 +238,12 @@ pub async fn claim_present(
         presents()
             .into_iter()
             .find(|p| p.get("day").and_then(|v| v.as_u64()) == Some(day as u64))
-    } else if let Some(id) = req.present_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    } else if let Some(id) = req
+        .present_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         presents()
             .into_iter()
             .find(|p| p.get("presentId").and_then(|v| v.as_str()) == Some(id))
@@ -176,8 +251,11 @@ pub async fn claim_present(
         None
     };
     let Some(present) = present else {
-        return api_error(StatusCode::BAD_REQUEST, "Provide a valid day (1-14) or presentId.")
-            .into_response();
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Provide a valid day (1-14) or presentId.",
+        )
+        .into_response();
     };
     let day = present.get("day").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     if day > unlocked {
@@ -188,11 +266,20 @@ pub async fn claim_present(
         .into_response();
     }
     let key = claimed_key(&account_id);
-    let mut existing = state.store.state_get(&key).ok().flatten().unwrap_or_else(|| json!({}));
+    let mut existing = state
+        .store
+        .state_get(&key)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| json!({}));
     let mut claimed: Vec<u32> = existing
         .get("claimedDays")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|n| n as u32)).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as u32))
+                .collect()
+        })
         .unwrap_or_default();
     if claimed.contains(&day) {
         return (
@@ -302,7 +389,11 @@ pub async fn list_tournaments(
     let status_filter = query.get("status").map(|s| s.trim().to_ascii_lowercase());
     let mut tournaments = tournament_defs();
     for t in tournaments.iter_mut() {
-        let id = t.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let id = t
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let regs = state
             .store
             .state_list_prefix(&format!("tournament:{id}:registration:"))
@@ -320,12 +411,16 @@ pub async fn list_tournaments(
                 .unwrap_or(false)
         });
     }
-    (StatusCode::OK, Json(json!({
-        "ok": true,
-        "count": tournaments.len(),
-        "tournaments": tournaments,
-        "serverTime": Utc::now().to_rfc3339(),
-    }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "count": tournaments.len(),
+            "tournaments": tournaments,
+            "serverTime": Utc::now().to_rfc3339(),
+        })),
+    )
+        .into_response()
 }
 
 fn leaderboard_seed(tournament_id: &str) -> Vec<Value> {
@@ -361,11 +456,17 @@ pub async fn get_tournament(
         .into_iter()
         .find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
     else {
-        return api_error(StatusCode::NOT_FOUND, format!("Tournament {id} was not found."))
-            .into_response();
+        return api_error(
+            StatusCode::NOT_FOUND,
+            format!("Tournament {id} was not found."),
+        )
+        .into_response();
     };
     let mut leaderboard = leaderboard_seed(&id);
-    if let Ok(rows) = state.store.state_list_prefix(&format!("tournament:{id}:score:")) {
+    if let Ok(rows) = state
+        .store
+        .state_list_prefix(&format!("tournament:{id}:score:"))
+    {
         for (_, value) in rows {
             if let Some(account_id) = value.get("accountId").and_then(|v| v.as_str()) {
                 if let Some(existing) = leaderboard
@@ -421,7 +522,11 @@ pub async fn get_tournament(
         obj.insert("registrations".to_string(), json!(registrations));
         obj.insert("registeredPlayers".to_string(), json!(registrations.len()));
     }
-    (StatusCode::OK, Json(json!({ "ok": true, "tournament": tournament }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "tournament": tournament })),
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -445,8 +550,11 @@ pub async fn register_tournament(
         .iter()
         .any(|t| t.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
     {
-        return api_error(StatusCode::NOT_FOUND, format!("Tournament {id} was not found."))
-            .into_response();
+        return api_error(
+            StatusCode::NOT_FOUND,
+            format!("Tournament {id} was not found."),
+        )
+        .into_response();
     }
     let account_id = req
         .account_id

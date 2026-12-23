@@ -35,7 +35,10 @@ const DATAROUTER_MAX_BYTES: usize = 64 * 1024;
 // ---------------------------------------------------------------------------
 
 pub fn eula_key(account_id: &str) -> String {
-    format!("{EULA_KEY_PREFIX}{}", account_id.trim().to_ascii_lowercase())
+    format!(
+        "{EULA_KEY_PREFIX}{}",
+        account_id.trim().to_ascii_lowercase()
+    )
 }
 
 /// Store an EULA acceptance for an account and return the record.
@@ -124,7 +127,9 @@ async fn accept_eula_inner(state: Arc<AppState>, account_id: String) -> Response
     match mark_eula_accepted(&state.store, &account, Utc::now()) {
         Ok(record) => {
             // Ensure the account exists so acceptances and vaults stay in sync.
-            let _ = state.store.get_or_create_account(account.trim(), "ProjectRUser");
+            let _ = state
+                .store
+                .get_or_create_account(account.trim(), "ProjectRUser");
             (StatusCode::OK, Json(record)).into_response()
         }
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
@@ -183,7 +188,11 @@ pub fn record_datarouter_event(
 /// the live service. Data is persisted for the admin dashboard/diagnostics.
 pub async fn datarouter_post(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     if body.len() > DATAROUTER_MAX_BYTES {
-        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "Data Router payload is too large.").into_response();
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Data Router payload is too large.",
+        )
+        .into_response();
     }
     let payload = if body.is_empty() {
         json!({ "empty": true })
@@ -213,7 +222,11 @@ pub async fn list_datarouter_events(
     rows.sort_by(|a, b| b.0.cmp(&a.0));
     let total = rows.len();
     let events: Vec<Value> = rows.into_iter().take(50).map(|(_, v)| v).collect();
-    (StatusCode::OK, Json(json!({ "total": total, "events": events }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "total": total, "events": events })),
+    )
+        .into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -221,7 +234,10 @@ pub async fn list_datarouter_events(
 // ---------------------------------------------------------------------------
 
 pub fn grant_key(account_id: &str) -> String {
-    format!("{GRANT_KEY_PREFIX}{}", account_id.trim().to_ascii_lowercase())
+    format!(
+        "{GRANT_KEY_PREFIX}{}",
+        account_id.trim().to_ascii_lowercase()
+    )
 }
 
 pub fn record_access_grant(
@@ -271,7 +287,7 @@ pub fn access_grants(state: &AppState) -> Vec<Value> {
 // Waiting room queue
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueState {
     pub enabled: bool,
@@ -285,17 +301,6 @@ pub struct QueueState {
 
 fn default_wait_seconds() -> u32 {
     180
-}
-
-impl Default for QueueState {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            position: 0,
-            estimated_wait_seconds: 0,
-            message: String::new(),
-        }
-    }
 }
 
 pub fn load_queue_state(store: &VaultStore) -> Result<QueueState, String> {
@@ -340,7 +345,11 @@ pub async fn admin_set_queue(
     let queue: QueueState = match serde_json::from_slice(&body) {
         Ok(queue) => queue,
         Err(err) => {
-            return api_error(StatusCode::BAD_REQUEST, format!("Invalid queue JSON: {err}")).into_response()
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid queue JSON: {err}"),
+            )
+            .into_response()
         }
     };
     match save_queue_state(&state.store, &queue) {
@@ -411,7 +420,8 @@ pub async fn sync_version_packs(
             }
         }
     };
-    let target = version_packs::default_version_packs_dir().unwrap_or_else(version_packs::auto_packs_dir);
+    let target =
+        version_packs::default_version_packs_dir().unwrap_or_else(version_packs::auto_packs_dir);
     let url_for_job = url.clone();
     let target_for_job = target.clone();
     let joined = tokio::task::spawn_blocking(move || {
@@ -455,7 +465,8 @@ mod tests {
     use project_r_shared::ProjectRConfig;
 
     fn temp_store(tag: &str) -> (Arc<VaultStore>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("projectr_stateful_{tag}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_stateful_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut cfg = ProjectRConfig::default();
         cfg.storage.database_dir = dir.display().to_string();
@@ -478,7 +489,10 @@ mod tests {
         let after = eula_status(&store, "player_one").unwrap();
         assert_eq!(after["accepted"], true);
         // Other accounts stay unaccepted.
-        assert_eq!(eula_status(&store, "Player_Two").unwrap()["accepted"], false);
+        assert_eq!(
+            eula_status(&store, "Player_Two").unwrap()["accepted"],
+            false
+        );
         assert!(mark_eula_accepted(&store, "  ", now).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -541,7 +555,10 @@ mod tests {
         let (store, dir) = temp_store("grant");
         let record = record_access_grant(&store, "ProjectR_OfflineUser", Utc::now()).unwrap();
         assert_eq!(record["granted"], true);
-        let stored = store.state_get(&grant_key("projectr_offlineuser")).unwrap().unwrap();
+        let stored = store
+            .state_get(&grant_key("projectr_offlineuser"))
+            .unwrap()
+            .unwrap();
         assert_eq!(stored["accountId"], "ProjectR_OfflineUser");
         assert!(record_access_grant(&store, " ", Utc::now()).is_err());
         let _ = std::fs::remove_dir_all(&dir);

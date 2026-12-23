@@ -1,5 +1,6 @@
 mod accounts;
 mod admin;
+mod admin_packs;
 mod auto_update;
 mod campaign;
 mod catalog;
@@ -7,11 +8,13 @@ mod companion;
 mod console_bridge;
 mod creative;
 mod db;
+mod discord_auth;
 mod events;
 mod fortforge;
 mod matches;
 mod orchestrator;
 mod passes;
+mod portal_profile;
 mod progression;
 mod registry;
 mod replays;
@@ -27,6 +30,7 @@ mod xmpp;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
@@ -35,11 +39,11 @@ use db::VaultStore;
 use project_r_shared::auto_update::AutoUpdateManifest;
 use project_r_shared::universe::PassKind;
 use project_r_shared::{
-    generate_device_engine_ini, is_private_lan_ipv4,
-    season_num_from_version, supported_season_presets, AccountVault, AdminLockerCommand,
-    AdminModeToggleRequest, AdminSeasonRequest, LauncherRemoteRequest, LauncherRemoteState,
-    LockerV4Loadout, LockerV4SlotEntry, MatchRewardRequest, McpItem, McpProfileId,
-    ProjectRConfig, PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
+    generate_device_engine_ini, is_private_lan_ipv4, season_num_from_version,
+    supported_season_presets, AccountVault, AdminLockerCommand, AdminModeToggleRequest,
+    AdminSeasonRequest, LauncherRemoteRequest, LauncherRemoteState, LockerV4Loadout,
+    LockerV4SlotEntry, MatchRewardRequest, McpItem, McpProfileId, ProjectRConfig,
+    PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
     ShieldTelemetryEvent, TargetDevicePlatform, VariantSelection,
 };
 use serde::Deserialize;
@@ -52,7 +56,6 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::broadcast;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
-use axum::middleware;
 use tracing::{error, info};
 use uuid::Uuid;
 
@@ -81,7 +84,10 @@ struct AppState {
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
-    if let Some(hdr) = headers.get("x-projectr-build").and_then(|v| v.to_str().ok()) {
+    if let Some(hdr) = headers
+        .get("x-projectr-build")
+        .and_then(|v| v.to_str().ok())
+    {
         if project_r_shared::accept_build_version(hdr.trim()) {
             return hdr.trim().to_string();
         }
@@ -157,10 +163,34 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     (!token.is_empty()).then_some(token)
 }
 
-/// Return the lowercase account ID bound to a live session/OAuth token.
+/// Return the lowercase account ID bound to a live session/OAuth token or a
+/// signed Discord session JWT.
 pub(crate) fn token_owner(state: &AppState, token: &str) -> Option<String> {
+    if let Some(claims) = security::verify_session_jwt(state, token) {
+        return Some(claims.sub);
+    }
     access_token_expiry(state, token)?;
     state.token_owners.read().ok()?.get(token).cloned()
+}
+
+fn token_display_name(state: &AppState, account_id: &str) -> String {
+    state
+        .store
+        .discord_get_by_account_id(account_id)
+        .ok()
+        .flatten()
+        .map(|link| link.display_name)
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            state
+                .store
+                .get_account(account_id)
+                .ok()
+                .flatten()
+                .map(|vault| vault.display_name)
+        })
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "ProjectRUser".to_string())
 }
 
 fn api_error(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<serde_json::Value>) {
@@ -274,7 +304,10 @@ fn oauth_requested_account(headers: &HeaderMap, body: &[u8]) -> Result<Option<St
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
     }
-    let Some(raw) = requested.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+    let Some(raw) = requested
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
         return Ok(None);
     };
     if let Ok(id) = accounts::validate_account_id(&raw) {
@@ -292,7 +325,13 @@ fn oauth_requested_account(headers: &HeaderMap, body: &[u8]) -> Result<Option<St
     }
     let mut clean: String = raw
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     clean.truncate(39);
     Ok(Some(format!("{clean}_{:08x}", hash as u32)))
@@ -310,14 +349,47 @@ async fn oauth_token(
     };
     let oauth_manifest = manifest_snapshot(&state);
     let oauth_build = auto_update::active_build_version(&state);
-    if let Err(err) = state.store.get_or_create_account(&account_id, &account_id) {
+    let linked_display = state
+        .store
+        .discord_get_by_account_id(&account_id)
+        .ok()
+        .flatten()
+        .map(|link| link.display_name)
+        .filter(|name| !name.trim().is_empty());
+    let initial_display = linked_display.clone().unwrap_or_else(|| account_id.clone());
+    if let Err(err) = state
+        .store
+        .get_or_create_account(&account_id, &initial_display)
+    {
         error!("[ProjectR-Backend] Could not create OAuth vault for {account_id}: {err}");
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Account vault unavailable").into_response();
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Account vault unavailable",
+        )
+        .into_response();
+    }
+    if let Some(display_name) = linked_display {
+        let needs_sync = state
+            .store
+            .get_account(&account_id)
+            .ok()
+            .flatten()
+            .map(|vault| vault.display_name != display_name)
+            .unwrap_or(false);
+        if needs_sync {
+            let _ = state
+                .store
+                .update_account_display_name(&account_id, &display_name);
+        }
     }
     let vault = state
         .store
         .mutate_account_changed(&account_id, |vault| {
-            Ok(catalog::sync_vault_to_build(vault, &oauth_build, Some(oauth_manifest.as_ref())))
+            Ok(catalog::sync_vault_to_build(
+                vault,
+                &oauth_build,
+                Some(oauth_manifest.as_ref()),
+            ))
         })
         .unwrap_or_else(|_| {
             let mut vault = catalog::build_default_vault(
@@ -331,16 +403,38 @@ async fn oauth_token(
             vault
         });
 
-    let (access_token, expires_at_unix, expires_at) = match issue_access_token(&state, &vault.account_id) {
-        Ok(token) => token,
-        Err(err) => {
-            error!("[ProjectR-Backend] Failed to issue OAuth token: {err}");
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Token service unavailable").into_response();
-        }
-    };
+    let (access_token, expires_at_unix, expires_at) =
+        match issue_access_token(&state, &vault.account_id) {
+            Ok(token) => token,
+            Err(err) => {
+                error!("[ProjectR-Backend] Failed to issue OAuth token: {err}");
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Token service unavailable",
+                )
+                .into_response();
+            }
+        };
+    let (role, is_bot_owner) = state
+        .store
+        .discord_get_by_account_id(&vault.account_id)
+        .ok()
+        .flatten()
+        .map(|link| (link.role, link.is_bot_owner))
+        .unwrap_or_else(|| ("player".to_string(), false));
+    let session_token = security::issue_player_jwt(
+        &state,
+        &vault.account_id,
+        &role,
+        is_bot_owner,
+        &vault.display_name,
+    )
+    .map(|(token, _)| token)
+    .unwrap_or_default();
 
     Json(json!({
         "access_token": access_token,
+        "session_token": session_token,
         "expires_in": expires_at_unix.saturating_sub(Utc::now().timestamp()),
         "expires_at": expires_at,
         "token_type": "bearer",
@@ -350,13 +444,23 @@ async fn oauth_token(
         "client_id": "projectr_v31_40_client",
         "internal_client": true,
         "displayName": vault.display_name,
+        "display_name": vault.display_name,
+        "role": role,
+        "isBotOwner": is_bot_owner,
         "app": "fortnite",
         "in_app_id": vault.account_id
-    })).into_response()
+    }))
+    .into_response()
 }
 
-async fn account_info(Path(account_id): Path<String>, State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    match state.store.get_or_create_account(&account_id, "ProjectRUser") {
+async fn account_info(
+    Path(account_id): Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    match state
+        .store
+        .get_or_create_account(&account_id, "ProjectRUser")
+    {
         Ok(vault) => (
             StatusCode::OK,
             Json(json!({
@@ -427,9 +531,21 @@ async fn content_pages(State(state): State<Arc<AppState>>) -> impl IntoResponse 
         })
         .collect();
 
-    let cosmetic_count = manifest.counts.get("cosmetics").copied().unwrap_or(manifest.cosmetics.len());
-    let pass_count = manifest.counts.get("passes").copied().unwrap_or(manifest.passes.len());
-    let storefront_count = manifest.counts.get("storefront").copied().unwrap_or(manifest.storefront.len());
+    let cosmetic_count = manifest
+        .counts
+        .get("cosmetics")
+        .copied()
+        .unwrap_or(manifest.cosmetics.len());
+    let pass_count = manifest
+        .counts
+        .get("passes")
+        .copied()
+        .unwrap_or(manifest.passes.len());
+    let storefront_count = manifest
+        .counts
+        .get("storefront")
+        .copied()
+        .unwrap_or(manifest.storefront.len());
     let total_assets = manifest.counts.get("total").copied().unwrap_or(0);
 
     let newest_names: Vec<String> = manifest
@@ -444,24 +560,27 @@ async fn content_pages(State(state): State<Arc<AppState>>) -> impl IntoResponse 
         format!("Newest indexed cosmetics: {}", newest_names.join(", "))
     };
 
-    let news_messages = vec![json!({
-        "image": "",
-        "title": format!("Project R Offline Ready - Build {build}"),
-        "body": format!(
-            "Downtime bypass active. {} assets indexed ({} cosmetics, {} pass entries, {} storefront offers) from the latest auto-update manifest.",
-            total_assets, cosmetic_count, pass_count, storefront_count
-        ),
-        "spotlight": true,
-        "hidden": false,
-        "type": "Normal"
-    }), json!({
-        "image": "",
-        "title": "Auto-Update Index",
-        "body": newest_line,
-        "spotlight": false,
-        "hidden": false,
-        "type": "Normal"
-    })];
+    let news_messages = vec![
+        json!({
+            "image": "",
+            "title": format!("Project R Offline Ready - Build {build}"),
+            "body": format!(
+                "Downtime bypass active. {} assets indexed ({} cosmetics, {} pass entries, {} storefront offers) from the latest auto-update manifest.",
+                total_assets, cosmetic_count, pass_count, storefront_count
+            ),
+            "spotlight": true,
+            "hidden": false,
+            "type": "Normal"
+        }),
+        json!({
+            "image": "",
+            "title": "Auto-Update Index",
+            "body": newest_line,
+            "spotlight": false,
+            "hidden": false,
+            "type": "Normal"
+        }),
+    ];
 
     let pass_messages: Vec<Value> = {
         let mut messages = vec![json!({
@@ -569,7 +688,10 @@ fn hotfix_ini_content(state: &AppState, manifest: &AutoUpdateManifest) -> String
             .template_id
             .clone()
             .unwrap_or_else(|| format!("AthenaSeason:{}", asset.id));
-        out.push_str(&format!("+SeasonalItems={}\n", sanitize_ini_value(&template)));
+        out.push_str(&format!(
+            "+SeasonalItems={}\n",
+            sanitize_ini_value(&template)
+        ));
         entries += 1;
     }
     for asset in &manifest.storefront {
@@ -580,7 +702,10 @@ fn hotfix_ini_content(state: &AppState, manifest: &AutoUpdateManifest) -> String
             .template_id
             .clone()
             .unwrap_or_else(|| format!("FortCatalogOffer:{}", asset.id));
-        out.push_str(&format!("+SeasonalOffers={}\n", sanitize_ini_value(&template)));
+        out.push_str(&format!(
+            "+SeasonalOffers={}\n",
+            sanitize_ini_value(&template)
+        ));
         entries += 1;
     }
     for asset in manifest.cosmetics.iter().take(48) {
@@ -588,7 +713,10 @@ fn hotfix_ini_content(state: &AppState, manifest: &AutoUpdateManifest) -> String
             .template_id
             .clone()
             .unwrap_or_else(|| format!("AthenaCharacter:{}", asset.id));
-        out.push_str(&format!("+SeasonalItems={}\n", sanitize_ini_value(&template)));
+        out.push_str(&format!(
+            "+SeasonalItems={}\n",
+            sanitize_ini_value(&template)
+        ));
     }
     out
 }
@@ -596,7 +724,11 @@ fn hotfix_ini_content(state: &AppState, manifest: &AutoUpdateManifest) -> String
 fn sha256_hex_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn hotfix_filename(manifest: &AutoUpdateManifest) -> String {
@@ -607,7 +739,13 @@ fn hotfix_filename(manifest: &AutoUpdateManifest) -> String {
     };
     let cleaned: String = raw
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     format!("Hotfix-{cleaned}.ini")
 }
@@ -657,8 +795,11 @@ async fn cloudstorage_system_file(
         || lower.starts_with("hotfix-")
         || lower.starts_with("hotfix_");
     if !is_default && !is_hotfix {
-        return api_error(StatusCode::NOT_FOUND, format!("Cloudstorage file not found: {file_name}"))
-            .into_response();
+        return api_error(
+            StatusCode::NOT_FOUND,
+            format!("Cloudstorage file not found: {file_name}"),
+        )
+        .into_response();
     }
     let body = hotfix_ini_content(&state, &manifest);
     (
@@ -690,9 +831,7 @@ fn save_storefront_shop(
     state.store.state_put(STOREFRONT_CATALOG_KEY, &value)
 }
 
-async fn get_or_refresh_shop(
-    state: &AppState,
-) -> Result<project_r_shared::ShopAiCatalog, String> {
+async fn get_or_refresh_shop(state: &AppState) -> Result<project_r_shared::ShopAiCatalog, String> {
     let now = Utc::now();
     let hour = state.config.shop_ai.rotation_hour.min(23);
     let slot = shop::shop_slot(now, hour);
@@ -712,7 +851,10 @@ async fn get_or_refresh_shop(
 }
 
 fn is_chapter1_build_version(version: &str) -> bool {
-    let clean = version.trim().trim_start_matches(['v', 'V']).to_ascii_lowercase();
+    let clean = version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_ascii_lowercase();
     if clean.starts_with("ot") {
         return true;
     }
@@ -725,8 +867,12 @@ fn is_chapter1_build_version(version: &str) -> bool {
     matches!(major, Some(1..=10))
 }
 
-fn append_special_pack_entries(catalog: &mut Value, section_id: &str) {
-    let entries = crate::catalog::packs::build_storefront_catalog_entries(false);
+fn append_special_pack_entries(
+    catalog: &mut Value,
+    section_id: &str,
+    era: &project_r_shared::eras::EraCapabilities,
+) {
+    let entries = crate::catalog::packs::build_storefront_catalog_entries_for_era(false, era);
     if entries.is_empty() {
         return;
     }
@@ -783,14 +929,15 @@ async fn storefront_catalog(
     match get_or_refresh_shop(&state).await {
         Ok(shop) => {
             let manifest = manifest_snapshot(&state);
-            let mut catalog = shop_ai::build_storefront_catalog(&shop, &manifest);
             let client_version = extract_client_version(&headers, &state);
+            let era = project_r_shared::eras::EraCapabilities::for_version(&client_version);
+            let mut catalog = shop_ai::build_storefront_catalog_for_era(&shop, &manifest, &era);
             let section = if is_chapter1_build_version(&client_version) {
                 crate::catalog::packs::CHAPTER1_SPECIAL_SECTION
             } else {
                 crate::catalog::packs::SPECIAL_OFFERS_SECTION
             };
-            append_special_pack_entries(&mut catalog, section);
+            append_special_pack_entries(&mut catalog, section, &era);
             (StatusCode::OK, Json(catalog)).into_response()
         }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
@@ -816,7 +963,10 @@ async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoRespons
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
     broadcast_profile_refresh(&state, "Shop_Rotated");
-    (StatusCode::OK, Json(serde_json::to_value(fresh).unwrap_or_default()))
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(fresh).unwrap_or_default()),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -850,20 +1000,33 @@ fn is_valid_custom_template_id(value: &str) -> bool {
     !prefix.is_empty()
         && !item.is_empty()
         && value.len() <= 180
-        && prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && item.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        && prefix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && item
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
 fn custom_offer_slug(value: &str) -> String {
     let mapped: String = value
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
         .collect();
     mapped.trim_matches('_').chars().take(48).collect()
 }
 
 fn default_custom_title(template_id: &str) -> String {
-    let raw = template_id.split_once(':').map(|(_, id)| id).unwrap_or(template_id);
+    let raw = template_id
+        .split_once(':')
+        .map(|(_, id)| id)
+        .unwrap_or(template_id);
     let title = raw.replace('_', " ");
     title.trim().chars().take(60).collect()
 }
@@ -884,8 +1047,11 @@ async fn set_custom_shop(
     let name = req.name.trim();
     let name = if name.is_empty() { "Custom Shop" } else { name };
     if name.chars().count() > 60 {
-        return api_error(StatusCode::BAD_REQUEST, "Shop name must be 60 characters or fewer.")
-            .into_response();
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Shop name must be 60 characters or fewer.",
+        )
+        .into_response();
     }
     let now = Utc::now();
     let stamp = now.timestamp_millis();
@@ -1055,19 +1221,13 @@ async fn portal_equip(
         Ok(id) => id,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
     };
-    let updated = state
-        .store
-        .mutate_account(&account_id, |vault| {
-            apply_equip_to_vault(vault, mcp_slot, template_id, 0, true)
-        });
+    let updated = state.store.mutate_account(&account_id, |vault| {
+        apply_equip_to_vault(vault, mcp_slot, template_id, 0, true)
+    });
     match updated {
         Ok(vault) => {
             send_profile_refresh(&state, &account_id, "PortalEquip_Updated");
-            let profile_revision = vault
-                .profiles
-                .get("athena")
-                .map(|p| p.rvn)
-                .unwrap_or(0);
+            let profile_revision = vault.profiles.get("athena").map(|p| p.rvn).unwrap_or(0);
             (
                 StatusCode::OK,
                 Json(json!({
@@ -1107,37 +1267,76 @@ fn parse_equip_payload(payload: &Value) -> Option<(String, String, usize)> {
     Some((slot.to_string(), item, index))
 }
 
-fn apply_equip_slot(attrs: &mut serde_json::Map<String, Value>, slot: &str, item: &str, index: usize) {
+fn apply_equip_slot(
+    attrs: &mut serde_json::Map<String, Value>,
+    slot: &str,
+    item: &str,
+    index: usize,
+) {
     let index = match slot {
         "Dance" => index.min(5),
         "ItemWrap" => index.min(6),
         _ => index,
     };
     match slot {
-        "Character" => { attrs.insert("favorite_character".to_string(), json!(item)); }
-        "Backpack" => { attrs.insert("favorite_backpack".to_string(), json!(item)); }
-        "Pickaxe" => { attrs.insert("favorite_pickaxe".to_string(), json!(item)); }
-        "Glider" => { attrs.insert("favorite_glider".to_string(), json!(item)); }
-        "SkyDiveContrail" => { attrs.insert("favorite_skydivecontrail".to_string(), json!(item)); }
-        "MusicPack" => { attrs.insert("favorite_musicpack".to_string(), json!(item)); }
-        "LoadingScreen" => { attrs.insert("favorite_loadingscreen".to_string(), json!(item)); }
-        "Kicks" => { attrs.insert("favorite_kicks".to_string(), json!(item)); }
-        "Sidekick" => { attrs.insert("favorite_sidekick".to_string(), json!(item)); }
-        "JamTrack" => { attrs.insert("favorite_jamtrack".to_string(), json!(item)); }
-        "Instrument" => { attrs.insert("favorite_instrument".to_string(), json!(item)); }
-        "Vehicle" => { attrs.insert("favorite_vehicle".to_string(), json!(item)); }
-        "LEGOKit" => { attrs.insert("favorite_legokit".to_string(), json!(item)); }
+        "Character" => {
+            attrs.insert("favorite_character".to_string(), json!(item));
+        }
+        "Backpack" => {
+            attrs.insert("favorite_backpack".to_string(), json!(item));
+        }
+        "Pickaxe" => {
+            attrs.insert("favorite_pickaxe".to_string(), json!(item));
+        }
+        "Glider" => {
+            attrs.insert("favorite_glider".to_string(), json!(item));
+        }
+        "SkyDiveContrail" => {
+            attrs.insert("favorite_skydivecontrail".to_string(), json!(item));
+        }
+        "MusicPack" => {
+            attrs.insert("favorite_musicpack".to_string(), json!(item));
+        }
+        "LoadingScreen" => {
+            attrs.insert("favorite_loadingscreen".to_string(), json!(item));
+        }
+        "Kicks" => {
+            attrs.insert("favorite_kicks".to_string(), json!(item));
+        }
+        "Sidekick" => {
+            attrs.insert("favorite_sidekick".to_string(), json!(item));
+        }
+        "JamTrack" => {
+            attrs.insert("favorite_jamtrack".to_string(), json!(item));
+        }
+        "Instrument" => {
+            attrs.insert("favorite_instrument".to_string(), json!(item));
+        }
+        "Vehicle" => {
+            attrs.insert("favorite_vehicle".to_string(), json!(item));
+        }
+        "LEGOKit" => {
+            attrs.insert("favorite_legokit".to_string(), json!(item));
+        }
         "Dance" => {
-            let arr = attrs.entry("favorite_dance").or_insert_with(|| json!(vec![""; 6]));
+            let arr = attrs
+                .entry("favorite_dance")
+                .or_insert_with(|| json!(vec![""; 6]));
             if let Some(list) = arr.as_array_mut() {
-                while list.len() <= index { list.push(json!("")); }
+                while list.len() <= index {
+                    list.push(json!(""));
+                }
                 list[index] = json!(item);
             }
         }
         "ItemWrap" => {
-            let arr = attrs.entry("favorite_itemwraps").or_insert_with(|| json!(vec![""; 7]));
+            let arr = attrs
+                .entry("favorite_itemwraps")
+                .or_insert_with(|| json!(vec![""; 7]));
             if let Some(list) = arr.as_array_mut() {
-                while list.len() <= index { list.push(json!("")); }
+                while list.len() <= index {
+                    list.push(json!(""));
+                }
                 list[index] = json!(item);
             }
         }
@@ -1225,13 +1424,8 @@ fn apply_equip_to_vault(
             .profiles
             .get("athena")
             .ok_or_else(|| "athena profile missing".to_string())?;
-        if !template_id.is_empty()
-            && !athena.items.contains_key(template_id)
-            && !allow_grant
-        {
-            return Err(format!(
-                "Item {template_id} is not owned by this account."
-            ));
+        if !template_id.is_empty() && !athena.items.contains_key(template_id) && !allow_grant {
+            return Err(format!("Item {template_id} is not owned by this account."));
         }
     }
 
@@ -1301,10 +1495,7 @@ fn apply_equip_to_vault(
     {
         apply_equip_slot(attrs, slot, template_id, index);
     }
-    if let Some(locker) = athena
-        .items
-        .get_mut("CosmeticLocker:cosmeticlocker_athena")
-    {
+    if let Some(locker) = athena.items.get_mut("CosmeticLocker:cosmeticlocker_athena") {
         if let Some(slots) = locker
             .attributes
             .get_mut("locker_slots_data")
@@ -1367,7 +1558,9 @@ fn claim_offline_pass_tiers(
     let mut progress = passes::load_passes(state, account_id);
     let mut claimed: Vec<u32> = Vec::new();
     for &tier in tiers {
-        if passes::offline_claim_tier_on(&mut progress, kind, tier).is_ok() && !claimed.contains(&tier) {
+        if passes::offline_claim_tier_on(&mut progress, kind, tier).is_ok()
+            && !claimed.contains(&tier)
+        {
             claimed.push(tier);
         }
     }
@@ -1386,7 +1579,11 @@ fn claim_offline_pass_tiers(
     let mut seen = std::collections::BTreeSet::new();
     for asset in &manifest.cosmetics {
         let template = asset.template_id.clone().unwrap_or_else(|| {
-            let kind_name = if asset.kind.trim().is_empty() { "AthenaCharacter" } else { asset.kind.trim() };
+            let kind_name = if asset.kind.trim().is_empty() {
+                "AthenaCharacter"
+            } else {
+                asset.kind.trim()
+            };
             format!("{kind_name}:{}", asset.id)
         });
         if seen.insert(template.clone()) {
@@ -1413,24 +1610,34 @@ fn claim_offline_pass_tiers(
                 break;
             }
             let template = &pool[(*tier as usize - 1) % pool.len()];
-            athena.items.entry(template.clone()).or_insert_with(|| McpItem {
-                template_id: template.clone(),
-                attributes: json!({
-                    "item_seen": false,
-                    "purchased_via": "ProjectR-OfflinePass",
-                    "tier": tier
-                }),
-                quantity: 1,
-            });
+            athena
+                .items
+                .entry(template.clone())
+                .or_insert_with(|| McpItem {
+                    template_id: template.clone(),
+                    attributes: json!({
+                        "item_seen": false,
+                        "purchased_via": "ProjectR-OfflinePass",
+                        "tier": tier
+                    }),
+                    quantity: 1,
+                });
             if !granted.iter().any(|g| g == template) {
                 granted.push(template.clone());
             }
         }
-        if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+        if let Some(attrs) = athena
+            .stats
+            .get_mut("attributes")
+            .and_then(|v| v.as_object_mut())
+        {
             attrs.insert("book_level".to_string(), json!(desired_book_level));
             attrs.insert("book_purchased".to_string(), json!(true));
             attrs.insert("season_num".to_string(), json!(season));
-            attrs.insert("battle_pass_level".to_string(), json!(vault.battle_pass_level));
+            attrs.insert(
+                "battle_pass_level".to_string(),
+                json!(vault.battle_pass_level),
+            );
             if let Some((slot, item, index)) = equip.as_ref() {
                 apply_equip_slot(attrs, slot, item, *index);
             }
@@ -1475,7 +1682,10 @@ async fn mcp_client_command(
                 .map(str::trim)
                 .unwrap_or("");
             if offer_id.is_empty() {
-                return api_error(StatusCode::BAD_REQUEST, "Invalid purchase payload: missing offerId");
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid purchase payload: missing offerId",
+                );
             }
             let expected_price = payload
                 .get("expectedTotalPrice")
@@ -1507,7 +1717,8 @@ async fn mcp_client_command(
                             pack_for_claim.offer_id
                         ));
                     }
-                    if pack_for_claim.vbucks_price > 0 && vault.vbucks < pack_for_claim.vbucks_price {
+                    if pack_for_claim.vbucks_price > 0 && vault.vbucks < pack_for_claim.vbucks_price
+                    {
                         return Err(format!(
                             "Insufficient V-Bucks: have {}, need {}.",
                             vault.vbucks, pack_for_claim.vbucks_price
@@ -1535,7 +1746,8 @@ async fn mcp_client_command(
                             .collect();
                         let mut multi_update = Vec::new();
                         if let Some(common_core) = vault.profiles.get("common_core") {
-                            multi_update.push(catalog::packs::profile_multi_update(common_core, now));
+                            multi_update
+                                .push(catalog::packs::profile_multi_update(common_core, now));
                         }
                         if let Some(athena) = vault.profiles.get("athena") {
                             multi_update.push(catalog::packs::profile_multi_update(athena, now));
@@ -1671,7 +1883,11 @@ async fn mcp_client_command(
                         &account_id,
                         "ShopAI_Purchase",
                     ));
-                    let profile = vault.profiles.get(parsed_profile.as_str()).cloned().unwrap();
+                    let profile = vault
+                        .profiles
+                        .get(parsed_profile.as_str())
+                        .cloned()
+                        .unwrap();
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -1697,25 +1913,30 @@ async fn mcp_client_command(
                 .map(str::trim)
                 .unwrap_or("");
             if offer_id.is_empty() {
-                return api_error(StatusCode::BAD_REQUEST, "Invalid gift payload: missing offerId");
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid gift payload: missing offerId",
+                );
             }
             let expected_price = payload
                 .get("expectedTotalPrice")
                 .or_else(|| payload.get("expected_total_price"))
                 .and_then(|v| v.as_i64())
                 .unwrap_or(-1);
-            let gift_info = payload
-                .get("giftInfo")
-                .or_else(|| payload.get("gift_info"));
+            let gift_info = payload.get("giftInfo").or_else(|| payload.get("gift_info"));
             let pick_str = |keys: &[&str]| -> Option<String> {
                 for key in keys {
                     if let Some(v) = payload.get(*key).and_then(|v| v.as_str()) {
                         let t = v.trim();
-                        if !t.is_empty() { return Some(t.chars().take(200).collect()); }
+                        if !t.is_empty() {
+                            return Some(t.chars().take(200).collect());
+                        }
                     }
                     if let Some(v) = gift_info.and_then(|g| g.get(*key)).and_then(|v| v.as_str()) {
                         let t = v.trim();
-                        if !t.is_empty() { return Some(t.chars().take(200).collect()); }
+                        if !t.is_empty() {
+                            return Some(t.chars().take(200).collect());
+                        }
                     }
                 }
                 None
@@ -1731,10 +1952,14 @@ async fn mcp_client_command(
             ])
             .unwrap_or_default();
             if recipient.is_empty() {
-                return api_error(StatusCode::BAD_REQUEST, "Invalid gift payload: missing recipientAccountId");
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid gift payload: missing recipientAccountId",
+                );
             }
             let gift_wrap = pick_str(&["giftWrapId", "gift_wrap_id", "wrapId", "wrapTemplateId"]);
-            let gift_message = pick_str(&["message", "giftMessage", "gift_message", "personalMessage"]);
+            let gift_message =
+                pick_str(&["message", "giftMessage", "gift_message", "personalMessage"]);
             let catalog = match get_or_refresh_shop(&state).await {
                 Ok(c) => c,
                 Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1757,29 +1982,32 @@ async fn mcp_client_command(
                 Ok(vault) => {
                     let receipt = gift_receipt.expect("gift receipt was set on success");
                     // Deliver the gifted templates to the recipient's athena profile.
-                    let delivered = state.store.mutate_account(&receipt.recipient_account_id, |rv| {
-                        if let Some(athena) = rv.profiles.get_mut("athena") {
-                            for tid in &receipt.template_ids {
-                                athena.items.insert(
-                                    tid.clone(),
-                                    McpItem {
-                                        template_id: tid.clone(),
-                                        attributes: json!({
-                                            "item_seen": false,
-                                            "purchased_via": "ProjectR-Gift",
-                                            "gifted_by": receipt.sender_account_id,
-                                            "gift_message": receipt.message,
-                                        }),
-                                        quantity: 1,
-                                    },
-                                );
-                            }
-                            athena.rvn += 1;
-                            athena.command_revision += 1;
-                            athena.updated = Utc::now();
-                        }
-                        Ok(())
-                    });
+                    let delivered =
+                        state
+                            .store
+                            .mutate_account(&receipt.recipient_account_id, |rv| {
+                                if let Some(athena) = rv.profiles.get_mut("athena") {
+                                    for tid in &receipt.template_ids {
+                                        athena.items.insert(
+                                            tid.clone(),
+                                            McpItem {
+                                                template_id: tid.clone(),
+                                                attributes: json!({
+                                                    "item_seen": false,
+                                                    "purchased_via": "ProjectR-Gift",
+                                                    "gifted_by": receipt.sender_account_id,
+                                                    "gift_message": receipt.message,
+                                                }),
+                                                quantity: 1,
+                                            },
+                                        );
+                                    }
+                                    athena.rvn += 1;
+                                    athena.command_revision += 1;
+                                    athena.updated = Utc::now();
+                                }
+                                Ok(())
+                            });
                     let delivery_ok = delivered.is_ok();
                     let gift_record = json!({
                         "receipt": receipt,
@@ -1793,7 +2021,10 @@ async fn mcp_client_command(
                     );
                     let _ = state.registry.kv_put(
                         crate::registry::KvTable::Gifts,
-                        &format!("recipient:{}:{}", receipt.recipient_account_id, receipt.purchase_id),
+                        &format!(
+                            "recipient:{}:{}",
+                            receipt.recipient_account_id, receipt.purchase_id
+                        ),
                         &gift_record.to_string(),
                     );
                     let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
@@ -1832,7 +2063,12 @@ async fn mcp_client_command(
         "RefundMtxPurchase" => {
             let req: RefundMtxRequest = match serde_json::from_value(payload) {
                 Ok(r) => r,
-                Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid refund payload: {e}")),
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        format!("Invalid refund payload: {e}"),
+                    )
+                }
             };
             let mut refunded = None;
             let updated = state.store.mutate_account(&account_id, |vault| {
@@ -1846,7 +2082,11 @@ async fn mcp_client_command(
                         &account_id,
                         "ShopAI_Refund",
                     ));
-                    let profile = vault.profiles.get(parsed_profile.as_str()).cloned().unwrap();
+                    let profile = vault
+                        .profiles
+                        .get(parsed_profile.as_str())
+                        .cloned()
+                        .unwrap();
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -1878,13 +2118,19 @@ async fn mcp_client_command(
             if !era.supports_slot(&category) {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    format!("Slot '{category}' is not supported on client build {}.", era.version),
+                    format!(
+                        "Slot '{category}' is not supported on client build {}.",
+                        era.version
+                    ),
                 );
             }
             if !item_to_slot.is_empty() && !era.supports_template_id(&item_to_slot) {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    format!("Item '{item_to_slot}' is not supported on client build {}.", era.version),
+                    format!(
+                        "Item '{item_to_slot}' is not supported on client build {}.",
+                        era.version
+                    ),
                 );
             }
             let slot_idx = payload
@@ -1938,7 +2184,11 @@ async fn mcp_client_command(
             match updated {
                 Ok(vault) => {
                     send_profile_refresh(&state, &account_id, "SetCosmeticLockerSlot_Updated");
-                    let profile = vault.profiles.get(parsed_profile.as_str()).cloned().unwrap();
+                    let profile = vault
+                        .profiles
+                        .get(parsed_profile.as_str())
+                        .cloned()
+                        .unwrap();
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -1974,13 +2224,19 @@ async fn mcp_client_command(
             if !era.supports_slot(slot_name) {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    format!("Slot '{slot_name}' is not supported on client build {}.", era.version),
+                    format!(
+                        "Slot '{slot_name}' is not supported on client build {}.",
+                        era.version
+                    ),
                 );
             }
             if !item_to_slot.is_empty() && !era.supports_template_id(&item_to_slot) {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    format!("Item '{item_to_slot}' is not supported on client build {}.", era.version),
+                    format!(
+                        "Item '{item_to_slot}' is not supported on client build {}.",
+                        era.version
+                    ),
                 );
             }
 
@@ -1989,8 +2245,16 @@ async fn mcp_client_command(
             });
             match updated {
                 Ok(vault) => {
-                    send_profile_refresh(&state, &account_id, "EquipBattleRoyaleCustomization_Updated");
-                    let profile = vault.profiles.get(parsed_profile.as_str()).cloned().unwrap();
+                    send_profile_refresh(
+                        &state,
+                        &account_id,
+                        "EquipBattleRoyaleCustomization_Updated",
+                    );
+                    let profile = vault
+                        .profiles
+                        .get(parsed_profile.as_str())
+                        .cloned()
+                        .unwrap();
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -2041,7 +2305,10 @@ async fn mcp_client_command(
             tiers.sort_unstable();
             tiers.dedup();
             if tiers.is_empty() {
-                return api_error(StatusCode::BAD_REQUEST, "No valid pass tiers were requested.");
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "No valid pass tiers were requested.",
+                );
             }
             let equip = parse_equip_payload(&payload);
             match claim_offline_pass_tiers(&state, &account_id, kind, &tiers, equip) {
@@ -2088,7 +2355,8 @@ async fn mcp_client_command(
             );
             let mut first_join_granted = false;
             let vault = match state.store.mutate_account_changed(&account_id, |vault| {
-                let mut changed = catalog::sync_vault_to_build(vault, &build_ver, Some(manifest.as_ref()));
+                let mut changed =
+                    catalog::sync_vault_to_build(vault, &build_ver, Some(manifest.as_ref()));
                 if login_operation && catalog::packs::ensure_first_time_join_pack(vault) {
                     first_join_granted = true;
                     changed = true;
@@ -2144,7 +2412,10 @@ async fn locker_v4_get(
     Path((deployment_id, account_id)): Path<(String, String)>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    match state.store.get_or_create_account(&account_id, "ProjectRUser") {
+    match state
+        .store
+        .get_or_create_account(&account_id, "ProjectRUser")
+    {
         Ok(vault) => {
             let active = vault
                 .locker_v4_loadouts
@@ -2177,7 +2448,9 @@ async fn locker_v4_put(
 
     let updated = state.store.mutate_account(&account_id, |vault| {
         vault.active_locker_v4_id = loadout_id.clone();
-        vault.locker_v4_loadouts.insert(loadout_id.clone(), loadout.clone());
+        vault
+            .locker_v4_loadouts
+            .insert(loadout_id.clone(), loadout.clone());
         Ok(())
     });
 
@@ -2187,10 +2460,32 @@ async fn locker_v4_put(
                 &account_id,
                 "LockerV4_Update",
             ));
-            (StatusCode::OK, Json(serde_json::to_value(loadout).unwrap_or_default()))
+            (
+                StatusCode::OK,
+                Json(serde_json::to_value(loadout).unwrap_or_default()),
+            )
         }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+fn req_unlock_all_flag(raw_body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(raw_body) else {
+        return false;
+    };
+    let flag = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
+    if flag("unlockAll") || flag("unlock_all") || flag("unlockEverything") {
+        return true;
+    }
+    value
+        .get("progressionMode")
+        .or_else(|| value.get("progression_mode"))
+        .and_then(Value::as_str)
+        .map(|mode| {
+            let normalized = mode.to_ascii_lowercase().replace(['_', '-', ' '], "");
+            normalized == "unlockall"
+        })
+        .unwrap_or(false)
 }
 
 async fn match_reward(
@@ -2205,12 +2500,35 @@ async fn match_reward(
         .unwrap_or("")
         .trim()
         .to_string();
-    if let Err(err) = security::verify_reward_signature(&state, &headers, &raw_body) {
-        return api_error(StatusCode::UNAUTHORIZED, err);
+    if let Err((status, err)) = security::verify_reward_request(&state, &headers, &raw_body) {
+        return api_error(status, err);
+    }
+    // Client-side unlock-all flags are never accepted in Online Progression.
+    let unlock_all_requested = headers
+        .get("x-projectr-unlock-all")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "unlock_all" | "unlockall"
+            )
+        })
+        .unwrap_or(false)
+        || req_unlock_all_flag(&raw_body);
+    if unlock_all_requested && state.config.project.is_multiplayer() {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "Unlock All flags are blocked in Online Progression mode.",
+        );
     }
     let req: MatchRewardRequest = match serde_json::from_slice(&raw_body) {
         Ok(req) => req,
-        Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid reward payload: {e}")),
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid reward payload: {e}"),
+            )
+        }
     };
     let account_id = req
         .account_id
@@ -2293,7 +2611,10 @@ async fn match_reward(
 }
 
 async fn stw_missions(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
+    match state
+        .store
+        .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")
+    {
         Ok(vault) => (
             StatusCode::OK,
             Json(json!({
@@ -2418,9 +2739,7 @@ async fn admin_locker_command(
                 summary = format!("Bulk granted {} items", template_ids.len());
             }
             AdminLockerCommand::ProgressiveLevel {
-                template_id,
-                level,
-                ..
+                template_id, level, ..
             } => {
                 let clamped = (*level).min(350);
                 if template_id.contains("BananaAgent") || template_id.contains("Peely") {
@@ -2456,9 +2775,19 @@ async fn admin_locker_command(
                         quantity: 1,
                     },
                 );
-                if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
-                    attrs.insert("solid_gold_peely_level".to_string(), json!(vault.solid_gold_peely_level));
-                    attrs.insert("scratched_8ball_percent".to_string(), json!(vault.scratched_8ball_percent));
+                if let Some(attrs) = athena
+                    .stats
+                    .get_mut("attributes")
+                    .and_then(|v| v.as_object_mut())
+                {
+                    attrs.insert(
+                        "solid_gold_peely_level".to_string(),
+                        json!(vault.solid_gold_peely_level),
+                    );
+                    attrs.insert(
+                        "scratched_8ball_percent".to_string(),
+                        json!(vault.scratched_8ball_percent),
+                    );
                 }
                 athena.rvn += 1;
                 athena.command_revision += 1;
@@ -2478,7 +2807,11 @@ async fn admin_locker_command(
             AdminLockerCommand::ResetRefundTickets { tickets, .. } => {
                 vault.return_tickets = tickets.unwrap_or(3);
                 if let Some(cc) = vault.profiles.get_mut("common_core") {
-                    if let Some(attrs) = cc.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+                    if let Some(attrs) = cc
+                        .stats
+                        .get_mut("attributes")
+                        .and_then(|v| v.as_object_mut())
+                    {
                         attrs.insert("refund_credits".to_string(), json!(vault.return_tickets));
                     }
                     cc.rvn += 1;
@@ -2492,10 +2825,9 @@ async fn admin_locker_command(
 
     match result {
         Ok(vault) => {
-            let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
-                &account_id,
-                &summary,
-            ));
+            let _ = state
+                .xmpp_tx
+                .send(xmpp::build_profile_refresh_stanza(&account_id, &summary));
             (
                 StatusCode::OK,
                 Json(json!({
@@ -2522,8 +2854,14 @@ async fn admin_locker_named_action(
         obj.insert("action".to_string(), json!(action));
     }
     match serde_json::from_value::<AdminLockerCommand>(payload) {
-        Ok(cmd) => admin_locker_command(State(state), Json(cmd)).await.into_response(),
-        Err(e) => api_error(StatusCode::BAD_REQUEST, format!("Invalid admin action payload: {e}")).into_response(),
+        Ok(cmd) => admin_locker_command(State(state), Json(cmd))
+            .await
+            .into_response(),
+        Err(e) => api_error(
+            StatusCode::BAD_REQUEST,
+            format!("Invalid admin action payload: {e}"),
+        )
+        .into_response(),
     }
 }
 
@@ -2558,8 +2896,14 @@ async fn admin_toggle_progression(
 }
 
 async fn admin_vault_snapshot(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    match state.store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser") {
-        Ok(vault) => (StatusCode::OK, Json(serde_json::to_value(vault).unwrap_or_default())),
+    match state
+        .store
+        .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")
+    {
+        Ok(vault) => (
+            StatusCode::OK,
+            Json(serde_json::to_value(vault).unwrap_or_default()),
+        ),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -2574,7 +2918,10 @@ async fn shield_post_telemetry(
     if let Err(e) = state.store.record_shield_event(&event) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
-    (StatusCode::OK, Json(json!({ "ok": true, "eventId": event.event_id })))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "eventId": event.event_id })),
+    )
 }
 
 async fn shield_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -2586,7 +2933,11 @@ async fn shield_status(State(state): State<Arc<AppState>>) -> impl IntoResponse 
             format!("http://{}", state.config.http_addr()),
             format!("ws://{}", state.config.xmpp_addr()),
             format!("http://{}", state.config.admin_addr()),
-            format!("udp://{} (tick={})", state.config.gameserver_addr(), state.config.network.net_tick_rate),
+            format!(
+                "udp://{} (tick={})",
+                state.config.gameserver_addr(),
+                state.config.network.net_tick_rate
+            ),
         ],
         total_events: events.len(),
         last_event: events.into_iter().next().or_else(|| {
@@ -2677,7 +3028,11 @@ async fn admin_set_season(
     let _ = state.store.mutate_account(&account_id, |vault| {
         if let Some(athena) = vault.profiles.get_mut("athena") {
             athena.version = req.build_version.clone();
-            if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+            if let Some(attrs) = athena
+                .stats
+                .get_mut("attributes")
+                .and_then(|v| v.as_object_mut())
+            {
                 attrs.insert("season_num".to_string(), json!(season_num));
             }
             athena.rvn += 1;
@@ -2701,8 +3056,14 @@ async fn admin_set_season(
 
 async fn get_launcher_remote(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     match state.remote_launcher.read() {
-        Ok(guard) => (StatusCode::OK, Json(serde_json::to_value(&*guard).unwrap_or_default())),
-        Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "Launcher state lock poisoned"),
+        Ok(guard) => (
+            StatusCode::OK,
+            Json(serde_json::to_value(&*guard).unwrap_or_default()),
+        ),
+        Err(_) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Launcher state lock poisoned",
+        ),
     }
 }
 
@@ -2725,7 +3086,10 @@ async fn post_launcher_remote(
 
     let snapshot = {
         let Ok(mut guard) = state.remote_launcher.write() else {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Launcher state lock poisoned");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Launcher state lock poisoned",
+            );
         };
         if let Some(action) = req.action {
             let trimmed = action.trim().to_ascii_lowercase();
@@ -2792,29 +3156,44 @@ async fn post_launcher_remote(
     let mut out = serde_json::to_value(snapshot).unwrap_or_default();
     if let Some(obj) = out.as_object_mut() {
         obj.insert("target_device".to_string(), json!(current_device));
-        obj.insert("lan_host_ip".to_string(), json!(effective_advertised_host(&state)));
+        obj.insert(
+            "lan_host_ip".to_string(),
+            json!(effective_advertised_host(&state)),
+        );
     }
     (StatusCode::OK, Json(out))
 }
 
-async fn oauth_verify(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    let token_and_expiry = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .and_then(|token| access_token_expiry(&state, token).map(|expiry| (token, expiry)));
-    let Some((token, expires_at)) = token_and_expiry else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error":"Unauthorized"})));
+async fn oauth_verify(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    let Some(bearer) = bearer_token(&headers).map(str::to_string) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error":"Unauthorized"})),
+        );
     };
-    let Some(expires_at_string) = chrono::DateTime::<Utc>::from_timestamp(expires_at, 0)
-        .map(|value| value.to_rfc3339())
+    let expiry = if let Some(claims) = security::verify_session_jwt(&state, &bearer) {
+        Some(claims.exp)
+    } else {
+        access_token_expiry(&state, &bearer)
+    };
+    let Some(expires_at) = expiry else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error":"Unauthorized"})),
+        );
+    };
+    let token = bearer.as_str();
+    let Some(expires_at_string) =
+        chrono::DateTime::<Utc>::from_timestamp(expires_at, 0).map(|value| value.to_rfc3339())
     else {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Token service unavailable");
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Token service unavailable",
+        );
     };
-    let account_id = token_owner(&state, token).unwrap_or_else(|| "ProjectR_OfflineUser".to_string());
+    let account_id =
+        token_owner(&state, token).unwrap_or_else(|| "ProjectR_OfflineUser".to_string());
+    let display_name = token_display_name(&state, &account_id);
     (
         StatusCode::OK,
         Json(json!({
@@ -2828,7 +3207,8 @@ async fn oauth_verify(
         "expires_in": expires_at.saturating_sub(Utc::now().timestamp()),
         "expires_at": expires_at_string,
         "auth_method": "password",
-        "display_name": "ProjectRUser",
+        "display_name": display_name,
+        "displayName": display_name,
         "app": "fortnite",
         "in_app_id": account_id
         })),
@@ -2839,7 +3219,19 @@ async fn oauth_kill_sessions() -> impl IntoResponse {
     StatusCode::NO_CONTENT
 }
 
-async fn account_query(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn account_query(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Some(account_id) = bearer_token(&headers).and_then(|token| token_owner(&state, token)) {
+        if let Ok(vault) = state.store.get_or_create_account(&account_id, &account_id) {
+            return Json(json!([{
+                "id": vault.account_id,
+                "displayName": vault.display_name,
+                "externalAuths": {}
+            }]));
+        }
+    }
     let vault = state
         .store
         .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")
@@ -2847,11 +3239,11 @@ async fn account_query(State(state): State<Arc<AppState>>) -> impl IntoResponse 
     let display = vault
         .map(|v| v.display_name)
         .unwrap_or_else(|| "ProjectRUser".to_string());
-    Json(json!([{
+    Json(json!({
         "id": "ProjectR_OfflineUser",
         "displayName": display,
         "externalAuths": {}
-    }]))
+    }))
 }
 
 async fn try_play_on_platform() -> impl IntoResponse {
@@ -2883,7 +3275,10 @@ async fn cloudstorage_system_config() -> impl IntoResponse {
     }))
 }
 
-async fn calendar_timeline(headers: HeaderMap, State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn calendar_timeline(
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
     let client_ver = extract_client_version(&headers, &state);
     let season_num = season_num_from_version(&client_ver);
     let lobby_event = format!("LobbySeason{season_num}");
@@ -2961,20 +3356,60 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/health", get(health))
         .route("/api/system/hardware", get(system_hardware))
         .route("/fortnite/api/versioncheck", get(version_check))
-        .route("/fortnite/api/v2/versioncheck/:platform", get(version_check))
-        .route("/lightswitch/api/service/bulk/status", get(lightswitch_status))
-        .route("/lightswitch/api/service/Fortnite/status", get(lightswitch_status))
-        .route("/lightswitch/api/service/:service_id/status", get(lightswitch_status))
-        .route("/waitingroom/api/waitingroom", get(stateful::waitingroom_get))
-        .route("/datarouter/api/v1/public/data", post(stateful::datarouter_post))
-        .route("/datarouter/api/v1/public/data/clients", post(stateful::datarouter_post))
+        .route(
+            "/fortnite/api/v2/versioncheck/:platform",
+            get(version_check),
+        )
+        .route(
+            "/lightswitch/api/service/bulk/status",
+            get(lightswitch_status),
+        )
+        .route(
+            "/lightswitch/api/service/Fortnite/status",
+            get(lightswitch_status),
+        )
+        .route(
+            "/lightswitch/api/service/:service_id/status",
+            get(lightswitch_status),
+        )
+        .route(
+            "/waitingroom/api/waitingroom",
+            get(stateful::waitingroom_get),
+        )
+        .route(
+            "/datarouter/api/v1/public/data",
+            post(stateful::datarouter_post),
+        )
+        .route(
+            "/datarouter/api/v1/public/data/clients",
+            post(stateful::datarouter_post),
+        )
         .route("/account/api/oauth/token", post(oauth_token))
         .route("/account/api/oauth/verify", get(oauth_verify))
-        .route("/account/api/oauth/sessions/kill", delete(oauth_kill_sessions))
-        .route("/account/api/oauth/sessions/kill/:token", delete(oauth_kill_sessions))
+        .route(
+            "/account/api/oauth/sessions/kill",
+            delete(oauth_kill_sessions),
+        )
+        .route(
+            "/account/api/oauth/sessions/kill/:token",
+            delete(oauth_kill_sessions),
+        )
         .route("/account/api/public/account", get(account_query))
+        .route(
+            "/account/api/public/account/displayName/:display_name",
+            get(discord_auth::account_by_display_name),
+        )
+        .route("/api/auth/discord/login", get(discord_auth::discord_login))
+        .route(
+            "/api/auth/discord/callback",
+            get(discord_auth::discord_callback),
+        )
+        .route("/api/auth/discord/me", get(discord_auth::discord_me))
         .route("/account/api/public/account/:account_id", get(account_info))
-        .route("/account/api/public/account/:account_id/externalAuths", get(friends_list_empty))
+        .route(
+            "/account/api/public/account/:account_id/externalAuths",
+            get(friends_list_empty),
+        )
         .route(
             "/eulatracking/api/public/agreements/fn/account/:account_id",
             get(stateful::eula_account_get)
@@ -2985,28 +3420,61 @@ fn build_http_router(state: Arc<AppState>) -> Router {
             "/eulatracking/api/public/agreements/fn/account/:account_id/accept",
             post(stateful::eula_account_accept),
         )
-        .route("/eulatracking/api/shared/agreements/fn", get(stateful::eula_shared))
+        .route(
+            "/eulatracking/api/shared/agreements/fn",
+            get(stateful::eula_shared),
+        )
         .route(
             "/api/projectr/eula/:account_id",
             get(stateful::eula_account_get).post(stateful::eula_account_accept),
         )
-        .route("/fortnite/api/game/v2/enabled_features", get(registry::enabled_features))
-        .route("/fortnite/api/game/v2/tryPlayOnPlatform/account/:account_id", post(try_play_on_platform))
-        .route("/fortnite/api/game/v2/grant_access/:account_id", post(stateful::grant_access))
+        .route(
+            "/fortnite/api/game/v2/enabled_features",
+            get(registry::enabled_features),
+        )
+        .route(
+            "/fortnite/api/game/v2/tryPlayOnPlatform/account/:account_id",
+            post(try_play_on_platform),
+        )
+        .route(
+            "/fortnite/api/game/v2/grant_access/:account_id",
+            post(stateful::grant_access),
+        )
         .route("/fortnite/api/calendar/v1/timeline", get(calendar_timeline))
         .route("/content/api/pages/fortnite-game", get(content_pages))
-        .route("/fortnite/api/cloudstorage/system", get(cloudstorage_system))
-        .route("/fortnite/api/cloudstorage/system/config", get(cloudstorage_system_config))
-        .route("/fortnite/api/cloudstorage/system/:file_name", get(cloudstorage_system_file))
-        .route("/fortnite/api/cloudstorage/user/:account_id", get(cloudstorage_user))
-        .route("/fortnite/api/storefront/v2/catalog", get(storefront_catalog))
+        .route(
+            "/fortnite/api/cloudstorage/system",
+            get(cloudstorage_system),
+        )
+        .route(
+            "/fortnite/api/cloudstorage/system/config",
+            get(cloudstorage_system_config),
+        )
+        .route(
+            "/fortnite/api/cloudstorage/system/:file_name",
+            get(cloudstorage_system_file),
+        )
+        .route(
+            "/fortnite/api/cloudstorage/user/:account_id",
+            get(cloudstorage_user),
+        )
+        .route(
+            "/fortnite/api/storefront/v2/catalog",
+            get(storefront_catalog),
+        )
         // Discovery v1/v2/v3-style surfaces, Creative Mode, islands
         .route(
             "/fortnite/api/game/v2/discovery/surface/:account_id",
             get(creative::discovery_surface).post(creative::discovery_surface),
         )
-        .route("/fortnite/api/discovery/surface/:account_id", get(creative::discovery_surface))
-        .route("/api/v1/discovery/surface/:account_id", post(creative::discovery_surface))
+        .route(
+            "/fortnite/api/discovery/surface/:account_id",
+            get(creative::discovery_surface),
+        )
+        .route(
+            "/api/v1/discovery/surface/:account_id",
+            post(creative::discovery_surface),
+        )
         .route(
             "/fortnite/api/game/v2/creative/discovery/surface/:account_id",
             get(creative::creative_surface).post(creative::creative_surface),
@@ -3031,20 +3499,41 @@ fn build_http_router(state: Arc<AppState>) -> Router {
             "/fortnite/api/game/v2/creative/island/:island_code/load",
             get(creative::creative_island_load),
         )
-        .route("/api/projectr/creative/islands", get(creative::list_creative_islands))
+        .route(
+            "/api/projectr/creative/islands",
+            get(creative::list_creative_islands),
+        )
         // Cross-build playlist registry
-        .route("/api/projectr/registry/discovered", post(registry::post_discovered_registry))
-        .route("/api/projectr/registry/summary", get(registry::get_registry_summary))
+        .route(
+            "/api/projectr/registry/discovered",
+            post(registry::post_discovered_registry),
+        )
+        .route(
+            "/api/projectr/registry/summary",
+            get(registry::get_registry_summary),
+        )
         .route("/api/projectr/playlists", get(registry::get_playlists))
-        .route("/api/projectr/playlists/:playlist_id/rules", get(registry::get_playlist_rules))
+        .route(
+            "/api/projectr/playlists/:playlist_id/rules",
+            get(registry::get_playlist_rules),
+        )
         // Friends, presence, Party V1/V2
-        .route("/friends/api/public/friends/:account_id", get(social::friends_list))
-        .route("/friends/api/public/blocklist/:account_id", get(social::friends_blocklist))
+        .route(
+            "/friends/api/public/friends/:account_id",
+            get(social::friends_list),
+        )
+        .route(
+            "/friends/api/public/blocklist/:account_id",
+            get(social::friends_blocklist),
+        )
         .route(
             "/friends/api/public/list/fortnite/:account_id/recentPlayers",
             get(social::friends_recent),
         )
-        .route("/friends/api/v1/:account_id/summary", get(social::friends_summary))
+        .route(
+            "/friends/api/v1/:account_id/summary",
+            get(social::friends_summary),
+        )
         .route(
             "/friends/api/v1/:account_id/friends/:friend_id",
             post(social::friends_add).delete(social::friends_remove),
@@ -3053,7 +3542,10 @@ fn build_http_router(state: Arc<AppState>) -> Router {
             "/friends/api/v1/:account_id/blocklist/:target_id",
             post(social::friends_block).delete(social::friends_unblock),
         )
-        .route("/api/projectr/social/presence/:account_id", post(social::set_presence))
+        .route(
+            "/api/projectr/social/presence/:account_id",
+            post(social::set_presence),
+        )
         .route("/api/projectr/social/summary", get(social::social_summary))
         .route("/party/api/v1/Fortnite/parties", post(social::party_create))
         .route(
@@ -3084,24 +3576,54 @@ fn build_http_router(state: Arc<AppState>) -> Router {
             "/party/api/v1/Fortnite/parties/:party_id/invites/:account_id/confirm",
             post(social::party_invite_confirm),
         )
-        .route("/party/api/v1/Fortnite/parties/:party_id/ready", post(social::party_ready))
-        .route("/party/api/v1/Fortnite/parties/:party_id/emote", post(social::party_emote))
-        .route("/party/api/v1/Fortnite/parties/:party_id/squad", post(social::party_squad))
-        .route("/party/api/v1/Fortnite/parties/:party_id/playlist", post(social::party_playlist))
-        .route("/party/api/v1/Fortnite/parties/:party_id/chat", post(social::party_chat))
-        .route("/party/api/v1/Fortnite/user/:account_id", get(social::party_user_state))
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/ready",
+            post(social::party_ready),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/emote",
+            post(social::party_emote),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/squad",
+            post(social::party_squad),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/playlist",
+            post(social::party_playlist),
+        )
+        .route(
+            "/party/api/v1/Fortnite/parties/:party_id/chat",
+            post(social::party_chat),
+        )
+        .route(
+            "/party/api/v1/Fortnite/user/:account_id",
+            get(social::party_user_state),
+        )
         // Custom match hosting
         .route(
             "/api/projectr/matches",
             post(matches::create_match).get(matches::list_matches),
         )
         .route("/api/projectr/matches/:key", get(matches::get_match))
-        .route("/api/projectr/matches/:key/host-command", post(matches::post_host_command))
-        .route("/api/projectr/matches/:key/commands", get(matches::get_host_commands))
+        .route(
+            "/api/projectr/matches/:key/host-command",
+            post(matches::post_host_command),
+        )
+        .route(
+            "/api/projectr/matches/:key/commands",
+            get(matches::get_host_commands),
+        )
         .route("/api/projectr/matches/:key/join", post(matches::join_match))
-        .route("/api/projectr/matches/:key/leave", post(matches::leave_match))
+        .route(
+            "/api/projectr/matches/:key/leave",
+            post(matches::leave_match),
+        )
         // Matchmaking ticket and session
-        .route("/fortnite/api/matchmaking/session/findPlayer/:account_id", get(matches::matchmaking_find_player))
+        .route(
+            "/fortnite/api/matchmaking/session/findPlayer/:account_id",
+            get(matches::matchmaking_find_player),
+        )
         .route(
             "/fortnite/api/game/v2/matchmakingservice/ticket/player/:account_id",
             get(matches::matchmaking_ticket),
@@ -3116,21 +3638,42 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         )
         // Four-pass progression and Save the World campaign
         .route("/api/projectr/passes/:account_id", get(passes::get_passes))
-        .route("/api/projectr/passes/:account_id/xp", post(passes::post_pass_xp))
-        .route("/api/projectr/passes/:account_id/claim", post(passes::post_pass_claim))
-        .route("/api/projectr/passes/:account_id/gold-bars", post(passes::post_gold_bars))
+        .route(
+            "/api/projectr/passes/:account_id/xp",
+            post(passes::post_pass_xp),
+        )
+        .route(
+            "/api/projectr/passes/:account_id/claim",
+            post(passes::post_pass_claim),
+        )
+        .route(
+            "/api/projectr/passes/:account_id/gold-bars",
+            post(passes::post_gold_bars),
+        )
         .route(
             "/api/projectr/stw/campaign/:account_id",
             get(campaign::get_campaign).put(campaign::put_campaign),
         )
-        .route("/api/projectr/stw/campaign/:account_id/roster", post(campaign::post_roster))
-        .route("/api/projectr/stw/campaign/:account_id/mission", post(campaign::post_mission_complete))
-        .route("/api/projectr/stw/campaign/:account_id/craft", post(campaign::post_craft))
+        .route(
+            "/api/projectr/stw/campaign/:account_id/roster",
+            post(campaign::post_roster),
+        )
+        .route(
+            "/api/projectr/stw/campaign/:account_id/mission",
+            post(campaign::post_mission_complete),
+        )
+        .route(
+            "/api/projectr/stw/campaign/:account_id/craft",
+            post(campaign::post_craft),
+        )
         .route(
             "/api/projectr/stw/campaign/:account_id/ventures/claim",
             post(campaign::post_venture_claim),
         )
-        .route("/api/projectr/stw/campaign/:account_id/expedition", post(campaign::post_expedition))
+        .route(
+            "/api/projectr/stw/campaign/:account_id/expedition",
+            post(campaign::post_expedition),
+        )
         .route("/api/projectr/equip", post(portal_equip))
         .route(
             "/fortnite/api/game/v2/profile/:account_id/client/:operation",
@@ -3150,7 +3693,10 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/api/projectr/platforms", get(list_supported_platforms))
         // LAN companion (phone / Chromebook web app)
         .route("/companion", get(companion::companion_page))
-        .route("/companion/manifest.webmanifest", get(companion::companion_manifest))
+        .route(
+            "/companion/manifest.webmanifest",
+            get(companion::companion_manifest),
+        )
         .route("/companion/sw.js", get(companion::companion_sw))
         .route("/companion/icon.svg", get(companion::companion_icon))
         .route("/companion/api/state", get(companion::companion_state))
@@ -3168,98 +3714,260 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/admin", get(admin::admin_page))
         // Admin API key -> short-lived admin JWT.
         .route("/api/admin/session", post(security::admin_session_login))
-        .route("/api/projectr/admin/session", post(security::admin_session_login))
+        .route(
+            "/api/projectr/admin/session",
+            post(security::admin_session_login),
+        )
         .route("/api/projectr/shield/session", post(shield::post_session))
-        .route("/api/projectr/shield/heartbeat", post(shield::post_heartbeat))
+        .route(
+            "/api/projectr/shield/heartbeat",
+            post(shield::post_heartbeat),
+        )
         .route("/api/projectr/shield/crash", post(shield::post_crash))
         // Creative 1v1 creator + mnemonic links.
-        .route("/api/projectr/creative/1v1/create", post(creative::create_1v1_island))
-        .route("/api/projectr/creative/1v1/:code", get(creative::get_1v1_island))
-        .route("/links/api/fn/mnemonic/:mnemonic/related", get(creative::mnemonic_related))
-        .route("/api/projectr/creative/mnemonic/:mnemonic/related", get(creative::mnemonic_related))
+        .route(
+            "/api/projectr/creative/1v1/create",
+            post(creative::create_1v1_island),
+        )
+        .route(
+            "/api/projectr/creative/1v1/:code",
+            get(creative::get_1v1_island),
+        )
+        .route(
+            "/links/api/fn/mnemonic/:mnemonic/related",
+            get(creative::mnemonic_related),
+        )
+        .route(
+            "/api/projectr/creative/mnemonic/:mnemonic/related",
+            get(creative::mnemonic_related),
+        )
         // Winterfest Cabin + tournaments.
-        .route("/api/projectr/winterfest/cabin/:account_id", get(winterfest::get_cabin))
-        .route("/api/projectr/winterfest/claim", post(winterfest::claim_present))
-        .route("/api/projectr/tournaments", get(winterfest::list_tournaments))
-        .route("/api/projectr/tournaments/:id", get(winterfest::get_tournament))
-        .route("/api/projectr/tournaments/:id/register", post(winterfest::register_tournament))
+        .route(
+            "/api/projectr/winterfest/cabin/:account_id",
+            get(winterfest::get_cabin),
+        )
+        .route(
+            "/api/projectr/winterfest/claim",
+            post(winterfest::claim_present),
+        )
+        .route(
+            "/api/projectr/tournaments",
+            get(winterfest::list_tournaments),
+        )
+        .route(
+            "/api/projectr/tournaments/:id",
+            get(winterfest::get_tournament),
+        )
+        .route(
+            "/api/projectr/tournaments/:id/register",
+            post(winterfest::register_tournament),
+        )
         // Read-only FortForge catalog proxy (partner data is admin-only).
         .route("/api/projectr/fortforge/meta", get(fortforge::meta))
-        .route("/api/projectr/fortforge/builds", get(fortforge::list_builds))
-        .route("/api/projectr/fortforge/builds/:id", get(fortforge::get_build))
-        .route("/api/projectr/fortforge/builds/:id/download", get(fortforge::get_download))
-        .route("/api/projectr/bridge/plan/:platform", get(shield::bridge_plan))
+        .route(
+            "/api/projectr/fortforge/builds",
+            get(fortforge::list_builds),
+        )
+        .route(
+            "/api/projectr/fortforge/builds/:id",
+            get(fortforge::get_build),
+        )
+        .route(
+            "/api/projectr/fortforge/builds/:id/download",
+            get(fortforge::get_download),
+        )
+        .route(
+            "/api/projectr/bridge/plan/:platform",
+            get(shield::bridge_plan),
+        )
         .route("/api/projectr/bridge/plans", get(shield::bridge_plans))
-        .route("/api/projectr/bridge/rootca.crt", get(shield::bridge_root_ca))
+        .route(
+            "/api/projectr/bridge/rootca.crt",
+            get(shield::bridge_root_ca),
+        )
         .route("/api/projectr/bridge/hosts", get(shield::bridge_hosts))
         .route("/api/projectr/bridge/status", get(shield::bridge_status))
-        .route("/api/projectr/orchestrator/status", get(orchestrator::orchestrator_status))
-        .route("/api/projectr/orchestrator/servers", get(orchestrator::list_servers))
-        .route("/api/projectr/shop/rotation/status", get(shop::get_rotation_status))
+        .route(
+            "/api/projectr/orchestrator/status",
+            get(orchestrator::orchestrator_status),
+        )
+        .route(
+            "/api/projectr/orchestrator/servers",
+            get(orchestrator::list_servers),
+        )
+        .route(
+            "/api/projectr/shop/rotation/status",
+            get(shop::get_rotation_status),
+        )
         .route("/api/projectr/quests/:account_id", get(shop::get_quests))
-        .route("/api/projectr/quests/:account_id/progress", post(shop::post_quest_progress))
+        .route(
+            "/api/projectr/quests/:account_id/progress",
+            post(shop::post_quest_progress),
+        )
         .route("/api/projectr/events", get(events::get_events))
-        .route("/api/projectr/replays", post(replays::post_replay).get(replays::list_replays))
-        .route("/api/projectr/replays/:id", get(replays::get_replay).delete(replays::delete_replay))
+        .route(
+            "/api/projectr/replays",
+            post(replays::post_replay).get(replays::list_replays),
+        )
+        .route(
+            "/api/projectr/replays/:id",
+            get(replays::get_replay).delete(replays::delete_replay),
+        )
         .route("/api/projectr/accounts", get(accounts::list_accounts))
-        .route("/api/projectr/accounts/register", post(accounts::post_register))
+        .route(
+            "/api/projectr/accounts/register",
+            post(accounts::post_register),
+        )
         .route("/api/projectr/accounts/login", post(accounts::post_login))
-        .route("/api/projectr/updates/manifest", get(accounts::get_update_manifest))
-        .route("/api/projectr/auto-update/scan", post(auto_update::post_scan))
-        .route("/api/projectr/auto-update/manifest", get(auto_update::get_manifest))
+        .route(
+            "/api/projectr/updates/manifest",
+            get(accounts::get_update_manifest),
+        )
+        .route(
+            "/api/projectr/auto-update/scan",
+            post(auto_update::post_scan),
+        )
+        .route(
+            "/api/projectr/auto-update/manifest",
+            get(auto_update::get_manifest),
+        )
         // Console command bridge: local tools queue, the hook polls and runs.
-        .route("/api/projectr/console/command", post(console_bridge::post_command))
+        .route(
+            "/api/projectr/console/command",
+            post(console_bridge::post_command),
+        )
         .route("/api/projectr/console/next", get(console_bridge::get_next))
-        .route("/api/projectr/console/result", post(console_bridge::post_result))
-        .route("/api/projectr/console/history", get(console_bridge::get_history))
-        .route("/api/projectr/catalog/cosmetics", get(auto_update::get_cosmetics_catalog))
-        .route("/api/projectr/cosmetics", get(auto_update::get_cosmetics_catalog))
+        .route(
+            "/api/projectr/console/result",
+            post(console_bridge::post_result),
+        )
+        .route(
+            "/api/projectr/console/history",
+            get(console_bridge::get_history),
+        )
+        .route(
+            "/api/projectr/catalog/cosmetics",
+            get(auto_update::get_cosmetics_catalog),
+        )
+        .route(
+            "/api/projectr/cosmetics",
+            get(auto_update::get_cosmetics_catalog),
+        )
         .route("/downloads/:file", get(accounts::get_download))
         // v2: version packs, stateful services, companion pairing, diagnostics
         .route("/api/projectr/versions", get(stateful::list_versions))
-        .route("/api/projectr/versions/sync", post(stateful::sync_version_packs))
-        .route("/api/projectr/versions/:version", get(stateful::get_version_pack))
+        .route(
+            "/api/projectr/versions/sync",
+            post(stateful::sync_version_packs),
+        )
+        .route(
+            "/api/projectr/versions/:version",
+            get(stateful::get_version_pack),
+        )
 }
 
 /// Admin, diagnostics, telemetry and partner-data routes. Every route here is
 /// wrapped in the admin auth middleware (API key from `.env` or admin JWT).
 fn admin_protected_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
-        .route("/api/admin/progression/:account_id", get(progression::get_profiles))
+        .route(
+            "/api/admin/progression/:account_id",
+            get(progression::get_profiles),
+        )
         .route(
             "/api/admin/progression/:account_id/offline",
             put(progression::put_offline_override).delete(progression::delete_offline_override),
         )
-        .route("/api/admin/fortforge/builds/:id", get(fortforge::admin_get_build))
+        .route(
+            "/api/admin/fortforge/builds/:id",
+            get(fortforge::admin_get_build),
+        )
         .route("/api/admin/fortforge/import", post(fortforge::import_build))
+        .route("/api/admin/packs", get(admin_packs::list_packs))
+        .route("/api/admin/packs/claims", get(admin_packs::list_claims))
+        .route("/api/admin/packs/grant", post(admin_packs::grant_pack))
+        .route("/api/admin/packs/revoke", post(admin_packs::revoke_pack))
+        .route(
+            "/api/admin/account/display-name",
+            post(discord_auth::admin_set_display_name),
+        )
+        .route(
+            "/api/admin/discord/link",
+            post(discord_auth::admin_discord_link),
+        )
+        .route(
+            "/api/admin/discord/lookup",
+            get(discord_auth::admin_discord_lookup),
+        )
         .route("/admin/api/overview", get(admin::admin_overview))
         .route("/admin/api/grant", post(admin::admin_grant))
         .route("/admin/api/diagnostics", get(admin::admin_diagnostics))
-        .route("/admin/api/companion/pair/start", post(companion::pair_start))
+        .route(
+            "/admin/api/companion/pair/start",
+            post(companion::pair_start),
+        )
         .route("/admin/api/companion/devices", get(companion::list_devices))
-        .route("/admin/api/companion/devices/:id", delete(companion::revoke_device))
+        .route(
+            "/admin/api/companion/devices/:id",
+            delete(companion::revoke_device),
+        )
         .route("/api/projectr/admin/season", post(admin_set_season))
         .route("/api/projectr/admin/locker", post(admin_locker_command))
-        .route("/api/projectr/admin/locker/:action", post(admin_locker_named_action))
+        .route(
+            "/api/projectr/admin/locker/:action",
+            post(admin_locker_named_action),
+        )
         .route("/api/projectr/admin/mode", post(admin_toggle_progression))
+        .route(
+            "/api/projectr/admin/style",
+            post(portal_profile::post_style),
+        )
+        .route(
+            "/api/projectr/admin/stats",
+            post(portal_profile::post_stats),
+        )
         .route("/api/projectr/admin/vault", get(admin_vault_snapshot))
         .route("/api/projectr/admin/queue", post(stateful::admin_set_queue))
-        .route("/api/projectr/admin/reload-config", post(admin_reload_eras_config))
+        .route(
+            "/api/projectr/admin/reload-config",
+            post(admin_reload_eras_config),
+        )
         .route("/api/projectr/shop/rotate", post(rotate_shop_now))
         .route("/api/projectr/shop/custom", post(set_custom_shop))
         .route("/api/projectr/shop/auto", post(reset_custom_shop))
-        .route("/api/projectr/shop/rotation/tick", post(shop::post_rotation_tick))
-        .route("/api/projectr/shield/telemetry", post(shield_post_telemetry))
+        .route(
+            "/api/projectr/shop/rotation/tick",
+            post(shop::post_rotation_tick),
+        )
+        .route(
+            "/api/projectr/shield/telemetry",
+            post(shield_post_telemetry),
+        )
         .route("/api/projectr/shield/status", get(shield_status))
         .route("/api/projectr/shield/scores", get(shield::get_scores))
         .route("/api/projectr/shield/ban", post(shield::post_ban))
-        .route("/api/projectr/shield/ban/:account_id", delete(shield::delete_ban))
+        .route(
+            "/api/projectr/shield/ban/:account_id",
+            delete(shield::delete_ban),
+        )
         .route("/api/projectr/shield/crashes", get(shield::get_crashes))
-        .route("/api/projectr/orchestrator/spawn", post(orchestrator::spawn_server))
-        .route("/api/projectr/orchestrator/servers/:key", delete(orchestrator::delete_server))
-        .route("/api/projectr/events/trigger", post(events::post_event_trigger))
+        .route(
+            "/api/projectr/orchestrator/spawn",
+            post(orchestrator::spawn_server),
+        )
+        .route(
+            "/api/projectr/orchestrator/servers/:key",
+            delete(orchestrator::delete_server),
+        )
+        .route(
+            "/api/projectr/events/trigger",
+            post(events::post_event_trigger),
+        )
         .route("/api/projectr/events/clear", post(events::post_event_clear))
-        .route("/api/projectr/datarouter/events", get(stateful::list_datarouter_events))
+        .route(
+            "/api/projectr/datarouter/events",
+            get(stateful::list_datarouter_events),
+        )
         .layer(middleware::from_fn_with_state(
             state,
             security::require_admin_middleware,
@@ -3276,8 +3984,14 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
             get(get_launcher_remote).post(post_launcher_remote),
         )
         .route("/api/projectr/match/reward", post(match_reward))
-        .route("/api/projectr/registry/discovered", post(registry::post_discovered_registry))
-        .route("/api/projectr/registry/summary", get(registry::get_registry_summary))
+        .route(
+            "/api/projectr/registry/discovered",
+            post(registry::post_discovered_registry),
+        )
+        .route(
+            "/api/projectr/registry/summary",
+            get(registry::get_registry_summary),
+        )
         .route("/api/projectr/playlists", get(registry::get_playlists))
         .route(
             "/api/projectr/playlists/:playlist_id/rules",
@@ -3288,11 +4002,23 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
             post(matches::create_match).get(matches::list_matches),
         )
         .route("/api/projectr/matches/:key", get(matches::get_match))
-        .route("/api/projectr/matches/:key/host-command", post(matches::post_host_command))
-        .route("/api/projectr/matches/:key/commands", get(matches::get_host_commands))
-        .route("/api/projectr/stw/campaign/:account_id", get(campaign::get_campaign))
+        .route(
+            "/api/projectr/matches/:key/host-command",
+            post(matches::post_host_command),
+        )
+        .route(
+            "/api/projectr/matches/:key/commands",
+            get(matches::get_host_commands),
+        )
+        .route(
+            "/api/projectr/stw/campaign/:account_id",
+            get(campaign::get_campaign),
+        )
         .route("/api/projectr/passes/:account_id", get(passes::get_passes))
-        .route("/api/projectr/creative/islands", get(creative::list_creative_islands))
+        .route(
+            "/api/projectr/creative/islands",
+            get(creative::list_creative_islands),
+        )
         .merge(extra_routes())
         .merge(admin_protected_routes(state.clone()))
         .layer(CompressionLayer::new())
@@ -3316,7 +4042,10 @@ fn spawn_pack_sync_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
             let url_for_job = url.clone();
             let target_for_job = target.clone();
             let joined = tokio::task::spawn_blocking(move || {
-                project_r_shared::version_packs::sync_packs_from_feed_url(&url_for_job, &target_for_job)
+                project_r_shared::version_packs::sync_packs_from_feed_url(
+                    &url_for_job,
+                    &target_for_job,
+                )
             })
             .await;
             let value = match joined {
@@ -3387,7 +4116,9 @@ fn run_scan_auto_update_cli(args: &[String]) -> i32 {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let has_data_dir = data_dir.is_some();
-    let manifest_override = data_dir.as_ref().map(|dir| StdPath::new(dir).join("auto_update_manifest.json"));
+    let manifest_override = data_dir
+        .as_ref()
+        .map(|dir| StdPath::new(dir).join("auto_update_manifest.json"));
     let mut extra_dirs: Vec<std::path::PathBuf> = Vec::new();
     if let Some(folder) = cli_arg_value(args, "--build-folder") {
         let path = std::path::PathBuf::from(folder.trim());
@@ -3447,8 +4178,7 @@ async fn main() {
 
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
 
@@ -3476,7 +4206,7 @@ async fn main() {
     let social = social::SocialService::new();
     let shield = shield::ShieldRuntime::new(registry.clone());
     let orchestrator = orchestrator::Orchestrator::new(&config);
-    let _ = replays::ensure_example_replay(&registry);
+    replays::ensure_example_replay(&registry);
 
     let startup_manifest = auto_update::load_or_scan_startup(
         &config.project.build_version,
@@ -3486,8 +4216,7 @@ async fn main() {
         && project_r_shared::auto_update::is_newer_build_version(
             startup_manifest.build_version.trim(),
             &config.project.build_version,
-        )
-    {
+        ) {
         startup_manifest.build_version.trim().to_string()
     } else {
         config.project.build_version.clone()
@@ -3532,18 +4261,19 @@ async fn main() {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| config.bind_host().to_string());
-    let bind_host = match project_r_shared::guarded_bind_host(&requested_bind_host, allow_public_bind) {
-        Ok(host) => host,
-        Err(err) => {
-            error!("[ProjectR-Backend] Refusing to start: {err}");
-            std::process::exit(1);
-        }
-    };
+    let bind_host =
+        match project_r_shared::guarded_bind_host(&requested_bind_host, allow_public_bind) {
+            Ok(host) => host,
+            Err(err) => {
+                error!("[ProjectR-Backend] Refusing to start: {err}");
+                std::process::exit(1);
+            }
+        };
     let http_addr = format!("{bind_host}:{}", config.network.http_eos_port);
     let xmpp_addr = format!("{bind_host}:{}", config.network.xmpp_ws_port);
-    let allow_private_lan =
-        (config.platform.lan_bridge_enabled || config.platform.target_device.requires_lan_bridge())
-            && is_private_lan_ipv4(&config.platform.lan_host_ip);
+    let allow_private_lan = (config.platform.lan_bridge_enabled
+        || config.platform.target_device.requires_lan_bridge())
+        && is_private_lan_ipv4(&config.platform.lan_host_ip);
     // Admin API remains strictly loopback-bound even when console/mobile LAN bridge is enabled.
     let admin_addr = config.admin_addr();
 
@@ -3628,11 +4358,15 @@ mod tests {
         let no_headers = HeaderMap::new();
         assert_eq!(oauth_requested_account(&no_headers, b"{}").unwrap(), None);
         assert_eq!(
-            oauth_requested_account(&no_headers, br#"{"username":"PlayerOne"}"#).unwrap().as_deref(),
+            oauth_requested_account(&no_headers, br#"{"username":"PlayerOne"}"#)
+                .unwrap()
+                .as_deref(),
             Some("PlayerOne")
         );
         assert_eq!(
-            oauth_requested_account(&no_headers, b"grant_type=password&username=PlayerTwo").unwrap().as_deref(),
+            oauth_requested_account(&no_headers, b"grant_type=password&username=PlayerTwo")
+                .unwrap()
+                .as_deref(),
             Some("PlayerTwo")
         );
         let mut headers = HeaderMap::new();
@@ -3641,13 +4375,19 @@ mod tests {
             oauth_requested_account(&headers, b"").unwrap().as_deref(),
             Some("PlayerThree")
         );
-        let email_a = oauth_requested_account(&no_headers, br#"{"username":"alice@example.com"}"#).unwrap().unwrap();
-        let email_b = oauth_requested_account(&no_headers, br#"{"username":"bob@example.com"}"#).unwrap().unwrap();
+        let email_a = oauth_requested_account(&no_headers, br#"{"username":"alice@example.com"}"#)
+            .unwrap()
+            .unwrap();
+        let email_b = oauth_requested_account(&no_headers, br#"{"username":"bob@example.com"}"#)
+            .unwrap()
+            .unwrap();
         assert_ne!(email_a, email_b);
         assert!(email_a.len() <= 48);
         assert!(accounts::validate_account_id(&email_a).is_ok());
         // The same login always resolves to the same account.
-        let again = oauth_requested_account(&no_headers, br#"{"username":"alice@example.com"}"#).unwrap().unwrap();
+        let again = oauth_requested_account(&no_headers, br#"{"username":"alice@example.com"}"#)
+            .unwrap()
+            .unwrap();
         assert_eq!(email_a, again);
         let mut long_headers = HeaderMap::new();
         long_headers.insert("x-projectr-auth-login", "a".repeat(130).parse().unwrap());
@@ -3677,12 +4417,20 @@ mod tests {
     fn mcp_equip_requires_owned_item_and_valid_slot() {
         let mut vault = test_vault();
         let unowned = "AthenaCharacter:CID_4242_TestUnowned";
-        vault.profiles.get_mut("athena").unwrap().items.remove(unowned);
+        vault
+            .profiles
+            .get_mut("athena")
+            .unwrap()
+            .items
+            .remove(unowned);
         let before = vault.profiles["athena"].stats["attributes"]["favorite_character"].clone();
 
         let err = apply_equip_to_vault(&mut vault, "Character", unowned, 0, false).unwrap_err();
         assert!(err.contains("not owned"), "{err}");
-        assert_eq!(vault.profiles["athena"].stats["attributes"]["favorite_character"], before);
+        assert_eq!(
+            vault.profiles["athena"].stats["attributes"]["favorite_character"],
+            before
+        );
         assert!(!vault.profiles["athena"].items.contains_key(unowned));
 
         // Invalid slots and malformed template IDs are rejected before mutation.
@@ -3706,13 +4454,25 @@ mod tests {
         apply_equip_to_vault(&mut vault, "Instrument", instrument, 0, true).unwrap();
         apply_equip_to_vault(&mut vault, "JamTrack", track, 1, true).unwrap();
         let active = vault.active_locker_v4_id.clone();
-        let loadout = vault.locker_v4_loadouts.get(&active).expect("active V4 loadout");
+        let loadout = vault
+            .locker_v4_loadouts
+            .get(&active)
+            .expect("active V4 loadout");
         assert_eq!(
-            loadout.slots.instrument_guitar.as_ref().map(|e| e.template_id.as_str()),
+            loadout
+                .slots
+                .instrument_guitar
+                .as_ref()
+                .map(|e| e.template_id.as_str()),
             Some(instrument)
         );
         assert_eq!(
-            loadout.slots.jam_tracks.get(1).and_then(|e| e.as_ref()).map(|e| e.template_id.as_str()),
+            loadout
+                .slots
+                .jam_tracks
+                .get(1)
+                .and_then(|e| e.as_ref())
+                .map(|e| e.template_id.as_str()),
             Some(track)
         );
     }

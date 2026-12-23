@@ -113,7 +113,11 @@ struct PlayerModernState {
     int Materials = 500;
     double ElimSiphonPercent = 0.0;
     bool HiddenInStealth = false;
+    ProjectR::UE::UObject* Controller = nullptr;
     ProjectR::UE::UObject* Pawn = nullptr;
+    // Verified backend display name (for example "[EPIC] carmiela"), applied
+    // to PlayerState on spawn and refreshed before elimination/scoreboard events.
+    std::string DisplayName;
     FVector LastLocation{};
     SidekickCompanion Sidekick;
     std::array<PassProgress, static_cast<size_t>(PassKind::Count) > Passes{};

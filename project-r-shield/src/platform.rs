@@ -71,7 +71,10 @@ impl Platform {
     }
 
     pub fn is_console(self) -> bool {
-        matches!(self, Self::XboxOne | Self::XboxSeries | Self::Ps4 | Self::Ps5)
+        matches!(
+            self,
+            Self::XboxOne | Self::XboxSeries | Self::Ps4 | Self::Ps5
+        )
     }
 
     pub fn is_mobile(self) -> bool {
@@ -84,8 +87,14 @@ impl Platform {
             return Self::from_id(id);
         }
         match s.as_str() {
-            "windows" | "windows_pc" | "win64" | "pc" | "windows_desktop" | "gaming_laptop"
-            | "workstation_desktop" | "workstation_laptop" => Some(Self::WindowsPc),
+            "windows"
+            | "windows_pc"
+            | "win64"
+            | "pc"
+            | "windows_desktop"
+            | "gaming_laptop"
+            | "workstation_desktop"
+            | "workstation_laptop" => Some(Self::WindowsPc),
             "windows_handheld" | "handheld_windows" | "handheld" | "rog_ally" | "legion_go"
             | "msi_claw" => Some(Self::WindowsHandheld),
             "linux" | "linux_steam_deck" | "steam_deck" | "steamdeck" | "handheld_linux"
@@ -123,8 +132,14 @@ impl Platform {
             return Self::Other;
         }
         let has = |needle: &str| ua.contains(needle);
-        if has("vmware") || has("virtualbox") || has("virtual machine") || has("qemu")
-            || has("hyper-v") || has("hyperv") || has("kvm") || has("proxmox")
+        if has("vmware")
+            || has("virtualbox")
+            || has("virtual machine")
+            || has("qemu")
+            || has("hyper-v")
+            || has("hyperv")
+            || has("kvm")
+            || has("proxmox")
             || has("parallels")
         {
             return Self::VirtualMachine;
@@ -138,7 +153,13 @@ impl Platform {
         if has("xbox series") || has("xboxseries") || has("scarlett") || has("xbox_dev_mode") {
             return Self::XboxSeries;
         }
-        if has("xbox one") || has("xboxone") || has("durango") || has("xbox") || has("uwp") || has("gdk") {
+        if has("xbox one")
+            || has("xboxone")
+            || has("durango")
+            || has("xbox")
+            || has("uwp")
+            || has("gdk")
+        {
             return Self::XboxOne;
         }
         if has("playstation") || has("libhttp") {
@@ -150,13 +171,24 @@ impl Platform {
         if has("android") {
             return Self::Android;
         }
-        if has("crossover") || has("cxoffice") || has("gptk") || has("rosetta") || has("macintosh")
-            || has("mac os") || has("macos") || has("apple")
+        if has("crossover")
+            || has("cxoffice")
+            || has("gptk")
+            || has("rosetta")
+            || has("macintosh")
+            || has("mac os")
+            || has("macos")
+            || has("apple")
         {
             return Self::MacAppleSilicon;
         }
-        if has("steam deck") || has("steamdeck") || has("steamos") || has("linux") || has("x11")
-            || has("wine") || has("proton")
+        if has("steam deck")
+            || has("steamdeck")
+            || has("steamos")
+            || has("linux")
+            || has("x11")
+            || has("wine")
+            || has("proton")
         {
             return Self::Linux;
         }
@@ -176,15 +208,44 @@ mod tests {
 
     #[test]
     fn vm_ids_and_user_agents_detected() {
-        for id in ["vm", "virtual_machine", "vmware", "virtualbox", "hyperv", "qemu", "kvm", "proxmox", "parallels"] {
-            assert_eq!(Platform::from_id(id), Some(Platform::VirtualMachine), "{id}");
+        for id in [
+            "vm",
+            "virtual_machine",
+            "vmware",
+            "virtualbox",
+            "hyperv",
+            "qemu",
+            "kvm",
+            "proxmox",
+            "parallels",
+        ] {
+            assert_eq!(
+                Platform::from_id(id),
+                Some(Platform::VirtualMachine),
+                "{id}"
+            );
         }
         assert_eq!(Platform::VirtualMachine.id(), "virtual_machine");
         assert_eq!(Platform::VirtualMachine.icon(), "vm");
-        assert_eq!(Platform::detect("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VMware", None), Platform::VirtualMachine);
-        assert_eq!(Platform::detect("anything", Some("qemu")), Platform::VirtualMachine);
-        assert_eq!(Platform::detect("Fortnite/++Fortnite+Release-44.10 Windows/10.0.26100", None), Platform::WindowsPc);
-        assert_eq!(Platform::detect("PlayStation 5 libhttp/1.1 Prospero", None), Platform::Ps5);
-        assert_eq!(Platform::detect("Dalvik/2.1.0 (Linux; U; Android 14)", None), Platform::Android);
+        assert_eq!(
+            Platform::detect("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VMware", None),
+            Platform::VirtualMachine
+        );
+        assert_eq!(
+            Platform::detect("anything", Some("qemu")),
+            Platform::VirtualMachine
+        );
+        assert_eq!(
+            Platform::detect("Fortnite/++Fortnite+Release-44.10 Windows/10.0.26100", None),
+            Platform::WindowsPc
+        );
+        assert_eq!(
+            Platform::detect("PlayStation 5 libhttp/1.1 Prospero", None),
+            Platform::Ps5
+        );
+        assert_eq!(
+            Platform::detect("Dalvik/2.1.0 (Linux; U; Android 14)", None),
+            Platform::Android
+        );
     }
 }

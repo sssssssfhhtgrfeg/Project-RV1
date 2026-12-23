@@ -29,11 +29,8 @@ impl BuildVersion {
     /// OT labels (`OT1`, `OT6`) map to 0.1 .. 0.11.
     pub fn parse(raw: &str) -> Option<Self> {
         let lower = raw.trim().to_ascii_lowercase();
-        let flagged = if lower.starts_with("ot") {
-            let digits: String = lower[2..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
+        let flagged = if let Some(rest) = lower.strip_prefix("ot") {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             let n: u32 = digits.parse().ok()?;
             return Some(Self::new(0, n.clamp(1, 99)));
         } else if let Some(pos) = lower.find("release-") {
@@ -43,11 +40,15 @@ impl BuildVersion {
         };
         let candidate = flagged.trim_start_matches('v');
         let mut parts = candidate.split(|c: char| !c.is_ascii_digit() && c != '.');
-        let head = parts.find(|s| !s.is_empty() && s.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+        let head = parts
+            .find(|s| !s.is_empty() && s.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
         let mut nums = head.split('.');
         let major: u32 = nums.next()?.parse().ok()?;
         let minor_raw = nums.next().unwrap_or("0");
-        let minor_digits: String = minor_raw.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let minor_digits: String = minor_raw
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         let minor: u32 = minor_digits.parse().unwrap_or(0);
         Some(Self { major, minor })
     }
@@ -164,6 +165,7 @@ fn modern_kicks_categories() -> Vec<String> {
     v
 }
 
+#[allow(clippy::too_many_arguments)] // Mirrors one full EraRule row for readable built-in tables.
 fn rule(
     name: &str,
     min: &str,
@@ -196,10 +198,54 @@ pub fn builtin_eras_config() -> EraConfig {
     EraConfig {
         schema: 1,
         eras: vec![
-            rule("legacy", "0.0", Some("14.0"), base_categories(), false, false, false, false, false, false),
-            rule("mid", "14.0", Some("28.0"), mid_categories(), true, true, true, true, false, false),
-            rule("modern", "28.0", Some("32.10"), modern_categories(), true, true, true, true, true, true),
-            rule("modern_kicks", "32.10", None, modern_kicks_categories(), true, true, true, true, true, true),
+            rule(
+                "legacy",
+                "0.0",
+                Some("14.0"),
+                base_categories(),
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+            ),
+            rule(
+                "mid",
+                "14.0",
+                Some("28.0"),
+                mid_categories(),
+                true,
+                true,
+                true,
+                true,
+                false,
+                false,
+            ),
+            rule(
+                "modern",
+                "28.0",
+                Some("32.10"),
+                modern_categories(),
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+            ),
+            rule(
+                "modern_kicks",
+                "32.10",
+                None,
+                modern_kicks_categories(),
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+            ),
         ],
     }
 }
@@ -211,11 +257,17 @@ pub fn parse_eras_toml(text: &str) -> Result<EraConfig, String> {
     }
     for r in &cfg.eras {
         if BuildVersion::parse(&r.min).is_none() {
-            return Err(format!("Era '{}' has an invalid min version '{}'", r.name, r.min));
+            return Err(format!(
+                "Era '{}' has an invalid min version '{}'",
+                r.name, r.min
+            ));
         }
         if let Some(max) = &r.max {
             if BuildVersion::parse(max).is_none() {
-                return Err(format!("Era '{}' has an invalid max version '{}'", r.name, max));
+                return Err(format!(
+                    "Era '{}' has an invalid max version '{}'",
+                    r.name, max
+                ));
             }
         }
     }
@@ -226,7 +278,8 @@ static CONFIG: OnceLock<RwLock<EraConfig>> = OnceLock::new();
 
 fn config_cell() -> &'static RwLock<EraConfig> {
     CONFIG.get_or_init(|| {
-        let path = std::env::var("PROJECTR_ERAS_CONFIG").unwrap_or_else(|_| DEFAULT_ERAS_PATH.to_string());
+        let path =
+            std::env::var("PROJECTR_ERAS_CONFIG").unwrap_or_else(|_| DEFAULT_ERAS_PATH.to_string());
         let loaded = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| parse_eras_toml(&text).ok())
@@ -246,7 +299,9 @@ pub fn reload_eras_config(path: Option<&Path>) -> Result<usize, String> {
     let parsed = parse_eras_toml(&text)?;
     let count = parsed.eras.len();
     let cell = config_cell();
-    let mut guard = cell.write().map_err(|_| "eras config lock poisoned".to_string())?;
+    let mut guard = cell
+        .write()
+        .map_err(|_| "eras config lock poisoned".to_string())?;
     *guard = parsed;
     Ok(count)
 }
@@ -406,7 +461,8 @@ pub fn slot_to_category(slot: &str) -> Option<&'static str> {
         "banner" => Some("AthenaBannerToken"),
         "kicks" | "shoes" | "athenashoe" => Some("AthenaShoe"),
         "jamtrack" | "jam_track" | "sparkssong" => Some("SparksSong"),
-        "instrument" | "sparksguitar" | "sparksbass" | "sparksdrums" | "sparkskeyboard" | "sparksmicrophone" | "sparksinstrument" => Some("SparksInstrument"),
+        "instrument" | "sparksguitar" | "sparksbass" | "sparksdrums" | "sparkskeyboard"
+        | "sparksmicrophone" | "sparksinstrument" => Some("SparksInstrument"),
         "aura" | "sparksaura" => Some("SparksAura"),
         "vehicle" | "car" | "vehiclecosmetics" => Some("VehicleCosmetics_Body"),
         "sidekick" | "companion" => Some("CosmeticCompanion"),
@@ -419,9 +475,9 @@ pub fn slot_to_category(slot: &str) -> Option<&'static str> {
 /// clone before it is returned to a client. The stored vault is not changed,
 /// so a Kick equipped on v44.10 stays saved for later v44.10 sessions.
 pub fn filter_profile_for_version(profile: &mut crate::McpProfile, caps: &EraCapabilities) {
-    profile
-        .items
-        .retain(|key, item| caps.supports_template_id(key) && caps.supports_template_id(&item.template_id));
+    profile.items.retain(|key, item| {
+        caps.supports_template_id(key) && caps.supports_template_id(&item.template_id)
+    });
     for item in profile.items.values_mut() {
         if let Some(slots) = item
             .attributes
@@ -456,7 +512,11 @@ pub fn filter_profile_for_version(profile: &mut crate::McpProfile, caps: &EraCap
             }
         }
     }
-    if let Some(attrs) = profile.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+    if let Some(attrs) = profile
+        .stats
+        .get_mut("attributes")
+        .and_then(|v| v.as_object_mut())
+    {
         for value in attrs.values_mut() {
             if let Some(s) = value.as_str() {
                 if s.contains(':') && !caps.supports_template_id(s) {
@@ -481,16 +541,26 @@ mod tests {
 
     #[test]
     fn parses_release_versions_and_ot_labels() {
-        assert_eq!(BuildVersion::parse("++Fortnite+Release-12.41-CL-123"), Some(BuildVersion::new(12, 41)));
-        assert_eq!(BuildVersion::parse("++Fortnite+Release-44.10"), Some(BuildVersion::new(44, 10)));
-        assert_eq!(BuildVersion::parse("v31.40"), Some(BuildVersion::new(31, 40)));
+        assert_eq!(
+            BuildVersion::parse("++Fortnite+Release-12.41-CL-123"),
+            Some(BuildVersion::new(12, 41))
+        );
+        assert_eq!(
+            BuildVersion::parse("++Fortnite+Release-44.10"),
+            Some(BuildVersion::new(44, 10))
+        );
+        assert_eq!(
+            BuildVersion::parse("v31.40"),
+            Some(BuildVersion::new(31, 40))
+        );
         assert_eq!(BuildVersion::parse("OT6"), Some(BuildVersion::new(0, 6)));
         assert_eq!(BuildVersion::parse("not a version"), None);
     }
 
     #[test]
     fn v12_41_matrix_allows_only_legacy_categories() {
-        let caps = EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(12, 41));
+        let caps =
+            EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(12, 41));
         assert_eq!(caps.era, "legacy");
         assert_eq!(caps.protocol, "party_v1");
         assert!(!caps.supports_iostore);
@@ -502,7 +572,10 @@ mod tests {
             "AthenaDance:EID_Griddy",
             "AthenaItemWrap:Wrap_042_Gold",
         ] {
-            assert!(caps.supports_template_id(id), "{id} must be allowed on 12.41");
+            assert!(
+                caps.supports_template_id(id),
+                "{id} must be allowed on 12.41"
+            );
         }
         for id in [
             "AthenaShoe:Shoes_AirJordan1_Chicago",
@@ -513,7 +586,10 @@ mod tests {
             "VehicleCosmetics_Body:CarBody_Octane_Classic",
             "CosmeticCompanion:Sidekick_Default",
         ] {
-            assert!(!caps.supports_template_id(id), "{id} must be blocked on 12.41");
+            assert!(
+                !caps.supports_template_id(id),
+                "{id} must be blocked on 12.41"
+            );
         }
         assert!(caps.supports_template_id("CosmeticLocker:cosmeticlocker_athena"));
         assert!(!caps.supports_slot("Kicks"));
@@ -523,7 +599,8 @@ mod tests {
 
     #[test]
     fn v44_10_matrix_allows_modern_categories_including_kicks() {
-        let caps = EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(44, 10));
+        let caps =
+            EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(44, 10));
         assert_eq!(caps.era, "modern_kicks");
         assert_eq!(caps.protocol, "eos_modern");
         assert!(caps.supports_iostore && caps.uses_lwc_vectors && caps.uses_fproperty);
@@ -535,7 +612,10 @@ mod tests {
             "VehicleCosmetics_Body:CarBody_Octane_Classic",
             "CosmeticCompanion:Sidekick_Default",
         ] {
-            assert!(caps.supports_template_id(id), "{id} must be allowed on 44.10");
+            assert!(
+                caps.supports_template_id(id),
+                "{id} must be allowed on 44.10"
+            );
         }
         assert!(caps.supports_slot("Kicks"));
         assert!(caps.supports_slot("JamTrack"));
@@ -544,7 +624,10 @@ mod tests {
     #[test]
     fn transition_boundaries_match_rules() {
         let cfg = builtin_eras_config();
-        assert_eq!(EraCapabilities::for_version_with(&cfg, &BuildVersion::new(13, 40)).era, "legacy");
+        assert_eq!(
+            EraCapabilities::for_version_with(&cfg, &BuildVersion::new(13, 40)).era,
+            "legacy"
+        );
         let mid = EraCapabilities::for_version_with(&cfg, &BuildVersion::new(14, 0));
         assert_eq!(mid.era, "mid");
         assert!(mid.supports_iostore && mid.supports_set_cosmetic_locker_slot);
@@ -600,32 +683,58 @@ uses_lwc_vectors = true
             quantity: 1,
             attributes: serde_json::json!({}),
         };
-        profile.items.insert("AthenaCharacter:CID_Test".into(), item("AthenaCharacter:CID_Test"));
-        profile.items.insert("AthenaShoe:Shoe_Test".into(), item("AthenaShoe:Shoe_Test"));
-        profile.items.insert("CosmeticLocker:cosmeticlocker_athena".into(), item("CosmeticLocker:cosmeticlocker_athena"));
-        profile.items.get_mut("CosmeticLocker:cosmeticlocker_athena").unwrap().attributes = serde_json::json!({
+        profile.items.insert(
+            "AthenaCharacter:CID_Test".into(),
+            item("AthenaCharacter:CID_Test"),
+        );
+        profile
+            .items
+            .insert("AthenaShoe:Shoe_Test".into(), item("AthenaShoe:Shoe_Test"));
+        profile.items.insert(
+            "CosmeticLocker:cosmeticlocker_athena".into(),
+            item("CosmeticLocker:cosmeticlocker_athena"),
+        );
+        profile
+            .items
+            .get_mut("CosmeticLocker:cosmeticlocker_athena")
+            .unwrap()
+            .attributes = serde_json::json!({
             "locker_slots_data": { "slots": {
                 "Character": { "items": ["AthenaCharacter:CID_Test"] },
                 "Kicks": { "items": ["AthenaShoe:Shoe_Test"] }
             }}
         });
-        let legacy = EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(12, 41));
+        let legacy =
+            EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(12, 41));
         let mut legacy_profile = profile.clone();
         filter_profile_for_version(&mut legacy_profile, &legacy);
-        assert!(legacy_profile.items.contains_key("AthenaCharacter:CID_Test"));
+        assert!(legacy_profile
+            .items
+            .contains_key("AthenaCharacter:CID_Test"));
         assert!(!legacy_profile.items.contains_key("AthenaShoe:Shoe_Test"));
-        assert!(legacy_profile.items.contains_key("CosmeticLocker:cosmeticlocker_athena"));
-        let slots = &legacy_profile.items["CosmeticLocker:cosmeticlocker_athena"].attributes["locker_slots_data"]["slots"];
+        assert!(legacy_profile
+            .items
+            .contains_key("CosmeticLocker:cosmeticlocker_athena"));
+        let slots = &legacy_profile.items["CosmeticLocker:cosmeticlocker_athena"].attributes
+            ["locker_slots_data"]["slots"];
         assert_eq!(slots["Kicks"]["items"][0], "");
         assert_eq!(slots["Character"]["items"][0], "AthenaCharacter:CID_Test");
-        assert_eq!(legacy_profile.stats["attributes"]["favorite_character"], "AthenaCharacter:CID_Test");
+        assert_eq!(
+            legacy_profile.stats["attributes"]["favorite_character"],
+            "AthenaCharacter:CID_Test"
+        );
 
-        let modern = EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(44, 10));
+        let modern =
+            EraCapabilities::for_version_with(&builtin_eras_config(), &BuildVersion::new(44, 10));
         let mut modern_profile = profile;
         filter_profile_for_version(&mut modern_profile, &modern);
         assert!(modern_profile.items.contains_key("AthenaShoe:Shoe_Test"));
-        let slots = &modern_profile.items["CosmeticLocker:cosmeticlocker_athena"].attributes["locker_slots_data"]["slots"];
+        let slots = &modern_profile.items["CosmeticLocker:cosmeticlocker_athena"].attributes
+            ["locker_slots_data"]["slots"];
         assert_eq!(slots["Kicks"]["items"][0], "AthenaShoe:Shoe_Test");
-        assert_eq!(modern_profile.stats["attributes"]["favorite_character"], "AthenaCharacter:CID_Test");
+        assert_eq!(
+            modern_profile.stats["attributes"]["favorite_character"],
+            "AthenaCharacter:CID_Test"
+        );
     }
 }

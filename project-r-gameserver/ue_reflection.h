@@ -168,6 +168,8 @@ public:
     EObjectArrayLayout ObjectLayout() const noexcept { return ObjectLayout_; }
     ENamePoolLayout NameLayout() const noexcept { return NameLayout_; }
     EUeVersionFamily VersionFamily() const noexcept { return VersionFamily_; }
+    // JSON snapshot of the resolved GUObjectArray/FName/ProcessEvent probes.
+    std::string ReflectionStatusJson() const;
 
     // ----- Object array -----
     int32_t NumObjects() const;
@@ -214,6 +216,10 @@ public:
     bool GetObjectProperty(const UObject* obj, const std::string& name, UObject*& out) const;
     bool SetObjectProperty(UObject* obj, const std::string& name, UObject* value) const;
     bool GetStringProperty(const UObject* obj, const std::string& name, std::string& out) const;
+    // Writes a temporary FString view (valid until the next call on this
+    // thread) into a reflected FString/FName property. Use only for
+    // short-lived values such as display names that are copied immediately.
+    bool SetStringProperty(UObject* obj, const std::string& name, const std::string& value) const;
     bool GetVectorProperty(const UObject* obj, const std::string& name, FVector& out) const;
     bool SetVectorProperty(UObject* obj, const std::string& name, const FVector& value) const;
     bool GetNameProperty(const UObject* obj, const std::string& name, std::string& out) const;
@@ -230,17 +236,17 @@ public:
     // ----- Safe memory helpers -----
     bool IsReadable(const void* ptr, size_t size) const;
     bool IsWritable(const void* ptr, size_t size) const;
+    // SEH-safe copies. On Windows an MSVC __try/__except guard catches a
+    // racing unmap or bad page after the VirtualQuery page check.
+    bool ReadBytes(const void* ptr, void* out, size_t size) const;
+    bool WriteBytes(void* ptr, const void* in, size_t size) const;
     template <typename T>
     bool Read(const void* ptr, T& out) const {
-        if (!ptr || !IsReadable(ptr, sizeof(T))) return false;
-        std::memcpy(&out, ptr, sizeof(T));
-        return true;
+        return ReadBytes(ptr, &out, sizeof(T));
     }
     template <typename T>
     bool Write(void* ptr, const T& value) const {
-        if (!ptr || !IsWritable(ptr, sizeof(T))) return false;
-        std::memcpy(ptr, &value, sizeof(T));
-        return true;
+        return WriteBytes(ptr, &value, sizeof(T));
     }
 
     // Shared helper: resolve the legacy/FField property chain of a function into
@@ -259,6 +265,7 @@ private:
     bool ProbeNamePool(uintptr_t addr);
     bool ProbeProcessEvent(uintptr_t addr);
     bool ProbeVersionFamily();
+    bool IsExecutable(const void* ptr, size_t size) const;
     std::string ReadLegacyNameEntry(uintptr_t entry, uint8_t len_offset_hint) const;
     std::string DecodeNamePoolEntry(uint32_t name_index) const;
     std::string DecodeLegacyNameEntry(uint32_t name_index) const;
@@ -274,6 +281,7 @@ private:
     uintptr_t ImageBase_ = 0;
     size_t ImageSize_ = 0;
     uint32_t ObjectArrayOffset_ = 0;
+    uint8_t ObjectCountOffset_ = 0x0C;
     uintptr_t GObjectsAddr_ = 0;
     uintptr_t GNamesAddr_ = 0;
     uintptr_t ProcessEventAddr_ = 0;

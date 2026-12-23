@@ -1,7 +1,10 @@
+#![allow(non_snake_case)] // The cdylib keeps its C ABI name ProjectR_Hook.dll.
+
 pub mod hooks_bypass;
 pub mod hooks_console;
 pub mod hooks_isolation;
 pub mod hooks_network;
+pub mod reflection_bridge;
 pub mod shield_guard;
 pub mod trainer;
 
@@ -63,7 +66,7 @@ pub extern "C" fn ProjectR_Hook_GetTargetUrl() -> *const c_char {
 
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_VerifyExports() -> u32 {
-    9 // Number of ProjectR_Hook_* exported symbols
+    10 // Number of ProjectR_Hook_* exported symbols
 }
 
 #[no_mangle]
@@ -73,6 +76,7 @@ pub extern "C" fn ProjectR_Hook_GetActiveCount() -> usize {
 
 /// Pure admin token check. It never grants a bypass or changes guard state.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // FFI export validates non-null before CStr::from_ptr.
 pub extern "C" fn ProjectR_Hook_VerifyAdminSecret(secret_ptr: *const c_char) -> bool {
     if secret_ptr.is_null() {
         return false;
@@ -84,6 +88,7 @@ pub extern "C" fn ProjectR_Hook_VerifyAdminSecret(secret_ptr: *const c_char) -> 
 /// Grant a 15-minute admin bypass after verifying the token. Kept separate
 /// from `ProjectR_Hook_VerifyAdminSecret` so a check has no side effect.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // FFI export validates non-null before CStr::from_ptr.
 pub extern "C" fn ProjectR_Hook_AuthorizeAdmin(secret_ptr: *const c_char) -> bool {
     if secret_ptr.is_null() {
         return false;
@@ -100,14 +105,13 @@ pub extern "C" fn ProjectR_Hook_RevokeAdmin() {
 
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetTrainerStateJson() -> *const c_char {
-    let lock = TRAINER_JSON
-        .get_or_init(|| std::sync::Mutex::new(CString::new("{}").unwrap()));
+    let lock = TRAINER_JSON.get_or_init(|| std::sync::Mutex::new(CString::new("{}").unwrap()));
     let json = trainer::snapshot_json();
     if let Ok(mut guard) = lock.lock() {
         *guard = CString::new(json).unwrap_or_else(|_| CString::new("{}").unwrap());
         return guard.as_ptr();
     }
-    b"{}\0".as_ptr() as *const c_char
+    c"{}".as_ptr()
 }
 
 #[cfg(windows)]

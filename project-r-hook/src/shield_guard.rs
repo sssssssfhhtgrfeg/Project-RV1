@@ -78,7 +78,8 @@ pub fn admin_bypass_active() -> bool {
     }
     if now_unix_ms() >= until {
         // Only clear the expiry we observed; a concurrent authorize wins.
-        let _ = ADMIN_BYPASS_UNTIL_MS.compare_exchange(until, 0, Ordering::SeqCst, Ordering::Relaxed);
+        let _ =
+            ADMIN_BYPASS_UNTIL_MS.compare_exchange(until, 0, Ordering::SeqCst, Ordering::Relaxed);
         return false;
     }
     true
@@ -158,7 +159,10 @@ mod tests {
         revoke_admin_bypass();
         let _guard = TokenEnvGuard::set("unit_test_admin_token");
         assert!(verify_admin_secret("unit_test_admin_token"));
-        assert!(!admin_bypass_active(), "verification must not grant a bypass");
+        assert!(
+            !admin_bypass_active(),
+            "verification must not grant a bypass"
+        );
         assert!(!authorize_admin_bypass("wrong"));
         assert!(!admin_bypass_active());
         assert!(authorize_admin_bypass("unit_test_admin_token"));

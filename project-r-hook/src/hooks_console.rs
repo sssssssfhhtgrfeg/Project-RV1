@@ -54,9 +54,10 @@ pub fn parse_http_response(raw: &[u8]) -> (u16, String) {
         .nth(1)
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(0);
-    let chunked = head
-        .lines()
-        .any(|line| line.to_ascii_lowercase().starts_with("transfer-encoding:") && line.to_ascii_lowercase().contains("chunked"));
+    let chunked = head.lines().any(|line| {
+        line.to_ascii_lowercase().starts_with("transfer-encoding:")
+            && line.to_ascii_lowercase().contains("chunked")
+    });
     let body = if chunked {
         decode_chunked(body_bytes)
     } else {
@@ -73,7 +74,8 @@ fn decode_chunked(input: &[u8]) -> Vec<u8> {
             break;
         };
         let line = String::from_utf8_lossy(&input[index..index + rel]);
-        let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16).unwrap_or(0);
+        let size =
+            usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16).unwrap_or(0);
         index += rel + 2;
         if size == 0 {
             break;
@@ -200,7 +202,8 @@ pub mod win {
         } else {
             format!("{command} {argument}")
         };
-        let (Ok(c_command), Ok(c_argument)) = (CString::new(command), CString::new(argument)) else {
+        let (Ok(c_command), Ok(c_argument)) = (CString::new(command), CString::new(argument))
+        else {
             return (false, "Command contains a NUL byte.".to_string());
         };
         unsafe {
@@ -256,14 +259,20 @@ mod tests {
             split_command_line("spawnboss Boss_Titan"),
             ("spawnboss".to_string(), "Boss_Titan".to_string())
         );
-        assert_eq!(split_command_line("!god"), ("god".to_string(), String::new()));
+        assert_eq!(
+            split_command_line("!god"),
+            ("god".to_string(), String::new())
+        );
         assert_eq!(
             split_command_line("  cheatscript god; infammo  "),
             ("cheatscript".to_string(), "god; infammo".to_string())
         );
         assert_eq!(
             split_command_line("giveweapon WID_Assault_Auto_Athena_SR 2"),
-            ("giveweapon".to_string(), "WID_Assault_Auto_Athena_SR 2".to_string())
+            (
+                "giveweapon".to_string(),
+                "WID_Assault_Auto_Athena_SR 2".to_string()
+            )
         );
         assert_eq!(split_command_line("   "), (String::new(), String::new()));
     }

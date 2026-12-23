@@ -284,7 +284,13 @@ pub fn parse_host_command(raw: &str) -> Result<HostCommandEffect, String> {
     }
 }
 
-fn new_match(key: &str, host: &str, playlist: &str, region: Option<String>, udp_port: u16) -> CustomMatch {
+fn new_match(
+    key: &str,
+    host: &str,
+    playlist: &str,
+    region: Option<String>,
+    udp_port: u16,
+) -> CustomMatch {
     let now = Utc::now().to_rfc3339();
     CustomMatch {
         key: key.to_string(),
@@ -357,9 +363,9 @@ fn find_match(state: &AppState, id: &str) -> Option<CustomMatch> {
     if let Some(found) = load_match(state, &normalized) {
         return Some(found);
     }
-    all_matches(state).into_iter().find(|m| {
-        m.session_id.eq_ignore_ascii_case(id) || m.match_id.eq_ignore_ascii_case(id)
-    })
+    all_matches(state)
+        .into_iter()
+        .find(|m| m.session_id.eq_ignore_ascii_case(id) || m.match_id.eq_ignore_ascii_case(id))
 }
 
 fn apply_rules(m: &mut CustomMatch, rules: &PlaylistRules, family: &str) {
@@ -388,7 +394,9 @@ pub fn create_or_join(
             m.gravity_scale = 1.0;
             m.updated_at = Utc::now().to_rfc3339();
         }
-        if !m.players.iter().any(|p| p.eq_ignore_ascii_case(host)) && m.players.len() < m.max_players as usize {
+        if !m.players.iter().any(|p| p.eq_ignore_ascii_case(host))
+            && m.players.len() < m.max_players as usize
+        {
             m.players.push(host.to_string());
         }
         save_match(state, &m)?;
@@ -422,12 +430,18 @@ pub fn apply_host_command(
     command: &str,
 ) -> Result<(CustomMatch, HostCommandRecord), (StatusCode, String)> {
     let Some(mut m) = load_match(state, key) else {
-        return Err((StatusCode::NOT_FOUND, format!("Custom match {key} does not exist.")));
+        return Err((
+            StatusCode::NOT_FOUND,
+            format!("Custom match {key} does not exist."),
+        ));
     };
     if !m.host_account_id.eq_ignore_ascii_case(account_id) {
         return Err((
             StatusCode::FORBIDDEN,
-            format!("Only the match host ({}) can run host commands.", m.host_account_id),
+            format!(
+                "Only the match host ({}) can run host commands.",
+                m.host_account_id
+            ),
         ));
     }
     let effect = parse_host_command(command).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
@@ -435,7 +449,9 @@ pub fn apply_host_command(
         "start" => {
             m.started = true;
             m.ended = false;
-            state.orchestrator.spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port);
+            state
+                .orchestrator
+                .spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port);
         }
         "end" => {
             m.ended = true;
@@ -500,10 +516,7 @@ fn parse_body(body: &Bytes) -> Value {
 }
 
 /// `POST /api/projectr/matches` — create or join a custom match by key.
-pub async fn create_match(
-    State(state): State<Arc<AppState>>,
-    body: Bytes,
-) -> impl IntoResponse {
+pub async fn create_match(State(state): State<Arc<AppState>>, body: Bytes) -> impl IntoResponse {
     let payload = parse_body(&body);
     let raw_key = payload
         .get("customKey")
@@ -511,7 +524,10 @@ pub async fn create_match(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if raw_key.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "Provide a customKey (for example SCRIMS1).");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Provide a customKey (for example SCRIMS1).",
+        );
     }
     let host = payload
         .get("hostAccountId")
@@ -533,7 +549,12 @@ pub async fn create_match(
             let managed = if m.ended {
                 None
             } else {
-                Some(state.orchestrator.spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port))
+                Some(state.orchestrator.spawn_for_match(
+                    &m.key,
+                    &m.match_id,
+                    &m.playlist_id,
+                    m.udp_port,
+                ))
             };
             broadcast_notification(
                 &state,
@@ -574,7 +595,10 @@ pub async fn get_match(
             StatusCode::OK,
             Json(json!({ "match": m.view(), "rules": m.rules_view() })),
         ),
-        None => api_error(StatusCode::NOT_FOUND, format!("Custom match {key} was not found.")),
+        None => api_error(
+            StatusCode::NOT_FOUND,
+            format!("Custom match {key} was not found."),
+        ),
     }
 }
 
@@ -622,7 +646,10 @@ pub async fn get_host_commands(
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     let Some(m) = find_match(&state, &key) else {
-        return api_error(StatusCode::NOT_FOUND, format!("Custom match {key} was not found."));
+        return api_error(
+            StatusCode::NOT_FOUND,
+            format!("Custom match {key} was not found."),
+        );
     };
     let commands: Vec<HostCommandRecord> = m
         .commands
@@ -664,7 +691,10 @@ pub async fn join_match(
         Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
     };
     let Some(mut m) = load_match(&state, &key) else {
-        return api_error(StatusCode::NOT_FOUND, format!("Custom match {key} was not found."));
+        return api_error(
+            StatusCode::NOT_FOUND,
+            format!("Custom match {key} was not found."),
+        );
     };
     if m.ended {
         return api_error(StatusCode::CONFLICT, "This match has ended.");
@@ -701,16 +731,25 @@ pub async fn leave_match(
         Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
     };
     let Some(mut m) = load_match(&state, &key) else {
-        return api_error(StatusCode::NOT_FOUND, format!("Custom match {key} was not found."));
+        return api_error(
+            StatusCode::NOT_FOUND,
+            format!("Custom match {key} was not found."),
+        );
     };
     m.players.retain(|p| !p.eq_ignore_ascii_case(account));
     if m.host_account_id.eq_ignore_ascii_case(account) && m.players.is_empty() {
         let _ = state.registry.kv_delete(KvTable::Matches, &key);
-        return (StatusCode::OK, Json(json!({ "ok": true, "disbanded": true })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "disbanded": true })),
+        );
     }
     m.updated_at = Utc::now().to_rfc3339();
     match save_match(&state, &m) {
-        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true, "match": m.view() }))),
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "match": m.view() })),
+        ),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -795,11 +834,19 @@ pub async fn matchmaking_find_player(
 
 fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = u32::from(chunk[0]);
-        let b1 = if chunk.len() > 1 { u32::from(chunk[1]) } else { 0 };
-        let b2 = if chunk.len() > 2 { u32::from(chunk[2]) } else { 0 };
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
         let triple = (b0 << 16) | (b1 << 8) | b2;
         out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
         out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
@@ -828,10 +875,7 @@ pub async fn matchmaking_ticket(
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
     let host = effective_advertised_host(&state);
-    let region = params
-        .get("region")
-        .cloned()
-        .unwrap_or_else(default_region);
+    let region = params.get("region").cloned().unwrap_or_else(default_region);
     let bucket = params
         .get("bucketId")
         .cloned()
@@ -860,17 +904,34 @@ pub async fn matchmaking_ticket(
 
     let mut match_info: Option<CustomMatch> = None;
     if let Some(raw_key) = params.get("customKey").filter(|k| !k.trim().is_empty()) {
-        match create_or_join(&state, raw_key, &account_id, Some(&playlist_id), Some(region.clone())) {
+        match create_or_join(
+            &state,
+            raw_key,
+            &account_id,
+            Some(&playlist_id),
+            Some(region.clone()),
+        ) {
             Ok(m) => {
                 for player in &party_players {
                     if !m.players.iter().any(|p| p.eq_ignore_ascii_case(player))
                         && m.players.len() < m.max_players as usize
                     {
-                        let _ = create_or_join(&state, &m.key, player, Some(&m.playlist_id), Some(region.clone()));
+                        let _ = create_or_join(
+                            &state,
+                            &m.key,
+                            player,
+                            Some(&m.playlist_id),
+                            Some(region.clone()),
+                        );
                     }
                 }
                 if !m.ended {
-                    let _ = state.orchestrator.spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port);
+                    let _ = state.orchestrator.spawn_for_match(
+                        &m.key,
+                        &m.match_id,
+                        &m.playlist_id,
+                        m.udp_port,
+                    );
                 }
                 match_info = Some(m);
             }
@@ -910,7 +971,14 @@ pub async fn matchmaking_ticket(
         .as_ref()
         .map(|m| m.session_id.clone())
         .unwrap_or_else(|| offline_session_id(&account_id));
-    broadcast_play(&state, &account_id, &session_id, &effective_playlist, &host, session_port);
+    broadcast_play(
+        &state,
+        &account_id,
+        &session_id,
+        &effective_playlist,
+        &host,
+        session_port,
+    );
     let encoded = base64_encode(payload_json.to_string().as_bytes());
     (
         StatusCode::OK,
@@ -981,10 +1049,24 @@ pub async fn matchmaking_session_info(
         .resolve_rules(&playlist_id)
         .map(|d| d.family)
         .unwrap_or_else(|| "battle_royale".to_string());
-    let game_mode = if family == "stw" { "FORTSTW" } else { "FORTATHENA" };
-    let session_id_out = matched.as_ref().map(|m| m.session_id.clone()).unwrap_or_else(|| session_id.clone());
+    let game_mode = if family == "stw" {
+        "FORTSTW"
+    } else {
+        "FORTATHENA"
+    };
+    let session_id_out = matched
+        .as_ref()
+        .map(|m| m.session_id.clone())
+        .unwrap_or_else(|| session_id.clone());
     let play_account = owner.clone();
-    broadcast_play(&state, &play_account, &session_id_out, &playlist_id, &host, port);
+    broadcast_play(
+        &state,
+        &play_account,
+        &session_id_out,
+        &playlist_id,
+        &host,
+        port,
+    );
     Json(json!({
         "id": session_id_out,
         "sessionId": matched.as_ref().map(|m| m.session_id.clone()).unwrap_or(session_id),
@@ -1077,12 +1159,21 @@ mod tests {
     fn parses_all_host_commands_and_rejects_bad_values() {
         assert_eq!(parse_host_command("!start").unwrap().action, "start");
         assert_eq!(parse_host_command("!end").unwrap().action, "end");
-        assert_eq!(parse_host_command("!kick Bob").unwrap().player.as_deref(), Some("Bob"));
+        assert_eq!(
+            parse_host_command("!kick Bob").unwrap().player.as_deref(),
+            Some("Bob")
+        );
         assert_eq!(parse_host_command("!storm 4").unwrap().storm_phase, Some(4));
-        assert_eq!(parse_host_command("!gravity 0.5").unwrap().gravity_scale, Some(0.5));
+        assert_eq!(
+            parse_host_command("!gravity 0.5").unwrap().gravity_scale,
+            Some(0.5)
+        );
         assert_eq!(parse_host_command("!bots 12").unwrap().bot_count, Some(12));
         assert_eq!(
-            parse_host_command("!give WID_Assault_Auto_Athena_SR").unwrap().weapon_id.as_deref(),
+            parse_host_command("!give WID_Assault_Auto_Athena_SR")
+                .unwrap()
+                .weapon_id
+                .as_deref(),
             Some("WID_Assault_Auto_Athena_SR")
         );
         assert!(parse_host_command("!storm 99").is_err());

@@ -20,7 +20,7 @@ use axum::Json;
 use base64::Engine;
 use chrono::Utc;
 use hmac::{Hmac, Mac};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::Sha256;
 use std::sync::Arc;
@@ -169,7 +169,11 @@ pub fn verify_admin_jwt_with_secret(token: &str, secret: &[u8]) -> bool {
         return false;
     };
     let now = Utc::now().timestamp();
-    let exp_ok = payload.get("exp").and_then(|v| v.as_i64()).map(|e| e > now).unwrap_or(false);
+    let exp_ok = payload
+        .get("exp")
+        .and_then(|v| v.as_i64())
+        .map(|e| e > now)
+        .unwrap_or(false);
     let sub_ok = payload
         .get("sub")
         .and_then(|v| v.as_str())
@@ -188,11 +192,113 @@ pub fn verify_admin_jwt_with_secret(token: &str, secret: &[u8]) -> bool {
     constant_time_eq(&sig, &expected)
 }
 
+#[allow(dead_code)]
 pub fn verify_admin_jwt(state: &AppState, token: &str) -> bool {
     verify_admin_jwt_with_secret(token, &session_secret(state))
 }
 
-/// True when `token` is a raw admin API key/token or a valid admin JWT.
+/// Claims carried by a per-player Discord/bot session JWT issued with the
+/// backend session secret.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionClaims {
+    pub sub: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub is_bot_owner: bool,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub scope: String,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+/// Issue a signed HS256 session JWT for a Discord-linked player. Owners/devs
+/// get `role = "dev"`, `is_bot_owner = true` and the `admin` scope so the
+/// same token works in-game and for admin APIs.
+pub fn issue_player_jwt_with_secret(
+    secret: &[u8],
+    subject: &str,
+    role: &str,
+    is_bot_owner: bool,
+    display_name: &str,
+    ttl_seconds: i64,
+) -> Result<(String, i64), String> {
+    if subject.trim().is_empty() {
+        return Err("Session subject is empty".to_string());
+    }
+    let now = Utc::now().timestamp();
+    let exp = now + ttl_seconds.max(60);
+    let privileged = is_bot_owner || matches!(role, "dev" | "admin");
+    let scope = if privileged { "player admin" } else { "player" };
+    let header = base64_url_encode(br#"{"alg":"HS256","typ":"JWT"}"#);
+    let payload_json = json!({
+        "sub": subject,
+        "role": if privileged { "dev" } else { "player" },
+        "is_bot_owner": privileged,
+        "display_name": display_name,
+        "scope": scope,
+        "iss": "project-r-backend",
+        "iat": now,
+        "exp": exp,
+    });
+    let payload = base64_url_encode(payload_json.to_string().as_bytes());
+    let signing_input = format!("{header}.{payload}");
+    let sig = hmac_sha256(secret, signing_input.as_bytes());
+    Ok((format!("{signing_input}.{}", base64_url_encode(&sig)), exp))
+}
+
+pub fn issue_player_jwt(
+    state: &AppState,
+    subject: &str,
+    role: &str,
+    is_bot_owner: bool,
+    display_name: &str,
+) -> Result<(String, i64), String> {
+    issue_player_jwt_with_secret(
+        &session_secret(state),
+        subject,
+        role,
+        is_bot_owner,
+        display_name,
+        ADMIN_JWT_TTL_SECONDS,
+    )
+}
+
+/// Verify a session JWT signature, expiry and subject. Returns `None` for any
+/// malformed, expired, tampered or wrongly-signed token.
+pub fn verify_session_jwt_with_secret(token: &str, secret: &[u8]) -> Option<SessionClaims> {
+    let parts: Vec<&str> = token.trim().split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let header_raw = base64_url_decode(parts[0])?;
+    let payload_raw = base64_url_decode(parts[1])?;
+    let sig = base64_url_decode(parts[2])?;
+    let header_json: serde_json::Value = serde_json::from_slice(&header_raw).ok()?;
+    if header_json.get("alg").and_then(|v| v.as_str()) != Some("HS256") {
+        return None;
+    }
+    let signing_input = format!("{}.{}", parts[0], parts[1]);
+    let expected = hmac_sha256(secret, signing_input.as_bytes());
+    if !constant_time_eq(&sig, &expected) {
+        return None;
+    }
+    let claims: SessionClaims = serde_json::from_slice(&payload_raw).ok()?;
+    let now = Utc::now().timestamp();
+    if claims.exp <= now || claims.sub.trim().is_empty() || claims.iat > now + 60 {
+        return None;
+    }
+    Some(claims)
+}
+
+pub fn verify_session_jwt(state: &AppState, token: &str) -> Option<SessionClaims> {
+    verify_session_jwt_with_secret(token, &session_secret(state))
+}
+
+/// True when a token is a raw admin API key/token or a valid admin JWT.
+#[allow(dead_code)]
 pub fn is_admin_credential(state: &AppState, token: &str) -> bool {
     let token = token.trim();
     if token.is_empty() {
@@ -212,14 +318,10 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     }
 }
 
-/// Check admin credentials on a request. Used by the middleware and by
-/// `ShieldRuntime::is_admin` so handlers and route layers agree.
-pub fn is_admin_for_runtime(
-    runtime: &ShieldRuntime,
-    headers: &HeaderMap,
-    query_token: Option<&str>,
-) -> bool {
-    let secret = session_secret_from(&runtime.admin_token);
+fn collect_credential_candidates<'a>(
+    headers: &'a HeaderMap,
+    query_token: Option<&'a str>,
+) -> Vec<&'a str> {
     let mut candidates: Vec<&str> = Vec::new();
     if let Some(t) = query_token {
         candidates.push(t);
@@ -233,11 +335,61 @@ pub fn is_admin_for_runtime(
     if let Some(t) = headers.get("x-admin-token").and_then(|v| v.to_str().ok()) {
         candidates.push(t.trim());
     }
-    candidates.into_iter().any(|token| {
-        !token.is_empty()
-            && (is_raw_admin_secret(&runtime.admin_token, token)
-                || verify_admin_jwt_with_secret(token, &secret))
-    })
+    candidates
+}
+
+/// Evaluate admin access: `Ok(())` for admin keys/JWTs or dev/admin player
+/// sessions, `Err(401)` when unauthenticated, `Err(403)` when a valid player
+/// token lacks admin privileges.
+pub fn admin_access_from_candidates(
+    admin_token: &str,
+    secret: &[u8],
+    candidates: &[&str],
+) -> Result<(), StatusCode> {
+    let mut authenticated_non_admin = false;
+    for token in candidates {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if is_raw_admin_secret(admin_token, token) || verify_admin_jwt_with_secret(token, secret) {
+            return Ok(());
+        }
+        if let Some(claims) = verify_session_jwt_with_secret(token, secret) {
+            if claims.is_bot_owner
+                || matches!(claims.role.as_str(), "dev" | "admin")
+                || claims.scope.split_whitespace().any(|s| s == "admin")
+            {
+                return Ok(());
+            }
+            authenticated_non_admin = true;
+        }
+    }
+    if authenticated_non_admin {
+        Err(StatusCode::FORBIDDEN)
+    } else {
+        Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+pub fn admin_access_for_runtime(
+    runtime: &ShieldRuntime,
+    headers: &HeaderMap,
+    query_token: Option<&str>,
+) -> Result<(), StatusCode> {
+    let secret = session_secret_from(&runtime.admin_token);
+    let candidates = collect_credential_candidates(headers, query_token);
+    admin_access_from_candidates(&runtime.admin_token, &secret, &candidates)
+}
+
+/// Check admin credentials on a request. Used by `ShieldRuntime::is_admin` so
+/// handlers and route layers agree.
+pub fn is_admin_for_runtime(
+    runtime: &ShieldRuntime,
+    headers: &HeaderMap,
+    query_token: Option<&str>,
+) -> bool {
+    admin_access_for_runtime(runtime, headers, query_token).is_ok()
 }
 
 /// Route middleware for admin, diagnostics and telemetry endpoints.
@@ -246,17 +398,21 @@ pub async fn require_admin_middleware(
     request: Request<axum::body::Body>,
     next: Next,
 ) -> Response {
-    if is_admin_for_runtime(&state.shield, request.headers(), None) {
-        next.run(request).await
-    } else {
-        (
+    match admin_access_for_runtime(&state.shield, request.headers(), None) {
+        Ok(()) => next.run(request).await,
+        Err(StatusCode::FORBIDDEN) => (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Forbidden: admin or dev role required." })),
+        )
+            .into_response(),
+        Err(_) => (
             StatusCode::UNAUTHORIZED,
             Json(json!({
-                "error": "Admin authentication required. Send Authorization: Bearer <admin API key or admin JWT>.",
+                "error": "Admin authentication required. Send Authorization: Bearer <admin API key, admin JWT, or dev Discord session token>.",
                 "wwwAuthenticate": "Bearer realm=\"ProjectR Admin\"",
             })),
         )
-            .into_response()
+            .into_response(),
     }
 }
 
@@ -321,15 +477,72 @@ pub fn verify_reward_signature(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| "Missing reward signature. Send x-projectr-signature: <hex HMAC-SHA256>.".to_string())?;
+        .ok_or_else(|| {
+            "Missing reward signature. Send x-projectr-signature: <hex HMAC-SHA256>.".to_string()
+        })?;
     let candidate = header_value
         .strip_prefix("sha256=")
         .or_else(|| header_value.strip_prefix("hmac-sha256="))
         .unwrap_or(header_value)
         .trim();
     let expected = sign_reward_body(&reward_hmac_secret(state), body);
-    if !constant_time_eq(candidate.to_ascii_lowercase().as_bytes(), expected.as_bytes()) {
+    if !constant_time_eq(
+        candidate.to_ascii_lowercase().as_bytes(),
+        expected.as_bytes(),
+    ) {
         return Err("Invalid reward signature.".to_string());
+    }
+    Ok(())
+}
+
+/// Validate replay nonce syntax: 8-128 ASCII letters, digits, `-`, `_`, `.`
+/// or `:`.
+pub fn validate_reward_nonce(nonce: &str) -> Result<(), (StatusCode, String)> {
+    if nonce.len() < 8
+        || nonce.len() > 128
+        || !nonce
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Malformed replay nonce: use 8-128 ASCII letters, digits, '-', '_', '.' or ':'."
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verify the reward HMAC and consume the required `x-projectr-nonce` header.
+/// Returns `401` for bad/missing signatures, `400` for a malformed nonce and
+/// `409` for a replayed nonce.
+pub fn verify_reward_request(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<(), (StatusCode, String)> {
+    verify_reward_signature(state, headers, body).map_err(|err| (StatusCode::UNAUTHORIZED, err))?;
+    let nonce = headers
+        .get("x-projectr-nonce")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Missing replay nonce. Send x-projectr-nonce: <unique id>.".to_string(),
+            )
+        })?;
+    validate_reward_nonce(nonce)?;
+    let fresh = state
+        .store
+        .consume_nonce(nonce, 24 * 60 * 60)
+        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err))?;
+    if !fresh {
+        return Err((
+            StatusCode::CONFLICT,
+            "Replay detected: nonce was already used.".to_string(),
+        ));
     }
     Ok(())
 }
@@ -352,12 +565,104 @@ mod tests {
     }
 
     #[test]
+    fn rbac_player_tokens_are_forbidden_and_dev_tokens_allowed() {
+        let secret = b"rbac-test-secret";
+        let admin_token = "rbac-admin-token";
+        let (player, _) =
+            issue_player_jwt_with_secret(secret, "discord_100", "player", false, "Player", 600)
+                .unwrap();
+        let (dev, _) = issue_player_jwt_with_secret(
+            secret,
+            "discord_200",
+            "dev",
+            true,
+            "[EPIC] carmiela",
+            600,
+        )
+        .unwrap();
+        let (admin_jwt, _) = issue_admin_jwt_with_secret(secret, "admin", 600).unwrap();
+        assert!(verify_session_jwt_with_secret(&player, secret).is_some());
+        let claims = verify_session_jwt_with_secret(&dev, secret).unwrap();
+        assert_eq!(claims.role, "dev");
+        assert!(claims.is_bot_owner);
+        assert_eq!(claims.display_name, "[EPIC] carmiela");
+
+        // /api/admin/packs and /api/admin/packs/grant reject players (403).
+        assert_eq!(
+            admin_access_from_candidates(admin_token, secret, &[&player]),
+            Err(StatusCode::FORBIDDEN)
+        );
+        // Unauthenticated calls get 401.
+        assert_eq!(
+            admin_access_from_candidates(admin_token, secret, &[]),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert_eq!(
+            admin_access_from_candidates(admin_token, secret, &["not-a-jwt"]),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        // Dev bot-owner sessions, admin JWTs and raw API keys succeed.
+        assert_eq!(
+            admin_access_from_candidates(admin_token, secret, &[&dev]),
+            Ok(())
+        );
+        assert_eq!(
+            admin_access_from_candidates(admin_token, secret, &[&admin_jwt]),
+            Ok(())
+        );
+        assert_eq!(
+            admin_access_from_candidates(admin_token, secret, &[admin_token]),
+            Ok(())
+        );
+        // Tampered role claim in a player token must never elevate.
+        let mut parts: Vec<String> = player.split('.').map(ToString::to_string).collect();
+        let mut payload: serde_json::Value =
+            serde_json::from_slice(&base64_url_decode(&parts[1]).unwrap()).unwrap();
+        payload["role"] = json!("dev");
+        payload["is_bot_owner"] = json!(true);
+        parts[1] = base64_url_encode(payload.to_string().as_bytes());
+        let tampered = parts.join(".");
+        assert_eq!(
+            admin_access_from_candidates(admin_token, secret, &[&tampered]),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
+
+    #[test]
+    fn reward_nonce_format_rejects_malformed_input() {
+        assert!(validate_reward_nonce("nonce-abc12345").is_ok());
+        assert!(validate_reward_nonce("uuid:1234_5678.90").is_ok());
+        assert_eq!(
+            validate_reward_nonce("short").unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            validate_reward_nonce("bad nonce with spaces")
+                .unwrap_err()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            validate_reward_nonce("../../etc/passwd").unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        let long = "a".repeat(129);
+        assert_eq!(
+            validate_reward_nonce(&long).unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
     fn reward_hmac_is_deterministic_and_case_insensitive_hex() {
         let secret = b"reward-secret";
         let body = br#"{"account_id":"a","xp_earned":10}"#;
         let sig = sign_reward_body(secret, body);
         assert_eq!(sig.len(), 64);
-        assert!(constant_time_eq(sig.as_bytes(), sig.to_ascii_lowercase().as_bytes()));
+        assert!(constant_time_eq(
+            sig.as_bytes(),
+            sig.to_ascii_lowercase().as_bytes()
+        ));
         assert_ne!(sig, sign_reward_body(secret, b"{}"));
     }
 }

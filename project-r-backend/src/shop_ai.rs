@@ -308,7 +308,11 @@ pub fn generate_shop_rotation_at(
             .take(take_count)
             .enumerate()
             .map(|(i, seed)| ShopAiEntry {
-                offer_id: format!("shopai_{slot_key}_r{rotation_index}_{}_{}", slug(seed.slug), i),
+                offer_id: format!(
+                    "shopai_{slot_key}_r{rotation_index}_{}_{}",
+                    slug(seed.slug),
+                    i
+                ),
                 dev_name: format!("ProjectR_ShopAI_{}", title_case_slug(seed.slug)),
                 title: seed.title.to_string(),
                 description: seed.description.to_string(),
@@ -346,7 +350,14 @@ pub fn generate_shop_rotation_at(
 pub fn generate_shop_rotation(config: &ProjectRConfig, vault: &AccountVault) -> ShopAiCatalog {
     let now = Utc::now();
     let slot = crate::shop::shop_slot(now, config.shop_ai.rotation_hour.min(23));
-    generate_shop_rotation_at(config, vault, now, &slot.slot_key, 1, slot.next_rotation_utc)
+    generate_shop_rotation_at(
+        config,
+        vault,
+        now,
+        &slot.slot_key,
+        1,
+        slot.next_rotation_utc,
+    )
 }
 
 pub fn find_offer(catalog: &ShopAiCatalog, offer_id: &str) -> Option<ShopAiEntry> {
@@ -497,8 +508,14 @@ pub fn execute_gift(
         cc.updated = Utc::now();
     }
     let now = Utc::now();
-    let wrap = gift_wrap_id.map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(96).collect::<String>());
-    let note = message.map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(200).collect::<String>());
+    let wrap = gift_wrap_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(96).collect::<String>());
+    let note = message
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(200).collect::<String>());
     Ok(GiftReceipt {
         purchase_id: Uuid::new_v4().to_string(),
         offer_id: offer.offer_id,
@@ -531,7 +548,9 @@ pub fn execute_refund(
     let free_undo = req.use_free_undo.unwrap_or(false) && now <= entry.free_undo_eligible_until;
     if !free_undo {
         if vault.return_tickets == 0 {
-            return Err("No Return Tickets remaining and purchase is outside free undo window.".to_string());
+            return Err(
+                "No Return Tickets remaining and purchase is outside free undo window.".to_string(),
+            );
         }
         vault.return_tickets -= 1;
     }
@@ -546,7 +565,11 @@ pub fn execute_refund(
         if let Some(mtx) = cc.items.get_mut("Currency:MtxPurchased") {
             mtx.quantity = vault.vbucks;
         }
-        if let Some(attrs) = cc.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+        if let Some(attrs) = cc
+            .stats
+            .get_mut("attributes")
+            .and_then(|v| v.as_object_mut())
+        {
             attrs.insert("refund_credits".to_string(), json!(vault.return_tickets));
         }
         cc.rvn += 1;
@@ -566,7 +589,6 @@ pub fn execute_refund(
     Ok(result_entry)
 }
 
-
 fn slug(value: &str) -> String {
     let mut out = String::new();
     for ch in value.chars() {
@@ -585,9 +607,16 @@ fn template_for_cosmetic(asset: &AutoAsset) -> String {
     }
     let kind = asset.kind.trim();
     let prefix = match kind {
-        "AthenaCharacter" | "AthenaBackpack" | "AthenaPickaxe" | "AthenaDance"
-        | "AthenaItemWrap" | "AthenaGlider" | "AthenaSkyDiveContrail" | "CosmeticShoes"
-        | "SparksSong" | "CosmeticCompanion" => kind,
+        "AthenaCharacter"
+        | "AthenaBackpack"
+        | "AthenaPickaxe"
+        | "AthenaDance"
+        | "AthenaItemWrap"
+        | "AthenaGlider"
+        | "AthenaSkyDiveContrail"
+        | "CosmeticShoes"
+        | "SparksSong"
+        | "CosmeticCompanion" => kind,
         _ => {
             let upper = asset.id.to_ascii_uppercase();
             if upper.starts_with("CID_") {
@@ -644,19 +673,29 @@ pub fn generate_manifest_shop_at(
         slug(build)
     ));
 
-    // Newest discovered cosmetics are always eligible first; both groups are
-    // shuffled by the seeded RNG so every slot shows a different mix.
+    let era = project_r_shared::eras::EraCapabilities::for_version(build);
+    // Newest discovered cosmetics (already local-manifest scanned) are always
+    // eligible first; both groups are era-filtered and deduplicated before
+    // shuffling so unsupported items (Kicks/Jam Tracks/Cars on old builds)
+    // never enter the catalog.
     let mut manifest_cosmetics: Vec<(String, String)> = Vec::new();
     let mut seen_templates = std::collections::BTreeSet::new();
     for asset in &manifest.cosmetics {
         let template = template_for_cosmetic(asset);
-        if seen_templates.insert(template.clone()) {
-            manifest_cosmetics.push((template, asset.name.clone()));
+        if template.trim().is_empty()
+            || !era.supports_template_id(&template)
+            || !seen_templates.insert(template.clone())
+        {
+            continue;
         }
+        manifest_cosmetics.push((template, asset.name.clone()));
     }
     rng.shuffle(&mut manifest_cosmetics);
     let mut preseeded_cosmetics: Vec<(String, String)> = Vec::new();
     for seed in crate::catalog::preseeded_cosmetic_catalog() {
+        if !era.supports_template_id(seed.template_id) {
+            continue;
+        }
         if seen_templates.insert(seed.template_id.to_string()) {
             let name = seed
                 .template_id
@@ -674,8 +713,24 @@ pub fn generate_manifest_shop_at(
     let mut pass_assets: Vec<&AutoAsset> = manifest.passes.iter().collect();
     rng.shuffle(&mut pass_assets);
 
-    let make_entry = |section: &str, offer_suffix: &str, title: &str, description: &str, template_ids: Vec<String>, bundle: bool| -> ShopAiEntry {
+    let make_entry = |section: &str,
+                      offer_suffix: &str,
+                      title: &str,
+                      description: &str,
+                      template_ids: Vec<String>,
+                      bundle: bool|
+     -> ShopAiEntry {
         let entry_slug = slug(offer_suffix);
+        let mut seen = std::collections::BTreeSet::new();
+        let template_ids: Vec<String> = template_ids
+            .into_iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| {
+                !t.is_empty()
+                    && (t.starts_with("AthenaSeason:") || era.supports_template_id(t))
+                    && seen.insert(t.clone())
+            })
+            .collect();
         ShopAiEntry {
             offer_id: format!("ProjectR_{section}_{entry_slug}"),
             dev_name: format!("ProjectR_{section}_{entry_slug}"),
@@ -717,36 +772,48 @@ pub fn generate_manifest_shop_at(
         }
         let mut templates: Vec<String> = Vec::new();
         if let Some(t) = asset.template_id.as_ref().filter(|t| !t.trim().is_empty()) {
-            templates.push(t.trim().to_string());
+            let t = t.trim().to_string();
+            if era.supports_template_id(&t) {
+                templates.push(t);
+            }
         } else {
-            // Bundle up to three upcoming cosmetics under this storefront entry.
+            // Bundle up to three upcoming era-valid cosmetics under this entry.
             for _ in 0..3 {
                 if let Some((template, _)) = cosmetics.get(cursor) {
-                    templates.push(template.clone());
+                    if era.supports_template_id(template) {
+                        templates.push(template.clone());
+                    }
                     cursor += 1;
                 }
             }
         }
-        weekly.push(make_entry(
+        let entry = make_entry(
             "Weekly",
             &asset.id,
             &asset.name,
             &format!("Offline storefront bundle from build {build}"),
             templates,
             true,
-        ));
+        );
+        // Drop bundle wrapper headers with no valid grants.
+        if !entry.template_ids.is_empty() {
+            weekly.push(entry);
+        }
     }
     while weekly.len() < weekly_cap {
         if let Some((template, name)) = cosmetics.get(cursor) {
-            weekly.push(make_entry(
+            let entry = make_entry(
                 "Weekly",
                 template,
                 name,
                 &format!("Offline weekly offer from build {build}"),
                 vec![template.clone()],
                 false,
-            ));
+            );
             cursor += 1;
+            if !entry.template_ids.is_empty() {
+                weekly.push(entry);
+            }
         } else {
             break;
         }
@@ -772,15 +839,18 @@ pub fn generate_manifest_shop_at(
     }
     while seasonal.len() < seasonal_cap {
         if let Some((template, name)) = cosmetics.get(cursor) {
-            seasonal.push(make_entry(
+            let entry = make_entry(
                 "Seasonal",
                 template,
                 name,
                 &format!("Offline seasonal offer from build {build}"),
                 vec![template.clone()],
                 false,
-            ));
+            );
             cursor += 1;
+            if !entry.template_ids.is_empty() {
+                seasonal.push(entry);
+            }
         } else {
             break;
         }
@@ -804,7 +874,12 @@ pub fn generate_manifest_shop_at(
         String::new()
     };
     ShopAiCatalog {
-        rotation_id: format!("projectr_offline_{}_{}{}", slug(build), slot_key, nonce_suffix),
+        rotation_id: format!(
+            "projectr_offline_{}_{}{}",
+            slug(build),
+            slot_key,
+            nonce_suffix
+        ),
         generated_at: now,
         expires_at: slot.next_rotation_utc,
         curator_summary: format!(
@@ -827,9 +902,11 @@ pub fn generate_manifest_shop(
 }
 
 fn storefront_offer_json(entry: &ShopAiEntry, tab: &str, priority: usize) -> serde_json::Value {
+    let mut seen = std::collections::BTreeSet::new();
     let items: Vec<serde_json::Value> = entry
         .template_ids
         .iter()
+        .filter(|template| !template.trim().is_empty() && seen.insert((*template).clone()))
         .map(|template| {
             let item_id = template
                 .split_once(':')
@@ -838,6 +915,7 @@ fn storefront_offer_json(entry: &ShopAiEntry, tab: &str, priority: usize) -> ser
             json!({ "itemType": template, "itemId": item_id, "quantity": 1 })
         })
         .collect();
+    let item_count = items.len();
     json!({
         "offerId": entry.offer_id,
         "devName": entry.dev_name,
@@ -869,20 +947,36 @@ fn storefront_offer_json(entry: &ShopAiEntry, tab: &str, priority: usize) -> ser
         "displayPriority": priority,
         "sortPriority": priority,
         "groupPriority": 0,
-        "items": items,
+        "items": items.clone(),
+        "itemGrants": items,
+        "itemCount": item_count,
+        "item_count": item_count,
         "gifted": false,
         "refundable": false
     })
 }
 
 /// Convert the offline shop rotation into Fortnite's `/storefront/v2/catalog` JSON shape.
-pub fn build_storefront_catalog(shop: &ShopAiCatalog, manifest: &AutoUpdateManifest) -> serde_json::Value {
+#[allow(dead_code)]
+pub fn build_storefront_catalog(
+    shop: &ShopAiCatalog,
+    manifest: &AutoUpdateManifest,
+) -> serde_json::Value {
+    let era = project_r_shared::eras::EraCapabilities::for_version(&manifest.build_version);
+    build_storefront_catalog_for_era(shop, manifest, &era)
+}
+
+/// Era-filtered catalog serialization. Every offer's `itemGrants` is
+/// deduplicated, filtered by `EraCapabilities`, and `itemCount`/`item_count`
+/// equals `itemGrants.len()` exactly. Offers with zero valid grants are
+/// omitted (bundle wrapper headers never ship empty).
+pub fn build_storefront_catalog_for_era(
+    shop: &ShopAiCatalog,
+    manifest: &AutoUpdateManifest,
+    era: &project_r_shared::eras::EraCapabilities,
+) -> serde_json::Value {
     let tabs: [(&str, &str, Vec<&ShopAiEntry>); 3] = [
-        (
-            "BRDailyStorefront",
-            "Daily",
-            shop.daily.iter().collect(),
-        ),
+        ("BRDailyStorefront", "Daily", shop.daily.iter().collect()),
         (
             "BRWeeklyStorefront",
             "Weekly",
@@ -897,11 +991,26 @@ pub fn build_storefront_catalog(shop: &ShopAiCatalog, manifest: &AutoUpdateManif
     let storefronts: Vec<serde_json::Value> = tabs
         .into_iter()
         .map(|(tab_id, tab_name, entries)| {
-            let offers: Vec<serde_json::Value> = entries
-                .iter()
-                .enumerate()
-                .map(|(i, e)| storefront_offer_json(e, tab_id, i))
-                .collect();
+            let mut offers: Vec<serde_json::Value> = Vec::new();
+            for e in entries {
+                let valid_templates: Vec<String> = e
+                    .template_ids
+                    .iter()
+                    .filter(|t| {
+                        !t.trim().is_empty()
+                            && (t.starts_with("AthenaSeason:") || era.supports_template_id(t))
+                    })
+                    .cloned()
+                    .collect();
+                if valid_templates.is_empty() {
+                    continue;
+                }
+                let filtered = ShopAiEntry {
+                    template_ids: valid_templates,
+                    ..e.clone()
+                };
+                offers.push(storefront_offer_json(&filtered, tab_id, offers.len()));
+            }
             let group = json!({
                 "catalogGroupName": tab_name,
                 "catalogGroupPriority": 0,
@@ -1029,7 +1138,11 @@ pub fn apply_match_reward(
     }
 
     if let Some(athena) = vault.profiles.get_mut("athena") {
-        if let Some(attrs) = athena.stats.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+        if let Some(attrs) = athena
+            .stats
+            .get_mut("attributes")
+            .and_then(|v| v.as_object_mut())
+        {
             attrs.insert("level".to_string(), json!(vault.battle_pass_level));
             attrs.insert("book_level".to_string(), json!(vault.battle_pass_level));
             attrs.insert("xp".to_string(), json!(vault.xp));
@@ -1053,7 +1166,6 @@ pub fn apply_match_reward(
         },
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1094,15 +1206,24 @@ mod tests {
         let catalog = build_storefront_catalog(&shop, &manifest);
         let storefronts = catalog["storefronts"].as_array().unwrap();
         assert_eq!(storefronts.len(), 3);
-        let names: Vec<&str> = storefronts.iter().filter_map(|s| s["name"].as_str()).collect();
+        let names: Vec<&str> = storefronts
+            .iter()
+            .filter_map(|s| s["name"].as_str())
+            .collect();
         assert!(names.contains(&"BRDailyStorefront"));
         assert!(names.contains(&"BRWeeklyStorefront"));
         assert!(names.iter().any(|n| n.to_lowercase().contains("season")));
         let first_offer = &storefronts[0]["catalogGroups"][0]["offers"][0];
         assert_eq!(first_offer["prices"][0]["price"], 0);
-        assert_eq!(first_offer["items"][0]["itemType"], "AthenaCharacter:CID_9000_TestHero");
+        assert_eq!(
+            first_offer["items"][0]["itemType"],
+            "AthenaCharacter:CID_9000_TestHero"
+        );
         let daily_offer = shop.daily[0].clone();
-        assert_eq!(daily_offer.offer_id, first_offer["offerId"].as_str().unwrap());
+        assert_eq!(
+            daily_offer.offer_id,
+            first_offer["offerId"].as_str().unwrap()
+        );
         assert_eq!(daily_offer.price_vbucks, 0);
         let req = PurchaseCatalogRequest {
             offer_id: daily_offer.offer_id.clone(),
@@ -1112,7 +1233,91 @@ mod tests {
         };
         let receipt = execute_purchase(&mut vault, &shop, &req).unwrap();
         assert_eq!(receipt.total_mtx_paid, 0);
-        assert!(vault.profiles["athena"].items.contains_key("AthenaCharacter:CID_9000_TestHero"));
+        assert!(vault.profiles["athena"]
+            .items
+            .contains_key("AthenaCharacter:CID_9000_TestHero"));
+    }
+
+    #[test]
+    fn catalog_counts_equal_era_filtered_unique_item_grants() {
+        let config = ProjectRConfig::default();
+        let mut manifest = AutoUpdateManifest {
+            build_version: "12.41".to_string(),
+            ..Default::default()
+        };
+        for (id, kind, template) in [
+            (
+                "CID_9100_LegacyHero",
+                "AthenaCharacter",
+                "AthenaCharacter:CID_9100_LegacyHero",
+            ),
+            (
+                "CID_9100_LegacyHeroDup",
+                "AthenaCharacter",
+                "AthenaCharacter:CID_9100_LegacyHero",
+            ),
+            (
+                "Shoes_UnsupportedKicks",
+                "CosmeticShoes",
+                "CosmeticShoes:Shoes_UnsupportedKicks",
+            ),
+            (
+                "JamTrack_Unsupported",
+                "SparksSong",
+                "SparksSong:JamTrack_Unsupported",
+            ),
+            ("EmptyTemplate", "AthenaCharacter", ""),
+        ] {
+            manifest.cosmetics.push(AutoAsset {
+                id: id.to_string(),
+                name: id.to_string(),
+                kind: kind.to_string(),
+                template_id: Some(template.to_string()),
+                path: "pakchunk0.pak".to_string(),
+                source: "pak-strings".to_string(),
+            });
+        }
+        // Storefront header with unsupported explicit template must be dropped.
+        manifest.storefront.push(AutoAsset {
+            id: "Header_UnsupportedKicks".to_string(),
+            name: "Kicks Bundle".to_string(),
+            kind: "Storefront".to_string(),
+            template_id: Some("CosmeticShoes:Shoes_UnsupportedKicks".to_string()),
+            path: "pakchunk0.pak".to_string(),
+            source: "pak-strings".to_string(),
+        });
+        let shop = generate_manifest_shop(&config, &manifest);
+        let era = project_r_shared::eras::EraCapabilities::for_version("12.41");
+        let catalog = build_storefront_catalog_for_era(&shop, &manifest, &era);
+        let mut total_offers = 0usize;
+        for tab in catalog["storefronts"].as_array().expect("storefronts") {
+            let offers = tab["offers"].as_array().expect("offers");
+            assert_eq!(
+                offers.len(),
+                tab["catalogEntries"].as_array().unwrap().len()
+            );
+            for offer in offers {
+                total_offers += 1;
+                let grants = offer["itemGrants"].as_array().expect("itemGrants");
+                let items = offer["items"].as_array().expect("items");
+                assert!(!grants.is_empty(), "empty grant offer {}", offer["offerId"]);
+                assert_eq!(offer["itemCount"].as_u64(), Some(grants.len() as u64));
+                assert_eq!(offer["item_count"].as_u64(), Some(grants.len() as u64));
+                assert_eq!(items.len(), grants.len());
+                let mut seen = std::collections::BTreeSet::new();
+                for grant in grants {
+                    let tid = grant["itemType"].as_str().expect("itemType");
+                    assert!(!tid.is_empty());
+                    assert!(!tid.contains("CosmeticShoes") && !tid.contains("SparksSong"));
+                    assert!(tid.starts_with("AthenaSeason:") || era.supports_template_id(tid));
+                    assert!(seen.insert(tid.to_string()), "duplicate template {tid}");
+                }
+            }
+        }
+        assert!(total_offers > 0);
+        let json = serde_json::to_string(&catalog).unwrap();
+        assert!(!json.contains("Shoes_UnsupportedKicks"));
+        assert!(!json.contains("JamTrack_Unsupported"));
     }
 
     #[test]
@@ -1154,9 +1359,18 @@ mod tests {
 
     #[test]
     fn pass_tier_offer_ids_are_detected() {
-        assert_eq!(parse_pass_tier_offer("SeasonTier_12"), Some(("battle".to_string(), 12)));
-        assert_eq!(parse_pass_tier_offer("AthenaSeason:SeasonTier_OG_5"), Some(("og".to_string(), 5)));
-        assert_eq!(parse_pass_tier_offer("ProjectR_Pass_music_7"), Some(("music".to_string(), 7)));
+        assert_eq!(
+            parse_pass_tier_offer("SeasonTier_12"),
+            Some(("battle".to_string(), 12))
+        );
+        assert_eq!(
+            parse_pass_tier_offer("AthenaSeason:SeasonTier_OG_5"),
+            Some(("og".to_string(), 5))
+        );
+        assert_eq!(
+            parse_pass_tier_offer("ProjectR_Pass_music_7"),
+            Some(("music".to_string(), 7))
+        );
         assert_eq!(parse_pass_tier_offer("ProjectR_Daily_cid_123"), None);
     }
 }

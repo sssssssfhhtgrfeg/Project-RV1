@@ -1,0 +1,1021 @@
+//! Discord OAuth2 account linking, bot-owner/dev identity and display-name
+//! validation. Accounts and links live in the same SQLite WAL `VaultStore` as
+//! game profiles, so the launcher, browser portal and Discord bot all see the
+//! same identity.
+
+use crate::db::{DiscordLinkRecord, VaultStore};
+use crate::security;
+use crate::{api_error, AppState};
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::Json;
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub const BOT_OWNER_DEFAULT_DISPLAY_NAME: &str = "[EPIC] carmiela";
+const OAUTH_STATE_TTL_SECS: i64 = 600;
+
+#[derive(Debug, Clone)]
+struct DiscordOAuthConfig {
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    bot_token: Option<String>,
+    dev_discord_ids: Vec<String>,
+}
+
+fn env_non_empty(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn oauth_config() -> Result<DiscordOAuthConfig, String> {
+    let client_id = env_non_empty("DISCORD_CLIENT_ID")
+        .ok_or_else(|| "DISCORD_CLIENT_ID is not configured.".to_string())?;
+    let client_secret = env_non_empty("DISCORD_CLIENT_SECRET")
+        .ok_or_else(|| "DISCORD_CLIENT_SECRET is not configured.".to_string())?;
+    let redirect_uri = env_non_empty("DISCORD_REDIRECT_URI")
+        .unwrap_or_else(|| "http://127.0.0.1:3551/api/auth/discord/callback".to_string());
+    let dev_discord_ids = env_non_empty("DEV_DISCORD_IDS")
+        .map(|raw| {
+            raw.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(DiscordOAuthConfig {
+        client_id,
+        client_secret,
+        redirect_uri,
+        bot_token: env_non_empty("DISCORD_BOT_TOKEN"),
+        dev_discord_ids,
+    })
+}
+
+pub fn parse_dev_ids(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Pure owner/dev role decision. Bot owner (`user.id == app.owner.id`) or an
+/// explicit `DEV_DISCORD_IDS` entry becomes `dev`; everyone else is `player`.
+pub fn resolve_discord_role(
+    user_id: &str,
+    bot_owner_id: Option<&str>,
+    dev_ids_csv: &str,
+) -> (&'static str, bool) {
+    let user_id = user_id.trim();
+    if user_id.is_empty() || !user_id.chars().all(|c| c.is_ascii_digit()) {
+        return ("player", false);
+    }
+    if bot_owner_id.map(|o| o.trim() == user_id).unwrap_or(false) {
+        return ("dev", true);
+    }
+    if parse_dev_ids(dev_ids_csv).iter().any(|id| id == user_id) {
+        return ("dev", true);
+    }
+    ("player", false)
+}
+
+/// Validate and normalize a display name.
+///
+/// Rules: 3..=32 characters after stripping control/HTML characters; spaces,
+/// letters, digits, `_`, `-`, `.` are allowed. `[` and `]` (and therefore
+/// `[EPIC]` tags) are allowed only for `dev`/`admin` accounts. Regular players
+/// get a distinct error so the API can answer `403 Forbidden`.
+pub fn validate_display_name(raw: &str, privileged: bool) -> Result<String, String> {
+    let stripped: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | '&' | '"' | '\'' | '`' | '\u{7f}'))
+        .collect();
+    let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = collapsed.trim();
+    if !privileged && (name.contains('[') || name.contains(']')) {
+        return Err(
+            "Bracketed tags such as [EPIC] are reserved for bot owners and dev accounts."
+                .to_string(),
+        );
+    }
+    let len = name.chars().count();
+    if !(3..=32).contains(&len) {
+        return Err("Display name must be 3 to 32 characters after cleaning.".to_string());
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '[' | ']'))
+    {
+        return Err(
+            "Display name may only contain ASCII letters, digits, spaces, '_', '-', '.' and dev brackets."
+                .to_string(),
+        );
+    }
+    Ok(name.to_string())
+}
+
+pub fn sanitize_discord_display_name(username: &str, global_name: Option<&str>) -> String {
+    let candidate = global_name
+        .filter(|g| !g.trim().is_empty())
+        .unwrap_or(username);
+    let cleaned: String = candidate
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
+        .collect();
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if (3..=32).contains(&cleaned.chars().count()) {
+        cleaned
+    } else {
+        let fallback: String = candidate
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .take(24)
+            .collect();
+        if fallback.len() >= 3 {
+            fallback
+        } else {
+            "DiscordPlayer".to_string()
+        }
+    }
+}
+
+pub fn discord_account_id(discord_id: &str) -> Result<String, String> {
+    let id = discord_id.trim();
+    if id.len() < 5 || id.len() > 32 || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("discordId must be a numeric Discord snowflake.".to_string());
+    }
+    Ok(format!("discord_{id}"))
+}
+
+// ---------- Discord HTTP calls (blocking ureq; run in spawn_blocking) ----------
+
+#[derive(Debug, Deserialize)]
+struct DiscordUser {
+    id: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    global_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscordApplication {
+    #[serde(default)]
+    owner: Option<DiscordOwner>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscordOwner {
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscordTokenResponse {
+    access_token: String,
+}
+
+fn discord_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+}
+
+fn exchange_code_for_token(cfg: &DiscordOAuthConfig, code: &str) -> Result<String, String> {
+    let agent = discord_agent();
+    let response = agent
+        .post("https://discord.com/api/oauth2/token")
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string(&format!(
+            "client_id={}&client_secret={}&grant_type=authorization_code&code={}&redirect_uri={}",
+            urlencode(&cfg.client_id),
+            urlencode(&cfg.client_secret),
+            urlencode(code),
+            urlencode(&cfg.redirect_uri)
+        ))
+        .map_err(|e| format!("Discord token exchange failed: {e}"))?;
+    let body = response
+        .into_string()
+        .map_err(|e| format!("Discord token response was unreadable: {e}"))?;
+    let parsed: DiscordTokenResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Discord token response was invalid: {e}"))?;
+    if parsed.access_token.trim().is_empty() {
+        return Err("Discord returned an empty access token.".to_string());
+    }
+    Ok(parsed.access_token)
+}
+
+fn fetch_discord_user(access_token: &str) -> Result<DiscordUser, String> {
+    let agent = discord_agent();
+    let response = agent
+        .get("https://discord.com/api/users/@me")
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .call()
+        .map_err(|e| format!("Discord user lookup failed: {e}"))?;
+    let body = response
+        .into_string()
+        .map_err(|e| format!("Discord user response was unreadable: {e}"))?;
+    serde_json::from_str::<DiscordUser>(&body)
+        .map_err(|e| format!("Discord user response was invalid: {e}"))
+}
+
+fn fetch_bot_owner_id(bot_token: &str) -> Option<String> {
+    let agent = discord_agent();
+    let response = agent
+        .get("https://discord.com/api/applications/@me")
+        .set("Authorization", &format!("Bot {bot_token}"))
+        .call()
+        .ok()?;
+    let body = response.into_string().ok()?;
+    let app: DiscordApplication = serde_json::from_str(&body).ok()?;
+    app.owner.map(|o| o.id).filter(|id| !id.is_empty())
+}
+
+fn urlencode(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Validate and consume a one-time OAuth state nonce from backend state.
+/// The nonce is deleted on first use whether it is valid, expired or unknown,
+/// so a failed callback cannot be replayed. Returns `(status, message)` on error.
+fn consume_oauth_state(
+    store: &VaultStore,
+    nonce: &str,
+    now: i64,
+) -> Result<(), (StatusCode, String)> {
+    if nonce.is_empty()
+        || nonce.len() > 128
+        || !nonce
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Malformed OAuth state nonce.".to_string(),
+        ));
+    }
+    let state_key = format!("discord_oauth_state:{nonce}");
+    let saved = store
+        .state_get(&state_key)
+        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err))?;
+    let _ = store.state_delete(&state_key);
+    let Some(saved) = saved else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Unknown or expired OAuth state nonce.".to_string(),
+        ));
+    };
+    let issued = saved.get("issuedAt").and_then(Value::as_i64).unwrap_or(0);
+    if !(0..=OAUTH_STATE_TTL_SECS).contains(&(now - issued)) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "OAuth state nonce has expired.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+// ---------- Shared identity helpers ----------
+
+fn upsert_identity(
+    store: &VaultStore,
+    cfg: &DiscordOAuthConfig,
+    discord_user: &DiscordUser,
+    bot_owner_id: Option<&str>,
+) -> Result<DiscordLinkRecord, String> {
+    let discord_id = discord_user.id.trim();
+    if discord_id.is_empty() || !discord_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Discord user id was invalid.".to_string());
+    }
+    let existing = store.discord_get_by_discord_id(discord_id)?;
+    let had_existing = existing.is_some();
+    let (role, is_bot_owner) =
+        resolve_discord_role(discord_id, bot_owner_id, &cfg.dev_discord_ids.join(","));
+    let default_name = if is_bot_owner {
+        BOT_OWNER_DEFAULT_DISPLAY_NAME.to_string()
+    } else {
+        sanitize_discord_display_name(&discord_user.username, discord_user.global_name.as_deref())
+    };
+    let now = Utc::now().timestamp();
+    let (account_id, linked_at, display_name) = match existing {
+        Some(link) => {
+            let existing_vault = store.get_account(&link.account_id)?;
+            let display = existing_vault
+                .as_ref()
+                .map(|v| v.display_name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(link.display_name.clone());
+            (link.account_id, link.linked_at, display)
+        }
+        None => (discord_account_id(discord_id)?, now, default_name.clone()),
+    };
+    let vault = store.get_or_create_account(&account_id, &display_name)?;
+    if vault.display_name != display_name {
+        store.update_account_display_name(&account_id, &display_name)?;
+    }
+    let _ = had_existing;
+    let record = DiscordLinkRecord {
+        discord_id: discord_id.to_string(),
+        account_id,
+        username: discord_user.username.clone(),
+        global_name: discord_user.global_name.clone(),
+        role: role.to_string(),
+        is_bot_owner,
+        display_name,
+        linked_at,
+        updated_at: now,
+    };
+    store.discord_upsert(&record)?;
+    Ok(record)
+}
+
+fn register_session_token(
+    state: &AppState,
+    link: &DiscordLinkRecord,
+) -> Result<(String, i64), String> {
+    let (token, exp) = security::issue_player_jwt(
+        state,
+        &link.account_id,
+        &link.role,
+        link.is_bot_owner,
+        &link.display_name,
+    )?;
+    if let Ok(mut owners) = state.token_owners.write() {
+        owners.insert(token.clone(), link.account_id.clone());
+    }
+    Ok((token, exp))
+}
+
+fn session_from_headers(state: &AppState, headers: &HeaderMap) -> Option<security::SessionClaims> {
+    let token = crate::bearer_token(headers)?;
+    security::verify_session_jwt(state, token)
+}
+
+// ---------- OAuth endpoints ----------
+
+/// `GET /api/auth/discord/login` — returns the Discord authorize URL and a
+/// one-time state nonce. The state expires after 10 minutes.
+pub async fn discord_login(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let cfg = match oauth_config() {
+        Ok(cfg) => cfg,
+        Err(err) => return api_error(StatusCode::SERVICE_UNAVAILABLE, err).into_response(),
+    };
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let state_value = json!({ "nonce": nonce, "issuedAt": Utc::now().timestamp() });
+    if let Err(err) = state
+        .store
+        .state_put(&format!("discord_oauth_state:{nonce}"), &state_value)
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
+    }
+    let url = format!(
+        "https://discord.com/api/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&scope=identify&state={}",
+        urlencode(&cfg.client_id),
+        urlencode(&cfg.redirect_uri),
+        urlencode(&nonce)
+    );
+    (
+        StatusCode::OK,
+        Json(json!({ "url": url, "state": nonce, "redirectUri": cfg.redirect_uri })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DiscordCallbackQuery {
+    pub code: Option<String>,
+    pub state: Option<String>,
+    pub error: Option<String>,
+    pub error_description: Option<String>,
+}
+
+/// `GET /api/auth/discord/callback` — exchanges the authorization code, checks
+/// bot ownership, links the account and returns a signed session JWT.
+pub async fn discord_callback(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DiscordCallbackQuery>,
+) -> impl IntoResponse {
+    if let Some(err) = query.error {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "Discord authorization failed: {}",
+                query.error_description.unwrap_or(err)
+            ),
+        )
+        .into_response();
+    }
+    let Some(code) = query
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Missing Discord authorization code.",
+        )
+        .into_response();
+    };
+    let Some(nonce) = query
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return api_error(StatusCode::BAD_REQUEST, "Missing OAuth state nonce.").into_response();
+    };
+    if let Err((status, err)) = consume_oauth_state(&state.store, nonce, Utc::now().timestamp()) {
+        return api_error(status, err).into_response();
+    }
+    let cfg = match oauth_config() {
+        Ok(cfg) => cfg,
+        Err(err) => return api_error(StatusCode::SERVICE_UNAVAILABLE, err).into_response(),
+    };
+    let code_owned = code.to_string();
+    let cfg_for_exchange = cfg.clone();
+    let token_result = tokio::task::spawn_blocking(move || {
+        exchange_code_for_token(&cfg_for_exchange, &code_owned)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Discord exchange task failed: {e}")));
+    let access_token = match token_result {
+        Ok(token) => token,
+        Err(err) => return api_error(StatusCode::BAD_GATEWAY, err).into_response(),
+    };
+    let access_for_user = access_token.clone();
+    let user_result = tokio::task::spawn_blocking(move || fetch_discord_user(&access_for_user))
+        .await
+        .unwrap_or_else(|e| Err(format!("Discord profile task failed: {e}")));
+    let discord_user = match user_result {
+        Ok(user) => user,
+        Err(err) => return api_error(StatusCode::BAD_GATEWAY, err).into_response(),
+    };
+    let bot_token = cfg.bot_token.clone();
+    let owner_result =
+        tokio::task::spawn_blocking(move || bot_token.as_deref().and_then(fetch_bot_owner_id))
+            .await
+            .unwrap_or(None);
+    let store = Arc::clone(&state.store);
+    let cfg_clone = cfg.clone();
+    let user_clone = DiscordUser {
+        id: discord_user.id.clone(),
+        username: discord_user.username.clone(),
+        global_name: discord_user.global_name.clone(),
+    };
+    let link_result = tokio::task::spawn_blocking(move || {
+        upsert_identity(&store, &cfg_clone, &user_clone, owner_result.as_deref())
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Discord link task failed: {e}")));
+    let link = match link_result {
+        Ok(link) => link,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    };
+    let (token, exp) = match register_session_token(&state, &link) {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "token": token,
+            "tokenType": "Bearer",
+            "expiresAt": exp,
+            "accountId": link.account_id,
+            "discordId": link.discord_id,
+            "username": link.username,
+            "displayName": link.display_name,
+            "display_name": link.display_name,
+            "role": link.role,
+            "isBotOwner": link.is_bot_owner,
+            "is_bot_owner": link.is_bot_owner,
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /api/auth/discord/me` — linked identity for a signed session token.
+pub async fn discord_me(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let Some(claims) = session_from_headers(&state, &headers) else {
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "A valid Discord session token is required.",
+        )
+        .into_response();
+    };
+    match state.store.discord_get_by_account_id(&claims.sub) {
+        Ok(Some(link)) => (
+            StatusCode::OK,
+            Json(json!({
+                "accountId": link.account_id,
+                "discordId": link.discord_id,
+                "username": link.username,
+                "displayName": link.display_name,
+                "role": link.role,
+                "isBotOwner": link.is_bot_owner,
+                "claims": claims,
+            })),
+        )
+            .into_response(),
+        Ok(None) => (
+            StatusCode::OK,
+            Json(json!({
+                "accountId": claims.sub,
+                "discordId": Value::Null,
+                "displayName": claims.display_name,
+                "role": claims.role,
+                "isBotOwner": claims.is_bot_owner,
+            })),
+        )
+            .into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    }
+}
+
+// ---------- Admin identity endpoints ----------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayNameRequest {
+    #[serde(default, alias = "account_id")]
+    pub account_id: Option<String>,
+    #[serde(default, alias = "discord_id")]
+    pub discord_id: Option<String>,
+    #[serde(default, alias = "display_name")]
+    pub display_name: String,
+}
+
+/// Resolve an account target from either `accountId` or a linked `discordId`.
+pub fn resolve_target_account(
+    store: &VaultStore,
+    account_id: Option<&str>,
+    discord_id: Option<&str>,
+) -> Result<(String, Option<DiscordLinkRecord>), String> {
+    if let Some(discord_id) = discord_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(link) = store.discord_get_by_discord_id(discord_id)? {
+            return Ok((link.account_id.clone(), Some(link)));
+        }
+        let account_id = discord_account_id(discord_id)?;
+        return Ok((account_id, None));
+    }
+    let account_id = account_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "accountId or discordId is required.".to_string())?;
+    crate::accounts::validate_account_id(account_id)?;
+    let link = store.discord_get_by_account_id(account_id)?;
+    Ok((account_id.to_string(), link))
+}
+
+/// `POST /api/admin/account/display-name` — admin/dev override, also used by
+/// the Discord `/devname` command. Regular players are rejected with 403 if
+/// the name contains brackets or `[EPIC]`.
+pub async fn admin_set_display_name(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<DisplayNameRequest>,
+) -> impl IntoResponse {
+    if req.display_name.trim().chars().count() > 256 {
+        return api_error(StatusCode::BAD_REQUEST, "Display name input is too long.")
+            .into_response();
+    }
+    let (account_id, link) = match resolve_target_account(
+        &state.store,
+        req.account_id.as_deref(),
+        req.discord_id.as_deref(),
+    ) {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    };
+    let privileged = link.as_ref().map(|l| l.is_dev()).unwrap_or(false)
+        || matches!(
+            state.store.get_account(&account_id).ok().flatten().map(|v| v.display_name),
+            Some(name) if name.contains('[')
+        );
+    let display_name = match validate_display_name(&req.display_name, privileged) {
+        Ok(name) => name,
+        Err(err) => {
+            let status = if !privileged
+                && (req.display_name.contains('[') || req.display_name.contains(']'))
+            {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return api_error(status, err).into_response();
+        }
+    };
+    match state
+        .store
+        .update_account_display_name(&account_id, &display_name)
+    {
+        Ok(vault) => {
+            let _ = state
+                .xmpp_tx
+                .send(crate::xmpp::build_profile_refresh_stanza(
+                    &account_id,
+                    "DisplayName_Updated",
+                ));
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "accountId": account_id,
+                    "displayName": vault.display_name,
+                    "display_name": vault.display_name,
+                    "role": link.as_ref().map(|l| l.role.clone()).unwrap_or_else(|| "player".to_string()),
+                    "isBotOwner": link.as_ref().map(|l| l.is_bot_owner).unwrap_or(false),
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordLinkRequest {
+    #[serde(alias = "discord_id")]
+    pub discord_id: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default, alias = "global_name")]
+    pub global_name: Option<String>,
+    #[serde(default, alias = "account_id")]
+    pub account_id: Option<String>,
+}
+
+/// `POST /api/admin/discord/link` — bot `/link` provisioning. If `accountId`
+/// is supplied and exists, it is linked; otherwise a `discord_<id>` account is
+/// created. Owner/dev status is recalculated from `DEV_DISCORD_IDS` and the
+/// Discord application owner when available.
+pub async fn admin_discord_link(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<DiscordLinkRequest>,
+) -> impl IntoResponse {
+    let discord_id = req.discord_id.trim();
+    if let Err(err) = discord_account_id(discord_id) {
+        return api_error(StatusCode::BAD_REQUEST, err).into_response();
+    }
+    let cfg = oauth_config();
+    let dev_csv = cfg
+        .as_ref()
+        .map(|c| c.dev_discord_ids.join(","))
+        .unwrap_or_else(|_| env_non_empty("DEV_DISCORD_IDS").unwrap_or_default());
+    let bot_token = cfg.as_ref().ok().and_then(|c| c.bot_token.clone());
+    let owner_id =
+        tokio::task::spawn_blocking(move || bot_token.as_deref().and_then(fetch_bot_owner_id))
+            .await
+            .unwrap_or(None);
+    let (role, is_bot_owner) = resolve_discord_role(discord_id, owner_id.as_deref(), &dev_csv);
+    let existing_link = match state.store.discord_get_by_discord_id(discord_id) {
+        Ok(link) => link,
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    };
+    let target_account = match req
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(explicit) => match crate::accounts::validate_account_id(explicit) {
+            Ok(id) => id,
+            Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
+        },
+        None => existing_link
+            .as_ref()
+            .map(|l| l.account_id.clone())
+            .unwrap_or_else(|| format!("discord_{discord_id}")),
+    };
+    let username = req
+        .username
+        .clone()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect::<String>();
+    let global_name = req.global_name.clone().map(|g| {
+        g.chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect::<String>()
+    });
+    let existing_vault = match state.store.get_account(&target_account) {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    };
+    let display_name = if let Some(vault) = &existing_vault {
+        let linked_dev = existing_link.as_ref().map(|l| l.is_dev()).unwrap_or(false);
+        if linked_dev || is_bot_owner {
+            // Preserve a custom bracketed dev name; otherwise use owner default.
+            if vault.display_name.contains('[') || linked_dev {
+                vault.display_name.clone()
+            } else {
+                BOT_OWNER_DEFAULT_DISPLAY_NAME.to_string()
+            }
+        } else {
+            sanitize_discord_display_name(&username, global_name.as_deref())
+        }
+    } else if is_bot_owner {
+        BOT_OWNER_DEFAULT_DISPLAY_NAME.to_string()
+    } else {
+        sanitize_discord_display_name(&username, global_name.as_deref())
+    };
+    if let Err(err) = state
+        .store
+        .get_or_create_account(&target_account, &display_name)
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
+    }
+    if let Err(err) = state
+        .store
+        .update_account_display_name(&target_account, &display_name)
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
+    }
+    let now = Utc::now().timestamp();
+    let link = DiscordLinkRecord {
+        discord_id: discord_id.to_string(),
+        account_id: target_account.clone(),
+        username,
+        global_name,
+        role: role.to_string(),
+        is_bot_owner,
+        display_name,
+        linked_at: existing_link.as_ref().map(|l| l.linked_at).unwrap_or(now),
+        updated_at: now,
+    };
+    if let Err(err) = state.store.discord_upsert(&link) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
+    }
+    let _ = state
+        .xmpp_tx
+        .send(crate::xmpp::build_profile_refresh_stanza(
+            &target_account,
+            "Discord_Linked",
+        ));
+    let (token, exp) = match register_session_token(&state, &link) {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "token": token,
+            "expiresAt": exp,
+            "accountId": link.account_id,
+            "discordId": link.discord_id,
+            "displayName": link.display_name,
+            "display_name": link.display_name,
+            "role": link.role,
+            "isBotOwner": link.is_bot_owner,
+            "is_bot_owner": link.is_bot_owner,
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DiscordLookupQuery {
+    #[serde(alias = "discordId", alias = "discord_id")]
+    pub discord_id: Option<String>,
+    #[serde(alias = "accountId", alias = "account_id")]
+    pub account_id: Option<String>,
+}
+
+/// `GET /api/admin/discord/lookup` — bot `/profile` lookup by Discord ID or
+/// account ID. Returns the link, profile summary and special pack claims.
+pub async fn admin_discord_lookup(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DiscordLookupQuery>,
+) -> impl IntoResponse {
+    let link = if let Some(discord_id) = query.discord_id.as_deref() {
+        match state.store.discord_get_by_discord_id(discord_id.trim()) {
+            Ok(link) => link,
+            Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+        }
+    } else if let Some(account_id) = query.account_id.as_deref() {
+        match state.store.discord_get_by_account_id(account_id.trim()) {
+            Ok(link) => link,
+            Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+        }
+    } else {
+        None
+    };
+    let Some(link) = link else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "No linked account. Use /link <accountId> first.",
+        )
+        .into_response();
+    };
+    let vault = match state.store.get_account(&link.account_id) {
+        Ok(Some(v)) => v,
+        Ok(None) => {
+            return api_error(StatusCode::NOT_FOUND, "Linked account vault was not found.")
+                .into_response();
+        }
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    };
+    let packs: Vec<Value> = vault
+        .claimed_special_packs
+        .iter()
+        .map(|(pack_id, claimed_at)| json!({ "packId": pack_id, "claimedAt": claimed_at }))
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "link": link,
+            "account": {
+                "accountId": vault.account_id,
+                "displayName": vault.display_name,
+                "display_name": vault.display_name,
+                "role": link.role,
+                "isBotOwner": link.is_bot_owner,
+                "progressionMode": vault.progression_mode,
+                "vbucks": vault.vbucks,
+                "xp": vault.xp,
+                "battlePassLevel": vault.battle_pass_level,
+                "claimedSpecialPacks": packs,
+            }
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /account/api/public/account/displayName/:displayName` — lookup by
+/// exact display name (case-insensitive), including dev display names.
+pub async fn account_by_display_name(
+    axum::extract::Path(display_name): axum::extract::Path<String>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let wanted = display_name.trim();
+    if wanted.is_empty() || wanted.chars().count() > 64 {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid display name.").into_response();
+    }
+    let vaults = match state.store.list_account_vaults() {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    };
+    let found = vaults
+        .iter()
+        .find(|v| v.display_name.eq_ignore_ascii_case(wanted))
+        .or_else(|| {
+            vaults
+                .iter()
+                .find(|v| v.account_id.eq_ignore_ascii_case(wanted))
+        });
+    match found {
+        Some(vault) => (
+            StatusCode::OK,
+            Json(json!({
+                "id": vault.account_id,
+                "displayName": vault.display_name,
+                "externalAuths": {},
+                "progressionMode": vault.progression_mode,
+                "vbucks": vault.vbucks,
+                "stwPowerLevel": vault.stw_power_level,
+            })),
+        )
+            .into_response(),
+        None => api_error(StatusCode::NOT_FOUND, "Account display name not found.").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_store(tag: &str) -> (std::path::PathBuf, project_r_shared::ProjectRConfig) {
+        let dir = std::env::temp_dir().join(format!(
+            "projectr-oauth-test-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cfg = project_r_shared::ProjectRConfig::default();
+        cfg.storage.database_dir = dir.display().to_string();
+        (dir, cfg)
+    }
+
+    #[test]
+    fn oauth_state_expiry_and_single_use_are_enforced() {
+        let (dir, cfg) = temp_store("state-expiry");
+        let store = VaultStore::open(&cfg).expect("open store");
+        let now = Utc::now().timestamp();
+        // A state nonce older than 10 minutes must fail and be consumed.
+        let expired = "expired_nonce_123";
+        store
+            .state_put(
+                &format!("discord_oauth_state:{expired}"),
+                &json!({ "nonce": expired, "issuedAt": now - OAUTH_STATE_TTL_SECS - 5 }),
+            )
+            .expect("seed expired state");
+        let err = consume_oauth_state(&store, expired, now).expect_err("expired state must fail");
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert!(err.1.contains("expired"));
+        // The expired nonce was deleted; a second attempt is unknown.
+        let err_again =
+            consume_oauth_state(&store, expired, now).expect_err("consumed state must fail");
+        assert!(err_again.1.contains("Unknown or expired"));
+
+        // A fresh nonce works exactly once.
+        let fresh = "fresh_nonce_456";
+        store
+            .state_put(
+                &format!("discord_oauth_state:{fresh}"),
+                &json!({ "nonce": fresh, "issuedAt": now }),
+            )
+            .expect("seed fresh state");
+        assert!(consume_oauth_state(&store, fresh, now).is_ok());
+        let replay = consume_oauth_state(&store, fresh, now).expect_err("replay must fail");
+        assert_eq!(replay.0, StatusCode::BAD_REQUEST);
+
+        // Malformed state input is rejected with 400 before storage lookup.
+        let bad = consume_oauth_state(&store, "bad state/../", now).expect_err("malformed state");
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+        assert!(bad.1.contains("Malformed"));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn owner_match_gets_dev_role_and_normal_user_gets_player() {
+        let (role, owner) =
+            resolve_discord_role("111111111111111111", Some("111111111111111111"), "");
+        assert_eq!(role, "dev");
+        assert!(owner);
+        let (role, owner) =
+            resolve_discord_role("222222222222222222", Some("111111111111111111"), "");
+        assert_eq!(role, "player");
+        assert!(!owner);
+        // DEV_DISCORD_IDS is an explicit override.
+        let (role, owner) =
+            resolve_discord_role("333333333333333333", None, "333333333333333333, 444");
+        assert_eq!(role, "dev");
+        assert!(owner);
+        // Injection / malformed ids are never elevated.
+        let (role, owner) = resolve_discord_role("1 OR 1=1", Some("1 OR 1=1"), "");
+        assert_eq!(role, "player");
+        assert!(!owner);
+    }
+
+    #[test]
+    fn anti_impersonation_rejects_brackets_for_players() {
+        assert!(validate_display_name("[EPIC] carmiela", false).is_err());
+        assert!(validate_display_name("Player[Dev]", false).is_err());
+        assert_eq!(
+            validate_display_name("[EPIC] carmiela", true).unwrap(),
+            "[EPIC] carmiela"
+        );
+        assert_eq!(
+            validate_display_name("  [EPIC]   carmiela  ", true).unwrap(),
+            "[EPIC] carmiela"
+        );
+        assert_eq!(
+            validate_display_name("Normal_Player", false).unwrap(),
+            "Normal_Player"
+        );
+        // Control and HTML characters are stripped before validation.
+        assert_eq!(
+            validate_display_name("Bob<script>\u{0007}", false).unwrap(),
+            "Bobscript"
+        );
+        assert!(validate_display_name("ab", false).is_err());
+        assert!(validate_display_name("a".repeat(33).as_str(), true).is_err());
+        assert!(validate_display_name("bad name!", true).is_err());
+    }
+
+    #[test]
+    fn discord_display_sanitizer_is_bounded() {
+        assert_eq!(
+            sanitize_discord_display_name("carmiela", Some("[EPIC] carmiela")),
+            "EPIC carmiela"
+        );
+        assert_eq!(sanitize_discord_display_name("ab", None), "DiscordPlayer");
+        let long = sanitize_discord_display_name(&"x".repeat(100), None);
+        assert!(long.chars().count() <= 32);
+    }
+}

@@ -58,16 +58,7 @@ const SANDBOX_COMMANDS: &[&str] = &[
 
 /// Host commands routed through `GameServerNet::OnHostCommand`.
 const HOST_COMMANDS: &[&str] = &[
-    "start",
-    "end",
-    "kick",
-    "reboot",
-    "spectate",
-    "event",
-    "storm",
-    "gravity",
-    "bots",
-    "give",
+    "start", "end", "kick", "reboot", "spectate", "event", "storm", "gravity", "bots", "give",
 ];
 
 /// First-token list for help text and validation messages.
@@ -186,10 +177,12 @@ impl ConsoleBridge {
             .filter(|s| !s.is_empty())
             .map(|s| truncate_chars(s, MAX_SOURCE_LEN))
             .unwrap_or_else(|| "api".to_string());
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Console bridge lock failed.".to_string()))?;
+        let mut inner = self.inner.lock().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Console bridge lock failed.".to_string(),
+            )
+        })?;
         let pending = inner
             .records
             .iter()
@@ -267,14 +260,23 @@ impl ConsoleBridge {
         ok: bool,
         message: Option<&str>,
     ) -> Result<ConsoleRecord, (StatusCode, String)> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Console bridge lock failed.".to_string()))?;
+        let mut inner = self.inner.lock().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Console bridge lock failed.".to_string(),
+            )
+        })?;
         let Some(record) = inner.records.iter_mut().find(|r| r.id == id) else {
-            return Err((StatusCode::NOT_FOUND, format!("Console command {id} was not found.")));
+            return Err((
+                StatusCode::NOT_FOUND,
+                format!("Console command {id} was not found."),
+            ));
         };
-        record.status = if ok { "done".to_string() } else { "error".to_string() };
+        record.status = if ok {
+            "done".to_string()
+        } else {
+            "error".to_string()
+        };
         record.ok = Some(ok);
         record.message = Some(
             message
@@ -315,7 +317,8 @@ impl ConsoleBridge {
             .iter()
             .filter(|r| r.status == "queued" || r.status == "dispatched")
             .count();
-        let mut records: Vec<ConsoleRecord> = inner.records.iter().rev().take(limit).cloned().collect();
+        let mut records: Vec<ConsoleRecord> =
+            inner.records.iter().rev().take(limit).cloned().collect();
         records.shrink_to_fit();
         (records, queued)
     }
@@ -336,7 +339,10 @@ pub async fn post_command(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         Ok(value) => value,
         Err((status, msg)) => return (status, Json(json!({ "error": msg }))).into_response(),
     };
-    let command = payload.get("command").and_then(|v| v.as_str()).unwrap_or("");
+    let command = payload
+        .get("command")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let source = payload.get("source").and_then(|v| v.as_str());
     match state.console_bridge.enqueue(command, source) {
         Ok(record) => (
@@ -370,12 +376,20 @@ pub async fn post_result(State(state): State<Arc<AppState>>, body: Bytes) -> Res
     };
     let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
     if id.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Missing command id." }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing command id." })),
+        )
+            .into_response();
     }
     let ok = payload.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     let message = payload.get("message").and_then(|v| v.as_str());
     match state.console_bridge.complete(id, ok, message) {
-        Ok(record) => (StatusCode::OK, Json(json!({ "ok": true, "record": record }))).into_response(),
+        Ok(record) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "record": record })),
+        )
+            .into_response(),
         Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
     }
 }
@@ -389,7 +403,10 @@ pub async fn get_history(
         .get("limit")
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(40);
-    let all = params.get("all").map(|v| v == "1" || v == "true").unwrap_or(false);
+    let all = params
+        .get("all")
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(false);
     if all {
         let (mut records, queued) = state.console_bridge.history(MAX_RECORDS);
         records.reverse();
@@ -426,7 +443,10 @@ mod tests {
             "giveweapon WID_Assault_Auto_Athena_SR 1"
         );
         assert_eq!(validate_command("!god").unwrap(), "!god");
-        assert_eq!(validate_command("cheatscript god; infammo").unwrap(), "cheatscript god; infammo");
+        assert_eq!(
+            validate_command("cheatscript god; infammo").unwrap(),
+            "cheatscript god; infammo"
+        );
         assert!(validate_command("").is_err());
         assert!(validate_command("dropdatabase").is_err());
         assert!(validate_command("god\ninfammo").is_err());
@@ -439,7 +459,9 @@ mod tests {
     fn queue_claim_complete_lifecycle() {
         let bridge = ConsoleBridge::new();
         assert!(!bridge.hook_connected());
-        let queued = bridge.enqueue("spawnboss Boss_Titan", Some("portal")).unwrap();
+        let queued = bridge
+            .enqueue("spawnboss Boss_Titan", Some("portal"))
+            .unwrap();
         assert_eq!(queued.status, "queued");
         assert_eq!(queued.source, "portal");
 
@@ -447,9 +469,14 @@ mod tests {
         assert_eq!(claimed.id, queued.id);
         assert_eq!(claimed.status, "dispatched");
         assert!(bridge.hook_connected());
-        assert!(bridge.next().is_none(), "a claimed command is not returned twice");
+        assert!(
+            bridge.next().is_none(),
+            "a claimed command is not returned twice"
+        );
 
-        let done = bridge.complete(&queued.id, true, Some("Spawned Boss_Titan")).unwrap();
+        let done = bridge
+            .complete(&queued.id, true, Some("Spawned Boss_Titan"))
+            .unwrap();
         assert_eq!(done.status, "done");
         assert_eq!(done.ok, Some(true));
         let (history, pending) = bridge.history(10);
@@ -469,7 +496,10 @@ mod tests {
     #[test]
     fn rejects_unknown_completion_and_enforces_pending_cap() {
         let bridge = ConsoleBridge::new();
-        assert_eq!(bridge.complete("missing", true, None).unwrap_err().0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            bridge.complete("missing", true, None).unwrap_err().0,
+            StatusCode::NOT_FOUND
+        );
         for _ in 0..MAX_PENDING {
             bridge.enqueue("ping", None).unwrap();
         }
