@@ -392,10 +392,77 @@ pub async fn get_version_pack(
     State(_state): State<Arc<AppState>>,
     Path(version): Path<String>,
 ) -> Response {
-    let dir = version_packs::default_version_packs_dir();
-    match version_packs::resolve_version_pack(dir.as_deref(), &version) {
+    match version_packs::ensure_version_pack(&version) {
         Ok(resolution) => (StatusCode::OK, Json(json!(resolution))).into_response(),
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    }
+}
+
+/// `POST /api/projectr/versions/sync` — admin only. Pulls the pack feed now and
+/// merges new packs. The body is optional; send `{"url": "http://.../version-packs"}`
+/// to use another feed, otherwise `PROJECTR_PACK_SYNC_URL` or the default feed is used.
+pub async fn sync_version_packs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !state.shield.is_admin(&headers, None) {
+        return api_error(StatusCode::UNAUTHORIZED, "Admin bearer token required.").into_response();
+    }
+    let url = if body.is_empty() {
+        version_packs::default_pack_feed_url()
+    } else {
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(v) => v
+                .get("url")
+                .and_then(|u| u.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(version_packs::default_pack_feed_url),
+            Err(_) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Body must be empty or JSON like {\"url\":\"https://.../version-packs\"}",
+                )
+                .into_response()
+            }
+        }
+    };
+    let target = version_packs::default_version_packs_dir().unwrap_or_else(version_packs::auto_packs_dir);
+    let url_for_job = url.clone();
+    let target_for_job = target.clone();
+    let joined = tokio::task::spawn_blocking(move || {
+        version_packs::sync_packs_from_feed_url(&url_for_job, &target_for_job)
+    })
+    .await;
+    let value = match joined {
+        Ok(Ok(report)) => json!({
+            "at": Utc::now().to_rfc3339(),
+            "ok": true,
+            "url": url,
+            "targetDir": target.display().to_string(),
+            "report": report,
+        }),
+        Ok(Err(err)) => json!({
+            "at": Utc::now().to_rfc3339(),
+            "ok": false,
+            "url": url,
+            "targetDir": target.display().to_string(),
+            "error": err,
+        }),
+        Err(join_err) => json!({
+            "at": Utc::now().to_rfc3339(),
+            "ok": false,
+            "url": url,
+            "targetDir": target.display().to_string(),
+            "error": join_err.to_string(),
+        }),
+    };
+    let _ = state.store.state_put("pack_sync_last", &value);
+    if value["ok"] == true {
+        (StatusCode::OK, Json(value)).into_response()
+    } else {
+        (StatusCode::BAD_GATEWAY, Json(value)).into_response()
     }
 }
 

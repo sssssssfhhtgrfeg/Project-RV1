@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "packs": [
+    {
+      "version": "1.8.0",
+      "file": "1.8.0.json"
+    },
+    {
+      "version": "10.40",
+      "file": "10.40.json"
+    },
+    {
+      "version": "12.61",
+      "file": "12.61.json"
+    },
+    {
+      "version": "14.60",
+      "file": "14.60.json"
+    },
+    {
+      "version": "17.50",
+      "file": "17.50.json"
+    },
+    {
+      "version": "20.40",
+      "file": "20.40.json"
+    },
+    {
+      "version": "24.40",
+      "file": "24.40.json"
+    },
+    {
+      "version": "27.00",
+      "file": "27.00.json"
+    },
+    {
+      "version": "29.40",
+      "file": "29.40.json"
+    },
+    {
+      "version": "3.50",
+      "file": "3.50.json"
+    },
+    {
+      "version": "31.40",
+      "file": "31.40.json"
+    },
+    {
+      "version": "32.00",
+      "file": "32.00.json"
+    },
+    {
+      "version": "33.00",
+      "file": "33.00.json"
+    },
+    {
+      "version": "35.00",
+      "file": "35.00.json"
+    },
+    {
+      "version": "40.00",
+      "file": "40.00.json"
+    },
+    {
+      "version": "44.00",
+      "file": "44.00.json"
+    },
+    {
+      "version": "44.10",
+      "file": "44.10.json"
+    },
+    {
+      "version": "5.41",
+      "file": "5.41.json"
+    },
+    {
+      "version": "7.40",
+      "file": "7.40.json"
+    },
+    {
+      "version": "8.51",
+      "file": "8.51.json"
+    },
+    {
+      "version": "OT1",
+      "file": "OT1.json"
+    },
+    {
+      "version": "OT10",
+      "file": "OT10.json"
+    },
+    {
+      "version": "OT11",
+      "file": "OT11.json"
+    },
+    {
+      "version": "OT6.5",
+      "file": "OT6.5.json"
+    }
+  ]
+}

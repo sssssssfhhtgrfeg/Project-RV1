@@ -190,6 +190,55 @@ pub fn apply_update_windows(update_file: &Path) -> Result<String, String> {
     }
 }
 
+/// Result of a one-call auto-update run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoUpdateReport {
+    pub update_available: bool,
+    pub latest_version: String,
+    pub staged_path: Option<String>,
+    pub message: String,
+}
+
+/// Check the manifest, download and verify a newer launcher, then apply or
+/// stage it. Returns `Ok` with `update_available = false` when current.
+pub fn auto_update_launcher(
+    manifest_url: &str,
+    current_version: &str,
+    dest_dir: &Path,
+) -> Result<AutoUpdateReport, String> {
+    let info = check_for_update(manifest_url, current_version)?;
+    if !info.available {
+        return Ok(AutoUpdateReport {
+            update_available: false,
+            latest_version: info.latest_version.clone(),
+            staged_path: None,
+            message: format!(
+                "Launcher is up to date (current {}, latest {}).",
+                info.current_version, info.latest_version
+            ),
+        });
+    }
+    if info.download_url.trim().is_empty() {
+        return Ok(AutoUpdateReport {
+            update_available: true,
+            latest_version: info.latest_version.clone(),
+            staged_path: None,
+            message: format!(
+                "Update {} is available, but the manifest has no download URL.",
+                info.latest_version
+            ),
+        });
+    }
+    let staged = download_update(&info, dest_dir)?;
+    let message = apply_update_windows(&staged)?;
+    Ok(AutoUpdateReport {
+        update_available: true,
+        latest_version: info.latest_version.clone(),
+        staged_path: Some(staged.display().to_string()),
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +339,35 @@ mod tests {
         let staged_msg = apply_update_windows(&staged).unwrap();
         assert!(staged_msg.contains("ProjectR-Launcher.update"));
 
+        let _ = fs::remove_dir_all(&dir);
+        drop(manifest_handle);
+        drop(exe_handle);
+    }
+
+    #[test]
+    fn auto_update_launcher_reports_current_and_stages_newer_build() {
+        let manifest = r#"{"version":"0.31.40","notes":"","url":"http://127.0.0.1/x","sha256":""}"#;
+        let (manifest_url, handle) = spawn_http_server(manifest.as_bytes().to_vec());
+        let dir = std::env::temp_dir().join(format!("projectr_launcher_auto_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let report = auto_update_launcher(&manifest_url, "0.31.40", &dir).unwrap();
+        assert!(!report.update_available);
+        assert!(report.staged_path.is_none());
+        drop(handle);
+
+        let payload = b"fake-launcher-binary-payload-2".to_vec();
+        let (exe_url, exe_handle) = spawn_http_server(payload.clone());
+        let sha = sha256_hex(&payload);
+        let manifest = format!(
+            r#"{{"version":"9.9.9","notes":"test","url":"{exe_url}/ProjectR-Launcher.exe","sha256":"{sha}"}}"#
+        );
+        let (manifest_url, manifest_handle) = spawn_http_server(manifest.into_bytes());
+        let report = auto_update_launcher(&format!("{manifest_url}/manifest.json"), "0.31.40", &dir).unwrap();
+        assert!(report.update_available);
+        assert_eq!(report.latest_version, "9.9.9");
+        let staged = report.staged_path.expect("staged path");
+        assert_eq!(fs::read(&staged).unwrap(), payload);
+        assert!(report.message.contains("Update staged"));
         let _ = fs::remove_dir_all(&dir);
         drop(manifest_handle);
         drop(exe_handle);

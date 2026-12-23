@@ -94,6 +94,75 @@ fn main() {
                 }
             }
             println!("Wrote {} built-in version packs to {dir}", packs.len());
+            match project_r_shared::version_packs::write_pack_index(std::path::Path::new(&dir)) {
+                Ok(count) => println!("Wrote index.json with {count} packs for auto-sync clients"),
+                Err(err) => {
+                    eprintln!("cannot write index.json: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "auto-pack" => {
+            let version = match args.get(1) {
+                Some(v) if !v.starts_with("--") => v.clone(),
+                _ => {
+                    eprintln!("Usage: ProjectR-Shield auto-pack <version> [--dir DIR]");
+                    std::process::exit(1);
+                }
+            };
+            let pack = match project_r_shared::version_packs::synth_version_pack(&version) {
+                Some(p) => p,
+                None => {
+                    eprintln!("'{version}' is not a build version (try 45.00 or OT12)");
+                    std::process::exit(1);
+                }
+            };
+            let dir = arg_value(&args, "--dir")
+                .map(std::path::PathBuf::from)
+                .or_else(project_r_shared::version_packs::default_version_packs_dir)
+                .unwrap_or_else(project_r_shared::version_packs::auto_packs_dir);
+            if let Err(err) = std::fs::create_dir_all(&dir) {
+                eprintln!("cannot create {}: {err}", dir.display());
+                std::process::exit(1);
+            }
+            let path = dir.join(format!("{}.json", pack.version));
+            let body = serde_json::to_string_pretty(&pack).unwrap_or_default() + "\n";
+            if let Err(err) = std::fs::write(&path, body) {
+                eprintln!("cannot write {}: {err}", path.display());
+                std::process::exit(1);
+            }
+            println!("Wrote auto pack {} to {}", pack.version, path.display());
+            println!("Label: {}", pack.label);
+            println!("Engine: {} | default playlist: {}", pack.engine_label, pack.default_playlist);
+            println!("Note: auto pack, not tested on real hardware.");
+        }
+        "sync-packs" => {
+            let url = arg_value(&args, "--url")
+                .unwrap_or_else(project_r_shared::version_packs::default_pack_feed_url);
+            let dir = arg_value(&args, "--dir")
+                .map(std::path::PathBuf::from)
+                .or_else(project_r_shared::version_packs::default_version_packs_dir)
+                .unwrap_or_else(project_r_shared::version_packs::auto_packs_dir);
+            match project_r_shared::version_packs::sync_packs_from_feed_url(&url, &dir) {
+                Ok(report) => {
+                    println!("Pack feed: {url}");
+                    println!("Target: {}", dir.display());
+                    println!("Feed packs: {}", report.feed_pack_count);
+                    if report.added.is_empty() {
+                        println!("New packs: none");
+                    } else {
+                        println!("New packs: {}", report.added.join(", "));
+                    }
+                    println!("Already present (kept): {}", report.skipped_existing);
+                    if !report.feed_errors.is_empty() {
+                        eprintln!("Skipped feed errors: {}", report.feed_errors.join("; "));
+                    }
+                }
+                Err(err) => {
+                    eprintln!("Pack sync failed: {err}");
+                    std::process::exit(1);
+                }
+            }
         }
         "doctor" => {
             let opts = DoctorOptions {
@@ -106,6 +175,8 @@ fn main() {
                     .unwrap_or_else(|| std::path::PathBuf::from("./ProjectR_Data/bridge")),
                 backend_addr: arg_value(&args, "--backend").and_then(|v| v.parse::<SocketAddr>().ok()),
                 probe_ports: !args.iter().any(|a| a == "--no-port-probe"),
+                auto_packs: !args.iter().any(|a| a == "--no-auto-packs")
+                    && project_r_shared::version_packs::auto_packs_enabled(),
             };
             let report = run_doctor(&opts);
             if args.iter().any(|a| a == "--json") {
@@ -180,7 +251,7 @@ fn main() {
         }
         _ => {
             println!(
-                "ProjectR-Shield\n  verify-config [path]\n  gen-ca <out-dir>\n  plan <target> [--lan-ip IP]\n  hosts [--lan-ip IP]\n  versions [--dir version-packs] [--version 44.10]\n  export-version-packs <dir>\n  doctor [--config ProjectR.toml] [--packs-dir version-packs] [--cert-dir DIR] [--backend 127.0.0.1:3551] [--no-port-probe] [--json]\n  bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]"
+                "ProjectR-Shield\n  verify-config [path]\n  gen-ca <out-dir>\n  plan <target> [--lan-ip IP]\n  hosts [--lan-ip IP]\n  versions [--dir version-packs] [--version 44.10]\n  export-version-packs <dir>\n  auto-pack <version> [--dir DIR]\n  sync-packs [--url URL] [--dir DIR]\n  doctor [--config ProjectR.toml] [--packs-dir version-packs] [--cert-dir DIR] [--backend 127.0.0.1:3551] [--no-port-probe] [--no-auto-packs] [--json]\n  bridge [--backend 127.0.0.1:3551] [--lan-ip IP] [--dns-port 53] [--http-port 80] [--https-port 443] [--cert-dir DIR]"
             );
         }
     }

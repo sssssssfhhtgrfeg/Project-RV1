@@ -54,6 +54,19 @@ jobs:
           assert not d['errors'], d['errors']
           print('version packs OK:', d['totalPackCount'], 'packs')
           PY
+          test -f version-packs/index.json
+          cargo run -q -p project-r-shield -- auto-pack 45.00 --dir /tmp/auto-packs > /tmp/auto-pack.log
+          python3 - <<'PY'
+          import json
+          idx = json.load(open('version-packs/index.json'))
+          assert idx['schema'] == 1 and len(idx['packs']) == 24, len(idx['packs'])
+          assert any(p['file'] == '44.10.json' for p in idx['packs'])
+          pack = json.load(open('/tmp/auto-packs/45.00.json'))
+          assert pack['version'] == '45.00' and pack['seasonNum'] == 45, pack['version']
+          assert 'auto pack' in pack['label'] and 'Not tested' in pack['notes']
+          assert pack['features']['locker_v4'] is True and pack['engineLabel'] == 'UE 5.6', pack['features']
+          print('auto pack OK:', pack['label'])
+          PY
 
       - name: Run ProjectR-Shield doctor (no backend expected)
         run: |

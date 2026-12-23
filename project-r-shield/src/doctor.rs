@@ -58,6 +58,8 @@ pub struct DoctorOptions {
     pub cert_dir: PathBuf,
     pub backend_addr: Option<SocketAddr>,
     pub probe_ports: bool,
+    /// Treat valid out-of-range builds as auto-pack builds (default from `PROJECTR_AUTO_PACKS`).
+    pub auto_packs: bool,
 }
 
 impl Default for DoctorOptions {
@@ -68,6 +70,7 @@ impl Default for DoctorOptions {
             cert_dir: PathBuf::from("./ProjectR_Data/bridge"),
             backend_addr: None,
             probe_ports: true,
+            auto_packs: version_packs::auto_packs_enabled(),
         }
     }
 }
@@ -129,13 +132,23 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
         );
     }
 
-    if is_supported_build_version(&config.project.build_version) {
+    let build = config.project.build_version.clone();
+    if is_supported_build_version(&build) {
         report.push(
             "build_version",
             "pass",
             format!(
                 "configured build {} is inside {}",
-                config.project.build_version, config.project.supported_version_range
+                build, config.project.supported_version_range
+            ),
+        );
+    } else if opts.auto_packs && version_packs::synth_version_pack(&build).is_some() {
+        report.push(
+            "build_version",
+            "warn",
+            format!(
+                "configured build {} is outside {}; auto packs are enabled and a pack will be generated",
+                build, config.project.supported_version_range
             ),
         );
     } else {
@@ -143,8 +156,8 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
             "build_version",
             "fail",
             format!(
-                "configured build '{}' is outside {}",
-                config.project.build_version, config.project.supported_version_range
+                "configured build '{}' is outside {} and auto packs are off or the version is not valid",
+                build, config.project.supported_version_range
             ),
         );
     }
@@ -158,7 +171,15 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
         Some(path) if path.is_dir() => version_packs::load_packs_dir(path),
         _ => (Vec::new(), Vec::new()),
     };
-    match version_packs::resolve_version_pack(dir.as_deref(), &config.project.build_version) {
+    match version_packs::preview_version_pack(dir.as_deref(), &build, opts.auto_packs) {
+        Ok(res) if res.exact && res.auto_generated => report.push(
+            "version_pack",
+            "pass",
+            format!(
+                "{} → auto pack ({}, saved on first use; not tested on real hardware)",
+                res.pack.version, res.source
+            ),
+        ),
         Ok(res) if res.exact => report.push(
             "version_pack",
             "pass",
@@ -341,6 +362,7 @@ mod tests {
             // RFC 5737 TEST-NET address: connection fails fast, health is a warning.
             backend_addr: Some("127.0.0.1:9".parse().unwrap()),
             probe_ports: false,
+            auto_packs: true,
         };
         let report = run_doctor(&opts);
         assert!(report.ok(), "unexpected failures: {:?}", report.checks);
@@ -371,6 +393,7 @@ mod tests {
             cert_dir: dir.join("bridge"),
             backend_addr: Some("127.0.0.1:9".parse().unwrap()),
             probe_ports: false,
+            auto_packs: false,
         };
         let report = run_doctor(&opts);
         assert!(!report.ok());
@@ -386,6 +409,34 @@ mod tests {
         // The config loader clamps a public LAN IP to loopback, so the bridge
         // check reports a warning instead of exposing the public address.
         assert!(matches!(status("lan_bridge").as_str(), "warn" | "fail"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn future_build_with_auto_packs_warns_instead_of_failing() {
+        let dir = std::env::temp_dir().join(format!("projectr_doctor_future_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let config_path = write_config(&dir, |cfg| {
+            cfg.platform.lan_bridge_enabled = false;
+            cfg.platform.target_device = project_r_shared::TargetDevicePlatform::WindowsDesktop;
+            cfg.project.build_version = "99.00".to_string();
+        });
+        let opts = DoctorOptions {
+            config_path,
+            packs_dir: None,
+            cert_dir: dir.join("bridge"),
+            backend_addr: Some("127.0.0.1:9".parse().unwrap()),
+            probe_ports: false,
+            auto_packs: true,
+        };
+        let report = run_doctor(&opts);
+        assert!(report.ok(), "future build should not fail with auto packs: {:?}", report.checks);
+        let status = |id: &str| {
+            report.checks.iter().find(|c| c.id == id).map(|c| c.status.clone()).unwrap_or_default()
+        };
+        assert_eq!(status("build_version"), "warn");
+        assert_eq!(status("version_pack"), "pass");
         let _ = fs::remove_dir_all(&dir);
     }
 
