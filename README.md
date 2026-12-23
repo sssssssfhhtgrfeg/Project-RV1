@@ -10,6 +10,28 @@
 
 Project R runs local Fortnite builds offline. It has a Rust backend, a C++ game server, a desktop launcher, a hook DLL, a local web portal, and a static site. The supported presets cover **OT1 through v44.10**.
 
+## Easy install on Windows
+
+1. Download the [Windows bundle](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip). You can also get all files from [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases).
+2. Extract the zip to a folder you can write to.
+3. Double-click `Install-ProjectR.bat` (or `Launch-ProjectR.bat` to run in place).
+4. Open `ProjectR-Launcher.exe`. Select **Windows Desktop (x64)**, pick your legally obtained Fortnite build folder, click **Prepare & Clone Client**, pick a playlist, then click **Play Offline Session**.
+5. Optional: double-click `Install-ProjectR-Cert.bat` only if you use the LAN HTTPS bridge, a console or phone through this PC, or browser trust. It installs for the current Windows user with no Administrator prompt.
+
+No anti-cheat runs. Keep the backend on `127.0.0.1` unless you use the private-LAN bridge.
+
+## What to do in game
+
+1. Wait for the lobby. The launcher has already started the backend and injected `ProjectR_Hook.dll` and `ProjectR_GS.dll`.
+2. Open **Console** in the launcher, or open `http://127.0.0.1:3000` and select **Console**.
+3. Check the badge. **Hook polling** means the hook is connected. **Hook waiting** means start a Play session with both DLLs.
+4. Send `listassets weapons`. A `done` row with `Applied in ProjectR_GS: listassets weapons` means the command bridge works.
+5. Start or join a match. Try `god`, `infammo`, `spawnbot 10`, `spawnboss Boss_Titan`, `hirenpc`, `spawnvehicle <VehicleName>`, or `cheatscript god; infammo; timescale 1.5`.
+6. Read each result. A failed command shows `error`. Check the arguments and make sure both DLLs are loaded.
+7. Edit the locker and shop before launch. Restart the session if you change them while in game.
+
+See [When you load into Fortnite](#when-you-load-into-fortnite) for the full tutorial and [Console command bridge](#console-command-bridge) for the command list.
+
 **Links:** [Website](https://project-r-b6qqdc.freebuff.site) · [Discord](https://discord.gg/EU5dTS8aTf) · [GitHub](https://github.com/sssssssfhhtgrfeg/Project-RV1) · [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases)
 
 **Easy download:** [Windows bundle](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip) · [One-click installer](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Install-ProjectR.bat) · [Optional Root CA installer](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/Install-ProjectR-Cert.bat) · [All releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases)
