@@ -1612,6 +1612,7 @@ fn extra_routes() -> Router<Arc<AppState>> {
         .route("/api/projectr/accounts/register", post(accounts::post_register))
         .route("/api/projectr/accounts/login", post(accounts::post_login))
         .route("/api/projectr/updates/manifest", get(accounts::get_update_manifest))
+        .route("/downloads/:file", get(accounts::get_download))
         // v2: version packs, stateful services, companion pairing, diagnostics
         .route("/api/projectr/versions", get(stateful::list_versions))
         .route("/api/projectr/versions/sync", post(stateful::sync_version_packs))

@@ -21,6 +21,10 @@
 #  - -SkipLauncher skips the slow GUI launcher build. -SkipRust reuses binaries
 #    already in target\release or target\debug. -BuildLauncher is kept for
 #    backward compatibility; the launcher is built by default now.
+#  - Optional Windows code signing: set WINDOWS_CERT_PFX_BASE64 (or
+#    WINDOWS_CERT_PFX_PATH) and WINDOWS_CERT_PASSWORD. Binaries are signed with
+#    installers\sign-windows.ps1 before they are copied into the bundles;
+#    without a certificate signing is skipped with a log line.
 
 param(
     [string]$LanIp = $(if ($env:PROJECTR_LAN_IP) { $env:PROJECTR_LAN_IP } else { "127.0.0.1" }),
@@ -86,11 +90,11 @@ if (-not $SkipRust) {
         throw "[build_release] ERROR: cargo not found. Install Rust or pass -SkipRust."
     }
     Write-Log "Building Rust binaries (release): ProjectR-Backend, ProjectR-Bot, ProjectR-Shield, ProjectR_Hook.dll"
-    & cargo build --release -p project-r-backend -p project-r-discord -p project-r-shield -p project-r-hook
+    & cargo build --release --locked -p project-r-backend -p project-r-discord -p project-r-shield -p project-r-hook
     if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: cargo build failed." }
     if (-not $SkipLauncher) {
         Write-Log "Building ProjectR-Launcher (release, GUI)..."
-        & cargo build --release -p project-r-launcher
+        & cargo build --release --locked -p project-r-launcher
         if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: cargo build (launcher) failed." }
     } else {
         Write-Log "SkipLauncher: reusing an existing ProjectR-Launcher.exe if present."
@@ -99,12 +103,36 @@ if (-not $SkipRust) {
     Write-Log "SkipRust: reusing existing binaries in target\release or target\debug"
 }
 
+# 1b. Optional Authenticode signing of Windows binaries before they are bundled.
+$signScript = Join-Path $Root "installers/sign-windows.ps1"
+if (($env:WINDOWS_CERT_PFX_BASE64 -or $env:WINDOWS_CERT_PFX_PATH) -and (Test-Path -LiteralPath $signScript)) {
+    $signTargets = @()
+    foreach ($rel in @(
+        "target/release/ProjectR-Launcher.exe", "target/release/ProjectR-Backend.exe",
+        "target/release/ProjectR-Bot.exe", "target/release/ProjectR-Shield.exe",
+        "target/release/ProjectR_Hook.dll", "target/release/project-r-backporter.exe",
+        "project-r-hook/x64/Release/ProjectR_Hook.dll",
+        "project-r-gameserver/x64/Release/ProjectR_GS.dll",
+        "project-r-gameserver/x64/Release/ProjectR-E2E.exe"
+    )) {
+        $full = Join-Path $Root $rel
+        if (Test-Path -LiteralPath $full -PathType Leaf) { $signTargets += $full }
+    }
+    if ($signTargets.Count -gt 0) {
+        Write-Log "Signing $($signTargets.Count) Windows binaries (WINDOWS_CERT_PFX_* is set)..."
+        & $signScript -Files $signTargets
+        if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: Windows code signing failed." }
+    } else {
+        Write-Log "Code signing skipped: no Windows binaries were found to sign."
+    }
+}
+
 $ShieldExe = Find-Exe "ProjectR-Shield"
 $ShieldCmd = @()
 if ($ShieldExe) {
     $ShieldCmd = @($ShieldExe)
 } elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
-    $ShieldCmd = @("cargo", "run", "-q", "-p", "project-r-shield", "--")
+    $ShieldCmd = @("cargo", "run", "-q", "--locked", "-p", "project-r-shield", "--")
 }
 
 function Invoke-Shield([string[]]$ShieldArgs) {

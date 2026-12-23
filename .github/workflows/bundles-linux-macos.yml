@@ -62,6 +62,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build all seven bundles (build_release.sh)
+        env:
+          PROJECTR_MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          PROJECTR_MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          PROJECTR_MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          PROJECTR_MACOS_NOTARY_PROFILE: ${{ secrets.MACOS_NOTARY_PROFILE }}
         run: bash build_release.sh
 
       - name: Upload macOS bundle
@@ -71,3 +76,35 @@ jobs:
           path: dist/ProjectR-Mac-AppleSilicon.zip
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish GitHub Release (tag)
+    needs: [ bundles-linux, bundles-macos ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Linux bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ProjectR-Linux-SteamDeck
+          path: release-assets
+
+      - name: Download macOS bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ProjectR-Mac-AppleSilicon
+          path: release-assets
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "Project R $tag" --generate-notes
+          fi
+          gh release upload "$tag" release-assets/ProjectR-Linux-SteamDeck.tar.gz release-assets/ProjectR-Mac-AppleSilicon.zip --clobber
+          gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"

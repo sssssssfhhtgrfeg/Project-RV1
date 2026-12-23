@@ -15,6 +15,11 @@
 #   PROJECTR_SKIP_RUST=1           skip cargo build, reuse target/release or target/debug
 #   PROJECTR_BUILD_LAUNCHER=1      also build the eframe/egui launcher (slow)
 #
+# Optional code signing (see installers/sign-macos-bundle.sh and
+# installers/sign-windows.ps1):
+#   PROJECTR_MACOS_SIGN_IDENTITY, PROJECTR_MACOS_CERT_P12_BASE64,
+#   PROJECTR_MACOS_CERT_PASSWORD, PROJECTR_MACOS_NOTARY_PROFILE
+#
 # Honest limits: Windows .exe/.dll files and macOS Mach-O binaries are only
 # bundled when they already exist (release_bin/ or target/). On a Linux host the
 # Windows bundle contains scripts, config, and notes instead of fake binaries.
@@ -117,10 +122,10 @@ rel() { # path relative to repo root for notes
 if [ "$SKIP_RUST" != "1" ]; then
     command -v cargo >/dev/null 2>&1 || die "cargo not found (set PROJECTR_SKIP_RUST=1 to reuse existing binaries)."
     log "Building Rust binaries (release): ProjectR-Backend, ProjectR-Bot, ProjectR-Shield"
-    cargo build --release -p project-r-backend -p project-r-discord -p project-r-shield
+    cargo build --release --locked -p project-r-backend -p project-r-discord -p project-r-shield
     if [ "$BUILD_LAUNCHER" = "1" ]; then
         log "Building ProjectR-Launcher (release, GUI)..."
-        cargo build --release -p project-r-launcher
+        cargo build --release --locked -p project-r-launcher
     fi
 else
     log "PROJECTR_SKIP_RUST=1: reusing existing binaries in target/release or target/debug"
@@ -132,7 +137,7 @@ SHIELD_BIN="$(find_bin ProjectR-Shield || true)"
 if [ -n "$SHIELD_BIN" ]; then
     SHIELD_CMD=("$SHIELD_BIN")
 elif command -v cargo >/dev/null 2>&1; then
-    SHIELD_CMD=(cargo run -q -p project-r-shield --)
+    SHIELD_CMD=(cargo run -q --locked -p project-r-shield --)
 fi
 
 shield_run() {
@@ -550,6 +555,9 @@ write_readme "$MAC" "Apple Silicon Mac (M1-M5, CrossOver / GPTK / Rosetta 2)" "m
 "$(printf -- '- Easiest setup: extract, then run ./Install-ProjectR.command (copies files to ~/Applications/Project R, clears quarantine and prints the next steps) or use the files in this folder directly.\n- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps when the game path or loader is missing.\n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.\n- Build the Rust workspace on macOS (cargo build --release --workspace) to get native ProjectR-Backend, ProjectR-Bot, ProjectR-Launcher and ProjectR-Shield binaries; a zip built on Linux/Windows has scripts only.\n- Shield whitelists libMoltenVK, D3DMetal, wine64-preloader, CrossOver and GPTK libraries; Rosetta/CrossOver frame spikes are normalized.\n- See CROSSOVER-NOTES.md.\n')"
 (cd "$STAGING" && zip -qr "$DIST/ProjectR-Mac-AppleSilicon.zip" "ProjectR-Mac-AppleSilicon")
 log "Built dist/ProjectR-Mac-AppleSilicon.zip"
+if [ "$HOST_OS" = "Darwin" ]; then
+    bash "$ROOT/installers/sign-macos-bundle.sh" "$DIST/ProjectR-Mac-AppleSilicon.zip" || die "macOS signing/notarization failed."
+fi
 
 # ---------------------------------------------------------------------------
 # 7. Xbox Dev Mode bundle

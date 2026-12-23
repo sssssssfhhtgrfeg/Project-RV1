@@ -118,7 +118,7 @@ bool GameServerNet::Start(uint16_t udp_port) {
             sockaddr_in addr{};
             addr.sin_family = AF_INET;
             addr.sin_port = htons(Port_);
-            addr.sin_addr = 0; // INADDR_ANY: loopback and private LAN clients
+            addr.sin_addr.s_addr = htonl(INADDR_ANY); // loopback and private LAN clients
             if (bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
                 closesocket(sock);
             } else {

@@ -513,6 +513,30 @@ pub fn spawn_health_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
 mod tests {
     use super::*;
 
+    /// Shell command that keeps running until it is killed (works on Windows and Unix).
+    fn sleeper_command() -> (&'static str, Vec<String>) {
+        #[cfg(windows)]
+        {
+            ("cmd", vec!["/C".into(), "ping -n 60 127.0.0.1 >nul".into()])
+        }
+        #[cfg(not(windows))]
+        {
+            ("/bin/sh", vec!["-c".into(), "sleep 30".into()])
+        }
+    }
+
+    /// Shell command that exits with code 3 right away (works on Windows and Unix).
+    fn failing_command() -> (&'static str, Vec<String>) {
+        #[cfg(windows)]
+        {
+            ("cmd", vec!["/C".into(), "exit 3".into()])
+        }
+        #[cfg(not(windows))]
+        {
+            ("/bin/sh", vec!["-c".into(), "exit 3".into()])
+        }
+    }
+
     fn test_orchestrator(executable: &str, args: Vec<String>) -> Arc<Orchestrator> {
         let mut cfg = ProjectRConfig::default();
         cfg.orchestrator.enabled = true;
@@ -526,7 +550,8 @@ mod tests {
 
     #[test]
     fn spawn_tracks_health_and_release_terminates_process() {
-        let orch = test_orchestrator("/bin/sh", vec!["-c".into(), "sleep 30".into()]);
+        let (exe, args) = sleeper_command();
+        let orch = test_orchestrator(exe, args);
         let view = orch.spawn_for_match("scrims1", "pr-match-1", "Playlist_DefaultSolo", 17777);
         assert_eq!(view.status, "running", "{:?}", view.error);
         assert!(view.pid.is_some());
@@ -580,7 +605,8 @@ mod tests {
     #[test]
     fn crashed_child_is_restarted_once_then_marked_exited() {
         // A process that exits immediately after spawn.
-        let orch = test_orchestrator("/bin/sh", vec!["-c".into(), "exit 3".into()]);
+        let (exe, args) = failing_command();
+        let orch = test_orchestrator(exe, args);
         let view = orch.spawn_for_match("CRASHY", "m", "Playlist_DefaultSolo", 17900);
         assert_eq!(view.status, "running");
         let mut saw_restart_running = false;

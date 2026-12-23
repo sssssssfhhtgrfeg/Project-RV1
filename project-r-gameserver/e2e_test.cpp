@@ -1,10 +1,7 @@
 #include "e2e_test.h"
+#include "version_pack.h"
 
-#include "events.h"
-#include "gamemodes.h"
-#include "gameserver_net.h"
-#include "hardware_scaler.h"
-
+// Winsock must come before <windows.h> (which the game server headers include).
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -12,6 +9,12 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <winhttp.h>
+
+#include "events.h"
+#include "gamemodes.h"
+#include "gameserver_net.h"
+#include "hardware_scaler.h"
+#include "playlist_registry.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -159,7 +162,7 @@ uint16_t PickFreeUdpPort() {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = 0;
-        addr.sin_addr = 0;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
         if (bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
             sockaddr_in bound{};
             int len = sizeof(bound);
@@ -218,12 +221,12 @@ public:
             server_ = sockaddr_in{};
             server_.sin_family = AF_INET;
             server_.sin_port = htons(port_);
-            server_.sin_addr = inet_addr("127.0.0.1");
+            server_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         }
         local_ = sockaddr_in{};
         local_.sin_family = AF_INET;
         local_.sin_port = htons(static_cast<unsigned short>(40000 + (std::rand() & 0x3FFF)));
-        local_.sin_addr = inet_addr("127.0.0.1");
+        local_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
         // 1. Hello (account, display, key, platform).
         const std::string hello = account_ + "\nE2E " + account_ + "\nE2EKEY\n" + platform_;
@@ -447,6 +450,33 @@ E2EResult RunE2ETest(const E2EOptions& options) {
         }
         scaler.ResetForTests();
         scaler.ConfigureFromEnvironment();
+    }
+
+    // ---- 4b. Version pack integration ---------------------------------------
+    {
+        auto& manager = GameModeManager::Instance();
+        const std::string previous_version = manager.CurrentBuildVersion();
+        manager.SetBuildVersion("44.10");
+        const VersionPackInfo pack = VersionPackStore::Instance().Current();
+        const bool registry_has_default =
+            !pack.DefaultPlaylist.empty() && PlaylistRegistry::Instance().Find(pack.DefaultPlaylist) != nullptr;
+        const bool playlist_applied = manager.CurrentPlaylist() == pack.DefaultPlaylist;
+        if (pack.Loaded && pack.Exact && pack.Version == "44.10" && pack.SeasonNum == 44 &&
+            registry_has_default && playlist_applied && !pack.Playlists.empty()) {
+            pass("version-pack", "44.10 pack loaded from " + pack.FilePath + " (default " +
+                                     pack.DefaultPlaylist + ", " +
+                                     std::to_string(pack.Playlists.size()) + " playlists, engine " +
+                                     pack.EngineLabel + ")");
+        } else if (!pack.Loaded) {
+            skip("version-pack", "44.10.json not found (run from the repo/bundle folder or set PROJECTR_VERSION_PACKS_DIR)");
+        } else {
+            fail("version-pack", "loaded=" + std::string(pack.Loaded ? "yes" : "no") + " exact=" +
+                                     std::string(pack.Exact ? "yes" : "no") + " version='" + pack.Version +
+                                     "' default='" + pack.DefaultPlaylist + "' current='" +
+                                     manager.CurrentPlaylist() + "' registry=" +
+                                     std::string(registry_has_default ? "yes" : "no"));
+        }
+        manager.SetBuildVersion(previous_version);
     }
 
     // ---- 5. Match connection: server + 2 clients -----------------------------

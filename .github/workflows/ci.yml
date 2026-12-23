@@ -38,14 +38,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run Rust unit tests
-        run: cargo test -p project-r-shared -p project-r-shield -p project-r-discord -p project-r-backend
+        run: cargo test --locked -p project-r-shared -p project-r-shield -p project-r-discord -p project-r-backend
 
       - name: Check the launcher compiles
-        run: cargo check -p project-r-launcher
+        run: cargo check --locked -p project-r-launcher
 
       - name: Check version packs load from the repo folder
         run: |
-          cargo run -q -p project-r-shield -- versions --dir version-packs --version 44.10 > /tmp/packs.json
+          cargo run -q --locked -p project-r-shield -- versions --dir version-packs --version 44.10 > /tmp/packs.json
           python3 - <<'PY'
           import json
           d = json.load(open('/tmp/packs.json'))
@@ -55,7 +55,7 @@ jobs:
           print('version packs OK:', d['totalPackCount'], 'packs')
           PY
           test -f version-packs/index.json
-          cargo run -q -p project-r-shield -- auto-pack 45.00 --dir /tmp/auto-packs > /tmp/auto-pack.log
+          cargo run -q --locked -p project-r-shield -- auto-pack 45.00 --dir /tmp/auto-packs > /tmp/auto-pack.log
           python3 - <<'PY'
           import json
           idx = json.load(open('version-packs/index.json'))
@@ -70,7 +70,7 @@ jobs:
 
       - name: Run ProjectR-Shield doctor (no backend expected)
         run: |
-          cargo run -q -p project-r-shield -- doctor --no-port-probe --json > /tmp/doctor.json
+          cargo run -q --locked -p project-r-shield -- doctor --no-port-probe --json > /tmp/doctor.json
           python3 - <<'PY'
           import json
           d = json.load(open('/tmp/doctor.json'))
@@ -80,6 +80,45 @@ jobs:
 
       - name: Check shell scripts and Python patch tools
         run: |
-          bash -n build_release.sh installers/install-projectr.sh installers/setup-remote-backend.sh tools/ps-payload/build_payload.sh
+          bash -n build_release.sh installers/install-projectr.sh installers/setup-remote-backend.sh tools/ps-payload/build_payload.sh installers/sign-macos-bundle.sh
           python3 -m py_compile installers/patch_ios_ipa.py installers/patch_android_apk.py
           echo "scripts OK"
+
+  windows-cross:
+    name: Windows C++ cross-compile check (mingw-w64 on Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install mingw-w64 C++ compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64
+
+      - name: Cross-compile the C++ game server for Windows
+        run: |
+          CXX="$(command -v x86_64-w64-mingw32-g++-posix || command -v x86_64-w64-mingw32-g++)"
+          echo "Compiler: $CXX"
+          OUT=/tmp/gs-win
+          rm -rf "$OUT" && mkdir -p "$OUT"
+          FLAGS=(-std=c++20 -c -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DPROJECTR_GS_EXPORTS -D_WINDOWS -D_USRDLL -DUNICODE -D_UNICODE)
+          for f in project-r-gameserver/*.cpp; do
+            "$CXX" "${FLAGS[@]}" "$f" -o "$OUT/$(basename "${f%.cpp}").o"
+          done
+          DLL_OBJS=$(ls "$OUT"/*.o | grep -v '/e2e_main\.o$')
+          # shellcheck disable=SC2086
+          "$CXX" -shared -o "$OUT/ProjectR_GS.dll" $DLL_OBJS -lwinhttp -lws2_32
+          EXE_OBJS=$(ls "$OUT"/*.o | grep -v '/dllmain\.o$')
+          # shellcheck disable=SC2086
+          "$CXX" -o "$OUT/ProjectR-E2E.exe" $EXE_OBJS -lwinhttp -lws2_32
+          OBJDUMP="$(command -v x86_64-w64-mingw32-objdump || command -v objdump)"
+          EXPORTS=$("$OBJDUMP" -p "$OUT/ProjectR_GS.dll" | grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u)
+          COUNT=$(printf '%s\n' "$EXPORTS" | grep -c .)
+          echo "ProjectR_GS_* exports: $COUNT (expected 23)"
+          if [ "$COUNT" -ne 23 ]; then
+            echo "::error::Expected 23 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "Windows cross-compile OK: DLL + E2E exe linked, 23 exports."

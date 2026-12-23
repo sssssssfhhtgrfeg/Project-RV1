@@ -1,6 +1,7 @@
 #include "hardware_scaler.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>

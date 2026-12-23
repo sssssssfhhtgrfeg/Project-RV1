@@ -6,6 +6,7 @@
 // exposed to the Rust backend for its playlist selector.
 
 #include "ue_reflection.h"
+#include "version_pack.h"
 
 #include <mutex>
 #include <string>
@@ -43,6 +44,9 @@ public:
 
     // Scans the directory from PROJECTR_FORTNITE_DIR when set.
     void ScanConfiguredBuildDirectory();
+
+    // Registers the playlists of a version pack (version-packs/<version>.json).
+    void ApplyVersionPack(const VersionPackInfo& pack);
 
     void AddPlaylistCandidate(const std::string& raw_name, const std::string& class_name,
                               const std::string& path, bool from_build,
