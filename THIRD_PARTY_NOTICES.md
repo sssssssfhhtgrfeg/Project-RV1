@@ -44,6 +44,12 @@ This document lists the direct open-source dependencies declared in this reposit
 | `tsx` | `^4.21.0` | `MIT` | Hiroki Osame & contributors |
 | `typescript` | `^7.0.2` | `Apache-2.0` | Microsoft Corporation |
 
+### Bundled Fonts
+
+| Font | File | SPDX License | Upstream |
+| :--- | :--- | :--- | :--- |
+| Hack Regular | `assets/fonts/Hack-Regular.ttf` | `MIT` | Source Foundry Authors (license text in `assets/fonts/Hack-Regular-LICENSE.txt`) |
+
 ---
 
 ## 2. Rust Workspace (`Cargo.toml` & member manifests)

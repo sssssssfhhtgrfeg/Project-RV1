@@ -151,6 +151,7 @@ reward_per_creative_15m = 75
 
 [shop_ai]
 rotation_hours = 24
+rotation_hour = 20
 daily_slots = 12
 featured_slots = 8
 curated_bundle_slots = 4

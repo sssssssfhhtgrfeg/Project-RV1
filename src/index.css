@@ -38,6 +38,7 @@ body {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
 }
@@ -525,6 +526,7 @@ code {
 }
 
 input,
+select,
 textarea {
   width: 100%;
   padding: 7px 9px;
@@ -755,6 +757,251 @@ textarea::placeholder {
   font-size: 12px;
 }
 
+.pr-shop-status {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pr-shop-status-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pr-shop-status-main h2 {
+  margin-bottom: 3px;
+}
+
+.pr-shop-status-main p {
+  margin: 0;
+  max-width: 780px;
+}
+
+.pr-shop-status-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pr-shop-status-meta .pr-mini-stat strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.pr-shop-card {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pr-shop-card > :not(.pr-shop-image) {
+  margin-left: 14px;
+  margin-right: 14px;
+}
+
+.pr-shop-card .pr-card-head {
+  margin-top: 12px;
+}
+
+.pr-shop-card .pr-card-foot {
+  margin-top: auto;
+  margin-bottom: 14px;
+  padding-top: 12px;
+}
+
+.pr-shop-card h2 {
+  margin-bottom: 4px;
+}
+
+.pr-shop-card p {
+  margin: 0;
+}
+
+.pr-shop-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #0f1217;
+  border-bottom: 1px solid var(--line);
+}
+
+.pr-shop-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pr-shop-builder .pr-card-head {
+  margin-bottom: 0;
+}
+
+.pr-shop-builder p {
+  margin: 2px 0 0;
+}
+
+.pr-shop-builder-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pr-shop-builder-block .pr-card-head {
+  gap: 8px;
+}
+
+.pr-shop-builder .pr-subhead {
+  margin: 0;
+}
+
+.pr-shop-pool {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+  max-height: 420px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.pr-shop-pool-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--text);
+  overflow: hidden;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.pr-shop-pool-item:hover {
+  border-color: #3a4352;
+}
+
+.pr-shop-pool-item.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(79, 140, 255, 0.28);
+}
+
+.pr-shop-pool-item img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #0f1217;
+}
+
+.pr-shop-pool-check {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(5, 7, 12, 0.62);
+  color: #fff;
+}
+
+.pr-shop-pool-item.is-selected .pr-shop-pool-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.pr-shop-pool-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 8px;
+  min-width: 0;
+}
+
+.pr-shop-pool-meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pr-shop-pool-meta small {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pr-shop-custom-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pr-shop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  font-size: 12px;
+  max-width: 100%;
+}
+
+.pr-shop-chip span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pr-shop-chip strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.pr-shop-chip small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.pr-shop-chip button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.pr-shop-chip button:hover {
+  color: var(--text);
+  background: #242a36;
+}
+
+.pr-shop-builder-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
 .pr-path-list {
   display: grid;
   gap: 4px;
@@ -828,6 +1075,9 @@ textarea::placeholder {
   .pr-search {
     flex-basis: 100%;
     min-width: 0;
+  }
+  .pr-shop-status-meta {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

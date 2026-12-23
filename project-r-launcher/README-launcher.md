@@ -9,7 +9,7 @@ Desktop launcher for Project R. Built with Rust and `eframe`/`egui`.
 | Play & Setup | Pick a season preset (OT1 – v44.10), build folder, target device, playlist, bot fill, launch a session, and check for launcher updates. |
 | Account | Register or log in a local account on the Rust backend. |
 | Admin Locker | Progression mode, Golden Peely / 8-Ball levels, V-Bucks, refund tickets and cosmetic grants (uses the admin API on `127.0.0.1:3553`). |
-| ProjectR-ShopAI | Load today's Item Shop catalog and force a 24h rotation. |
+| ProjectR-ShopAI | Load today's Item Shop catalog and force a rotation (automatic shop changes daily at 8 PM local time). |
 | Backport Studio | Runs `project-r-backporter` against a retail `Paks` folder. |
 | Security (Shield) | Admin secret whitelist and ProjectR-Shield status. |
 

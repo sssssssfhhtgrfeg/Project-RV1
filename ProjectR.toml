@@ -38,6 +38,8 @@ reward_per_creative_15m = 75
 
 [shop_ai]
 rotation_hours = 24
+# Local hour (0-23) when the automatic shop rotates. 20 = 8 PM.
+rotation_hour = 20
 daily_slots = 12
 featured_slots = 8
 curated_bundle_slots = 4

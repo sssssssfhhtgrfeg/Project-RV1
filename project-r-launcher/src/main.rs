@@ -141,7 +141,7 @@ impl ProjectRLauncherApp {
             inject_gameserver: true,
             status_log: "Ready. Select Desktop, Gaming Laptop, Handheld, Linux Desktop, Mac (M1–M6+), Xbox Dev Mode, PS5, or iOS."
                 .to_string(),
-            shop_catalog_preview: "Click 'Refresh ShopAI Rotation' to inspect today's 24h catalog."
+            shop_catalog_preview: "Click 'Refresh ShopAI Rotation' to inspect today's shop catalog (changes daily at 8 PM)."
                 .to_string(),
             shield_status_preview: "Click 'Query Shield Integrity' to inspect ProjectR-Shield."
                 .to_string(),
@@ -512,6 +512,7 @@ impl eframe::App for ProjectRLauncherApp {
 
                     ui.add_space(10.0);
                     ui.heading("What is new");
+                    ui.label("— Item shop: PNG tiles, a new automatic shop every day at 8 PM local time, manual rotates, and custom shops in the portal Shop tab.");
                     ui.label("— Auto-update index: a JSON manifest and SQLite index cover cosmetics, passes, storefront, weapons, bots, bosses, vehicles, sidekicks, and abilities.");
                     ui.label("— Console command bridge: queue a command in this launcher or the portal. ProjectR_Hook.dll reads it and calls ProjectR_GS_ApplyHostCommand in the game.");
                     ui.label("— Offline endpoints: status, waiting room, version checks, content pages, storefront, profiles, and matchmaking stay local.");
@@ -925,7 +926,7 @@ impl eframe::App for ProjectRLauncherApp {
                             Err(e) => self.shop_catalog_preview = e,
                         }
                     }
-                    if ui.button("Force 24h AI Rotation").clicked() {
+                    if ui.button("Force shop rotation").clicked() {
                         let addr = self.config.http_addr();
                         match http_request(&addr, "POST", "/api/projectr/shop/rotate", Some("{}")) {
                             Ok(r) => self.shop_catalog_preview = r.body,

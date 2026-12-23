@@ -1,5 +1,5 @@
-//! Automated 00:00 UTC Item Shop rotation and daily/weekly quest progression
-//! persisted in redb (universe registry + account vaults).
+//! Automated daily Item Shop rotation (local 8 PM / configurable hour) and
+//! daily/weekly quest progression persisted in redb (universe registry + account vaults).
 
 use crate::registry::KvTable;
 use crate::{api_error, shop_ai, AppState};
@@ -8,8 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
-use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
-use project_r_shared::{AccountVault, QuestCategory, QuestProgress};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Utc};
+use project_r_shared::{AccountVault, ProjectRConfig, QuestCategory, QuestProgress};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -17,6 +17,14 @@ use std::sync::Arc;
 const META_LAST: &str = "shop_last_rotation_utc";
 const META_NEXT: &str = "shop_next_rotation_utc";
 const META_COUNT: &str = "shop_rotation_count";
+const META_MANIFEST_NONCE: &str = "shop_manifest_manual_nonce";
+const META_MANIFEST_NONCE_SLOT: &str = "shop_manifest_manual_nonce_slot";
+const STOREFRONT_CATALOG_KEY: &str = "storefront_catalog";
+const STOREFRONT_CUSTOM_NAME_KEY: &str = "storefront_custom_name";
+
+/// Default local hour for automatic shop rotation: 20 = 8 PM.
+#[allow(dead_code)]
+pub const DEFAULT_ROTATION_HOUR: u32 = 20;
 
 /// (slug, title, target, xp reward, vbucks reward)
 const DAILY_QUESTS: &[(&str, &str, u32, u32, i64)] = &[
@@ -46,11 +54,82 @@ pub struct RotationReport {
     pub forced: bool,
 }
 
-/// Next 00:00 UTC boundary strictly after `now`.
+/// Legacy next 00:00 UTC boundary strictly after `now` (kept for tests and callers).
+#[allow(dead_code)]
 pub fn next_utc_midnight(now: DateTime<Utc>) -> DateTime<Utc> {
     let tomorrow = now.date_naive() + Duration::days(1);
     let naive = tomorrow.and_hms_opt(0, 0, 0).expect("valid midnight");
     Utc.from_utc_datetime(&naive)
+}
+
+fn configured_rotation_hour(config: &ProjectRConfig) -> u32 {
+    config.shop_ai.rotation_hour.min(23)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShopSlot {
+    pub slot_key: String,
+    pub rotation_hour_local: u32,
+    pub opens_at_utc: DateTime<Utc>,
+    pub next_rotation_utc: DateTime<Utc>,
+}
+
+fn local_boundary<Tz: TimeZone>(tz: &Tz, date: NaiveDate, hour: u32) -> Option<DateTime<Tz>>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let naive = date.and_hms_opt(hour.min(23), 0, 0)?;
+    tz.from_local_datetime(&naive).earliest()
+}
+
+/// Automatic shop slot in a given timezone: the shop opens at `rotation_hour`
+/// local time and stays active until the same hour the next day.
+pub fn shop_slot_in_timezone<Tz: TimeZone>(now_utc: DateTime<Utc>, hour: u32, tz: &Tz) -> ShopSlot
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let hour = hour.min(23);
+    let local_now = now_utc.with_timezone(tz);
+    let today = local_now.date_naive();
+    let tomorrow = today + Duration::days(1);
+    let yesterday = today - Duration::days(1);
+    let (shop_date, opens_at, next_at) = match local_boundary(tz, today, hour) {
+        Some(start) if local_now >= start => {
+            let next = local_boundary(tz, tomorrow, hour)
+                .unwrap_or_else(|| start.clone() + Duration::hours(24));
+            (today, start, next)
+        }
+        Some(start) => {
+            let prev = local_boundary(tz, yesterday, hour)
+                .unwrap_or_else(|| start.clone() - Duration::hours(24));
+            (yesterday, prev, start)
+        }
+        None => {
+            // DST gap at the boundary: keep the shop open for 24 hours from now.
+            let fallback = local_now.clone();
+            (today, fallback.clone(), fallback + Duration::hours(24))
+        }
+    };
+    ShopSlot {
+        slot_key: shop_date.format("%Y-%m-%d").to_string(),
+        rotation_hour_local: hour,
+        opens_at_utc: opens_at.with_timezone(&Utc),
+        next_rotation_utc: next_at.with_timezone(&Utc),
+    }
+}
+
+/// Shop slot with a fixed UTC offset (used by tests and callers with a known offset).
+#[allow(dead_code)]
+pub fn shop_slot_with_offset(now_utc: DateTime<Utc>, hour: u32, offset_seconds: i32) -> ShopSlot {
+    let tz = chrono::FixedOffset::east_opt(offset_seconds)
+        .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).expect("valid UTC offset"));
+    shop_slot_in_timezone(now_utc, hour, &tz)
+}
+
+/// Shop slot in the machine's local timezone.
+pub fn shop_slot(now_utc: DateTime<Utc>, hour: u32) -> ShopSlot {
+    shop_slot_in_timezone(now_utc, hour, &Local)
 }
 
 fn day_seed(now: DateTime<Utc>) -> String {
@@ -204,16 +283,58 @@ fn rotation_count(state: &AppState) -> u64 {
     meta_get(state, META_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
+/// Manual rotation counter for the manifest/custom storefront in the current
+/// shop slot. It resets automatically when the 8 PM slot changes.
+pub fn manifest_manual_nonce(state: &AppState, slot_key: &str) -> u64 {
+    if meta_get(state, META_MANIFEST_NONCE_SLOT).as_deref() != Some(slot_key) {
+        return 0;
+    }
+    meta_get(state, META_MANIFEST_NONCE)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+pub fn bump_manifest_manual_nonce(state: &AppState, slot_key: &str) -> Result<u64, String> {
+    let next = manifest_manual_nonce(state, slot_key).saturating_add(1);
+    state
+        .registry
+        .kv_put(KvTable::RuntimeMeta, META_MANIFEST_NONCE_SLOT, slot_key)?;
+    state
+        .registry
+        .kv_put(KvTable::RuntimeMeta, META_MANIFEST_NONCE, &next.to_string())?;
+    Ok(next)
+}
+
+pub fn reset_manifest_manual_nonce(state: &AppState) -> Result<(), String> {
+    state
+        .registry
+        .kv_put(KvTable::RuntimeMeta, META_MANIFEST_NONCE_SLOT, "")?;
+    state
+        .registry
+        .kv_put(KvTable::RuntimeMeta, META_MANIFEST_NONCE, "0")?;
+    Ok(())
+}
+
 /// Rotate the Item Shop and reseed quests for every account at `now`.
+/// The rotation slot is the local 8 PM (configurable) shop day.
 pub fn rotate_shop(state: &AppState, now: DateTime<Utc>, forced: bool) -> Result<RotationReport, String> {
     let vault = state
         .store
         .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")?;
-    let mut catalog = shop_ai::generate_shop_rotation(&state.config, &vault);
-    catalog.rotation_id = format!("shopai_{}", day_seed(now));
+    let hour = configured_rotation_hour(&state.config);
+    let slot = shop_slot(now, hour);
+    let count = rotation_count(state).saturating_add(1);
+    let mut catalog = shop_ai::generate_shop_rotation_at(
+        &state.config,
+        &vault,
+        now,
+        &slot.slot_key,
+        count,
+        slot.next_rotation_utc,
+    );
+    catalog.rotation_id = format!("shopai_{}_r{}", slot.slot_key, count);
     catalog.generated_at = now;
-    let next = next_utc_midnight(now);
-    catalog.expires_at = next;
+    catalog.expires_at = slot.next_rotation_utc;
     state.store.save_shop_catalog(&catalog)?;
 
     let mut seeded = 0usize;
@@ -226,16 +347,17 @@ pub fn rotate_shop(state: &AppState, now: DateTime<Utc>, forced: bool) -> Result
             seeded += 1;
         }
     }
-    let count = rotation_count(state).saturating_add(1);
     state.registry.kv_put(KvTable::RuntimeMeta, META_LAST, &now.to_rfc3339())?;
-    state.registry.kv_put(KvTable::RuntimeMeta, META_NEXT, &next.to_rfc3339())?;
+    state
+        .registry
+        .kv_put(KvTable::RuntimeMeta, META_NEXT, &slot.next_rotation_utc.to_rfc3339())?;
     state
         .registry
         .kv_put(KvTable::RuntimeMeta, META_COUNT, &count.to_string())?;
     Ok(RotationReport {
         rotation_id: catalog.rotation_id,
         rotated_at: now.to_rfc3339(),
-        next_rotation_utc: next.to_rfc3339(),
+        next_rotation_utc: slot.next_rotation_utc.to_rfc3339(),
         accounts_seeded: seeded,
         daily_quests: DAILY_QUESTS.len(),
         weekly_quests: WEEKLY_QUESTS.len(),
@@ -243,18 +365,22 @@ pub fn rotate_shop(state: &AppState, now: DateTime<Utc>, forced: bool) -> Result
     })
 }
 
-/// Called by the scheduler and on startup. Rotates only when the stored
-/// 00:00 UTC boundary has passed (or when no boundary is stored yet).
+/// Called by the scheduler and on startup. Rotates when the next local shop
+/// boundary has passed, or when the current slot opened after the last rotation.
 pub fn scheduler_tick(state: &AppState, now: DateTime<Utc>) -> Result<Option<RotationReport>, String> {
-    let due = match meta_get(state, META_NEXT).and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok()) {
-        Some(next) => now >= next.with_timezone(&Utc),
-        None => state
-            .store
-            .load_shop_catalog()
-            .ok()
-            .flatten()
-            .map(|c| c.expires_at <= now)
-            .unwrap_or(true),
+    let hour = configured_rotation_hour(&state.config);
+    let slot = shop_slot(now, hour);
+    let stored_next = meta_get(state, META_NEXT)
+        .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
+        .map(|d| d.with_timezone(&Utc));
+    let last = meta_get(state, META_LAST)
+        .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
+        .map(|d| d.with_timezone(&Utc));
+    let due = match stored_next {
+        Some(next) => {
+            now >= next || last.map(|last_at| last_at < slot.opens_at_utc).unwrap_or(true)
+        }
+        None => true,
     };
     if due {
         rotate_shop(state, now, false).map(Some)
@@ -264,20 +390,50 @@ pub fn scheduler_tick(state: &AppState, now: DateTime<Utc>) -> Result<Option<Rot
 }
 
 pub fn status(state: &AppState) -> Value {
-    let catalog = state.store.load_shop_catalog().ok().flatten();
+    let pool_catalog = state.store.load_shop_catalog().ok().flatten();
+    let storefront = state
+        .store
+        .state_get(STOREFRONT_CATALOG_KEY)
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_value::<project_r_shared::ShopAiCatalog>(v).ok());
+    let custom_mode = storefront
+        .as_ref()
+        .map(|c| c.rotation_id.starts_with("custom_"))
+        .unwrap_or(false);
+    let custom_name = if custom_mode {
+        state
+            .store
+            .state_get(STOREFRONT_CUSTOM_NAME_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_str().map(ToString::to_string))
+    } else {
+        None
+    };
     let now = Utc::now();
-    let next = meta_get(state, META_NEXT)
-        .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
-        .map(|d| d.with_timezone(&Utc))
-        .unwrap_or_else(|| next_utc_midnight(now));
+    let hour = configured_rotation_hour(&state.config);
+    let slot = shop_slot(now, hour);
+    let next = slot.next_rotation_utc;
+    let offer_count = storefront
+        .as_ref()
+        .map(|c| c.featured.len() + c.daily.len() + c.curated_bundles.len());
     json!({
         "lastRotationUtc": meta_get(state, META_LAST),
         "nextRotationUtc": next.to_rfc3339(),
         "rotationCount": rotation_count(state),
         "secondsUntilRotation": (next - now).num_seconds().max(0),
-        "rotationId": catalog.as_ref().map(|c| c.rotation_id.clone()),
-        "offerCount": catalog.as_ref().map(|c| c.featured.len() + c.daily.len() + c.curated_bundles.len()).unwrap_or(0),
-        "expiresAt": catalog.as_ref().map(|c| c.expires_at.to_rfc3339()),
+        "rotationHourLocal": hour,
+        "slotKey": slot.slot_key,
+        "opensAtUtc": slot.opens_at_utc.to_rfc3339(),
+        "mode": if custom_mode { "custom" } else { "auto" },
+        "customShop": custom_mode,
+        "customName": custom_name,
+        "rotationId": pool_catalog.as_ref().map(|c| c.rotation_id.clone()),
+        "offerCount": pool_catalog.as_ref().map(|c| c.featured.len() + c.daily.len() + c.curated_bundles.len()).unwrap_or(0),
+        "storefrontRotationId": storefront.as_ref().map(|c| c.rotation_id.clone()),
+        "storefrontOfferCount": offer_count,
+        "expiresAt": storefront.as_ref().map(|c| c.expires_at.to_rfc3339()),
         "dailyQuests": DAILY_QUESTS.len(),
         "weeklyQuests": WEEKLY_QUESTS.len(),
         "questResetUtc": next.to_rfc3339(),
@@ -285,7 +441,7 @@ pub fn status(state: &AppState) -> Value {
 }
 
 /// Start the background scheduler loop (checks every 15 seconds against the
-/// stored 00:00 UTC boundary).
+/// local 8 PM / configured rotation boundary).
 pub fn spawn_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         // Startup pass: rotate immediately if the stored boundary already passed.
@@ -303,7 +459,7 @@ pub fn spawn_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
             ticker.tick().await;
             match scheduler_tick(&state, Utc::now()) {
                 Ok(Some(report)) => tracing::info!(
-                    "[ProjectR-Shop] 00:00 UTC rotation {} complete, next {}",
+                    "[ProjectR-Shop] Scheduled rotation {} complete, next {}",
                     report.rotation_id, report.next_rotation_utc
                 ),
                 Ok(None) => {}
@@ -456,6 +612,38 @@ mod tests {
         assert_eq!(next.to_rfc3339(), "2026-12-24T00:00:00+00:00");
         let exact = Utc.with_ymd_and_hms(2026, 12, 24, 0, 0, 0).unwrap();
         assert_eq!(next_utc_midnight(exact).to_rfc3339(), "2026-12-25T00:00:00+00:00");
+    }
+
+    #[test]
+    fn shop_changes_at_configured_local_hour() {
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let before = shop_slot_in_timezone(
+            Utc.with_ymd_and_hms(2026, 12, 23, 19, 59, 59).unwrap(),
+            20,
+            &utc,
+        );
+        assert_eq!(before.slot_key, "2026-12-22");
+        assert_eq!(before.opens_at_utc.to_rfc3339(), "2026-12-22T20:00:00+00:00");
+        assert_eq!(before.next_rotation_utc.to_rfc3339(), "2026-12-23T20:00:00+00:00");
+
+        let at_boundary = shop_slot_in_timezone(
+            Utc.with_ymd_and_hms(2026, 12, 23, 20, 0, 0).unwrap(),
+            20,
+            &utc,
+        );
+        assert_eq!(at_boundary.slot_key, "2026-12-23");
+        assert_eq!(at_boundary.opens_at_utc.to_rfc3339(), "2026-12-23T20:00:00+00:00");
+        assert_eq!(at_boundary.next_rotation_utc.to_rfc3339(), "2026-12-24T20:00:00+00:00");
+
+        // UTC+2: 20:00 local is 18:00 UTC.
+        let offset = shop_slot_with_offset(
+            Utc.with_ymd_and_hms(2026, 12, 23, 18, 30, 0).unwrap(),
+            20,
+            2 * 3600,
+        );
+        assert_eq!(offset.slot_key, "2026-12-23");
+        assert_eq!(offset.next_rotation_utc.to_rfc3339(), "2026-12-24T18:00:00+00:00");
+        assert_eq!(DEFAULT_ROTATION_HOUR, 20);
     }
 
     #[test]

@@ -396,11 +396,11 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "shop",
-            "description": "View today's 24h ProjectR-ShopAI rotation, force a refresh, or buy with /buy",
+            "description": "View today's ProjectR-ShopAI rotation (changes daily at 8 PM), force a refresh, or buy with /buy",
             "type": 1,
             "options": [{
                 "name": "rotate",
-                "description": "Force a new 24h AI Item Shop rotation",
+                "description": "Force a new AI Item Shop rotation",
                 "type": 5,
                 "required": false
             }]
@@ -582,7 +582,7 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "buy",
-            "description": "Buy an item from the current 24h Item Shop using your offline V-Bucks",
+            "description": "Buy an item from the current Item Shop using your offline V-Bucks",
             "type": 1,
             "options": [
                 {
@@ -974,7 +974,7 @@ async fn execute_slash_command(
 • `/season version:<ver>` and `/seasons` — switch or list build versions
 
 **Shop & Save the World**
-• `/shop [rotate]` — view or rotate the 24h Item Shop
+• `/shop [rotate]` — view or rotate the Item Shop (changes daily at 8 PM)
 • `/buy item:<title or offer ID>` — buy a shop offer with offline V-Bucks
 • `/stw` — list Save the World missions
 
@@ -1778,7 +1778,7 @@ async fn execute_slash_command(
                         if rotate {
                             "ProjectR-ShopAI Rotated".to_string()
                         } else {
-                            "ProjectR-ShopAI 24h Item Shop".to_string()
+                            "ProjectR-ShopAI Daily Item Shop (8 PM)".to_string()
                         },
                         format!("{summary}\n\n{}", lines.join("\n")),
                         COLOR_GOLD,
@@ -1807,7 +1807,7 @@ async fn execute_slash_command(
                         if rotate {
                             "ProjectR-ShopAI Rotated (Vault)".to_string()
                         } else {
-                            "ProjectR-ShopAI 24h Item Shop (Vault)".to_string()
+                            "ProjectR-ShopAI Daily Item Shop (Vault)".to_string()
                         },
                         lines.join("\n"),
                         COLOR_GOLD,

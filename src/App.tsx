@@ -46,6 +46,42 @@ interface ShopOffer {
   category: string;
   rarity: string;
   priceVbucks: number;
+  imageUrl?: string;
+  poolId?: string;
+}
+
+interface ShopPoolOffer {
+  slug: string;
+  title: string;
+  description: string;
+  section: string;
+  templateId: string;
+  category: string;
+  rarity: string;
+  priceVbucks: number;
+  imageUrl: string;
+}
+
+interface ShopSchedule {
+  mode: 'auto' | 'custom';
+  rotationId: string;
+  customName: string | null;
+  rotationHourLocal: number;
+  slotKey: string;
+  opensAt: string;
+  nextRotationAt: string;
+  nextRotationLabel?: string;
+  secondsUntilRotation: number;
+  offerCount: number;
+  poolSize: number;
+}
+
+interface CustomShopDraft {
+  templateId: string;
+  title?: string;
+  description?: string;
+  section: string;
+  priceVbucks: number;
 }
 
 interface StwMission {
@@ -80,6 +116,10 @@ interface VaultState {
   grantedItems: LockerItem[];
   shopRotationId: string;
   shopRotatedAt: string;
+  shopMode?: 'auto' | 'custom';
+  shopSlotKey?: string;
+  shopCustomName?: string | null;
+  shopManualCounter?: number;
   shopOffers: ShopOffer[];
 }
 
@@ -244,6 +284,31 @@ function errorText(value: unknown, fallback: string): string {
   return fallback;
 }
 
+function formatRotationHour(hour: number): string {
+  const normalized = ((Math.trunc(hour) % 24) + 24) % 24;
+  const suffix = normalized >= 12 ? 'PM' : 'AM';
+  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
+  return `${hour12}:00 ${suffix}`;
+}
+
+function formatShopMoment(iso?: string): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function backendSyncNote(data: Record<string, unknown>): string {
+  if (data['backendSynced'] !== false) return '';
+  return ' Saved in the portal only. The game backend did not respond, so the in-game shop was not updated.';
+}
+
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -297,6 +362,17 @@ export default function App() {
   const [consoleCommand, setConsoleCommand] = useState('listassets weapons');
   const [consoleLoading, setConsoleLoading] = useState(false);
   const [consoleSending, setConsoleSending] = useState(false);
+  const [shopPool, setShopPool] = useState<ShopPoolOffer[]>([]);
+  const [shopSchedule, setShopSchedule] = useState<ShopSchedule | null>(null);
+  const [showShopBuilder, setShowShopBuilder] = useState(false);
+  const [shopPoolFilter, setShopPoolFilter] = useState('All');
+  const [customShopName, setCustomShopName] = useState('');
+  const [selectedPool, setSelectedPool] = useState<string[]>([]);
+  const [customTemplateId, setCustomTemplateId] = useState('');
+  const [customTitle, setCustomTitle] = useState('');
+  const [customSection, setCustomSection] = useState('Featured');
+  const [customPrice, setCustomPrice] = useState('0');
+  const [customItems, setCustomItems] = useState<CustomShopDraft[]>([]);
 
   const report = useCallback((kind: 'ok' | 'error', text: string) => {
     setNotice({ kind, text });
@@ -314,10 +390,18 @@ export default function App() {
   const loadVault = useCallback(async () => {
     try {
       const resp = await fetch('/api/vault');
-      const data = (await resp.json()) as { vault?: VaultState; stwMissions?: StwMission[]; error?: string };
+      const data = (await resp.json()) as {
+        vault?: VaultState;
+        stwMissions?: StwMission[];
+        shopSchedule?: ShopSchedule;
+        shopPool?: ShopPoolOffer[];
+        error?: string;
+      };
       if (!resp.ok || !data.vault) throw new Error(errorText(data, 'Could not load vault.'));
       syncVaultFields(data.vault);
       setStwMissions(data.stwMissions || []);
+      if (data.shopSchedule) setShopSchedule(data.shopSchedule);
+      if (Array.isArray(data.shopPool)) setShopPool(data.shopPool);
     } catch (err) {
       report('error', err instanceof Error ? err.message : 'Could not load vault.');
     }
@@ -491,6 +575,8 @@ export default function App() {
       const next = data['vault'] as VaultState | undefined;
       if (next) syncVaultFields(next);
       else void loadVault();
+      const schedule = data['shopSchedule'] as ShopSchedule | undefined;
+      if (schedule) setShopSchedule(schedule);
       return fallback;
     },
     [loadVault, syncVaultFields],
@@ -601,6 +687,141 @@ export default function App() {
     : auth?.oauthConfigured
       ? 'Not connected'
       : 'OAuth is not configured on the portal';
+
+  const MAX_CUSTOM_SHOP_OFFERS = 12;
+  const shopPoolFilterOptions = useMemo(() => {
+    const sections = shopPool.map((offer) => offer.section).filter((value, index, list) => list.indexOf(value) === index);
+    return ['All', ...sections];
+  }, [shopPool]);
+  const filteredShopPool = useMemo(
+    () => shopPool.filter((offer) => shopPoolFilter === 'All' || offer.section === shopPoolFilter),
+    [shopPool, shopPoolFilter],
+  );
+  const shopBuilderCount = selectedPool.length + customItems.length;
+  const shopRotationHour = shopSchedule?.rotationHourLocal ?? 20;
+  const shopInCustomMode = shopSchedule?.mode === 'custom' || vault?.shopMode === 'custom';
+
+  const togglePoolOffer = (slug: string) => {
+    if (selectedPool.includes(slug)) {
+      setSelectedPool(selectedPool.filter((item) => item !== slug));
+      return;
+    }
+    if (shopBuilderCount >= MAX_CUSTOM_SHOP_OFFERS) {
+      report('error', `A custom shop can have up to ${MAX_CUSTOM_SHOP_OFFERS} offers.`);
+      return;
+    }
+    setSelectedPool([...selectedPool, slug]);
+  };
+
+  const addCustomShopItem = () => {
+    const templateId = customTemplateId.trim();
+    if (!templateId) {
+      report('error', 'Enter an item template ID, for example AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider.');
+      return;
+    }
+    if (!/^[A-Za-z0-9_]+:[A-Za-z0-9_.-]+$/.test(templateId)) {
+      report('error', 'Template ID must use the format Prefix:ItemId with no spaces.');
+      return;
+    }
+    if (shopBuilderCount >= MAX_CUSTOM_SHOP_OFFERS) {
+      report('error', `A custom shop can have up to ${MAX_CUSTOM_SHOP_OFFERS} offers.`);
+      return;
+    }
+    const duplicatePool = selectedPool.some(
+      (slug) => shopPool.find((offer) => offer.slug === slug)?.templateId.toLowerCase() === templateId.toLowerCase(),
+    );
+    if (duplicatePool || customItems.some((item) => item.templateId.toLowerCase() === templateId.toLowerCase())) {
+      report('error', 'That item is already in this custom shop.');
+      return;
+    }
+    const parsedPrice = Number(customPrice);
+    const priceVbucks = Number.isFinite(parsedPrice) ? Math.max(0, Math.min(1_000_000, Math.trunc(parsedPrice))) : 0;
+    setCustomItems([
+      ...customItems,
+      {
+        templateId,
+        ...(customTitle.trim() ? { title: customTitle.trim().slice(0, 60) } : {}),
+        section: customSection,
+        priceVbucks,
+      },
+    ]);
+    setCustomTemplateId('');
+    setCustomTitle('');
+    setCustomPrice('0');
+    report('ok', 'Custom item added to the draft.');
+  };
+
+  const loadCurrentShopIntoBuilder = () => {
+    const offers = vault?.shopOffers || [];
+    if (offers.length === 0) {
+      report('error', 'There are no current shop offers to load.');
+      return;
+    }
+    const slugs: string[] = [];
+    const drafts: CustomShopDraft[] = [];
+    const seen = new Set<string>();
+    for (const offer of offers.slice(0, MAX_CUSTOM_SHOP_OFFERS)) {
+      const key = offer.templateId.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pool = shopPool.find((item) => item.templateId.toLowerCase() === key);
+      const exactPoolOffer = pool &&
+        pool.title === offer.title &&
+        pool.description === offer.description &&
+        pool.section === offer.section &&
+        pool.priceVbucks === offer.priceVbucks;
+      if (exactPoolOffer && pool) {
+        slugs.push(pool.slug);
+      } else {
+        drafts.push({
+          templateId: offer.templateId,
+          title: offer.title,
+          description: offer.description,
+          section: offer.section,
+          priceVbucks: offer.priceVbucks,
+        });
+      }
+    }
+    setSelectedPool(slugs);
+    setCustomItems(drafts);
+    setCustomShopName(vault?.shopCustomName || '');
+    setShowShopBuilder(true);
+  };
+
+  const clearShopBuilder = () => {
+    setCustomShopName('');
+    setSelectedPool([]);
+    setCustomItems([]);
+    setCustomTemplateId('');
+    setCustomTitle('');
+    setCustomPrice('0');
+  };
+
+  const saveCustomShop = () => {
+    void runAction('save-custom', async () => {
+      const templateIds = selectedPool
+        .map((slug) => shopPool.find((offer) => offer.slug === slug)?.templateId)
+        .filter((value): value is string => Boolean(value));
+      const total = templateIds.length + customItems.length;
+      if (total === 0) throw new Error('Pick at least one pool offer or add a custom item.');
+      if (total > MAX_CUSTOM_SHOP_OFFERS) throw new Error(`A custom shop can have up to ${MAX_CUSTOM_SHOP_OFFERS} offers.`);
+      const payload: Record<string, unknown> = { name: customShopName.trim() || 'Custom Shop' };
+      if (templateIds.length > 0) payload['templateIds'] = templateIds;
+      if (customItems.length > 0) {
+        payload['customItems'] = customItems.map((item) => ({
+          templateId: item.templateId,
+          ...(item.title ? { title: item.title } : {}),
+          ...(item.description ? { description: item.description } : {}),
+          section: item.section,
+          priceVbucks: item.priceVbucks,
+        }));
+      }
+      const data = await postJson('/api/vault/shop/custom', payload, 'Could not save custom shop.');
+      const message = applyVaultResponse(data, `Custom shop "${customShopName.trim() || 'Custom Shop'}" is now live.${backendSyncNote(data)}`);
+      setShowShopBuilder(false);
+      return message;
+    });
+  };
 
   return (
     <div className="pr-app">
@@ -724,7 +945,7 @@ export default function App() {
                     <ArrowRight size={16} />
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('shop')}>
-                    <span><strong>3. Rotate the local item shop</strong><small>Refresh offers and buy with offline V-Bucks.</small></span>
+                    <span><strong>3. Check the local item shop</strong><small>New PNG shop every day at 8 PM, manual rotates, and custom shops.</small></span>
                     <ArrowRight size={16} />
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('console')}>
@@ -745,9 +966,10 @@ export default function App() {
               <article className="pr-card">
                 <div className="pr-card-head">
                   <h2>What is new</h2>
-                  <span className="pr-badge is-good">Launcher + bridge</span>
+                  <span className="pr-badge is-good">Shop + bridge</span>
                 </div>
                 <ul className="pr-steps" style={{ marginBottom: 0 }}>
+                  <li><strong>Item shop:</strong> PNG tiles for every offer, a new automatic shop every day at 8 PM local time, manual rotates, and custom shops from the pool or any item template ID.</li>
                   <li><strong>New launcher:</strong> Start Here checklist, Console tab, pre-launch auto-update scan, one-click session, and the Locker, ShopAI, Backport, Shield, and Account tools.</li>
                   <li><strong>Console command bridge:</strong> queue a command here or in the launcher. The game hook polls the backend and calls the game server inside the running game.</li>
                   <li><strong>New website:</strong> a short guide for the launcher, things to do, sandbox commands, console bridge examples, setup, and limits.</li>
@@ -775,7 +997,7 @@ export default function App() {
                     <ArrowRight size={16} />
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('shop')}>
-                    <span><strong>Open item shop</strong><small>Rotate and buy local offers.</small></span>
+                    <span><strong>Open item shop</strong><small>PNG offers, 8 PM rotation, and custom shops.</small></span>
                     <ArrowRight size={16} />
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('console')}>
@@ -1154,10 +1376,20 @@ export default function App() {
             <div className="pr-section-head">
               <div>
                 <h1>Offline item shop</h1>
-                <p>Local 24-hour rotation. Purchases use your offline V-Bucks balance.</p>
+                <p>
+                  The automatic shop is different every day and changes at {formatRotationHour(shopRotationHour)} local time.
+                  The same time slot always gives the same shop. Manual rotates and custom shops override it.
+                </p>
               </div>
               <div className="pr-inline-actions">
                 <span className="pr-muted">Balance: {vault?.vbucks.toLocaleString() ?? '—'} V-Bucks</span>
+                <button
+                  type="button"
+                  className="pr-btn"
+                  onClick={() => setShowShopBuilder((open) => !open)}
+                >
+                  {showShopBuilder ? 'Close builder' : 'Custom shop'}
+                </button>
                 <button
                   type="button"
                   className="pr-btn pr-btn-primary"
@@ -1165,18 +1397,227 @@ export default function App() {
                   onClick={() =>
                     void runAction('rotate', async () => {
                       const data = await postJson('/api/vault/shop/rotate', {}, 'Could not rotate shop.');
-                      return applyVaultResponse(data, 'Shop rotated.');
+                      return applyVaultResponse(data, `Shop rotated. New automatic shop generated.${backendSyncNote(data)}`);
                     })
                   }
                 >
-                  <RefreshCw size={15} /> Rotate shop
+                  <RefreshCw size={15} /> Rotate now
                 </button>
               </div>
             </div>
 
+            <article className="pr-card pr-shop-status">
+              <div className="pr-shop-status-main">
+                <span className={`pr-badge ${shopInCustomMode ? 'is-warn' : 'is-good'}`}>
+                  {shopInCustomMode ? 'Custom shop' : 'Automatic rotation'}
+                </span>
+                <div>
+                  <h2>
+                    {shopInCustomMode
+                      ? `Custom shop: ${shopSchedule?.customName || vault?.shopCustomName || 'Custom Shop'}`
+                      : `Changes every day at ${formatRotationHour(shopRotationHour)}`}
+                  </h2>
+                  <p className="pr-muted">
+                    {shopInCustomMode
+                      ? 'Automatic rotation is paused while your custom shop is active. It stays live until you return to automatic.'
+                      : `Shop slot ${shopSchedule?.slotKey || vault?.shopSlotKey || 'today'} · same slot = same shop · ${shopSchedule?.poolSize || shopPool.length} pool offers.`}
+                  </p>
+                </div>
+              </div>
+              <div className="pr-shop-status-meta">
+                <div className="pr-mini-stat">
+                  <span>Next automatic rotation</span>
+                  <strong>{shopSchedule?.nextRotationLabel || formatShopMoment(shopSchedule?.nextRotationAt)}</strong>
+                </div>
+                <div className="pr-mini-stat">
+                  <span>Rotation ID</span>
+                  <strong>{shopSchedule?.rotationId || vault?.shopRotationId || '—'}</strong>
+                </div>
+                <div className="pr-mini-stat">
+                  <span>Shop time</span>
+                  <strong>{formatRotationHour(shopRotationHour)} local</strong>
+                </div>
+              </div>
+            </article>
+
+            {showShopBuilder ? (
+              <article className="pr-card pr-shop-builder">
+                <div className="pr-card-head pr-card-head-wrap">
+                  <div>
+                    <h2>Custom shop builder</h2>
+                    <p className="pr-muted">Pick offers from the PNG pool or add any item template. Up to {MAX_CUSTOM_SHOP_OFFERS} offers.</p>
+                  </div>
+                  <span className="pr-badge">{shopBuilderCount} / {MAX_CUSTOM_SHOP_OFFERS} selected</span>
+                </div>
+
+                <div className="pr-form-row">
+                  <label>
+                    Shop name
+                    <input
+                      value={customShopName}
+                      onChange={(event) => setCustomShopName(event.target.value)}
+                      placeholder="My custom shop"
+                      maxLength={60}
+                    />
+                  </label>
+                  <button type="button" className="pr-btn" onClick={loadCurrentShopIntoBuilder}>
+                    Use current shop
+                  </button>
+                  <button type="button" className="pr-btn pr-btn-ghost" onClick={clearShopBuilder}>
+                    Clear
+                  </button>
+                </div>
+
+                <div className="pr-shop-builder-block">
+                  <div className="pr-card-head pr-card-head-wrap">
+                    <h3 className="pr-subhead">Pool offers (PNG tiles)</h3>
+                    <div className="pr-segmented">
+                      {shopPoolFilterOptions.map((section) => (
+                        <button
+                          type="button"
+                          key={section}
+                          className={shopPoolFilter === section ? 'is-active' : ''}
+                          onClick={() => setShopPoolFilter(section)}
+                        >
+                          {section}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="pr-shop-pool">
+                    {filteredShopPool.map((offer) => {
+                      const active = selectedPool.includes(offer.slug);
+                      return (
+                        <button
+                          type="button"
+                          key={offer.slug}
+                          className={`pr-shop-pool-item${active ? ' is-selected' : ''}`}
+                          aria-pressed={active}
+                          title={offer.title}
+                          onClick={() => togglePoolOffer(offer.slug)}
+                        >
+                          <img src={offer.imageUrl} alt="" width={640} height={360} loading="lazy" />
+                          <span className="pr-shop-pool-check">{active ? <Check size={13} /> : null}</span>
+                          <span className="pr-shop-pool-meta">
+                            <strong>{offer.title}</strong>
+                            <small>{offer.section} · {offer.priceVbucks.toLocaleString()} V-Bucks</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pr-shop-builder-block">
+                  <h3 className="pr-subhead">Add any item template</h3>
+                  <div className="pr-form-row pr-shop-custom-row">
+                    <label>
+                      Template ID
+                      <input
+                        value={customTemplateId}
+                        onChange={(event) => setCustomTemplateId(event.target.value)}
+                        placeholder="AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider"
+                        maxLength={180}
+                      />
+                    </label>
+                    <label>
+                      Title (optional)
+                      <input
+                        value={customTitle}
+                        onChange={(event) => setCustomTitle(event.target.value)}
+                        placeholder="Auto from template ID"
+                        maxLength={60}
+                      />
+                    </label>
+                    <label>
+                      Section
+                      <select value={customSection} onChange={(event) => setCustomSection(event.target.value)}>
+                        <option value="Featured">Featured</option>
+                        <option value="Daily">Daily</option>
+                        <option value="Curated Bundles">Curated Bundles</option>
+                      </select>
+                    </label>
+                    <label>
+                      Price (V-Bucks)
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        value={customPrice}
+                        onChange={(event) => setCustomPrice(event.target.value)}
+                      />
+                    </label>
+                    <button type="button" className="pr-btn" onClick={addCustomShopItem}>
+                      Add item
+                    </button>
+                  </div>
+                  <p className="pr-hint">Custom items get a generated PNG tile with the title, section, rarity, category and price.</p>
+                  {customItems.length > 0 ? (
+                    <div className="pr-shop-custom-list">
+                      {customItems.map((item, index) => (
+                        <span className="pr-shop-chip" key={`${item.templateId}-${index}`}>
+                          <span>
+                            <strong>{item.title || item.templateId}</strong>
+                            <small>{item.section} · {item.priceVbucks.toLocaleString()} V-Bucks</small>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.title || item.templateId}`}
+                            onClick={() => setCustomItems(customItems.filter((_, itemIndex) => itemIndex !== index))}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="pr-shop-builder-foot">
+                  <span className="pr-muted">
+                    {shopInCustomMode
+                      ? 'Saving replaces the current custom shop.'
+                      : 'Saving pauses the automatic rotation until you return to automatic.'}
+                  </span>
+                  <div className="pr-inline-actions">
+                    <button
+                      type="button"
+                      className="pr-btn"
+                      disabled={busy === 'auto'}
+                      onClick={() =>
+                        void runAction('auto', async () => {
+                          const data = await postJson('/api/vault/shop/auto', {}, 'Could not restore the automatic shop.');
+                          setShowShopBuilder(false);
+                          return applyVaultResponse(data, `Back to automatic rotation.${backendSyncNote(data)}`);
+                        })
+                      }
+                    >
+                      Return to automatic
+                    </button>
+                    <button
+                      type="button"
+                      className="pr-btn pr-btn-primary"
+                      disabled={busy === 'save-custom' || shopBuilderCount === 0}
+                      onClick={saveCustomShop}
+                    >
+                      Save custom shop
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ) : null}
+
             <div className="pr-grid pr-grid-3">
               {(vault?.shopOffers || []).map((offer) => (
-                <article className="pr-card" key={offer.offerId}>
+                <article className="pr-card pr-shop-card" key={offer.offerId}>
+                  <img
+                    className="pr-shop-image"
+                    src={offer.imageUrl || `/api/shop/tile.png?title=${encodeURIComponent(offer.title)}&section=${encodeURIComponent(offer.section)}&rarity=${encodeURIComponent(offer.rarity)}&category=${encodeURIComponent(offer.category)}&price=${offer.priceVbucks}`}
+                    alt={offer.title}
+                    width={640}
+                    height={360}
+                    loading="lazy"
+                  />
                   <div className="pr-card-head">
                     <span className="pr-badge">{offer.section}</span>
                     <span className="pr-price">{offer.priceVbucks.toLocaleString()} V-Bucks</span>
@@ -1203,7 +1644,7 @@ export default function App() {
                 </article>
               ))}
               {vault && vault.shopOffers.length === 0 ? (
-                <p className="pr-empty">No shop offers. Press Rotate shop to generate a rotation.</p>
+                <p className="pr-empty">No shop offers. Press Rotate now or save a custom shop.</p>
               ) : null}
             </div>
 
