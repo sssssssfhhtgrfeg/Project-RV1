@@ -825,21 +825,32 @@ pub async fn admin_discord_lookup(
     } else {
         None
     };
-    let Some(link) = link else {
-        return api_error(
-            StatusCode::NOT_FOUND,
-            "No linked account. Use /link <accountId> first.",
-        )
-        .into_response();
+    // Account-ID lookup also works for accounts without a Discord link, so the
+    // admin player panel can inspect any local account.
+    let account_id = match (&link, query.account_id.as_deref().map(str::trim)) {
+        (Some(link), _) => link.account_id.clone(),
+        (None, Some(account_id)) if !account_id.is_empty() => account_id.to_string(),
+        (None, _) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "No linked account. Use /link <accountId> first.",
+            )
+            .into_response();
+        }
     };
-    let vault = match state.store.get_account(&link.account_id) {
+    let vault = match state.store.get_account(&account_id) {
         Ok(Some(v)) => v,
         Ok(None) => {
-            return api_error(StatusCode::NOT_FOUND, "Linked account vault was not found.")
+            return api_error(StatusCode::NOT_FOUND, "Account vault was not found.")
                 .into_response();
         }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
+    let role = link
+        .as_ref()
+        .map(|link| link.role.clone())
+        .unwrap_or_else(|| "player".to_string());
+    let is_bot_owner = link.as_ref().map(|link| link.is_bot_owner).unwrap_or(false);
     let packs: Vec<Value> = vault
         .claimed_special_packs
         .iter()
@@ -853,8 +864,8 @@ pub async fn admin_discord_lookup(
                 "accountId": vault.account_id,
                 "displayName": vault.display_name,
                 "display_name": vault.display_name,
-                "role": link.role,
-                "isBotOwner": link.is_bot_owner,
+                "role": role,
+                "isBotOwner": is_bot_owner,
                 "progressionMode": vault.progression_mode,
                 "vbucks": vault.vbucks,
                 "xp": vault.xp,

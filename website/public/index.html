@@ -42,6 +42,7 @@
         <nav class="nav-links" id="nav-links" data-nav-links aria-label="Main">
           <a href="#holiday" data-season-link>🎄 Holiday</a>
           <a href="#features">Features</a>
+          <a href="#locker-studio">Locker Studio</a>
           <a href="#download">Download</a>
           <a href="#platforms">Platforms</a>
           <a href="#ingame">In-game</a>
@@ -703,6 +704,69 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
             </article>
           </div>
           <p class="muted shop-note">Shop PNGs use real fetched Fortnite cosmetic artwork and live in <code>public/shop/</code> and <code>website/public/shop/</code>. Refresh all 24 tiles with <code>node scripts/fetch-shop-pngs.mjs</code> (sources are recorded in <code>public/shop/sources.json</code>).</p>
+        </div>
+      </section>
+
+      <section class="section" id="locker-studio">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Browser locker studio · no game launch</p>
+            <h2>Customize your locker right here</h2>
+            <p class="section-lead">Pick an outfit, back bling, pickaxe, glider, emote, wrap, kicks, and vehicle. Choose a style finish, set your pass level and wins, save presets in this browser, and share a code with friends. Nothing here needs the game or a local backend.</p>
+          </div>
+          <div class="studio-grid">
+            <div class="studio-panel" id="studioControls">
+              <div class="studio-row">
+                <label for="studioName">Locker name</label>
+                <input id="studioName" type="text" maxlength="32" value="My Locker" autocomplete="off">
+              </div>
+              <div class="studio-row-2">
+                <div><label for="studioOutfit">Outfit</label><select id="studioOutfit"></select></div>
+                <div><label for="studioBackpack">Back Bling</label><select id="studioBackpack"></select></div>
+                <div><label for="studioPickaxe">Pickaxe</label><select id="studioPickaxe"></select></div>
+                <div><label for="studioGlider">Glider</label><select id="studioGlider"></select></div>
+                <div><label for="studioEmote">Emote</label><select id="studioEmote"></select></div>
+                <div><label for="studioWrap">Wrap</label><select id="studioWrap"></select></div>
+                <div><label for="studioKicks">Kicks</label><select id="studioKicks"></select></div>
+                <div><label for="studioVehicle">Vehicle</label><select id="studioVehicle"></select></div>
+              </div>
+              <div class="studio-row-3">
+                <div><label for="studioStyle">Style finish</label><select id="studioStyle"><option value="default">Default</option><option value="gold">Gold</option><option value="shadow">Shadow</option><option value="ice">Ice</option><option value="neon">Neon</option><option value="ember">Ember</option></select></div>
+                <div><label for="studioLevel">Pass level</label><input id="studioLevel" type="number" min="1" max="1000" value="100"></div>
+                <div><label for="studioWins">Wins</label><input id="studioWins" type="number" min="0" value="12"></div>
+              </div>
+              <div class="studio-actions">
+                <button type="button" class="copy-btn studio-btn" id="btnStudioRandom">Randomize</button>
+                <button type="button" class="copy-btn studio-btn" id="btnStudioReset">Reset</button>
+                <button type="button" class="copy-btn studio-btn" id="btnStudioCopy">Copy share code</button>
+                <button type="button" class="copy-btn studio-btn" id="btnStudioImport">Import code</button>
+              </div>
+              <div class="studio-row">
+                <label for="studioShare">Share code</label>
+                <input id="studioShare" type="text" spellcheck="false" placeholder="Paste a share code here, then press Import code" autocomplete="off">
+              </div>
+              <p class="studio-status" id="studioStatus" role="status">Changes save to this browser automatically.</p>
+            </div>
+            <div class="studio-side">
+              <article class="studio-preview" id="studioPreview" data-outfit="0" data-style="default">
+                <span class="studio-preview-tag">LOCKER PREVIEW</span>
+                <div class="studio-avatar" id="studioAvatar">RR</div>
+                <h3 id="studioPreviewName">Renegade Raider</h3>
+                <p id="studioPreviewMeta">Level 100 · 12 wins</p>
+                <div class="studio-chip-list" id="studioChips"></div>
+              </article>
+              <article class="studio-panel studio-presets">
+                <label for="studioPresets">Saved presets in this browser</label>
+                <div class="studio-row-inline">
+                  <select id="studioPresets"><option value="">— No saved presets —</option></select>
+                  <button type="button" class="copy-btn studio-btn" id="btnStudioSave">Save</button>
+                  <button type="button" class="copy-btn studio-btn" id="btnStudioLoad">Load</button>
+                  <button type="button" class="copy-btn studio-btn" id="btnStudioDelete">Delete</button>
+                </div>
+                <p class="studio-status">Presets stay private in this browser. Use a share code to send a locker to a friend.</p>
+              </article>
+            </div>
+          </div>
         </div>
       </section>
 

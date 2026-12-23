@@ -12,14 +12,34 @@ import {
   type LockerItem,
   type PortalVaultState,
 } from './vaultStore.ts';
-import { IS_MULTIPLAYER, PROJECT_EDITION } from './edition.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { IS_MULTIPLAYER, PROJECT_EDITION, dataPath } from './edition.ts';
 
 export function rustApiBase(): string {
   return (process.env['PROJECTR_RUST_API_URL'] || 'http://127.0.0.1:3551').replace(/\/+$/, '');
 }
 
+function localAdminTokenFromStore(): string {
+  try {
+    const db = new DatabaseSync(dataPath('project_r.sqlite'), { readOnly: true });
+    try {
+      const row = db
+        .prepare(
+          "SELECT value FROM registry_kv WHERE table_name = 'runtime_meta' AND key = 'admin_token' LIMIT 1",
+        )
+        .get() as { value?: unknown } | undefined;
+      return typeof row?.value === 'string' ? row.value.trim() : '';
+    } finally {
+      db.close();
+    }
+  } catch {
+    return '';
+  }
+}
+
 export function rustAdminToken(): string {
-  return (process.env['PROJECTR_ADMIN_API_KEY'] || process.env['PROJECTR_ADMIN_TOKEN'] || '').trim();
+  const envToken = (process.env['PROJECTR_ADMIN_API_KEY'] || process.env['PROJECTR_ADMIN_TOKEN'] || '').trim();
+  return envToken || localAdminTokenFromStore();
 }
 
 export class RustUnavailableError extends Error {

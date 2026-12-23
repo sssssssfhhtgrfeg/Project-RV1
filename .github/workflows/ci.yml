@@ -86,6 +86,20 @@ jobs:
           print('doctor OK:', d['passes'], 'passed,', d['warnings'], 'warnings')
           PY
 
+      - name: Run C++ reflection probe host tests
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror \
+            -DPROJECTR_SYNTAX_CHECK -DPROJECTR_PROBE_SELF_TEST \
+            -Iproject-r-gameserver/tests/windows_stub -Iproject-r-gameserver \
+            project-r-gameserver/tests/reflection_probe_test.cpp \
+            project-r-gameserver/ue_reflection.cpp \
+            -o /tmp/reflection_probe_test
+          /tmp/reflection_probe_test
+          g++ -std=c++20 -Wall -Wextra -Werror -Iproject-r-gameserver \
+            project-r-gameserver/tests/display_name_roster_test.cpp \
+            -o /tmp/display_name_roster_test
+          /tmp/display_name_roster_test
+
       - name: Check shell scripts and Python patch tools
         run: |
           bash -n build_release.sh build_multiplayer.sh installers/install-projectr.sh installers/setup-remote-backend.sh installers/setup-multiplayer-server.sh packaging/multiplayer/Launch-ProjectR-Multiplayer.sh tools/ps-payload/build_payload.sh installers/sign-macos-bundle.sh && node --check scripts/build-sprite-pack.mjs
@@ -124,9 +138,9 @@ jobs:
           OBJDUMP="$(command -v x86_64-w64-mingw32-objdump || command -v objdump)"
           EXPORTS=$("$OBJDUMP" -p "$OUT/ProjectR_GS.dll" | grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u)
           COUNT=$(printf '%s\n' "$EXPORTS" | grep -c .)
-          echo "ProjectR_GS_* exports: $COUNT (expected 25)"
-          if [ "$COUNT" -ne 25 ]; then
-            echo "::error::Expected 25 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
+          echo "ProjectR_GS_* exports: $COUNT (expected 28)"
+          if [ "$COUNT" -ne 28 ]; then
+            echo "::error::Expected 28 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
             exit 1
           fi
-          echo "Windows cross-compile OK: DLL + E2E exe linked, 25 exports."
+          echo "Windows cross-compile OK: DLL + E2E exe linked, 28 exports."

@@ -90,7 +90,14 @@ impl ShieldRuntime {
 
         let admin_token = std::env::var("PROJECTR_ADMIN_TOKEN")
             .ok()
-            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                std::env::var("PROJECTR_ADMIN_API_KEY")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
             .or_else(|| {
                 registry
                     .kv_get(KvTable::RuntimeMeta, "admin_token")
@@ -100,10 +107,12 @@ impl ShieldRuntime {
             })
             .unwrap_or_else(|| {
                 let token = format!("pr_admin_{}", Uuid::new_v4().simple());
-                let _ = registry.kv_put(KvTable::RuntimeMeta, "admin_token", &token);
                 tracing::info!("[ProjectR-Backend] Generated admin dashboard token: {token}");
                 token
             });
+        // Keep one permanent admin key in the shared SQLite store so the Node
+        // portal and admin site use the same key after restarts.
+        let _ = registry.kv_put(KvTable::RuntimeMeta, "admin_token", &admin_token);
 
         // Export the resolved secret to child processes (headless game servers)
         // so they validate the same session tokens. A host-provided env value is
