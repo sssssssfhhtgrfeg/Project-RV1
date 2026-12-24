@@ -184,12 +184,7 @@ pub fn saved_dir_suffix_for_version(version: &str) -> String {
 /// released patch of that season (OT1–Cert, Ch1S1–Ch7MS1, InfiniteS1) so every
 /// weapon, style, live-event asset and released cosmetic is available.
 pub fn supported_season_presets() -> Vec<SeasonPreset> {
-    fn preset(
-        version: &str,
-        season_num: u32,
-        label: &str,
-        engine_label: &str,
-    ) -> SeasonPreset {
+    fn preset(version: &str, season_num: u32, label: &str, engine_label: &str) -> SeasonPreset {
         let (major, _) = parse_major_minor(version);
         let playlist = if major <= 1 {
             "Playlist_Campaign_TwinePeaks"
@@ -209,15 +204,30 @@ pub fn supported_season_presets() -> Vec<SeasonPreset> {
     }
     vec![
         preset("44.10", 44, "Fortnite Infinite Season 1", "UE 5.6"),
-        preset("43.11", 43, "Chapter 7 Mini Season 1 (Treasure Hunters)", "UE 5.6"),
+        preset(
+            "43.11",
+            43,
+            "Chapter 7 Mini Season 1 (Treasure Hunters)",
+            "UE 5.6",
+        ),
         preset("42.40", 42, "Chapter 7 Season 4 (Override)", "UE 5.6"),
         preset("41.30", 41, "Chapter 7 Season 3 (Runners)", "UE 5.6"),
         preset("40.41", 40, "Chapter 7 Season 2 (Showdown)", "UE 5.6"),
         preset("39.51", 39, "Chapter 7 Season 1 (Pacific Break)", "UE 5.6"),
-        preset("38.11", 38, "Chapter 6 Mini Season 2 (The Simpsons)", "UE 5.5"),
+        preset(
+            "38.11",
+            38,
+            "Chapter 6 Mini Season 2 (The Simpsons)",
+            "UE 5.5",
+        ),
         preset("37.50", 37, "Chapter 6 Season 4", "UE 5.5"),
         preset("36.30", 36, "Chapter 6 Season 3", "UE 5.5"),
-        preset("35.20", 35, "Chapter 6 Mini Season 1 (Galactic Battle)", "UE 5.5"),
+        preset(
+            "35.20",
+            35,
+            "Chapter 6 Mini Season 1 (Galactic Battle)",
+            "UE 5.5",
+        ),
         preset("34.40", 34, "Chapter 6 Season 2", "UE 5.5"),
         preset("33.30", 33, "Chapter 6 Season 1", "UE 5.5"),
         preset("32.11", 32, "Chapter 5 Remix", "UE 5.4"),
@@ -755,9 +765,7 @@ impl StorageSection {
         }
         if canonical_default {
             match mode {
-                StorageMode::OfflineLocal => {
-                    std::path::PathBuf::from(default_offline_db_path())
-                }
+                StorageMode::OfflineLocal => std::path::PathBuf::from(default_offline_db_path()),
                 StorageMode::OnlineMultiplayer => {
                     std::path::PathBuf::from(default_online_db_path())
                 }
@@ -2160,7 +2168,13 @@ pub struct MatchRewardRequest {
     pub msk_mythic_cache: bool,
     /// AI/bot participants are blocked at both C++ and Rust from leaderboards
     /// and rewards.
-    #[serde(default, alias = "is_bot", alias = "isBot", alias = "bIsBot", alias = "b_is_bot")]
+    #[serde(
+        default,
+        alias = "is_bot",
+        alias = "isBot",
+        alias = "bIsBot",
+        alias = "b_is_bot"
+    )]
     pub is_bot: bool,
 }
 

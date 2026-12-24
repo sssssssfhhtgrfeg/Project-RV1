@@ -219,7 +219,11 @@ pub fn exclusive_pool(db: &DbPool) -> Vec<ExclusiveBundle> {
             source: HARDWARE_PROMO_SOURCE.to_string(),
             category: "HardwarePromo".to_string(),
             chapter: 1,
-            template_ids: promo.template_ids.iter().map(|t| (*t).to_string()).collect(),
+            template_ids: promo
+                .template_ids
+                .iter()
+                .map(|t| (*t).to_string())
+                .collect(),
             aliases: promo.aliases.iter().map(|a| (*a).to_string()).collect(),
             shop_sellable: true,
         });
@@ -236,7 +240,10 @@ pub fn exclusive_pool(db: &DbPool) -> Vec<ExclusiveBundle> {
             BUNDLE_KIND_CUP_EXCLUSIVE,
         ] {
             if let Some(bundle) = cosmetics_sync::primary_bundle_for_chapter(chapter, kind) {
-                if out.iter().any(|existing| existing.bundle_id == bundle.bundle_id) {
+                if out
+                    .iter()
+                    .any(|existing| existing.bundle_id == bundle.bundle_id)
+                {
                     continue;
                 }
                 out.push(ExclusiveBundle {
@@ -404,9 +411,7 @@ pub fn get_cup(db: &DbPool, cup_id: &str) -> Result<CupRecord, String> {
 fn load_cup_by_month(db: &DbPool, year: i32, month: u32) -> Result<Option<CupRecord>, String> {
     db.with_read(|conn| {
         conn.query_row(
-            &format!(
-                "SELECT {CUP_COLUMNS} FROM tournament_cups WHERE year = ?1 AND month = ?2"
-            ),
+            &format!("SELECT {CUP_COLUMNS} FROM tournament_cups WHERE year = ?1 AND month = ?2"),
             params![year, month],
             row_to_cup,
         )
@@ -694,7 +699,9 @@ pub fn submit_cup_match(
     })?;
     let rank = cup_rank_for(db, cup_id, &account_id)?;
     let qualified = new_points >= cup.min_points
-        || rank.map(|r| r <= cup.top_finishers as usize).unwrap_or(false);
+        || rank
+            .map(|r| r <= cup.top_finishers as usize)
+            .unwrap_or(false);
     db.with_tx(|tx| {
         tx.execute(
             "UPDATE tournament_runs SET qualified = ?3 WHERE cup_id = ?1 AND account_id = ?2",
@@ -978,8 +985,7 @@ fn load_cup_winners(
         let run = board
             .iter()
             .find(|r| r.account_id.eq_ignore_ascii_case(&account_id));
-        let template_ids: Vec<String> =
-            serde_json::from_str(&templates_raw).unwrap_or_default();
+        let template_ids: Vec<String> = serde_json::from_str(&templates_raw).unwrap_or_default();
         let rank = run.and_then(|r| r.rank).unwrap_or(usize::MAX);
         winners.push(CupWinner {
             account_id: account_id.clone(),
@@ -1067,11 +1073,7 @@ pub fn partial_ownership_price(
 
 /// Shop offers for concluded Cups whose 7-day (`604800s`) lockout has passed.
 /// The Axe/Blade of Champions are stripped and never enter the shop.
-pub fn db_cup_shop_entries(
-    db: &DbPool,
-    now: DateTime<Utc>,
-    _build: &str,
-) -> Vec<ShopAiEntry> {
+pub fn db_cup_shop_entries(db: &DbPool, now: DateTime<Utc>, _build: &str) -> Vec<ShopAiEntry> {
     let cups = list_cups(db, 120).unwrap_or_default();
     let pool = exclusive_pool(db);
     let mut entries = Vec::new();
@@ -1241,10 +1243,7 @@ async fn http_current_cup(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn http_get_cup(
-    State(state): State<Arc<AppState>>,
-    Path(cup_id): Path<String>,
-) -> Response {
+async fn http_get_cup(State(state): State<Arc<AppState>>, Path(cup_id): Path<String>) -> Response {
     let now = Utc::now();
     let db = state.store.db();
     let cup = if cup_id.eq_ignore_ascii_case("current") {
@@ -1305,8 +1304,11 @@ async fn http_submit_match(
     let mut submission: CupMatchSubmission = match serde_json::from_value(payload.clone()) {
         Ok(s) => s,
         Err(err) => {
-            return api_error(StatusCode::BAD_REQUEST, format!("Invalid Cup submission: {err}"))
-                .into_response()
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid Cup submission: {err}"),
+            )
+            .into_response()
         }
     };
     if submission.account_id.trim().is_empty() {
@@ -1378,10 +1380,12 @@ async fn http_conclude_cup(
     match conclude_cup(&state.store, &cup.cup_id, now) {
         Ok(outcome) => {
             for winner in &outcome.winners {
-                let _ = state.xmpp_tx.send(crate::xmpp::build_profile_refresh_stanza(
-                    &winner.account_id,
-                    GIFT_BOX_TOURNAMENT_REWARD,
-                ));
+                let _ = state
+                    .xmpp_tx
+                    .send(crate::xmpp::build_profile_refresh_stanza(
+                        &winner.account_id,
+                        GIFT_BOX_TOURNAMENT_REWARD,
+                    ));
             }
             (
                 StatusCode::OK,
@@ -1464,10 +1468,7 @@ async fn http_cup_shop(State(state): State<Arc<AppState>>) -> Response {
 }
 
 /// `POST /api/projectr/cups/quote` — dynamic partial-ownership price quote.
-async fn http_partial_quote(
-    State(state): State<Arc<AppState>>,
-    body: Bytes,
-) -> Response {
+async fn http_partial_quote(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let payload = parse_body(&body);
     let account_id = payload
         .get("accountId")
@@ -1527,14 +1528,17 @@ pub fn router() -> Router<crate::RouterState> {
         .route("/api/projectr/cups/shop", get(http_cup_shop))
         .route("/api/projectr/cups/quote", post(http_partial_quote))
         .route("/api/projectr/cups/:cup_id", get(http_get_cup))
-        .route("/api/projectr/cups/:cup_id/leaderboard", get(http_leaderboard))
-        .route("/api/projectr/cups/:cup_id/match", post(http_submit_match))
-        .route("/api/projectr/cups/:cup_id/conclude", post(http_conclude_cup))
-        .route("/api/projectr/cups/grants/:account_id", get(http_grants))
         .route(
-            "/api/projectr/tournaments/cups",
-            get(http_list_cups),
+            "/api/projectr/cups/:cup_id/leaderboard",
+            get(http_leaderboard),
         )
+        .route("/api/projectr/cups/:cup_id/match", post(http_submit_match))
+        .route(
+            "/api/projectr/cups/:cup_id/conclude",
+            post(http_conclude_cup),
+        )
+        .route("/api/projectr/cups/grants/:account_id", get(http_grants))
+        .route("/api/projectr/tournaments/cups", get(http_list_cups))
         .route("/api/projectr/tournaments/cups/pool", get(http_pool))
 }
 
@@ -1722,7 +1726,9 @@ mod tests {
         assert_eq!(outcome.winners.len(), 1);
 
         // Locked for exactly 7 days.
-        assert!(db_cup_shop_entries(db, concluded + Duration::seconds(604_799), "26.30").is_empty());
+        assert!(
+            db_cup_shop_entries(db, concluded + Duration::seconds(604_799), "26.30").is_empty()
+        );
         let entries = db_cup_shop_entries(db, concluded + Duration::seconds(604_800), "26.30");
         assert_eq!(entries.len(), 1);
         let entry = &entries[0];
@@ -1735,7 +1741,9 @@ mod tests {
             .all(|t| !cosmetics_sync::is_permanent_exclusive_template(t)));
 
         // Partial ownership: owning one item yields a lower price for the rest.
-        let _ = store.get_or_create_account("partial_buyer", "Partial").unwrap();
+        let _ = store
+            .get_or_create_account("partial_buyer", "Partial")
+            .unwrap();
         let full = partial_ownership_price(
             &store.get_account("partial_buyer").unwrap().unwrap(),
             &entry.template_ids,
@@ -1768,5 +1776,4 @@ mod tests {
         assert_eq!(partial.unowned_count, entry.template_ids.len() - 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

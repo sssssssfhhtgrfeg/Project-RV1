@@ -8,13 +8,14 @@ mod backport_scanner;
 mod campaign;
 mod catalog;
 mod companion;
-#[allow(dead_code)]
-mod era_catalog;
 mod console_bridge;
+mod cosmetic_locks;
 mod cosmetics_sync;
 mod creative;
 mod db;
 mod discord_auth;
+#[allow(dead_code)]
+mod era_catalog;
 mod events;
 mod fncs;
 mod fortforge;
@@ -32,10 +33,9 @@ mod registry;
 mod replay_library;
 mod replays;
 mod routes;
-mod cosmetic_locks;
+mod season_timeline;
 mod security;
 mod shield;
-mod season_timeline;
 mod shop;
 mod shop_ai;
 #[allow(dead_code)]
@@ -64,8 +64,8 @@ use project_r_shared::{
     supported_season_presets, AccountVault, AdminLockerCommand, AdminModeToggleRequest,
     AdminSeasonRequest, LauncherRemoteRequest, LauncherRemoteState, LockerV4Loadout,
     LockerV4SlotEntry, MatchRewardRequest, McpItem, McpProfileId, ProjectRConfig,
-    PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus, StorageMode,
-    ShieldTelemetryEvent, TargetDevicePlatform, VariantSelection,
+    PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
+    ShieldTelemetryEvent, StorageMode, TargetDevicePlatform, VariantSelection,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -177,11 +177,7 @@ fn issue_access_token(state: &AppState, account_id: &str) -> Result<(String, i64
     // Offline-issued tokens carry an explicit prefix so the online storage
     // boundary can reject them with 403 OFFLINE_MODE_TOKEN_REJECTED even if a
     // token registry is ever shared.
-    let prefix = match state
-        .config
-        .storage
-        .effective_mode(&state.config.project)
-    {
+    let prefix = match state.config.storage.effective_mode(&state.config.project) {
         project_r_shared::StorageMode::OfflineLocal => timeline::clock::OFFLINE_TOKEN_PREFIX,
         project_r_shared::StorageMode::OnlineMultiplayer => "projectr_token_",
     };
@@ -469,7 +465,9 @@ async fn oauth_token(
 ) -> axum::response::Response {
     // Login build gate: only the single active chapter finale is accepted.
     let requested_build = explicit_client_build(&headers);
-    if let Err(gate) = season_timeline::gate_client_build(state.store.db(), requested_build.as_deref()) {
+    if let Err(gate) =
+        season_timeline::gate_client_build(state.store.db(), requested_build.as_deref())
+    {
         let mut body = gate.json();
         body["liveBuildMessage"] = json!(gate.message);
         return (gate.status, Json(body)).into_response();
@@ -948,10 +946,7 @@ const PROCEDURAL_PENDING_KEY: &str = "procedural_shop_pending_v1";
 const PROCEDURAL_HISTORY_KEY: &str = "shop_rotation_history";
 
 fn effective_storage_mode(state: &AppState) -> project_r_shared::StorageMode {
-    state
-        .config
-        .storage
-        .effective_mode(&state.config.project)
+    state.config.storage.effective_mode(&state.config.project)
 }
 
 fn load_online_override(state: &AppState) -> Option<timeline::eras::EraEntry> {
@@ -990,7 +985,10 @@ async fn storage_mode_token_guard(
         .headers()
         .get("x-projectr-storage-mode")
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim().eq_ignore_ascii_case("offline") || v.trim().eq_ignore_ascii_case("offline_local"))
+        .map(|v| {
+            v.trim().eq_ignore_ascii_case("offline")
+                || v.trim().eq_ignore_ascii_case("offline_local")
+        })
         .unwrap_or(false);
     let token = bearer_token(request.headers());
     let rejected = offline_marker
@@ -1023,7 +1021,10 @@ fn load_procedural_history(state: &AppState) -> shop_engine::ShopRotationHistory
         .unwrap_or_default()
 }
 
-fn save_procedural_history(state: &AppState, history: &shop_engine::ShopRotationHistory) -> Result<(), String> {
+fn save_procedural_history(
+    state: &AppState,
+    history: &shop_engine::ShopRotationHistory,
+) -> Result<(), String> {
     let value = serde_json::to_value(history)
         .map_err(|e| format!("Failed to serialize shop history: {e}"))?;
     state.store.state_put(PROCEDURAL_HISTORY_KEY, &value)
@@ -1134,8 +1135,7 @@ fn procedural_shop_for_client(
 ) -> Result<(shop_engine::ProceduralShop, catalog::ingest::MasterCatalog), String> {
     let active = active_era_for_state(state, now);
     let base = get_or_generate_procedural_shop(state, &active, now)?;
-    let client = timeline::eras::Version::parse(client_version)
-        .unwrap_or(active.final_version);
+    let client = timeline::eras::Version::parse(client_version).unwrap_or(active.final_version);
     let catalog = catalog::ingest::MasterCatalog::load_all(None, None);
     let filtered = shop_engine::filter_shop_for_client(&base, &active, client, &catalog);
     Ok((filtered, catalog))
@@ -1194,7 +1194,13 @@ async fn get_procedural_shop_status(State(state): State<Arc<AppState>>) -> impl 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct TimelineOverrideRequest {
-    #[serde(default, alias = "era_id", alias = "eraId", alias = "active_server_era", alias = "activeServerEra")]
+    #[serde(
+        default,
+        alias = "era_id",
+        alias = "eraId",
+        alias = "active_server_era",
+        alias = "activeServerEra"
+    )]
     era: Option<String>,
     #[serde(default, alias = "build_version")]
     build_version: Option<String>,
@@ -2562,24 +2568,23 @@ async fn mcp_client_command(
             };
             let manifest = manifest_snapshot(&state);
             let build = auto_update::active_build_version(&state);
-            let catalog = if let Some(permanent_offer) =
-                permanent_shop::find_offer(offer_id, &build)
-            {
-                project_r_shared::ShopAiCatalog {
-                    rotation_id: permanent_shop::PERMANENT_SHOP_ID.to_string(),
-                    generated_at: Utc::now(),
-                    expires_at: permanent_shop::permanent_expiration_utc(),
-                    curator_summary: "Permanent 26-section Mega-Shop".to_string(),
-                    featured: vec![permanent_shop::offer_as_shop_ai_entry(&permanent_offer)],
-                    daily: Vec::new(),
-                    curated_bundles: Vec::new(),
-                }
-            } else {
-                match get_or_refresh_shop(&state).await {
-                    Ok(c) => c,
-                    Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
-                }
-            };
+            let catalog =
+                if let Some(permanent_offer) = permanent_shop::find_offer(offer_id, &build) {
+                    project_r_shared::ShopAiCatalog {
+                        rotation_id: permanent_shop::PERMANENT_SHOP_ID.to_string(),
+                        generated_at: Utc::now(),
+                        expires_at: permanent_shop::permanent_expiration_utc(),
+                        curator_summary: "Permanent 26-section Mega-Shop".to_string(),
+                        featured: vec![permanent_shop::offer_as_shop_ai_entry(&permanent_offer)],
+                        daily: Vec::new(),
+                        curated_bundles: Vec::new(),
+                    }
+                } else {
+                    match get_or_refresh_shop(&state).await {
+                        Ok(c) => c,
+                        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+                    }
+                };
             let mut receipt = None;
             let updated = state.store.mutate_account(&account_id, |vault| {
                 catalog::sync_vault_to_build(vault, &build, Some(manifest.as_ref()));
@@ -3215,24 +3220,17 @@ async fn mcp_client_command(
         | "ClaimFounder"
         | "UpgradeFounderPack"
         | "ResetDailyQuests" => {
-            let (campaign_profile, result, notification) = match campaign::apply_mcp_operation(
-                &state,
+            let (campaign_profile, result, notification) =
+                match campaign::apply_mcp_operation(&state, &account_id, &operation, &payload) {
+                    Ok(outcome) => outcome,
+                    Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+                };
+            let mcp_profile = campaign::profile_to_mcp_json(&state, &account_id, &campaign_profile);
+            let rvn = mcp_profile.get("rvn").and_then(Value::as_u64).unwrap_or(1);
+            let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
                 &account_id,
-                &operation,
-                &payload,
-            ) {
-                Ok(outcome) => outcome,
-                Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
-            };
-            let mcp_profile =
-                campaign::profile_to_mcp_json(&state, &account_id, &campaign_profile);
-            let rvn = mcp_profile
-                .get("rvn")
-                .and_then(Value::as_u64)
-                .unwrap_or(1);
-            let _ = state
-                .xmpp_tx
-                .send(xmpp::build_profile_refresh_stanza(&account_id, &notification));
+                &notification,
+            ));
             let body = json!({
                 "profileRevision": rvn,
                 "profileId": "campaign",
@@ -3631,7 +3629,9 @@ async fn match_reward(
                 ) {
                     Ok(rewards) => campaign_rewards = Some(rewards),
                     Err(err) => {
-                        tracing::warn!("STW campaign progression update failed for {account_id}: {err}");
+                        tracing::warn!(
+                            "STW campaign progression update failed for {account_id}: {err}"
+                        );
                     }
                 }
             }
@@ -4116,11 +4116,8 @@ async fn admin_set_season(
                     .unwrap_or(false)
             })
             .unwrap_or(false);
-        let _ = season_timeline::set_optional_toggle(
-            state.store.db(),
-            optional,
-            Some(&finale.code),
-        );
+        let _ =
+            season_timeline::set_optional_toggle(state.store.db(), optional, Some(&finale.code));
         if finale.code == "CH7+" {
             let active_build = project_r_shared::era::parse_build_version(&req.build_version)
                 .map(|p| p.version_string())
@@ -5041,7 +5038,10 @@ fn extra_routes() -> Router<RouterState> {
         )
         .route("/api/projectr/timeline/status", get(get_timeline_status))
         .route("/api/projectr/timeline", get(get_timeline_status))
-        .route("/api/projectr/shop/engine/status", get(get_procedural_shop_status))
+        .route(
+            "/api/projectr/shop/engine/status",
+            get(get_procedural_shop_status),
+        )
         .route(
             "/api/projectr/shop/rotation/status",
             get(shop::get_rotation_status),
@@ -5061,9 +5061,18 @@ fn extra_routes() -> Router<RouterState> {
             get(replays::get_replay).delete(replays::delete_replay),
         )
         .merge(replay_library::router())
-        .route("/api/projectr/matches/commit", post(matches::http_commit_match))
-        .route("/api/projectr/match/commit", post(matches::http_commit_match))
-        .route("/api/projectr/commit_match", post(matches::http_commit_match))
+        .route(
+            "/api/projectr/matches/commit",
+            post(matches::http_commit_match),
+        )
+        .route(
+            "/api/projectr/match/commit",
+            post(matches::http_commit_match),
+        )
+        .route(
+            "/api/projectr/commit_match",
+            post(matches::http_commit_match),
+        )
         .merge(fncs::router())
         .merge(arena::router())
         .merge(season_timeline::router())
@@ -5810,9 +5819,12 @@ mod tests {
         let table = crate::cosmetic_locks::CosmeticLockTable::load_from_catalog(StdPath::new(
             "assets/cosmetics/catalog.json",
         ));
-        assert!(!table.is_allowed_for_outfit(claws, "CID_842_Athena_Commando_M_HightowerSquash", true));
+        assert!(!table.is_allowed_for_outfit(
+            claws,
+            "CID_842_Athena_Commando_M_HightowerSquash",
+            true
+        ));
         assert!(table.is_allowed_for_outfit(claws, "CID_408_Athena_Commando_M_Wolverine", true));
         assert!(table.is_allowed_for_outfit(claws, "CID_Any", false));
     }
-
 }

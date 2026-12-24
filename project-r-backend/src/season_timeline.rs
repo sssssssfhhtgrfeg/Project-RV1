@@ -308,10 +308,15 @@ pub fn launch_timestamp() -> Option<DateTime<Utc>> {
 }
 
 pub fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw.trim()).ok().map(|dt| dt.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(raw.trim())
+        .ok()
+        .map(|dt| dt.with_timezone(&Utc))
 }
 
-fn chapter_window(state: &CommunityServerState, now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+fn chapter_window(
+    state: &CommunityServerState,
+    now: DateTime<Utc>,
+) -> (DateTime<Utc>, DateTime<Utc>) {
     let started = parse_timestamp(&state.chapter_started_at).unwrap_or(now);
     let ends = parse_timestamp(&state.chapter_ends_at)
         .unwrap_or_else(|| started + Duration::seconds(CHAPTER_DURATION_SECONDS));
@@ -417,7 +422,8 @@ fn first_weekend_cup(
     chapter_code: &str,
     build_version: &str,
 ) -> InauguralCupSchedule {
-    let first = NaiveDate::from_ymd_opt(year, month, 1).unwrap_or_else(|| chrono::Utc::now().date_naive());
+    let first =
+        NaiveDate::from_ymd_opt(year, month, 1).unwrap_or_else(|| chrono::Utc::now().date_naive());
     let offset = match first.weekday() {
         Weekday::Sat => 0,
         Weekday::Sun => 6,
@@ -447,8 +453,18 @@ fn first_weekend_cup(
 /// Cup ends. Each monthly Cup awards its exclusive bundle in the shop.
 pub fn monthly_cup_schedules_2027() -> Vec<InauguralCupSchedule> {
     let names = [
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     (1..=12u32)
         .map(|month| {
@@ -519,7 +535,11 @@ pub fn status_json(state: &CommunityServerState, client_build: Option<&str>) -> 
     status_json_at(state, client_build, Utc::now())
 }
 
-pub fn status_json_at(state: &CommunityServerState, client_build: Option<&str>, now: DateTime<Utc>) -> Value {
+pub fn status_json_at(
+    state: &CommunityServerState,
+    client_build: Option<&str>,
+    now: DateTime<Utc>,
+) -> Value {
     let finale = active_finale(state);
     let live_build = effective_build_version(state);
     let dll = effective_dll_name(state);
@@ -657,13 +677,10 @@ pub fn set_optional_toggle(
 ) -> Result<CommunityServerState, String> {
     let mut state = load_server_state(db)?;
     if let Some(code) = chapter_code.map(str::trim).filter(|c| !c.is_empty()) {
-        let finale = finale_by_code(code)
-            .ok_or_else(|| format!("Unknown chapter code '{code}'."))?;
+        let finale =
+            finale_by_code(code).ok_or_else(|| format!("Unknown chapter code '{code}'."))?;
         if finale.optional_build_version.is_none() && enabled {
-            return Err(format!(
-                "{} has no optional build toggle.",
-                finale.code
-            ));
+            return Err(format!("{} has no optional build toggle.", finale.code));
         }
         state.active_chapter_code = finale.code.clone();
         state.active_chapter = finale.chapter;
@@ -697,7 +714,9 @@ pub fn set_open_ended_build(db: &DbPool, build: &str) -> Result<CommunityServerS
     let parsed = project_r_shared::era::parse_build_version(build)
         .ok_or_else(|| format!("Invalid build version '{build}'."))?;
     if parsed.ot || parsed.cert || parsed.major == 0 {
-        return Err("CH7+ requires a numeric release build (v43.11, v44.10+, v45.00+).".to_string());
+        return Err(
+            "CH7+ requires a numeric release build (v43.11, v44.10+, v45.00+).".to_string(),
+        );
     }
     let live = if parsed.major == 43 && parsed.minor == 11 {
         "43.11".to_string()
@@ -781,10 +800,7 @@ pub struct AdvanceOutcome {
     pub message: String,
 }
 
-fn load_archived_winners(
-    db: &DbPool,
-    kind: &str,
-) -> Result<Vec<ChampionArchiveEntry>, String> {
+fn load_archived_winners(db: &DbPool, kind: &str) -> Result<Vec<ChampionArchiveEntry>, String> {
     db.with_read(|conn| {
         let mut stmt = conn
             .prepare(
@@ -1069,7 +1085,11 @@ pub fn advance_season_at(
 }
 
 /// Extend (or shorten) the current chapter timer by whole days.
-pub fn extend_chapter(db: &DbPool, days: i64, now: DateTime<Utc>) -> Result<CommunityServerState, String> {
+pub fn extend_chapter(
+    db: &DbPool,
+    days: i64,
+    now: DateTime<Utc>,
+) -> Result<CommunityServerState, String> {
     if days == 0 {
         return Err("days must be non-zero.".to_string());
     }
@@ -1151,7 +1171,10 @@ pub fn maybe_reset_ranked_split(
     }))
 }
 
-pub fn scheduler_tick(store: &VaultStore, now: DateTime<Utc>) -> Result<SchedulerTickResult, String> {
+pub fn scheduler_tick(
+    store: &VaultStore,
+    now: DateTime<Utc>,
+) -> Result<SchedulerTickResult, String> {
     if let Some(advanced) = auto_advance_if_due(store, now)? {
         return Ok(SchedulerTickResult {
             advanced: Some(advanced),
@@ -1180,17 +1203,22 @@ pub fn spawn_scheduler(state: std::sync::Arc<AppState>) -> tokio::task::JoinHand
             match scheduler_tick(&state.store, now) {
                 Ok(result) => {
                     if let Some(outcome) = result.advanced {
-                        let stanza = crate::xmpp::build_server_announcement_stanza(&outcome.message);
+                        let stanza =
+                            crate::xmpp::build_server_announcement_stanza(&outcome.message);
                         let _ = state.xmpp_tx.send(stanza);
-                        let _ = state.xmpp_tx.send(crate::xmpp::build_profile_refresh_stanza(
-                            "season",
-                            "SeasonAdvance",
-                        ));
+                        let _ = state
+                            .xmpp_tx
+                            .send(crate::xmpp::build_profile_refresh_stanza(
+                                "season",
+                                "SeasonAdvance",
+                            ));
                     }
                     if let Some(split) = result.split_reset {
                         tracing::info!(
                             "[ProjectR-Season] Ranked split {} started for {} ({} rows reset)",
-                            split.split_index, split.chapter_code, split.hype_rows_reset
+                            split.split_index,
+                            split.chapter_code,
+                            split.hype_rows_reset
                         );
                     }
                 }
@@ -1309,8 +1337,8 @@ pub async fn http_season_advance(
         .or_else(|| query_value(&query, &["target", "chapter", "chapterCode"]).map(str::to_string));
     match advance_season(&state.store, target.as_deref()) {
         Ok(outcome) => {
-            let current = load_server_state(state.store.db()).unwrap_or_else(|_| {
-                CommunityServerState {
+            let current =
+                load_server_state(state.store.db()).unwrap_or_else(|_| CommunityServerState {
                     active_chapter_code: outcome.active_chapter_code.clone(),
                     active_chapter: outcome.active_chapter,
                     phase: outcome.phase,
@@ -1327,12 +1355,13 @@ pub async fn http_season_advance(
                     chapter_started_at: String::new(),
                     chapter_ends_at: String::new(),
                     ranked_split_index: 0,
-                }
-            });
-            let _ = state.xmpp_tx.send(crate::xmpp::build_profile_refresh_stanza(
-                "season",
-                "SeasonAdvance",
-            ));
+                });
+            let _ = state
+                .xmpp_tx
+                .send(crate::xmpp::build_profile_refresh_stanza(
+                    "season",
+                    "SeasonAdvance",
+                ));
             (
                 StatusCode::OK,
                 Json(json!({
@@ -1425,9 +1454,7 @@ pub async fn http_season_extend(
     let days = value
         .get("days")
         .and_then(Value::as_i64)
-        .or_else(|| {
-            query_value(&query, &["days"]).and_then(|v| v.parse::<i64>().ok())
-        })
+        .or_else(|| query_value(&query, &["days"]).and_then(|v| v.parse::<i64>().ok()))
         .unwrap_or(0);
     extend_response(&state, days)
 }
@@ -1435,8 +1462,8 @@ pub async fn http_season_extend(
 fn advance_response(state: &AppState, target: Option<&str>) -> Response {
     match advance_season(&state.store, target) {
         Ok(outcome) => {
-            let current = load_server_state(state.store.db()).unwrap_or_else(|_| {
-                CommunityServerState {
+            let current =
+                load_server_state(state.store.db()).unwrap_or_else(|_| CommunityServerState {
                     active_chapter_code: outcome.active_chapter_code.clone(),
                     active_chapter: outcome.active_chapter,
                     phase: outcome.phase,
@@ -1453,8 +1480,7 @@ fn advance_response(state: &AppState, target: Option<&str>) -> Response {
                     chapter_started_at: String::new(),
                     chapter_ends_at: String::new(),
                     ranked_split_index: 0,
-                }
-            });
+                });
             (
                 StatusCode::OK,
                 Json(json!({
@@ -1492,18 +1518,24 @@ pub async fn http_season_toggle(
     let req: ToggleRequest = match serde_json::from_slice(&body) {
         Ok(req) => req,
         Err(err) => {
-            return api_error(StatusCode::BAD_REQUEST, format!("Invalid toggle body: {err}"))
-                .into_response()
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid toggle body: {err}"),
+            )
+            .into_response()
         }
     };
     let current = match load_server_state(state.store.db()) {
         Ok(state) => state,
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
-    let target_code = req
-        .chapter_code
-        .as_deref()
-        .or_else(|| if current.active_chapter_code == "CH7+" || req.build_version.is_some() { Some(current.active_chapter_code.as_str()) } else { None });
+    let target_code = req.chapter_code.as_deref().or_else(|| {
+        if current.active_chapter_code == "CH7+" || req.build_version.is_some() {
+            Some(current.active_chapter_code.as_str())
+        } else {
+            None
+        }
+    });
     let updated = if current.active_chapter_code == "CH7+" && req.build_version.is_some() {
         set_open_ended_build(state.store.db(), req.build_version.as_deref().unwrap_or(""))
     } else {
@@ -1564,7 +1596,11 @@ mod tests {
         let err = gate_client_build(db, Some("++Fortnite+Release-44.10-CL-1")).unwrap_err();
         assert_eq!(err.status, StatusCode::FORBIDDEN);
         assert!(err.message.contains("v10.40"), "{}", err.message);
-        assert!(err.message.contains("ProjectR_GS_v10_40.dll"), "{}", err.message);
+        assert!(
+            err.message.contains("ProjectR_GS_v10_40.dll"),
+            "{}",
+            err.message
+        );
         assert!(err.message.contains("44.10"), "{}", err.message);
         let status = status_json(&state, Some("44.10"));
         assert_eq!(status["buildAccepted"], json!(false));
@@ -1628,7 +1664,9 @@ mod tests {
                         },
                     );
                 }
-                vault.stw_schematics.push("Schematic:SeasonKeep".to_string());
+                vault
+                    .stw_schematics
+                    .push("Schematic:SeasonKeep".to_string());
                 Ok(())
             })
             .unwrap();
@@ -1659,7 +1697,10 @@ mod tests {
         assert_eq!(outcome.gameserver_dll, "ProjectR_GS_v18_40.dll");
         assert_eq!(outcome.archive.sequence, 1);
         assert_eq!(outcome.archive.arena_standings.len(), 1);
-        assert_eq!(outcome.archive.arena_standings[0].account_id, "season_player");
+        assert_eq!(
+            outcome.archive.arena_standings[0].account_id,
+            "season_player"
+        );
         assert_eq!(outcome.archive.fncs_grand_champions.len(), 1);
         assert!(outcome.vaults_preserved);
         assert!(outcome.hype_rows_reset >= 1);
@@ -1674,7 +1715,10 @@ mod tests {
             .unwrap()
             .items
             .contains_key("AthenaCharacter:CID_SeasonKeep"));
-        assert!(after.stw_schematics.iter().any(|s| s == "Schematic:SeasonKeep"));
+        assert!(after
+            .stw_schematics
+            .iter()
+            .any(|s| s == "Schematic:SeasonKeep"));
         let progress = crate::arena::get_arena_progress(db, "season_player", 2).unwrap();
         assert_eq!(progress.hype, 0);
         // Archived standings stay available and the archive payload is stored.
@@ -1720,7 +1764,10 @@ mod tests {
         assert_eq!(status["monthlyCups2027"].as_array().unwrap().len(), 12);
         assert_eq!(status["fncsMajors2027"].as_array().unwrap().len(), 4);
         for cup in monthly_cup_schedules_2027() {
-            assert_eq!(cup.shop_release_ts, parse_timestamp(&cup.ends_at).unwrap().timestamp() + 7 * 86_400);
+            assert_eq!(
+                cup.shop_release_ts,
+                parse_timestamp(&cup.ends_at).unwrap().timestamp() + 7 * 86_400
+            );
             assert!(cup.starts_at.contains("2027-"));
         }
         for major in quarterly_fncs_majors_2027() {
@@ -1737,8 +1784,14 @@ mod tests {
         // Scheduler just before the (extended) end does nothing, at/after it
         // rotates once to CH2, archives, and starts a new 365-day timer.
         let before_end = new_ends - Duration::seconds(1);
-        assert!(scheduler_tick(&store, before_end).unwrap().advanced.is_none());
-        let rotated = scheduler_tick(&store, new_ends).unwrap().advanced.expect("auto rotation");
+        assert!(scheduler_tick(&store, before_end)
+            .unwrap()
+            .advanced
+            .is_none());
+        let rotated = scheduler_tick(&store, new_ends)
+            .unwrap()
+            .advanced
+            .expect("auto rotation");
         assert_eq!(rotated.previous_chapter_code, "CH1");
         assert_eq!(rotated.active_chapter_code, "CH2");
         assert_eq!(rotated.archive.sequence, 1);
@@ -1747,14 +1800,24 @@ mod tests {
         let after_start = parse_timestamp(&after.chapter_started_at).unwrap();
         let after_end = parse_timestamp(&after.chapter_ends_at).unwrap();
         assert_eq!((after_end - after_start).num_days(), 365);
-        assert!(scheduler_tick(&store, new_ends + Duration::seconds(5)).unwrap().advanced.is_none());
+        assert!(scheduler_tick(&store, new_ends + Duration::seconds(5))
+            .unwrap()
+            .advanced
+            .is_none());
 
         // Quarter boundary resets the Ranked split index once.
-        let quarter_point = after_start + Duration::seconds(QUARTER_DURATION_SECONDS) + Duration::seconds(5);
-        let split = maybe_reset_ranked_split(db, quarter_point).unwrap().expect("split reset");
+        let quarter_point =
+            after_start + Duration::seconds(QUARTER_DURATION_SECONDS) + Duration::seconds(5);
+        let split = maybe_reset_ranked_split(db, quarter_point)
+            .unwrap()
+            .expect("split reset");
         assert_eq!(split.split_index, 1);
         assert!(split.cosmetics_preserved && split.vbucks_preserved);
-        assert!(maybe_reset_ranked_split(db, quarter_point + Duration::seconds(5)).unwrap().is_none());
+        assert!(
+            maybe_reset_ranked_split(db, quarter_point + Duration::seconds(5))
+                .unwrap()
+                .is_none()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1766,12 +1829,20 @@ mod tests {
         let ends = parse_timestamp(&cup.ends_at).unwrap();
         assert_eq!(starts.weekday(), Weekday::Sat);
         assert_eq!(cup.shop_release_ts, ends.timestamp() + 7 * 86_400);
-        assert_eq!(&cup.shop_release_at, &(ends + Duration::days(7)).to_rfc3339());
+        assert_eq!(
+            &cup.shop_release_at,
+            &(ends + Duration::days(7)).to_rfc3339()
+        );
         assert!(starts > started);
         assert!(winterfest_event_active(started));
-        assert!(winterfest_event_active(Utc.with_ymd_and_hms(2027, 1, 7, 23, 59, 0).unwrap()));
-        assert!(!winterfest_event_active(Utc.with_ymd_and_hms(2027, 1, 8, 0, 0, 0).unwrap()));
-        assert!(!winterfest_event_active(Utc.with_ymd_and_hms(2026, 12, 23, 23, 59, 0).unwrap()));
+        assert!(winterfest_event_active(
+            Utc.with_ymd_and_hms(2027, 1, 7, 23, 59, 0).unwrap()
+        ));
+        assert!(!winterfest_event_active(
+            Utc.with_ymd_and_hms(2027, 1, 8, 0, 0, 0).unwrap()
+        ));
+        assert!(!winterfest_event_active(
+            Utc.with_ymd_and_hms(2026, 12, 23, 23, 59, 0).unwrap()
+        ));
     }
-
 }

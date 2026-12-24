@@ -13,6 +13,7 @@
 #include "replays.h"
 #include "version_pack.h"
 #include "src/rpc/ProcessEventRpcBindings.h"
+#include "src/security/SafetyHooks.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -63,6 +64,7 @@ void ConfigureFromEnvironment() {
     ProjectR::Server::HardwareScaler::Instance().ConfigureFromEnvironment();
     // Auto-updated manifest: data/auto_update_manifest.json or ProjectR_Data mirror.
     ProjectR::Server::AutoUpdateManifestStore::Instance().Reload();
+    ProjectR::Security::ConfigureSafetyHooksFromEnvironment();
     // Sprites: teammate stealing is off by default; enable only through server policy.
     char sprite_steal[16]{};
     length = GetEnvironmentVariableA("PROJECTR_ALLOW_TEAMMATE_SPRITE_STEAL", sprite_steal, static_cast<DWORD>(sizeof(sprite_steal)));
@@ -277,8 +279,90 @@ __declspec(dllexport) int ProjectR_GS_NetPlayerCount() {
 // existing UE4/UE5 ProcessEvent path untouched.
 __declspec(dllexport) bool ProjectR_GS_HandleProcessEventRpc(const char* function_name, void* object,
                                                               const void* params, uint32_t params_size) {
-    if (!function_name) return false;
+    if (!function_name) {
+        ProjectR::Security::GlobalSafetyHooks().rejectedRpcs++;
+        return false;
+    }
+    // DispatchIncomingProcessEventRpc runs the RpcGuard payload validation.
     return ProjectR::Rpc::DispatchIncomingProcessEventRpc(function_name, object, params, params_size);
+}
+
+// ----- C++ safety hook exports (RpcGuard / SafeProcessEvent / ProjectRShield) -----
+
+__declspec(dllexport) const char* ProjectR_GS_SafetyStatusJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Security::SafetyStatusJson();
+    return cached.c_str();
+}
+
+__declspec(dllexport) void ProjectR_GS_ConfigureSafetyHooks(uint32_t max_rpcs_per_second,
+                                                            int enforce_cosmetic_locks) {
+    ProjectR::Security::ConfigureSafetyLimits(max_rpcs_per_second, enforce_cosmetic_locks != 0);
+}
+
+__declspec(dllexport) bool ProjectR_GS_InstallNativeProcessEvent(void* function_pointer) {
+    return ProjectR::Security::InstallNativeProcessEvent(function_pointer);
+}
+
+__declspec(dllexport) int ProjectR_GS_ValidateRpcForPlayer(const char* account_id,
+                                                           const char* function_name,
+                                                           void* object,
+                                                           const void* params,
+                                                           uint32_t params_size) {
+    if (!ProjectR::Security::ValidateIncomingRpcPayload(
+            function_name ? function_name : "", object, params, params_size)) {
+        if (account_id && *account_id) {
+            ProjectR::Security::GlobalSafetyHooks().shield.ReportInvalidRpc(account_id, 35.0f);
+        }
+        return 0;
+    }
+    if (account_id && *account_id && !ProjectR::Security::CheckPlayerRpcRate(account_id)) {
+        ProjectR::Security::GlobalSafetyHooks().shield.ReportInvalidRpc(account_id, 35.0f);
+        return 0;
+    }
+    return 1;
+}
+
+__declspec(dllexport) void ProjectR_GS_ShieldRegisterPlayer(const char* account_id, const char* display_name,
+                                                            int staff_exempt, double x, double y, double z,
+                                                            uint64_t tick) {
+    if (!account_id || !*account_id) return;
+    ProjectR::Security::GlobalSafetyHooks().shield.RegisterPlayer(
+        account_id, display_name ? display_name : account_id, staff_exempt != 0,
+        ProjectR::Shield::Vec3{x, y, z}, tick);
+}
+
+__declspec(dllexport) int ProjectR_GS_ShieldValidateMovement(const char* account_id, double x, double y, double z,
+                                                             double dt, uint64_t tick, int movement_state,
+                                                             double* out_x, double* out_y, double* out_z) {
+    if (!account_id || !*account_id) return static_cast<int>(ProjectR::Shield::EnforcementAction::RejectAction);
+    ProjectR::Shield::Vec3 out{};
+    const auto action = ProjectR::Security::GlobalSafetyHooks().shield.ValidateMovement(
+        account_id, ProjectR::Shield::Vec3{x, y, z},
+        static_cast<ProjectR::Shield::MovementState>(static_cast<uint8_t>(std::clamp(movement_state, 0, 6))),
+        dt, tick, out);
+    if (out_x) *out_x = out.x;
+    if (out_y) *out_y = out.y;
+    if (out_z) *out_z = out.z;
+    return static_cast<int>(action);
+}
+
+__declspec(dllexport) int ProjectR_GS_ShieldValidateWeaponFire(const char* account_id, uint32_t weapon_id,
+                                                               double fire_rate_hz, double max_range,
+                                                               double muzzle_x, double muzzle_y, double muzzle_z,
+                                                               double target_x, double target_y, double target_z,
+                                                               int line_of_sight_clear, double time_sec) {
+    if (!account_id || !*account_id) return static_cast<int>(ProjectR::Shield::EnforcementAction::RejectAction);
+    return static_cast<int>(ProjectR::Security::GlobalSafetyHooks().shield.ValidateWeaponFire(
+        account_id, weapon_id, fire_rate_hz, max_range,
+        ProjectR::Shield::Vec3{muzzle_x, muzzle_y, muzzle_z},
+        ProjectR::Shield::Vec3{target_x, target_y, target_z}, line_of_sight_clear != 0, time_sec));
+}
+
+__declspec(dllexport) int ProjectR_GS_ShieldReportInvalidRpc(const char* account_id, double severity) {
+    if (!account_id || !*account_id) return static_cast<int>(ProjectR::Shield::EnforcementAction::RejectAction);
+    return static_cast<int>(ProjectR::Security::GlobalSafetyHooks().shield.ReportInvalidRpc(
+        account_id, static_cast<float>(severity)));
 }
 
 // ----- Live events, hardware scaling, crash handler and e2e exports -----

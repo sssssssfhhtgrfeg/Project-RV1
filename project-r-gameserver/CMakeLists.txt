@@ -41,6 +41,7 @@ add_library(ProjectR_GS SHARED
     src/sprites/SpriteSystem.cpp
     src/stw/StwCampaignManager.h
     src/sprites/SpriteSystem.hpp
+    src/security/SafetyHooks.hpp
     mcp_loadout_applier.h
     src/gameplay/ModernMechanics.h
     src/rpc/ProcessEventRpcBindings.h
@@ -67,4 +68,7 @@ if(BUILD_TESTING)
     add_executable(sprite_system_test tests/sprite_system_test.cpp src/sprites/SpriteSystem.cpp)
     target_include_directories(sprite_system_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME sprite_system_test COMMAND sprite_system_test)
+    add_executable(safety_hooks_test tests/safety_hooks_test.cpp)
+    target_include_directories(safety_hooks_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME safety_hooks_test COMMAND safety_hooks_test)
 endif()

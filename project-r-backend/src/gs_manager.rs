@@ -8,11 +8,11 @@
 //! chapter game server process. A season advance stops the old process; the
 //! next request spawns the new chapter's DLL.
 
+use crate::db::DbPool;
 use crate::season_timeline::{
     chapter_timing, effective_build_version, effective_dll_name, gate_client_build,
     load_server_state, CommunityServerState,
 };
-use crate::db::DbPool;
 use crate::{api_error, AppState};
 use axum::body::Bytes;
 use axum::extract::{Query, State};
@@ -155,16 +155,37 @@ pub fn resolve_active_plan(
     args.push(format!("-ProjectRGsDll={dll_name}"));
     let env = vec![
         ("PROJECTR_ACTIVE_BUILD".to_string(), build_version.clone()),
-        ("PROJECTR_ACTIVE_CHAPTER".to_string(), state.active_chapter_code.clone()),
-        ("PROJECTR_GS_DLL".to_string(), dll_path.to_string_lossy().to_string()),
+        (
+            "PROJECTR_ACTIVE_CHAPTER".to_string(),
+            state.active_chapter_code.clone(),
+        ),
+        (
+            "PROJECTR_GS_DLL".to_string(),
+            dll_path.to_string_lossy().to_string(),
+        ),
         ("PROJECTR_GS_DLL_NAME".to_string(), dll_name.clone()),
-        ("PROJECTR_GAMESERVER_DLL".to_string(), dll_path.to_string_lossy().to_string()),
+        (
+            "PROJECTR_GAMESERVER_DLL".to_string(),
+            dll_path.to_string_lossy().to_string(),
+        ),
         ("PROJECTR_PLAYLIST".to_string(), playlist.to_string()),
         ("PROJECTR_UDP_PORT".to_string(), port.to_string()),
-        ("PROJECTR_CHAPTER_STARTED_AT".to_string(), timing.chapter_started_at.clone()),
-        ("PROJECTR_CHAPTER_ENDS_AT".to_string(), timing.chapter_ends_at.clone()),
-        ("PROJECTR_NEXT_CHAPTER_BUILD".to_string(), timing.next_chapter_build.clone()),
-        ("PROJECTR_DAYS_REMAINING".to_string(), timing.days_remaining.to_string()),
+        (
+            "PROJECTR_CHAPTER_STARTED_AT".to_string(),
+            timing.chapter_started_at.clone(),
+        ),
+        (
+            "PROJECTR_CHAPTER_ENDS_AT".to_string(),
+            timing.chapter_ends_at.clone(),
+        ),
+        (
+            "PROJECTR_NEXT_CHAPTER_BUILD".to_string(),
+            timing.next_chapter_build.clone(),
+        ),
+        (
+            "PROJECTR_DAYS_REMAINING".to_string(),
+            timing.days_remaining.to_string(),
+        ),
     ];
     let plan = ActiveLaunchPlan {
         chapter_code: state.active_chapter_code.clone(),
@@ -188,7 +209,8 @@ pub fn resolve_active_plan(
 
 /// Return the active launch plan as JSON.
 pub fn plan_json(db: &DbPool, config: &ProjectRConfig, playlist: &str) -> Result<Value, String> {
-    let (state, plan) = resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist)?;
+    let (state, plan) =
+        resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist)?;
     Ok(json!({
         "ok": true,
         "activeOnly": true,
@@ -214,15 +236,17 @@ pub fn gate_and_plan(
     playlist: &str,
 ) -> Result<ActiveLaunchPlan, crate::season_timeline::BuildGateError> {
     let (_, live_build) = gate_client_build(db, requested_build)?;
-    let (_, mut plan) = resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist)
-        .map_err(|err| crate::season_timeline::BuildGateError {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            code: "GS_PLAN_UNAVAILABLE",
-            message: format!("Active game server plan is unavailable: {err}"),
-            active_chapter_code: "CH1".to_string(),
-            live_build_version: "10.40".to_string(),
-            gameserver_dll: "ProjectR_GS_v10_40.dll".to_string(),
-        })?;
+    let (_, mut plan) =
+        resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist).map_err(
+            |err| crate::season_timeline::BuildGateError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                code: "GS_PLAN_UNAVAILABLE",
+                message: format!("Active game server plan is unavailable: {err}"),
+                active_chapter_code: "CH1".to_string(),
+                live_build_version: "10.40".to_string(),
+                gameserver_dll: "ProjectR_GS_v10_40.dll".to_string(),
+            },
+        )?;
     // CH7+ accepts future builds on the open-ended finale; keep the plan's DLL
     // and live build label authoritative while exposing the accepted build.
     if plan.build_version != live_build && !live_build.trim().is_empty() {
@@ -333,9 +357,12 @@ pub fn spawn_active_game_server(
     for (key, value) in &plan.env {
         command.env(key, value);
     }
-    let child = command
-        .spawn()
-        .map_err(|err| format!("spawn active {} server {}: {err}", plan.chapter_code, plan.executable))?;
+    let child = command.spawn().map_err(|err| {
+        format!(
+            "spawn active {} server {}: {err}",
+            plan.chapter_code, plan.executable
+        )
+    })?;
     let record = ActiveProcessRecord {
         chapter_code: plan.chapter_code,
         chapter: state.active_chapter,
@@ -526,10 +553,7 @@ pub async fn http_stop_active(
         .into_response()
 }
 
-fn admin_gate(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(), Response> {
+fn admin_gate(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     match crate::security::admin_access_for_runtime(&state.shield, headers, None) {
         Ok(()) => Ok(()),
         Err(status) => Err(api_error(
@@ -556,10 +580,14 @@ pub fn router() -> Router<crate::RouterState> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::season_timeline::set_optional_toggle;
     use crate::db::VaultStore;
+    use crate::season_timeline::set_optional_toggle;
 
-    fn temp_setup() -> (std::sync::Arc<VaultStore>, ProjectRConfig, std::path::PathBuf) {
+    fn temp_setup() -> (
+        std::sync::Arc<VaultStore>,
+        ProjectRConfig,
+        std::path::PathBuf,
+    ) {
         let dir = std::env::temp_dir().join(format!(
             "projectr_gsmgr_test_{}",
             uuid::Uuid::new_v4().simple()

@@ -43,6 +43,20 @@ public:
         } PROJECTR_GUARD_EXCEPT { return false; }
     }
 
+    static bool IsValidBufferPtr(const void* ptr, size_t size) noexcept {
+        if (!ptr || size == 0 || size > 0x100000) return false;
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+        if (addr < 0x10000) return false;
+        PROJECTR_GUARD_TRY {
+            volatile uint8_t first = *reinterpret_cast<const volatile uint8_t*>(ptr);
+            volatile uint8_t last = *reinterpret_cast<const volatile uint8_t*>(
+                reinterpret_cast<const uint8_t*>(ptr) + size - 1);
+            (void)first;
+            (void)last;
+            return true;
+        } PROJECTR_GUARD_EXCEPT { return false; }
+    }
+
     bool CheckRateLimit(PlayerSecurityContext& ctx) noexcept {
         const auto now = std::chrono::steady_clock::now();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - ctx.windowStart).count();

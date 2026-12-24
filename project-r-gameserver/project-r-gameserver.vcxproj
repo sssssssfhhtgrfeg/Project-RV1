@@ -118,6 +118,7 @@
     <ClInclude Include="src\sprites\SpriteSystem.hpp" />
     <ClInclude Include="src\cosmetics\CosmeticLockPolicy.hpp" />
     <ClInclude Include="src\security\RpcGuard.hpp" />
+    <ClInclude Include="src\security\SafetyHooks.hpp" />
     <ClInclude Include="src\reflection\SafeProcessEvent.hpp" />
     <ClInclude Include="include\ProjectRShield.hpp" />
     <ClInclude Include="src\eras\era_versions.hpp" />

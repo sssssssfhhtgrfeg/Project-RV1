@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
 
-pub use crate::era::{classify_era, era_for_build, parse_build_version, CompetitiveEra, ParsedBuildVersion};
+pub use crate::era::{
+    classify_era, era_for_build, parse_build_version, CompetitiveEra, ParsedBuildVersion,
+};
 
 pub const DEFAULT_ERAS_PATH: &str = "config/eras.toml";
 

@@ -53,7 +53,10 @@ fn fetch_status_raw() -> Option<String> {
         return None;
     }
     // Decode a simple single/multi chunked body when present.
-    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+    if head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
         let mut decoded = String::new();
         let mut rest = body;
         while let Some((size_line, after)) = rest.split_once("\r\n") {
@@ -179,7 +182,11 @@ pub fn apply_mcp_loadout_slot(account_id: &str, slot: &str, template_id: &str) -
     use windows::core::s;
     use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
-    type ApplyFn = unsafe extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char, *const std::ffi::c_char) -> bool;
+    type ApplyFn = unsafe extern "C" fn(
+        *const std::ffi::c_char,
+        *const std::ffi::c_char,
+        *const std::ffi::c_char,
+    ) -> bool;
     unsafe {
         let Ok(module) = GetModuleHandleA(s!("ProjectR_GS.dll")) else {
             return false;
@@ -208,7 +215,8 @@ pub fn register_verified_backport(build_version: &str, template_id: &str) -> boo
     use windows::core::s;
     use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
-    type RegisterFn = unsafe extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char) -> bool;
+    type RegisterFn =
+        unsafe extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char) -> bool;
     unsafe {
         let Ok(module) = GetModuleHandleA(s!("ProjectR_GS.dll")) else {
             return false;
@@ -255,7 +263,10 @@ mod tests {
     fn build_gate_matches_live_build_and_blocks_other_chapters() {
         let status = sample_status();
         assert!(build_allowed_by_status("26.30", &status));
-        assert!(build_allowed_by_status("++Fortnite+Release-26.30-CL-123", &status));
+        assert!(build_allowed_by_status(
+            "++Fortnite+Release-26.30-CL-123",
+            &status
+        ));
         assert!(!build_allowed_by_status("44.10", &status));
         assert!(!build_allowed_by_status("10.40", &status));
     }

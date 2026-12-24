@@ -4,7 +4,7 @@
 //! `DAv2_` asset identifier.
 
 use project_r_backend::permanent_shop::{
-    build_permanent_mega_shop, build_mega_storefront_tabs, offer_storefront_json,
+    build_mega_storefront_tabs, build_permanent_mega_shop, offer_storefront_json,
     DisplayAssetResolver, PERMANENT_EXPIRATION, PERMANENT_SHOP_ID, SECTION_COUNT,
 };
 use std::path::Path;
@@ -28,10 +28,22 @@ fn mega_shop_has_26_sections_and_zero_blank_tiles() {
     let mut section_ids = std::collections::BTreeSet::new();
     let mut offer_ids = std::collections::BTreeSet::new();
     for section in &shop.sections {
-        assert!(section_ids.insert(section.id.clone()), "duplicate section {}", section.id);
-        assert!(section.offer_count >= 8, "{} has too few offers", section.id);
+        assert!(
+            section_ids.insert(section.id.clone()),
+            "duplicate section {}",
+            section.id
+        );
+        assert!(
+            section.offer_count >= 8,
+            "{} has too few offers",
+            section.id
+        );
         for offer in &section.offers {
-            assert!(offer_ids.insert(offer.offer_id.clone()), "duplicate offer {}", offer.offer_id);
+            assert!(
+                offer_ids.insert(offer.offer_id.clone()),
+                "duplicate offer {}",
+                offer.offer_id
+            );
             assert!(!offer.items.is_empty(), "{} has no grants", offer.offer_id);
             assert!(offer.permanent);
             assert_eq!(offer.expiration, PERMANENT_EXPIRATION);
@@ -43,13 +55,27 @@ fn mega_shop_has_26_sections_and_zero_blank_tiles() {
             assert!(!offer.display_asset.display_asset_id.is_empty());
             assert!(!offer.display_asset.icon_url.is_empty());
             if offer.bundle {
-                assert!(offer.items.len() >= 2, "bundle {} needs artwork items", offer.offer_id);
-                assert!(offer.bundle_art_url.contains("permanentmega_"), "{}", offer.bundle_art_url);
+                assert!(
+                    offer.items.len() >= 2,
+                    "bundle {} needs artwork items",
+                    offer.offer_id
+                );
+                assert!(
+                    offer.bundle_art_url.contains("permanentmega_"),
+                    "{}",
+                    offer.bundle_art_url
+                );
             }
             let storefront = offer_storefront_json(offer);
-            assert_eq!(storefront["prices"][0]["saleExpiration"], PERMANENT_EXPIRATION);
+            assert_eq!(
+                storefront["prices"][0]["saleExpiration"],
+                PERMANENT_EXPIRATION
+            );
             assert!(storefront["iconUrl"].as_str().unwrap().ends_with(".png"));
-            assert!(storefront["displayAsset"]["iconUrl"].as_str().unwrap().ends_with(".png"));
+            assert!(storefront["displayAsset"]["iconUrl"]
+                .as_str()
+                .unwrap()
+                .ends_with(".png"));
             assert_eq!(
                 storefront["itemCount"].as_u64().unwrap() as usize,
                 offer.items.len()
@@ -68,17 +94,28 @@ fn mega_shop_has_26_sections_and_zero_blank_tiles() {
 #[test]
 fn legacy_dav2_display_assets_are_stripped_before_v15() {
     let old = DisplayAssetResolver::for_version("10.40");
-    let resolved = old.resolve("PermanentMega_test_01", "AthenaCharacter:DAv2_CID_Hero", false);
+    let resolved = old.resolve(
+        "PermanentMega_test_01",
+        "AthenaCharacter:DAv2_CID_Hero",
+        false,
+    );
     assert!(resolved.legacy_safe);
     assert!(resolved.dav2_stripped);
     assert!(!resolved.display_asset_id.to_lowercase().contains("dav2"));
     assert!(resolved.icon_url.ends_with("/cid_hero.png"));
 
     let old2 = DisplayAssetResolver::for_version("14.60");
-    assert_eq!(old2.legacy_safe_id("AthenaDance:DAv2_EID_Floss"), "EID_Floss");
+    assert_eq!(
+        old2.legacy_safe_id("AthenaDance:DAv2_EID_Floss"),
+        "EID_Floss"
+    );
 
     let new = DisplayAssetResolver::for_version("27.11");
-    let resolved_new = new.resolve("PermanentMega_test_01", "AthenaCharacter:DAv2_CID_Hero", false);
+    let resolved_new = new.resolve(
+        "PermanentMega_test_01",
+        "AthenaCharacter:DAv2_CID_Hero",
+        false,
+    );
     assert!(!resolved_new.dav2_stripped);
     assert!(resolved_new.display_asset_id.starts_with("DAv2_"));
 }
@@ -88,7 +125,10 @@ fn mega_shop_filters_for_old_clients_but_keeps_all_26_sections() {
     for build in ["10.40", "12.61", "18.40", "27.11", "44.10"] {
         let shop = build_permanent_mega_shop(build);
         assert_eq!(shop.sections.len(), 26, "build {build}");
-        assert!(shop.all_offers().all(|o| !o.items.is_empty()), "build {build}");
+        assert!(
+            shop.all_offers().all(|o| !o.items.is_empty()),
+            "build {build}"
+        );
         for offer in shop.all_offers() {
             assert!(offer.icon_url.starts_with("/api/cdn/shop-icons/"));
             if build.starts_with("10.") || build.starts_with("12.") || build.starts_with("14.") {
@@ -107,7 +147,9 @@ fn mega_storefront_tabs_and_fallback_icon_are_valid() {
         assert!(!offers.is_empty());
         for offer in offers {
             assert_eq!(offer["prices"][0]["saleExpiration"], PERMANENT_EXPIRATION);
-            assert!(offer["items"].as_array().is_some_and(|items| !items.is_empty()));
+            assert!(offer["items"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()));
         }
     }
     let fallback = std::fs::read(
@@ -115,4 +157,58 @@ fn mega_storefront_tabs_and_fallback_icon_are_valid() {
     )
     .expect("fallback.png must exist");
     assert!(valid_png(&fallback), "fallback icon must be a valid PNG");
+}
+
+#[test]
+fn every_mega_shop_tile_uses_real_precomputed_artwork() {
+    let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/assets/icons");
+    let shop = build_permanent_mega_shop("");
+    let mut checked = 0usize;
+    for offer in shop.all_offers() {
+        for url in [&offer.icon_url, &offer.bundle_art_url] {
+            let name = url.rsplit('/').next().expect("icon filename");
+            assert!(name.ends_with(".png"), "{url}");
+            let path = icons.join(name);
+            let bytes =
+                std::fs::read(&path).unwrap_or_else(|e| panic!("missing icon {path:?}: {e}"));
+            assert!(valid_png(&bytes), "invalid PNG {path:?}");
+            assert!(
+                bytes.len() > 2000,
+                "placeholder-sized icon {path:?}: {} bytes",
+                bytes.len()
+            );
+            checked += 1;
+        }
+        for grant in &offer.items {
+            let name = format!(
+                "{}.png",
+                grant
+                    .template_id
+                    .split_once(':')
+                    .map(|(_, id)| id)
+                    .unwrap_or(&grant.template_id)
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    })
+                    .collect::<String>()
+                    .trim_matches('_')
+            );
+            let path = icons.join(&name);
+            let bytes =
+                std::fs::read(&path).unwrap_or_else(|e| panic!("missing item icon {path:?}: {e}"));
+            assert!(valid_png(&bytes), "invalid item PNG {path:?}");
+            assert!(bytes.len() > 2000, "placeholder-sized item icon {path:?}");
+        }
+    }
+    assert!(
+        checked >= 500,
+        "expected every offer/bundle URL to be checked, got {checked}"
+    );
+    let fallback = std::fs::read(icons.join("fallback.png")).expect("fallback.png");
+    assert!(valid_png(&fallback));
+    assert!(fallback.len() > 2000, "fallback must be real artwork");
 }

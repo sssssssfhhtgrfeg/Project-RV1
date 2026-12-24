@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include "../security/RpcGuard.hpp"
@@ -9,14 +10,16 @@ using ProcessEventFn = void(PROJECTR_FASTCALL*)(void* Object, void* Function, vo
 
 class SafeInvoker {
 public:
-    static inline ProcessEventFn NativeProcessEvent = nullptr;
+    static inline std::atomic<ProcessEventFn> NativeProcessEvent{nullptr};
 
     static bool TryProcessEvent(void* object, void* function, void* params) noexcept {
-        if (!NativeProcessEvent) return false;
+        const ProcessEventFn native = NativeProcessEvent.load(std::memory_order_acquire);
+        if (!native) return false;
         if (!ProjectR::Security::RpcGuard::IsValidUObjectPtr(object)) return false;
         if (!ProjectR::Security::RpcGuard::IsValidUObjectPtr(function)) return false;
+        if (params && !ProjectR::Security::RpcGuard::IsValidBufferPtr(params, 1)) return false;
         PROJECTR_GUARD_TRY {
-            NativeProcessEvent(object, function, params);
+            native(object, function, params);
             return true;
         } PROJECTR_GUARD_EXCEPT { return false; }
     }

@@ -218,9 +218,7 @@ impl ProceduralShop {
     /// Aliases matching the Fortnite tab names.
     pub fn section(&self, section_id: &str) -> Vec<&ShopOffer> {
         match section_id {
-            "BRWeeklyStorefront" | "Weekly" | "Featured" => {
-                self.weekly_storefront.iter().collect()
-            }
+            "BRWeeklyStorefront" | "Weekly" | "Featured" => self.weekly_storefront.iter().collect(),
             "BRDailyStorefront" | "Daily" => self.daily_storefront.iter().collect(),
             "BRSpecialFeatured" | "Special" | "MoneyPacks" => {
                 self.special_featured.iter().collect()
@@ -460,7 +458,10 @@ fn money_pack_offer(item: &CatalogItem, seed: u64) -> ShopOffer {
         title: item.name.clone(),
         description: item.description.clone(),
         section_id: "BRSpecialFeatured".to_string(),
-        template_ids: vec![item.template_id.clone(), "Currency:MtxPurchased".to_string()],
+        template_ids: vec![
+            item.template_id.clone(),
+            "Currency:MtxPurchased".to_string(),
+        ],
         items: vec![
             ShopGrant {
                 template_id: "Currency:MtxPurchased".to_string(),
@@ -568,13 +569,7 @@ pub fn active_seasonal_tags(now: DateTime<Utc>) -> Vec<&'static str> {
 
 fn seasonal_slug(tag: &str) -> String {
     tag.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect::<String>()
         .trim_matches('_')
         .to_string()
@@ -621,11 +616,7 @@ impl ProceduralShopEngine {
         self.history = history;
     }
 
-    fn eligible_pool(
-        &self,
-        active_era: &EraEntry,
-        client_version: Version,
-    ) -> Vec<&CatalogItem> {
+    fn eligible_pool(&self, active_era: &EraEntry, client_version: Version) -> Vec<&CatalogItem> {
         let filter = EraCatalogFilter::new(active_era.clone(), client_version);
         self.catalog
             .items
@@ -681,7 +672,11 @@ impl ProceduralShopEngine {
         let complete_groups: Vec<Vec<&CatalogItem>> = by_set
             .values()
             .filter(|items| {
-                items.iter().filter(|i| i.template_type() == "AthenaCharacter").count() == 1
+                items
+                    .iter()
+                    .filter(|i| i.template_type() == "AthenaCharacter")
+                    .count()
+                    == 1
                     && items.iter().any(|i| i.template_type() == "AthenaCharacter")
                     && items.len() >= 3
             })
@@ -737,11 +732,17 @@ impl ProceduralShopEngine {
             .copied()
             .filter(|item| {
                 item.template_type() == "AthenaCharacter"
-                    && item.set_id.as_deref().map(str::trim).unwrap_or("").is_empty()
+                    && item
+                        .set_id
+                        .as_deref()
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .is_empty()
             })
             .collect();
         let spot_window = exclusion_window(spotlight_pool.len());
-        let excluded_spots = ids_excluded_in_last_cycles(&self.history, &spotlight_pool, spot_window);
+        let excluded_spots =
+            ids_excluded_in_last_cycles(&self.history, &spotlight_pool, spot_window);
         let weekly_spots = select_least_seen(
             &spotlight_pool,
             &self.history,
@@ -751,7 +752,12 @@ impl ProceduralShopEngine {
             &mut already_used,
         );
         for item in weekly_spots {
-            weekly_storefront.push(offer_from_item(item, "BRWeeklyStorefront", false, item.price_vbucks));
+            weekly_storefront.push(offer_from_item(
+                item,
+                "BRWeeklyStorefront",
+                false,
+                item.price_vbucks,
+            ));
         }
 
         // Daily: exactly 6 distinct released items (2 outfits, 2 emotes,
@@ -822,7 +828,11 @@ impl ProceduralShopEngine {
         let mut excluded_packs =
             ids_excluded_in_last_cycles(&self.history, &money_packs, pack_window);
         // Hard 14-cycle cooldown even if the pool is small.
-        let hard_skip = self.history.cycles.len().saturating_sub(MONEY_PACK_COOLDOWN_CYCLES);
+        let hard_skip = self
+            .history
+            .cycles
+            .len()
+            .saturating_sub(MONEY_PACK_COOLDOWN_CYCLES);
         let pack_ids: BTreeSet<&str> = money_packs
             .iter()
             .flat_map(|i| [i.id.as_str(), i.template_id.as_str()])
@@ -876,12 +886,7 @@ impl ProceduralShopEngine {
                 .into_iter()
                 .enumerate()
                 .map(|(idx, item)| {
-                    let mut o = offer_from_item(
-                        item,
-                        &tab_id,
-                        false,
-                        item.price_vbucks,
-                    );
+                    let mut o = offer_from_item(item, &tab_id, false, item.price_vbucks);
                     o.offer_id = format!("{}_{idx}", o.offer_id);
                     o
                 })
@@ -898,9 +903,8 @@ impl ProceduralShopEngine {
             + daily_storefront.len()
             + special_featured.len()
             + seasonal_tabs.iter().map(|t| t.offers.len()).sum::<usize>();
-        let core_offer_count = weekly_storefront.len()
-            + daily_storefront.len()
-            + special_featured.len();
+        let core_offer_count =
+            weekly_storefront.len() + daily_storefront.len() + special_featured.len();
         ProceduralShop {
             rotation_id,
             slot_key: slot.slot_key.clone(),
@@ -1029,11 +1033,7 @@ fn tab_json(tab_id: &str, name: &str, offers: &[ShopOffer]) -> Value {
 /// Serialize a procedural shop to Fortnite `/storefront/v2/catalog` shape.
 pub fn build_storefront_json(shop: &ProceduralShop) -> Value {
     let mut storefronts = vec![
-        tab_json(
-            "BRWeeklyStorefront",
-            "Featured",
-            &shop.weekly_storefront,
-        ),
+        tab_json("BRWeeklyStorefront", "Featured", &shop.weekly_storefront),
         tab_json("BRDailyStorefront", "Daily", &shop.daily_storefront),
         tab_json(
             "BRSpecialFeatured",
@@ -1115,13 +1115,19 @@ pub fn filter_shop_for_client(
                 _ => "outfit",
             };
             let used_list: Vec<String> = used.iter().cloned().collect();
-            let Some(item) = filter.substitute_slot(slot, &catalog.items, &used_list, missing as u64)
+            let Some(item) =
+                filter.substitute_slot(slot, &catalog.items, &used_list, missing as u64)
             else {
                 break;
             };
             used.insert(item.id.clone());
             used.insert(item.template_id.clone());
-            offers.push(offer_from_item(item, section, kind_hint != "daily", item.price_vbucks));
+            offers.push(offer_from_item(
+                item,
+                section,
+                kind_hint != "daily",
+                item.price_vbucks,
+            ));
             missing -= 1;
         }
     };
@@ -1210,9 +1216,7 @@ mod tests {
         // Weekly 3 complete sets + 3 spotlight outfits = 6 offers.
         assert_eq!(shop.weekly_storefront.len(), 6);
         assert_eq!(
-            shop.weekly_storefront
-                .iter()
-                .filter(|o| o.bundle).count(),
+            shop.weekly_storefront.iter().filter(|o| o.bundle).count(),
             3
         );
         assert_eq!(shop.daily_storefront.len(), 6);
@@ -1225,9 +1229,7 @@ mod tests {
         assert!(kinds.contains("AthenaCharacter"));
         assert!(kinds.contains("AthenaDance"));
         assert!(kinds.contains("AthenaPickaxe"));
-        assert!(
-            kinds.contains("AthenaGlider") || kinds.contains("AthenaItemWrap")
-        );
+        assert!(kinds.contains("AthenaGlider") || kinds.contains("AthenaItemWrap"));
         for pack in &shop.special_featured {
             let amount = pack.vbucks_amount.unwrap();
             let kind = pack.money_pack_kind.as_deref().unwrap();
@@ -1258,10 +1260,7 @@ mod tests {
         for day in 0..14 {
             let now = start + Duration::days(day);
             let shop = engine.generate_shop(now, &active, client);
-            let offers: Vec<String> = shop
-                .all_offer_ids()
-                .into_iter()
-                .collect();
+            let offers: Vec<String> = shop.all_offer_ids().into_iter().collect();
             let signature = offers.join("|");
             assert!(
                 !signatures.contains(&signature),
@@ -1312,11 +1311,17 @@ mod tests {
 
     #[test]
     fn seasonal_tabs_follow_calendar() {
-        assert!(active_seasonal_tags(Utc.with_ymd_and_hms(2026, 10, 20, 1, 0, 0).unwrap())
-            .contains(&"Fortnitemares"));
-        assert!(!active_seasonal_tags(Utc.with_ymd_and_hms(2026, 3, 20, 1, 0, 0).unwrap())
-            .contains(&"Fortnitemares"));
-        assert!(active_seasonal_tags(Utc.with_ymd_and_hms(2026, 12, 24, 1, 0, 0).unwrap())
-            .contains(&"Winterfest"));
+        assert!(
+            active_seasonal_tags(Utc.with_ymd_and_hms(2026, 10, 20, 1, 0, 0).unwrap())
+                .contains(&"Fortnitemares")
+        );
+        assert!(
+            !active_seasonal_tags(Utc.with_ymd_and_hms(2026, 3, 20, 1, 0, 0).unwrap())
+                .contains(&"Fortnitemares")
+        );
+        assert!(
+            active_seasonal_tags(Utc.with_ymd_and_hms(2026, 12, 24, 1, 0, 0).unwrap())
+                .contains(&"Winterfest")
+        );
     }
 }

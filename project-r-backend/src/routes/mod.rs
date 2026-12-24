@@ -9,9 +9,9 @@ use axum::{Json, Router};
 use std::path::PathBuf;
 
 pub async fn http_cosmetic_locks() -> Json<CosmeticLockTable> {
-    Json(CosmeticLockTable::load_from_catalog(
-        std::path::Path::new("assets/cosmetics/catalog.json"),
-    ))
+    Json(CosmeticLockTable::load_from_catalog(std::path::Path::new(
+        "assets/cosmetics/catalog.json",
+    )))
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -78,7 +78,12 @@ pub fn generated_shop_icon_png(key: &str) -> Vec<u8> {
             } else if diamond {
                 (r.saturating_add(60), g.saturating_add(40), b, 255)
             } else if stripe {
-                (r.saturating_add(25), g.saturating_add(25), b.saturating_add(35), 255)
+                (
+                    r.saturating_add(25),
+                    g.saturating_add(25),
+                    b.saturating_add(35),
+                    255,
+                )
             } else {
                 (r, g, b, 255)
             };
@@ -142,7 +147,6 @@ pub fn router() -> Router<crate::RouterState> {
         .route("/api/cdn/shop-icons/:id", get(http_shop_icon))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,7 +163,8 @@ mod tests {
         let mut pos = 8usize;
         let mut idat = Vec::new();
         while pos + 8 <= png.len() {
-            let len = u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
+            let len =
+                u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
             let kind = &png[pos + 4..pos + 8];
             let data = &png[pos + 8..pos + 8 + len];
             let expected_crc = u32::from_be_bytes([

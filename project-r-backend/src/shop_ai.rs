@@ -917,10 +917,7 @@ pub fn generate_manifest_shop_at(
     // 7-day-delayed FNCS Champion / Monthly Cup bundles rotate into the shop
     // with dynamic bundle discounting. Permanent Axe/Blade of Champions
     // templates are stripped by fncs::delayed_shop_entries.
-    crate::fncs::inject_shop_entries(
-        &mut shop,
-        crate::fncs::delayed_shop_entries(now, build),
-    );
+    crate::fncs::inject_shop_entries(&mut shop, crate::fncs::delayed_shop_entries(now, build));
     shop
 }
 

@@ -206,8 +206,7 @@ pub fn all_chapter_finales() -> Vec<ChapterFinale> {
             dll_name: "ProjectR_GS_v43_11.dll".to_string(),
             optional_build_version: Some("44.10".to_string()),
             optional_dll_name: Some("ProjectR_GS_v43_11.dll".to_string()),
-            label: "Phase 7: Chapter 7+ Finale (v43.11 / v44.10+ / v45.00+ open-ended)"
-                .to_string(),
+            label: "Phase 7: Chapter 7+ Finale (v43.11 / v44.10+ / v45.00+ open-ended)".to_string(),
             open_ended: true,
         },
     ]
@@ -276,7 +275,12 @@ pub fn dll_name_for_build(build: &str) -> Option<String> {
         let parsed = parse_build_version(build);
         let optional_match = parsed
             .as_ref()
-            .zip(finale.optional_build_version.as_deref().and_then(parse_build_version))
+            .zip(
+                finale
+                    .optional_build_version
+                    .as_deref()
+                    .and_then(parse_build_version),
+            )
             .map(|(a, b)| same_version(a, &b))
             .unwrap_or(false);
         if optional_match {
@@ -389,7 +393,10 @@ mod tests {
         assert_eq!(finale_for_build("45.00").unwrap().code, "CH7+");
         assert_eq!(finale_for_build("44.10").unwrap().code, "CH7+");
         assert_eq!(finale_for_build("27.11").unwrap().code, "CH4");
-        assert_eq!(dll_name_for_build("45.00").as_deref(), Some("ProjectR_GS_v43_11.dll"));
+        assert_eq!(
+            dll_name_for_build("45.00").as_deref(),
+            Some("ProjectR_GS_v43_11.dll")
+        );
     }
 
     #[test]

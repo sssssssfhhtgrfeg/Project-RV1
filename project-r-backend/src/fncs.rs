@@ -15,8 +15,8 @@
 //!   remain permanently exclusive to 1st-place FNCS Grand Finals Champions.
 
 use crate::cosmetics_sync::{
-    self, dynamic_bundle_price, is_permanent_exclusive_template, sellable_template_ids,
-    FncsBundle, BUNDLE_KIND_CUP_EXCLUSIVE, BUNDLE_KIND_FNCS_MAJOR,
+    self, dynamic_bundle_price, is_permanent_exclusive_template, sellable_template_ids, FncsBundle,
+    BUNDLE_KIND_CUP_EXCLUSIVE, BUNDLE_KIND_FNCS_MAJOR,
 };
 use crate::db::{DbPool, VaultStore};
 use crate::{api_error, AppState};
@@ -50,9 +50,8 @@ pub const FNCS_EXCLUSIVITY_SECONDS: i64 = 604_800;
 /// Official Top-15-only placement table:
 /// 1st=65, 2nd=56, 3rd=52, 4th=48, 5th=44, 6th-8th=38, 9th-12th=30,
 /// 13th-15th=22, 16th-100th=0.
-pub const FNCS_PLACEMENT_POINTS: [i64; 15] = [
-    65, 56, 52, 48, 44, 38, 38, 38, 30, 30, 30, 30, 22, 22, 22,
-];
+pub const FNCS_PLACEMENT_POINTS: [i64; 15] =
+    [65, 56, 52, 48, 44, 38, 38, 38, 30, 30, 30, 30, 22, 22, 22];
 pub const FNCS_ELIMINATION_POINTS: i64 = 2;
 
 /// Game cap for a stage: Open Qualifiers 10, Semifinals 8, Grand Finals 6.
@@ -216,27 +215,18 @@ pub fn monthly_cup_event_id(year: i32, month: u32) -> String {
 fn month_start_utc(year: i32, month: u32) -> DateTime<Utc> {
     let year = year.max(1970);
     let month = month.clamp(1, 12);
-    let date = NaiveDate::from_ymd_opt(year, month, 1).unwrap_or_else(|| {
-        NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid fallback date")
-    });
+    let date = NaiveDate::from_ymd_opt(year, month, 1)
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid fallback date"));
     Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).expect("valid midnight"))
 }
 
 fn add_months(year: i32, month: u32, delta: i32) -> (i32, u32) {
     let month = month.clamp(1, 12) as i32;
     let total = year.saturating_mul(12).saturating_add(month - 1) + delta;
-    (
-        total.div_euclid(12),
-        (total.rem_euclid(12) + 1) as u32,
-    )
+    (total.div_euclid(12), (total.rem_euclid(12) + 1) as u32)
 }
 
-fn schedule_event(
-    kind: &str,
-    year: i32,
-    month: u32,
-    chapter: u32,
-) -> FncsEvent {
+fn schedule_event(kind: &str, year: i32, month: u32, chapter: u32) -> FncsEvent {
     let year = year.max(1970);
     let month = month.clamp(1, 12);
     let start = month_start_utc(year, month);
@@ -393,10 +383,7 @@ pub fn events_for_calendar(db: &DbPool, now: DateTime<Utc>, chapter: u32) -> Vec
             fncs_major_event(y, m, chapter),
             monthly_cup_event(y, m, chapter),
         ] {
-            let chosen = by_id
-                .get(&event.event_id)
-                .cloned()
-                .unwrap_or(event);
+            let chosen = by_id.get(&event.event_id).cloned().unwrap_or(event);
             out.push(event_with_live_phase(chosen, now));
         }
     }
@@ -435,7 +422,9 @@ pub fn parse_event_id(event_id: &str) -> Result<(String, i32, u32), String> {
         .parse()
         .map_err(|_| format!("Invalid month in event id '{event_id}'"))?;
     if year < 1970 || !(1..=12).contains(&month) {
-        return Err(format!("Event id '{event_id}' is outside the valid calendar"));
+        return Err(format!(
+            "Event id '{event_id}' is outside the valid calendar"
+        ));
     }
     Ok((kind.to_string(), year, month))
 }
@@ -464,9 +453,9 @@ pub fn parse_chapter_preference(raw: &str) -> Result<Option<u32>, String> {
         .trim_start_matches("ch")
         .trim_start_matches('#')
         .trim();
-    let chapter: u32 = cleaned
-        .parse()
-        .map_err(|_| format!("Invalid chapter '{raw}'. Use auto or a chapter number (1..7 or newer)."))?;
+    let chapter: u32 = cleaned.parse().map_err(|_| {
+        format!("Invalid chapter '{raw}'. Use auto or a chapter number (1..7 or newer).")
+    })?;
     if chapter == 0 {
         return Err("Chapter must be 1 or newer.".to_string());
     }
@@ -478,27 +467,31 @@ pub fn parse_select_chapter_command(input: &str) -> Result<Option<u32>, String> 
     let trimmed = input.trim().trim_start_matches('/');
     let tokens: Vec<&str> = trimmed.split_whitespace().collect();
     let argument = match tokens.as_slice() {
-        [cmd, selector, arg] if cmd.eq_ignore_ascii_case("fncs") && selector.eq_ignore_ascii_case("select-chapter") => {
+        [cmd, selector, arg]
+            if cmd.eq_ignore_ascii_case("fncs")
+                && selector.eq_ignore_ascii_case("select-chapter") =>
+        {
             *arg
         }
-        [cmd, selector, arg] if cmd.eq_ignore_ascii_case("fncs") && selector.eq_ignore_ascii_case("select_chapter") => {
+        [cmd, selector, arg]
+            if cmd.eq_ignore_ascii_case("fncs")
+                && selector.eq_ignore_ascii_case("select_chapter") =>
+        {
             *arg
         }
-        [selector, arg] if selector.eq_ignore_ascii_case("select-chapter") || selector.eq_ignore_ascii_case("select_chapter") => *arg,
-        _ => {
-            return Err(
-                "Invalid command. Use /fncs select-chapter <1..7|auto>.".to_string(),
-            )
+        [selector, arg]
+            if selector.eq_ignore_ascii_case("select-chapter")
+                || selector.eq_ignore_ascii_case("select_chapter") =>
+        {
+            *arg
         }
+        _ => return Err("Invalid command. Use /fncs select-chapter <1..7|auto>.".to_string()),
     };
     parse_chapter_preference(argument)
 }
 
 pub fn chapter_from_build_or_default(build: Option<&str>) -> u32 {
-    build
-        .and_then(chapter_for_build)
-        .unwrap_or(1)
-        .max(1)
+    build.and_then(chapter_for_build).unwrap_or(1).max(1)
 }
 
 pub fn resolve_chapter_selection(build: Option<&str>, preference: &str) -> Result<u32, String> {
@@ -876,8 +869,7 @@ pub fn leaderboard(
     stage: &str,
     limit: usize,
 ) -> Result<Vec<LeaderboardEntry>, String> {
-    let stage = normalize_stage(stage)
-        .ok_or_else(|| format!("Unknown stage '{stage}'."))?;
+    let stage = normalize_stage(stage).ok_or_else(|| format!("Unknown stage '{stage}'."))?;
     let limit = limit.clamp(1, 1000) as i64;
     db.with_read(|conn| {
         let mut stmt = conn
@@ -1114,12 +1106,7 @@ pub fn grant_bundle_to_vault(
     let templates_for_closure = templates.clone();
     let attributes_for_closure = attributes.clone();
     store.mutate_account(&account_id, move |vault| {
-        add_templates_to_vault(
-            vault,
-            &templates_for_closure,
-            &attributes_for_closure,
-            now,
-        );
+        add_templates_to_vault(vault, &templates_for_closure, &attributes_for_closure, now);
         if vbucks > 0 {
             vault.vbucks = vault.vbucks.saturating_add(vbucks);
             if let Some(cc) = vault.profiles.get_mut("common_core") {
@@ -1264,10 +1251,7 @@ fn pay_placement_prizes(
             });
         }
     }
-    for (stage, prefix) in [
-        (STAGE_OPEN_QUALIFIERS, "oq"),
-        (STAGE_SEMIFINALS, "sf"),
-    ] {
+    for (stage, prefix) in [(STAGE_OPEN_QUALIFIERS, "oq"), (STAGE_SEMIFINALS, "sf")] {
         let board = leaderboard(db, &event.event_id, stage, 25)?;
         for (idx, entry) in board.iter().enumerate() {
             let placement = (idx + 1) as u32;
@@ -1404,11 +1388,9 @@ pub fn finalize_event(
             } else {
                 BUNDLE_KIND_FNCS_MAJOR
             };
-            let mut bundle = cosmetics_sync::primary_bundle_for_chapter(
-                resolved_chapter,
-                bundle_kind,
-            )
-            .ok_or_else(|| "No FNCS bundle available for this chapter.".to_string())?;
+            let mut bundle =
+                cosmetics_sync::primary_bundle_for_chapter(resolved_chapter, bundle_kind)
+                    .ok_or_else(|| "No FNCS bundle available for this chapter.".to_string())?;
             bundle.chapter = resolved_chapter;
             let is_major = event.kind == EVENT_KIND_FNCS_MAJOR;
             let mut granted = Vec::new();
@@ -1449,12 +1431,8 @@ pub fn finalize_event(
             )
         };
 
-    let resolved_chapter = finalize_chapter(
-        db,
-        &event,
-        champion_account.as_deref(),
-        chapter_override,
-    );
+    let resolved_chapter =
+        finalize_chapter(db, &event, champion_account.as_deref(), chapter_override);
     let bundle_kind = if event.kind == EVENT_KIND_MONTHLY_CUP {
         BUNDLE_KIND_CUP_EXCLUSIVE
     } else {
@@ -1510,13 +1488,19 @@ pub fn finalize_event(
         bundle_name: bundle.name.clone(),
         champion_account_id: champion_account,
         champion_display_name,
-        prize_vbucks: if prize_paid > 0 { prize_paid } else { event.prize_vbucks },
+        prize_vbucks: if prize_paid > 0 {
+            prize_paid
+        } else {
+            event.prize_vbucks
+        },
         granted_template_ids: granted_templates,
         exclusive_template_ids: exclusive_templates,
         already_finalized,
         prize_payouts,
         concluded_at: event.concluded_at.unwrap_or(now),
-        shop_unlock_at: event.shop_unlock_at.unwrap_or_else(|| timestamp_plus_7d(now)),
+        shop_unlock_at: event
+            .shop_unlock_at
+            .unwrap_or_else(|| timestamp_plus_7d(now)),
         exclusivity_seconds: FNCS_EXCLUSIVITY_SECONDS,
     })
 }
@@ -1535,9 +1519,8 @@ pub fn featured_prize_bundle(
     } else {
         BUNDLE_KIND_FNCS_MAJOR
     };
-    let bundle = cosmetics_sync::primary_bundle_for_chapter(chapter, kind).ok_or_else(|| {
-        format!("No bundle available for chapter {chapter} ({kind})")
-    })?;
+    let bundle = cosmetics_sync::primary_bundle_for_chapter(chapter, kind)
+        .ok_or_else(|| format!("No bundle available for chapter {chapter} ({kind})"))?;
     Ok((event, chapter, bundle))
 }
 
@@ -1594,7 +1577,11 @@ fn drop_from_event_bundle(
     };
     let offer_id = format!(
         "ProjectR_{}_{}_ch{}",
-        if is_major { "FNCSChampion" } else { "MonthlyCup" },
+        if is_major {
+            "FNCSChampion"
+        } else {
+            "MonthlyCup"
+        },
         event.event_id,
         chapter
     );
@@ -1647,9 +1634,7 @@ pub fn delayed_shop_drops(now: DateTime<Utc>, build: &str) -> Vec<ShopDrop> {
         let Some(event) = chosen else {
             continue;
         };
-        let Some(bundle) =
-            cosmetics_sync::primary_bundle_for_chapter(chapter, bundle_kind)
-        else {
+        let Some(bundle) = cosmetics_sync::primary_bundle_for_chapter(chapter, bundle_kind) else {
             continue;
         };
         if let Some(drop) = drop_from_event_bundle(
@@ -1693,11 +1678,7 @@ pub fn delayed_shop_entries(now: DateTime<Utc>, build: &str) -> Vec<ShopAiEntry>
 
 /// Database-backed delayed drops for finalized events whose `shop_unlock_at`
 /// has passed. Permanently exclusive Axe/Blade templates are stripped.
-pub fn db_delayed_shop_drops(
-    db: &DbPool,
-    now: DateTime<Utc>,
-    build: &str,
-) -> Vec<ShopDrop> {
+pub fn db_delayed_shop_drops(db: &DbPool, now: DateTime<Utc>, build: &str) -> Vec<ShopDrop> {
     let events = load_all_events(db).unwrap_or_default();
     let mut drops = Vec::new();
     let mut per_kind_latest: HashMap<String, ShopDrop> = HashMap::new();
@@ -1720,8 +1701,7 @@ pub fn db_delayed_shop_drops(
         } else {
             chapter_from_build_or_default(Some(build))
         };
-        let Some(bundle) = cosmetics_sync::primary_bundle_for_chapter(chapter, bundle_kind)
-        else {
+        let Some(bundle) = cosmetics_sync::primary_bundle_for_chapter(chapter, bundle_kind) else {
             continue;
         };
         if let Some(drop) = drop_from_event_bundle(event, &bundle, chapter, concluded, unlock) {
@@ -1825,11 +1805,7 @@ fn request_chapter(
     effective_chapter(state.store.db(), account_id, Some(&build)).unwrap_or(1)
 }
 
-fn resolve_account(
-    state: &AppState,
-    headers: &HeaderMap,
-    supplied: Option<&str>,
-) -> String {
+fn resolve_account(state: &AppState, headers: &HeaderMap, supplied: Option<&str>) -> String {
     if let Some(token) = crate::bearer_token(headers) {
         if let Some(owner) = crate::token_owner(state, token) {
             return owner;
@@ -1853,8 +1829,9 @@ fn parse_body_json(body: &Bytes) -> Result<Value, Response> {
     if body.is_empty() {
         return Ok(json!({}));
     }
-    serde_json::from_slice::<Value>(body)
-        .map_err(|e| api_error(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {e}")).into_response())
+    serde_json::from_slice::<Value>(body).map_err(|e| {
+        api_error(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {e}")).into_response()
+    })
 }
 
 fn parsing_now(value: &Value) -> DateTime<Utc> {
@@ -1880,7 +1857,11 @@ async fn http_list_events(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let now = Utc::now();
-    let account = resolve_account(&state, &headers, query_value(&query, &["accountId", "account_id"]).as_deref());
+    let account = resolve_account(
+        &state,
+        &headers,
+        query_value(&query, &["accountId", "account_id"]).as_deref(),
+    );
     let chapter = request_chapter(&state, &headers, &query, &account);
     let events = events_for_calendar(state.store.db(), now, chapter);
     let active = events
@@ -1921,7 +1902,11 @@ async fn http_get_event(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let now = Utc::now();
-    let account = resolve_account(&state, &headers, query_value(&query, &["accountId", "account_id"]).as_deref());
+    let account = resolve_account(
+        &state,
+        &headers,
+        query_value(&query, &["accountId", "account_id"]).as_deref(),
+    );
     let chapter = request_chapter(&state, &headers, &query, &account);
     let db = state.store.db();
     let event = match get_or_create_event(db, &event_id) {
@@ -1956,8 +1941,7 @@ async fn http_leaderboard(
     Path(event_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let stage = query_value(&query, &["stage"])
-        .unwrap_or_else(|| STAGE_GRAND_FINALS.to_string());
+    let stage = query_value(&query, &["stage"]).unwrap_or_else(|| STAGE_GRAND_FINALS.to_string());
     let limit = query_value(&query, &["limit"])
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(100);
@@ -2032,9 +2016,12 @@ async fn http_finalize_event(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let chapter_override = value
-        .get("chapter")
-        .and_then(|v| v.as_u64().map(|n| n as u32).or_else(|| v.as_str().and_then(|s| parse_chapter_preference(s).ok().flatten())));
+    let chapter_override = value.get("chapter").and_then(|v| {
+        v.as_u64().map(|n| n as u32).or_else(|| {
+            v.as_str()
+                .and_then(|s| parse_chapter_preference(s).ok().flatten())
+        })
+    });
     let now = parsing_now(&value);
     match finalize_event(&state.store, &event_id, now, chapter_override) {
         Ok(outcome) => (
@@ -2057,7 +2044,11 @@ async fn http_get_prize(
     Path(event_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let account = resolve_account(&state, &headers, query_value(&query, &["accountId", "account_id"]).as_deref());
+    let account = resolve_account(
+        &state,
+        &headers,
+        query_value(&query, &["accountId", "account_id"]).as_deref(),
+    );
     let build = request_build(&headers, &state, &query);
     match featured_prize_bundle(state.store.db(), &event_id, &account, Some(&build)) {
         Ok((event, chapter, bundle)) => {
@@ -2212,8 +2203,8 @@ async fn http_catalog(
 ) -> Response {
     let _ = cosmetics_sync::ensure_seeded_in_db(state.store.db());
     let kind = query_value(&query, &["kind"]);
-    let chapter = query_value(&query, &["chapter"])
-        .and_then(|v| parse_chapter_preference(&v).ok().flatten());
+    let chapter =
+        query_value(&query, &["chapter"]).and_then(|v| parse_chapter_preference(&v).ok().flatten());
     let needle = query_value(&query, &["q", "query", "search"]);
     let filter = |bundles: Vec<FncsBundle>| -> Vec<FncsBundle> {
         bundles
@@ -2249,10 +2240,7 @@ async fn http_catalog(
         .into_response()
 }
 
-async fn http_sync(
-    State(state): State<std::sync::Arc<AppState>>,
-    body: Bytes,
-) -> Response {
+async fn http_sync(State(state): State<std::sync::Arc<AppState>>, body: Bytes) -> Response {
     let db = state.store.db();
     let _ = cosmetics_sync::ensure_seeded_in_db(db);
     let value = if body.is_empty() {
@@ -2298,7 +2286,8 @@ async fn http_sync(
                             }
                         }
                         live.fncs_major_bundles.extend(local.fncs_major_bundles);
-                        live.cup_exclusive_bundles.extend(local.cup_exclusive_bundles);
+                        live.cup_exclusive_bundles
+                            .extend(local.cup_exclusive_bundles);
                         live.local_files.extend(local.local_files);
                     }
                     cosmetics_sync::apply_discovery_result(&live);
@@ -2497,16 +2486,25 @@ mod tests {
             event.shop_unlock_at,
             Some(event.grand_finals_end + Duration::seconds(604_800))
         );
-        assert_eq!(phase_at(&event, event.open_qualifiers_start - Duration::seconds(1)), "upcoming");
-        assert_eq!(phase_at(&event, event.open_qualifiers_start), STAGE_OPEN_QUALIFIERS);
-        assert_eq!(phase_at(&event, event.open_qualifiers_end), STAGE_SEMIFINALS);
-        assert_eq!(phase_at(&event, event.semifinals_end), STAGE_GRAND_FINALS);
-        assert_eq!(phase_at(&event, event.grand_finals_end + Duration::seconds(1)), "concluded");
-        let listed = upcoming_fncs_majors(
-            Utc.with_ymd_and_hms(2098, 11, 15, 0, 0, 0).unwrap(),
-            4,
-            7,
+        assert_eq!(
+            phase_at(&event, event.open_qualifiers_start - Duration::seconds(1)),
+            "upcoming"
         );
+        assert_eq!(
+            phase_at(&event, event.open_qualifiers_start),
+            STAGE_OPEN_QUALIFIERS
+        );
+        assert_eq!(
+            phase_at(&event, event.open_qualifiers_end),
+            STAGE_SEMIFINALS
+        );
+        assert_eq!(phase_at(&event, event.semifinals_end), STAGE_GRAND_FINALS);
+        assert_eq!(
+            phase_at(&event, event.grand_finals_end + Duration::seconds(1)),
+            "concluded"
+        );
+        let listed =
+            upcoming_fncs_majors(Utc.with_ymd_and_hms(2098, 11, 15, 0, 0, 0).unwrap(), 4, 7);
         assert_eq!(listed[0].event_id, "fncs_major_2098_11");
         assert_eq!(listed[2].event_id, "fncs_major_2099_01");
         assert_eq!(listed[3].event_id, "fncs_major_2099_02");
@@ -2524,8 +2522,14 @@ mod tests {
         assert_eq!(parse_chapter_preference("12").unwrap(), Some(12));
         assert!(parse_chapter_preference("0").is_err());
         assert!(parse_chapter_preference("abc").is_err());
-        assert_eq!(parse_select_chapter_command("/fncs select-chapter 4").unwrap(), Some(4));
-        assert_eq!(parse_select_chapter_command("fncs select-chapter auto").unwrap(), None);
+        assert_eq!(
+            parse_select_chapter_command("/fncs select-chapter 4").unwrap(),
+            Some(4)
+        );
+        assert_eq!(
+            parse_select_chapter_command("fncs select-chapter auto").unwrap(),
+            None
+        );
         assert!(parse_select_chapter_command("/fncs nope 4").is_err());
         assert_eq!(
             resolve_chapter_selection(Some("++Fortnite+Release-45.00-CL-1"), "auto").unwrap(),
@@ -2650,9 +2654,18 @@ mod tests {
         let db = store.db();
         let event_id = "fncs_major_2026_12";
         let base = Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap();
-        let base_first = store.get_or_create_account("gf_first", "gf_first").unwrap().vbucks;
-        let base_second = store.get_or_create_account("gf_second", "gf_second").unwrap().vbucks;
-        let base_semi = store.get_or_create_account("semi_winner", "semi_winner").unwrap().vbucks;
+        let base_first = store
+            .get_or_create_account("gf_first", "gf_first")
+            .unwrap()
+            .vbucks;
+        let base_second = store
+            .get_or_create_account("gf_second", "gf_second")
+            .unwrap()
+            .vbucks;
+        let base_semi = store
+            .get_or_create_account("semi_winner", "semi_winner")
+            .unwrap()
+            .vbucks;
         // Two humans in Grand Finals: 1st gets 50k, 2nd gets 25k.
         for (account, placement) in [("gf_first", 1u32), ("gf_second", 2u32)] {
             let submission = ScoreSubmission {
@@ -2695,7 +2708,9 @@ mod tests {
         assert!(outcome
             .prize_payouts
             .iter()
-            .any(|p| p.account_id == "semi_winner" && p.vbucks == 5_000 && p.grant_kind == "stage_milestone"));
+            .any(|p| p.account_id == "semi_winner"
+                && p.vbucks == 5_000
+                && p.grant_kind == "stage_milestone"));
         assert_eq!(
             store.get_account("gf_first").unwrap().unwrap().vbucks,
             base_first + 50_000
@@ -2760,11 +2775,17 @@ mod tests {
         assert!(store.get_account("champ_account").unwrap().is_none());
         let now = Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap();
         let outcome = finalize_event(&store, event_id, now, Some(6)).unwrap();
-        assert_eq!(outcome.champion_account_id.as_deref(), Some("champ_account"));
+        assert_eq!(
+            outcome.champion_account_id.as_deref(),
+            Some("champ_account")
+        );
         assert_eq!(outcome.prize_vbucks, 50_000);
         assert_eq!(outcome.exclusivity_seconds, 604_800);
         assert_eq!(outcome.shop_unlock_at, now + Duration::seconds(604_800));
-        assert_eq!(outcome.shop_unlock_at, outcome.concluded_at + Duration::seconds(604_800));
+        assert_eq!(
+            outcome.shop_unlock_at,
+            outcome.concluded_at + Duration::seconds(604_800)
+        );
         assert!(outcome
             .granted_template_ids
             .iter()
@@ -2773,15 +2794,20 @@ mod tests {
             .granted_template_ids
             .iter()
             .any(|t| t == "AthenaPickaxe:Pickaxe_FNCS_S32"));
-        assert!(outcome.exclusive_template_ids.contains(&"AthenaPickaxe:Pickaxe_FNCSChampion".to_string()));
+        assert!(outcome
+            .exclusive_template_ids
+            .contains(&"AthenaPickaxe:Pickaxe_FNCSChampion".to_string()));
 
         let vault = store.get_account("champ_account").unwrap().expect("vault");
         assert!(vault.vbucks >= 50_000);
         let athena = vault.profiles.get("athena").unwrap();
-        assert!(outcome.granted_template_ids.iter().all(|t| {
-            athena.items.contains_key(t)
-        }));
-        assert!(athena.items.contains_key("AthenaPickaxe:Pickaxe_FNCSChampion"));
+        assert!(outcome
+            .granted_template_ids
+            .iter()
+            .all(|t| { athena.items.contains_key(t) }));
+        assert!(athena
+            .items
+            .contains_key("AthenaPickaxe:Pickaxe_FNCSChampion"));
         assert!(athena.items.contains_key("AthenaPickaxe:Pickaxe_FNCS_S32"));
         // Bot never receives anything.
         assert!(store.get_account("bot_champion").unwrap().is_none());
@@ -2877,15 +2903,15 @@ mod tests {
         let (store, dir) = temp_store();
         let db = store.db();
         let command_chapter = parse_select_chapter_command("/fncs select-chapter 3").unwrap();
-        let pref = set_chapter_preference(
-            db,
-            "acct_pick",
-            &preference_storage_string(command_chapter),
-        )
-        .unwrap();
+        let pref =
+            set_chapter_preference(db, "acct_pick", &preference_storage_string(command_chapter))
+                .unwrap();
         assert_eq!(pref.preference, "3");
         assert_eq!(get_chapter_preference(db, "acct_pick").unwrap(), "3");
-        assert_eq!(effective_chapter(db, "acct_pick", Some("12.41")).unwrap(), 3);
+        assert_eq!(
+            effective_chapter(db, "acct_pick", Some("12.41")).unwrap(),
+            3
+        );
         let (event, chapter, bundle) = featured_prize_bundle(
             db,
             "fncs_major_2026_12",

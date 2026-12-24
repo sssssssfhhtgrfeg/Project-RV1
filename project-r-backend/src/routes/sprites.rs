@@ -94,7 +94,11 @@ const VALID_METHODS: &[&str] = &[
 
 const MASTERY_COSMETICS: &[(i64, &str, &str)] = &[
     (1, "AthenaDance:EID_ExtractionFrame", "Extraction Frame"),
-    (3, "AthenaBackpack:BID_StealthExtractionFrame", "Stealth Extraction Frame"),
+    (
+        3,
+        "AthenaBackpack:BID_StealthExtractionFrame",
+        "Stealth Extraction Frame",
+    ),
     (5, "AthenaCharacter:CID_TheGuardian", "The Guardian"),
 ];
 
@@ -108,7 +112,11 @@ pub fn dust_cost_for_summon(rarity: &str, variant: &str, lost_on_death: bool) ->
         "epic" => 1250,
         _ => 500,
     };
-    let mult = if variant.eq_ignore_ascii_case("Base") { 1 } else { 2 };
+    let mult = if variant.eq_ignore_ascii_case("Base") {
+        1
+    } else {
+        2
+    };
     (base * mult).min(10_000)
 }
 
@@ -245,16 +253,17 @@ fn grant_mastery_cosmetics(
     state.store.mutate_account(account_id, move |vault| {
         if let Some(athena) = vault.profiles.get_mut("athena") {
             for tid in &list {
-                athena.items.entry(tid.clone()).or_insert_with(|| {
-                    project_r_shared::McpItem {
+                athena
+                    .items
+                    .entry(tid.clone())
+                    .or_insert_with(|| project_r_shared::McpItem {
                         template_id: tid.clone(),
                         attributes: json!({
                             "item_seen": true,
                             "granted_via": "sprite_mastery",
                         }),
                         quantity: 1,
-                    }
-                });
+                    });
             }
             athena.rvn += 1;
             athena.command_revision += 1;
@@ -326,8 +335,7 @@ pub async fn http_collection(
             .map_err(|e| format!("sprite dust read failed: {e}"))
         })
         .unwrap_or(None);
-    let (sprite_dust, portable_extractors, claims_raw) =
-        dust.unwrap_or((0, 1, "{}".to_string()));
+    let (sprite_dust, portable_extractors, claims_raw) = dust.unwrap_or((0, 1, "{}".to_string()));
     let claims: Value = serde_json::from_str(&claims_raw).unwrap_or(json!({}));
     let rows = db
         .with_read(|conn| {
@@ -431,7 +439,12 @@ pub async fn http_extract(
         .clamp(0.1, 10.0) as f64;
     let rate = (req.server_xp_rate as f64).clamp(0.1, 10.0) * xp_rate;
     let rarity = catalog_entry(&sprite_id)
-        .and_then(|entry| entry.get("rarity").and_then(Value::as_str).map(str::to_string))
+        .and_then(|entry| {
+            entry
+                .get("rarity")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| "rare".to_string());
     if let Err(err) = ensure_dust_row(&state, &account_id) {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "SPRITE_DB", err);
@@ -540,7 +553,12 @@ pub async fn http_summon(
     }
     let db = state.store.db();
     let rarity = catalog_entry(&sprite_id)
-        .and_then(|entry| entry.get("rarity").and_then(Value::as_str).map(str::to_string))
+        .and_then(|entry| {
+            entry
+                .get("rarity")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| "rare".to_string());
     let cost = dust_cost_for_summon(&rarity, &variant, req.lost_on_death);
     let owned: Option<i64> = db
@@ -695,8 +713,7 @@ pub async fn http_service_station(
             .map_err(|e| format!("sprite station read failed: {e}"))
         })
         .unwrap_or((0, 1, "{}".to_string()));
-    let mut claims: HashMap<String, Value> =
-        serde_json::from_str(&claims_raw).unwrap_or_default();
+    let mut claims: HashMap<String, Value> = serde_json::from_str(&claims_raw).unwrap_or_default();
     let today = today_utc();
     let mut spent = 0i64;
     let gained_dust = 0i64;
@@ -770,7 +787,9 @@ pub async fn http_service_station(
                 );
             }
             spent = cost;
-            if let (Some(sprite), Some(variant)) = (req.sprite_id.as_deref(), req.variant.as_deref()) {
+            if let (Some(sprite), Some(variant)) =
+                (req.sprite_id.as_deref(), req.variant.as_deref())
+            {
                 let _ = db.with_tx(|tx| {
                     tx.execute(
                         "UPDATE player_sprite_collection SET updated_at = ?4 \
@@ -814,7 +833,12 @@ pub async fn http_service_station(
         tx.execute(
             "UPDATE player_sprite_dust SET sprite_dust = ?1, \
              portable_extractors = ?2, daily_station_claims = ?3 WHERE account_id = ?4",
-            params![new_dust, extractors + extractor_delta, claims_json, account_id],
+            params![
+                new_dust,
+                extractors + extractor_delta,
+                claims_json,
+                account_id
+            ],
         )
         .map_err(|e| format!("sprite station update failed: {e}"))?;
         Ok(())
@@ -848,7 +872,6 @@ pub fn router() -> Router<crate::RouterState> {
         .route("/api/sprites/service-station", post(http_service_station))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -879,18 +902,35 @@ mod tests {
     fn extract_validation_rules_and_catalog_shape() {
         assert_eq!(VALID_METHODS.len(), 4);
         for method in VALID_METHODS {
-            assert!(method.starts_with("extraction") || method.contains("extract") || method.contains("crate") || method.contains("victory"));
+            assert!(
+                method.starts_with("extraction")
+                    || method.contains("extract")
+                    || method.contains("crate")
+                    || method.contains("victory")
+            );
         }
         let dir = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sprites");
         let raw = fs::read_to_string(dir.join("catalog.json")).expect("catalog.json");
         let value: Value = serde_json::from_str(&raw).expect("valid catalog json");
-        let entries = value.as_array().or_else(|| value.get("sprites").and_then(Value::as_array)).expect("catalog array");
+        let entries = value
+            .as_array()
+            .or_else(|| value.get("sprites").and_then(Value::as_array))
+            .expect("catalog array");
         assert_eq!(entries.len(), 33);
         for entry in entries {
             let id = entry.get("id").and_then(Value::as_str).expect("sprite id");
-            assert!(entry.get("rarity").and_then(Value::as_str).is_some(), "{entry}");
-            assert!(entry.get("variants").and_then(Value::as_array).is_some(), "{entry}");
-            assert!(dir.join("icons").join(format!("{id}.svg")).is_file(), "missing icon for {id}");
+            assert!(
+                entry.get("rarity").and_then(Value::as_str).is_some(),
+                "{entry}"
+            );
+            assert!(
+                entry.get("variants").and_then(Value::as_array).is_some(),
+                "{entry}"
+            );
+            assert!(
+                dir.join("icons").join(format!("{id}.svg")).is_file(),
+                "missing icon for {id}"
+            );
         }
     }
 }

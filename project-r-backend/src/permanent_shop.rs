@@ -34,15 +34,31 @@ pub fn permanent_expiration_utc() -> chrono::DateTime<chrono::Utc> {
 
 fn sections() -> Vec<(&'static str, &'static str, &'static [&'static str])> {
     vec![
-        ("daily_deals", "Daily Deals", &["AthenaCharacter", "AthenaPickaxe", "AthenaDance"]),
+        (
+            "daily_deals",
+            "Daily Deals",
+            &["AthenaCharacter", "AthenaPickaxe", "AthenaDance"],
+        ),
         ("weekly_featured", "Weekly Featured", &["AthenaCharacter"]),
-        ("spotlight_outfits", "Spotlight Outfits", &["AthenaCharacter"]),
-        ("outfit_bundles", "Outfit Bundles", &["AthenaCharacter", "AthenaBackpack"]),
+        (
+            "spotlight_outfits",
+            "Spotlight Outfits",
+            &["AthenaCharacter"],
+        ),
+        (
+            "outfit_bundles",
+            "Outfit Bundles",
+            &["AthenaCharacter", "AthenaBackpack"],
+        ),
         ("back_blings", "Back Blings & Banners", &["AthenaBackpack"]),
         ("harvesting_tools", "Harvesting Tools", &["AthenaPickaxe"]),
         ("gliders", "Gliders", &["AthenaGlider"]),
         ("emotes", "Emotes & Dances", &["AthenaDance"]),
-        ("weapon_wraps", "Weapon Wraps", &["AthenaCharacter", "AthenaPickaxe"]),
+        (
+            "weapon_wraps",
+            "Weapon Wraps",
+            &["AthenaCharacter", "AthenaPickaxe"],
+        ),
         ("loading_screens", "Loading Screens", &["AthenaDance"]),
         ("music_packs", "Music Packs", &["AthenaDance"]),
         ("contrails", "Contrails", &["AthenaGlider"]),
@@ -57,9 +73,27 @@ fn sections() -> Vec<(&'static str, &'static str, &'static [&'static str])> {
         ("jam_tracks", "Jam Tracks", &["AthenaDance"]),
         ("instruments", "Instruments", &["AthenaPickaxe"]),
         ("vehicles", "Vehicles", &["AthenaGlider"]),
-        ("lego_kits", "LEGO Kits", &["AthenaCharacter", "AthenaBackpack"]),
-        ("save_the_world", "Save the World", &["AthenaPickaxe", "AthenaCharacter"]),
-        ("legacy_vault", "Exclusive & Legacy Vault", &["AthenaCharacter", "AthenaPickaxe", "AthenaGlider", "AthenaDance", "AthenaBackpack"]),
+        (
+            "lego_kits",
+            "LEGO Kits",
+            &["AthenaCharacter", "AthenaBackpack"],
+        ),
+        (
+            "save_the_world",
+            "Save the World",
+            &["AthenaPickaxe", "AthenaCharacter"],
+        ),
+        (
+            "legacy_vault",
+            "Exclusive & Legacy Vault",
+            &[
+                "AthenaCharacter",
+                "AthenaPickaxe",
+                "AthenaGlider",
+                "AthenaDance",
+                "AthenaBackpack",
+            ],
+        ),
     ]
 }
 
@@ -96,7 +130,10 @@ fn client_major(build: &str) -> u32 {
 }
 
 fn short_template_id(raw: &str) -> &str {
-    raw.trim().split_once(':').map(|(_, id)| id).unwrap_or(raw.trim())
+    raw.trim()
+        .split_once(':')
+        .map(|(_, id)| id)
+        .unwrap_or(raw.trim())
 }
 
 /// Resolves icon, image and bundle-artwork URLs for any client build and
@@ -391,23 +428,21 @@ pub fn build_permanent_mega_shop(build_version: &str) -> PermanentMegaShop {
             }
         }
         // Two bundle offers per section. Prefer a real complete set from the pool.
-        let bundle_items: Vec<&CatalogItem> = if let Some(set_id) = pool
-            .iter()
-            .find_map(|item| item.set_id.as_deref())
-        {
-            let set: Vec<&CatalogItem> = items
-                .iter()
-                .filter(|item| item.set_id.as_deref() == Some(set_id))
-                .filter(|item| pool.iter().any(|p| p.id == item.id))
-                .collect();
-            if set.len() >= 2 {
-                set
+        let bundle_items: Vec<&CatalogItem> =
+            if let Some(set_id) = pool.iter().find_map(|item| item.set_id.as_deref()) {
+                let set: Vec<&CatalogItem> = items
+                    .iter()
+                    .filter(|item| item.set_id.as_deref() == Some(set_id))
+                    .filter(|item| pool.iter().any(|p| p.id == item.id))
+                    .collect();
+                if set.len() >= 2 {
+                    set
+                } else {
+                    pool.iter().copied().take(2).collect()
+                }
             } else {
                 pool.iter().copied().take(2).collect()
-            }
-        } else {
-            pool.iter().copied().take(2).collect()
-        };
+            };
         let second_bundle: Vec<&CatalogItem> = {
             let start = (base + 3) % pool.len();
             let mut picked = Vec::new();
@@ -448,7 +483,9 @@ pub fn find_offer(offer_id: &str, build_version: &str) -> Option<PermanentOffer>
     if !offer_id.starts_with(OFFER_ID_PREFIX) {
         return None;
     }
-    build_permanent_mega_shop(build_version).find_offer(offer_id).cloned()
+    build_permanent_mega_shop(build_version)
+        .find_offer(offer_id)
+        .cloned()
 }
 
 pub fn offer_as_shop_ai_entry(offer: &PermanentOffer) -> project_r_shared::ShopAiEntry {
@@ -541,11 +578,7 @@ pub fn build_mega_storefront_tabs(build_version: &str) -> Vec<Value> {
     shop.sections
         .iter()
         .map(|section| {
-            let offers: Vec<Value> = section
-                .offers
-                .iter()
-                .map(offer_storefront_json)
-                .collect();
+            let offers: Vec<Value> = section.offers.iter().map(offer_storefront_json).collect();
             json!({
                 "name": section.name,
                 "sectionId": section.section_id,
@@ -626,10 +659,7 @@ pub async fn http_mega_shop(
     if let Some(obj) = value.as_object_mut() {
         obj.insert("offersUrl".to_string(), json!(offers_url));
         obj.insert("shopUrl".to_string(), json!("/api/projectr/shop/mega"));
-        obj.insert(
-            "iconBaseUrl".to_string(),
-            json!("/api/cdn/shop-icons/"),
-        );
+        obj.insert("iconBaseUrl".to_string(), json!("/api/cdn/shop-icons/"));
     }
     Json(value)
 }
@@ -657,11 +687,9 @@ pub async fn http_mega_section(
 ) -> (axum::http::StatusCode, Json<Value>) {
     let build = requested_build(&query, &headers);
     let shop = build_permanent_mega_shop(&build);
-    match shop
-        .sections
-        .iter()
-        .find(|s| s.section_id == section || s.id == section || s.name.eq_ignore_ascii_case(&section))
-    {
+    match shop.sections.iter().find(|s| {
+        s.section_id == section || s.id == section || s.name.eq_ignore_ascii_case(&section)
+    }) {
         Some(found) => (
             axum::http::StatusCode::OK,
             Json(json!({
@@ -712,9 +740,15 @@ where
         .route("/api/shop/mega", get(http_mega_shop))
         .route("/api/projectr/shop/mega/offers", get(http_mega_offers))
         .route("/api/shop/mega/offers", get(http_mega_offers))
-        .route("/api/projectr/shop/mega/section/:section", get(http_mega_section))
+        .route(
+            "/api/projectr/shop/mega/section/:section",
+            get(http_mega_section),
+        )
         .route("/api/shop/mega/section/:section", get(http_mega_section))
-        .route("/api/projectr/shop/mega/offer/:offer_id", get(http_mega_offer))
+        .route(
+            "/api/projectr/shop/mega/offer/:offer_id",
+            get(http_mega_offer),
+        )
         .route("/api/shop/mega/offer/:offer_id", get(http_mega_offer))
 }
 
@@ -742,7 +776,10 @@ mod tests {
                 assert_eq!(offer.display_asset.icon_url, offer.icon_url);
                 assert!(offer.legacy_safe);
                 let storefront = offer_storefront_json(offer);
-                assert_eq!(storefront["prices"][0]["saleExpiration"], PERMANENT_EXPIRATION);
+                assert_eq!(
+                    storefront["prices"][0]["saleExpiration"],
+                    PERMANENT_EXPIRATION
+                );
                 assert!(!storefront["items"].as_array().unwrap().is_empty());
             }
         }
@@ -751,15 +788,29 @@ mod tests {
     #[test]
     fn display_asset_resolver_strips_dav2_before_v15() {
         let old = DisplayAssetResolver::for_version("10.40");
-        assert_eq!(old.legacy_safe_id("AthenaCharacter:DAv2_CID_Hero"), "CID_Hero");
-        let resolved = old.resolve("PermanentMega_test_01", "AthenaCharacter:DAv2_CID_Hero", false);
+        assert_eq!(
+            old.legacy_safe_id("AthenaCharacter:DAv2_CID_Hero"),
+            "CID_Hero"
+        );
+        let resolved = old.resolve(
+            "PermanentMega_test_01",
+            "AthenaCharacter:DAv2_CID_Hero",
+            false,
+        );
         assert!(resolved.dav2_stripped);
         assert!(!resolved.display_asset_id.contains("DAv2"));
         assert!(resolved.display_asset_id.contains("CID_Hero"));
 
         let new = DisplayAssetResolver::for_version("v27.11");
-        assert_eq!(new.legacy_safe_id("AthenaCharacter:DAv2_CID_Hero"), "DAv2_CID_Hero");
-        let resolved = new.resolve("PermanentMega_test_01", "AthenaCharacter:DAv2_CID_Hero", false);
+        assert_eq!(
+            new.legacy_safe_id("AthenaCharacter:DAv2_CID_Hero"),
+            "DAv2_CID_Hero"
+        );
+        let resolved = new.resolve(
+            "PermanentMega_test_01",
+            "AthenaCharacter:DAv2_CID_Hero",
+            false,
+        );
         assert!(!resolved.dav2_stripped);
         assert!(resolved.display_asset_id.starts_with("DAv2_"));
     }

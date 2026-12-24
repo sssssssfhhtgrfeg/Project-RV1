@@ -96,8 +96,7 @@ impl OnlineEraClock {
     }
 
     pub fn next_advance_utc(&self, now: DateTime<Utc>) -> DateTime<Utc> {
-        DateTime::<Utc>::from_timestamp(self.next_advance_timestamp(now), 0)
-            .unwrap_or(now)
+        DateTime::<Utc>::from_timestamp(self.next_advance_timestamp(now), 0).unwrap_or(now)
     }
 
     pub fn snapshot(&self, now: DateTime<Utc>) -> OnlineClockSnapshot {
@@ -136,7 +135,9 @@ pub fn offline_era_for_selected(config: &ProjectRConfig, selected: Option<&str>)
         .filter(|v| !v.is_empty())
         .unwrap_or(config.project.build_version.trim());
     let table = EraVersionTable::canonical();
-    table.resolve(raw).unwrap_or_else(|_| EraVersionTable::current_live())
+    table
+        .resolve(raw)
+        .unwrap_or_else(|_| EraVersionTable::current_live())
 }
 
 #[cfg(test)]
@@ -162,8 +163,8 @@ mod tests {
 
     #[test]
     fn manual_override_wins() {
-        let clock = OnlineEraClock::default()
-            .with_override(EraVersionTable::canonical().lookup("Ch2S2"));
+        let clock =
+            OnlineEraClock::default().with_override(EraVersionTable::canonical().lookup("Ch2S2"));
         let era = clock.active_era_at(Utc::now());
         assert_eq!(era.id, "Ch2S2");
         assert_eq!(era.final_version.as_label(), "v12.61");

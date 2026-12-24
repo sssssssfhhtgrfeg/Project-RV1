@@ -255,7 +255,10 @@ impl ReleaseAuditFilter {
 
     /// Purge every rejected item from a BR/STW collection.
     pub fn filter_items(&self, items: Vec<CatalogItem>) -> Vec<CatalogItem> {
-        items.into_iter().filter(|item| self.accepts(item)).collect()
+        items
+            .into_iter()
+            .filter(|item| self.accepts(item))
+            .collect()
     }
 }
 
@@ -469,8 +472,8 @@ fn parse_item_value(value: &Value) -> Option<CatalogItem> {
             .map(|(kind, _)| kind.to_string())
             .unwrap_or_default()
     });
-    let is_stw_flag = get_bool(obj, &["isStw", "is_stw", "stw"])
-        || asset_type.eq_ignore_ascii_case("Schematic");
+    let is_stw_flag =
+        get_bool(obj, &["isStw", "is_stw", "stw"]) || asset_type.eq_ignore_ascii_case("Schematic");
     let seasonal_tags = get_any(obj, &["seasonalTags", "seasonal_tags", "tags"])
         .and_then(|v| v.as_array())
         .map(|arr| {
@@ -499,7 +502,11 @@ fn parse_item_value(value: &Value) -> Option<CatalogItem> {
             is_released: get_bool(obj, &["isReleased", "is_released", "released"]),
             is_encrypted_unreleased: get_bool(
                 obj,
-                &["isEncryptedUnreleased", "is_encrypted_unreleased", "encrypted"],
+                &[
+                    "isEncryptedUnreleased",
+                    "is_encrypted_unreleased",
+                    "encrypted",
+                ],
             ),
             is_dev_or_test_asset: get_bool(
                 obj,
@@ -510,10 +517,7 @@ fn parse_item_value(value: &Value) -> Option<CatalogItem> {
             set_id: get_str(obj, &["setId", "set_id", "set"]),
             price_vbucks: get_i64(obj, &["priceVbucks", "price_vbucks", "price"]).unwrap_or(0),
             currency: get_str(obj, &["currency", "currencyType"]),
-            vbucks_amount: get_i64(
-                obj,
-                &["vbucksAmount", "vbucks_amount", "vBucks", "vbucks"],
-            ),
+            vbucks_amount: get_i64(obj, &["vbucksAmount", "vbucks_amount", "vBucks", "vbucks"]),
             money_pack_kind: get_str(obj, &["moneyPackKind", "money_pack_kind", "packKind"]),
             seasonal_tags,
             is_stw: is_stw_flag,
@@ -565,11 +569,20 @@ fn parse_manifest_value(value: &Value) -> Vec<CatalogItem> {
 fn parse_money_pack_object(value: &Value) -> Option<CatalogItem> {
     let obj = value.as_object()?;
     let id = get_str(obj, &["id", "offerId", "offer_id", "packId"])?;
-    let kind = get_str(obj, &["kind", "moneyPackKind", "money_pack_kind", "packKind"])
-        .unwrap_or_else(|| "starter".to_string());
+    let kind = get_str(
+        obj,
+        &["kind", "moneyPackKind", "money_pack_kind", "packKind"],
+    )
+    .unwrap_or_else(|| "starter".to_string());
     let amount = get_i64(
         obj,
-        &["vbucksAmount", "vbucks_amount", "vbucks", "amount", "vBucks"],
+        &[
+            "vbucksAmount",
+            "vbucks_amount",
+            "vbucks",
+            "amount",
+            "vBucks",
+        ],
     )
     .unwrap_or_else(|| default_pack_vbucks(&kind));
     Some(CatalogItem {
@@ -579,11 +592,8 @@ fn parse_money_pack_object(value: &Value) -> Option<CatalogItem> {
         name: get_str(obj, &["name", "title"]).unwrap_or_else(|| format!("V-Bucks Pack {id}")),
         description: get_str(obj, &["description"]).unwrap_or_default(),
         asset_type: "MtxPack".to_string(),
-        introduced_version: get_str(
-            obj,
-            &["introducedVersion", "introduced_version", "version"],
-        )
-        .unwrap_or_else(|| "v1.10".to_string()),
+        introduced_version: get_str(obj, &["introducedVersion", "introduced_version", "version"])
+            .unwrap_or_else(|| "v1.10".to_string()),
         is_released: get_bool(obj, &["isReleased", "is_released", "released"]),
         is_encrypted_unreleased: get_bool(obj, &["isEncryptedUnreleased", "encrypted"]),
         is_dev_or_test_asset: get_bool(obj, &["isDevOrTestAsset", "devOrTest"]),
@@ -682,12 +692,7 @@ fn released_item(
     }
 }
 
-fn released_money_pack(
-    index: usize,
-    kind: &str,
-    amount: i64,
-    version: &str,
-) -> CatalogItem {
+fn released_money_pack(index: usize, kind: &str, amount: i64, version: &str) -> CatalogItem {
     let label = match kind {
         "starter" => "Starter Pack",
         "quest" => "Quest Pack",
@@ -829,34 +834,136 @@ pub fn builtin_released_catalog_items() -> Vec<CatalogItem> {
 
     // Real classic catalog anchors.
     let classics = [
-        ("AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider", "Renegade Raider", "v1.10", 1200),
-        ("AthenaCharacter:CID_017_Athena_Commando_M", "Aerial Assault Trooper", "v1.10", 1200),
-        ("AthenaCharacter:CID_035_Athena_Commando_M_BlackKnight", "Black Knight", "v2.5.0", 1200),
-        ("AthenaCharacter:CID_049_Athena_Commando_M_HolidayGingerbread", "Gingerbread Raider", "v7.40", 1500),
-        ("AthenaCharacter:CID_199_Athena_Commando_M_DJ", "DJ Yonder", "v6.31", 1500),
-        ("AthenaCharacter:CID_216_Athena_Commando_M_Wolf", "Dire", "v6.31", 2000),
-        ("AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold", "Midas (Golden)", "v12.61", 2000),
-        ("AthenaCharacter:CID_563_Athena_Commando_M_8Ball", "8-Ball", "v11.50", 1200),
-        ("AthenaCharacter:CID_A_406_Athena_Commando_M_WebHead", "Spider-Man (Zero)", "v18.40", 1500),
-        ("AthenaCharacter:CID_C5S4_Doom_Armor", "Doom", "v31.40", 1500),
-        ("AthenaPickaxe:Pickaxe_ID_013_Teslacoil", "Raider's Revenge", "v1.10", 1500),
-        ("AthenaPickaxe:Pickaxe_ID_178_StarWand", "Star Wand", "v4.5", 800),
-        ("AthenaPickaxe:HalloweenScythe", "Reaper Scythe", "v6.31", 1200),
+        (
+            "AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider",
+            "Renegade Raider",
+            "v1.10",
+            1200,
+        ),
+        (
+            "AthenaCharacter:CID_017_Athena_Commando_M",
+            "Aerial Assault Trooper",
+            "v1.10",
+            1200,
+        ),
+        (
+            "AthenaCharacter:CID_035_Athena_Commando_M_BlackKnight",
+            "Black Knight",
+            "v2.5.0",
+            1200,
+        ),
+        (
+            "AthenaCharacter:CID_049_Athena_Commando_M_HolidayGingerbread",
+            "Gingerbread Raider",
+            "v7.40",
+            1500,
+        ),
+        (
+            "AthenaCharacter:CID_199_Athena_Commando_M_DJ",
+            "DJ Yonder",
+            "v6.31",
+            1500,
+        ),
+        (
+            "AthenaCharacter:CID_216_Athena_Commando_M_Wolf",
+            "Dire",
+            "v6.31",
+            2000,
+        ),
+        (
+            "AthenaCharacter:CID_690_Athena_Commando_M_Midas_Gold",
+            "Midas (Golden)",
+            "v12.61",
+            2000,
+        ),
+        (
+            "AthenaCharacter:CID_563_Athena_Commando_M_8Ball",
+            "8-Ball",
+            "v11.50",
+            1200,
+        ),
+        (
+            "AthenaCharacter:CID_A_406_Athena_Commando_M_WebHead",
+            "Spider-Man (Zero)",
+            "v18.40",
+            1500,
+        ),
+        (
+            "AthenaCharacter:CID_C5S4_Doom_Armor",
+            "Doom",
+            "v31.40",
+            1500,
+        ),
+        (
+            "AthenaPickaxe:Pickaxe_ID_013_Teslacoil",
+            "Raider's Revenge",
+            "v1.10",
+            1500,
+        ),
+        (
+            "AthenaPickaxe:Pickaxe_ID_178_StarWand",
+            "Star Wand",
+            "v4.5",
+            800,
+        ),
+        (
+            "AthenaPickaxe:HalloweenScythe",
+            "Reaper Scythe",
+            "v6.31",
+            1200,
+        ),
         ("AthenaDance:EID_Floss", "Floss", "v2.5.0", 500),
         ("AthenaDance:EID_Griddy", "Griddy", "v8.51", 500),
-        ("AthenaDance:EID_OrangeJustice", "Orange Justice", "v4.5", 500),
-        ("AthenaGlider:Glider_ID_015_Holiday", "Holiday Glider", "v7.40", 800),
-        ("AthenaGlider:Glider_Founder_Umbrella", "Founder's Umbrella", "v1.10", 800),
+        (
+            "AthenaDance:EID_OrangeJustice",
+            "Orange Justice",
+            "v4.5",
+            500,
+        ),
+        (
+            "AthenaGlider:Glider_ID_015_Holiday",
+            "Holiday Glider",
+            "v7.40",
+            800,
+        ),
+        (
+            "AthenaGlider:Glider_Founder_Umbrella",
+            "Founder's Umbrella",
+            "v1.10",
+            800,
+        ),
         ("AthenaItemWrap:Wrap_042_Gold", "Golden Wrap", "v5.41", 400),
-        ("AthenaItemWrap:Wrap_012_NewYears", "New Year's Wrap", "v7.40", 400),
-        ("AthenaItemWrap:Wrap_C5S4_ArcaneForge", "Arcane Forge", "v31.40", 400),
-        ("AthenaMusicPack:MusicPack_C5S4_AbsoluteDoom", "Absolute Doom", "v31.40", 500),
+        (
+            "AthenaItemWrap:Wrap_012_NewYears",
+            "New Year's Wrap",
+            "v7.40",
+            400,
+        ),
+        (
+            "AthenaItemWrap:Wrap_C5S4_ArcaneForge",
+            "Arcane Forge",
+            "v31.40",
+            400,
+        ),
+        (
+            "AthenaMusicPack:MusicPack_C5S4_AbsoluteDoom",
+            "Absolute Doom",
+            "v31.40",
+            500,
+        ),
     ];
     for (template, name, version, price) in classics {
         let set = template
             .starts_with("AthenaCharacter")
             .then(|| format!("Set_{name}"));
-        items.push(released_item(template, name, version, price, set.as_deref(), &[]));
+        items.push(released_item(
+            template,
+            name,
+            version,
+            price,
+            set.as_deref(),
+            &[],
+        ));
     }
 
     // Complete released sets/bundles: 64 sets of 4 matching items, spread
@@ -1033,15 +1140,60 @@ pub fn builtin_released_catalog_items() -> Vec<CatalogItem> {
 
     // Save the World released items (schematics, heroes, survivors, defenders).
     let stw_templates = [
-        ("Schematic:SID_Assault_Nocturno_R_Ore_T05", "Nocturno", "v1.10", 0),
-        ("Schematic:SID_Assault_GraveDigger_R_Ore_T05", "Grave Digger", "v6.31", 0),
-        ("Schematic:SID_Launcher_StormKing_WRATH_T05", "Storm King's Wrath", "v10.40", 0),
-        ("Schematic:SID_Sword_StormKing_RAVAGER_T05", "Storm King's Ravager", "v11.50", 0),
-        ("Schematic:SID_Pistol_StormKing_ONSLAUGHT_T05", "Storm King's Onslaught", "v12.61", 0),
-        ("Hero:AthenaHero_Mythic_Nocturno", "Mythic Nocturno Hero", "v19.40", 0),
-        ("Hero:AthenaHero_Mythic_StormKing", "Mythic Storm King Hero", "v28.30", 0),
-        ("Worker:Worker_Survivor_Mythic", "Mythic Survivor", "v31.40", 0),
-        ("Defender:Defender_Assault_Rifle", "Assault Defender", "v36.30", 0),
+        (
+            "Schematic:SID_Assault_Nocturno_R_Ore_T05",
+            "Nocturno",
+            "v1.10",
+            0,
+        ),
+        (
+            "Schematic:SID_Assault_GraveDigger_R_Ore_T05",
+            "Grave Digger",
+            "v6.31",
+            0,
+        ),
+        (
+            "Schematic:SID_Launcher_StormKing_WRATH_T05",
+            "Storm King's Wrath",
+            "v10.40",
+            0,
+        ),
+        (
+            "Schematic:SID_Sword_StormKing_RAVAGER_T05",
+            "Storm King's Ravager",
+            "v11.50",
+            0,
+        ),
+        (
+            "Schematic:SID_Pistol_StormKing_ONSLAUGHT_T05",
+            "Storm King's Onslaught",
+            "v12.61",
+            0,
+        ),
+        (
+            "Hero:AthenaHero_Mythic_Nocturno",
+            "Mythic Nocturno Hero",
+            "v19.40",
+            0,
+        ),
+        (
+            "Hero:AthenaHero_Mythic_StormKing",
+            "Mythic Storm King Hero",
+            "v28.30",
+            0,
+        ),
+        (
+            "Worker:Worker_Survivor_Mythic",
+            "Mythic Survivor",
+            "v31.40",
+            0,
+        ),
+        (
+            "Defender:Defender_Assault_Rifle",
+            "Assault Defender",
+            "v36.30",
+            0,
+        ),
     ];
     for (template, name, version, price) in stw_templates {
         let mut item = released_item(template, name, version, price, None, &[]);
@@ -1051,17 +1203,53 @@ pub fn builtin_released_catalog_items() -> Vec<CatalogItem> {
 
     // Modern asset types, gated by Gate B for pre-v28 clients.
     let modern = [
-        ("VehicleCosmetics_Body:CarBody_Octane_Classic", "Octane Classic", "v28.30"),
-        ("VehicleCosmetics_Wheel:Wheel_OEM_Gold", "Gold OEM Wheels", "v28.30"),
-        ("VehicleCosmetics_Booster:Boost_Nitrous_Doom", "Nitrous Doom Booster", "v31.40"),
-        ("SparksGuitar:Sparks_Guitar_Classic", "Classic Guitar", "v29.40"),
+        (
+            "VehicleCosmetics_Body:CarBody_Octane_Classic",
+            "Octane Classic",
+            "v28.30",
+        ),
+        (
+            "VehicleCosmetics_Wheel:Wheel_OEM_Gold",
+            "Gold OEM Wheels",
+            "v28.30",
+        ),
+        (
+            "VehicleCosmetics_Booster:Boost_Nitrous_Doom",
+            "Nitrous Doom Booster",
+            "v31.40",
+        ),
+        (
+            "SparksGuitar:Sparks_Guitar_Classic",
+            "Classic Guitar",
+            "v29.40",
+        ),
         ("SparksBass:Sparks_Bass_Latveria", "Latveria Bass", "v31.40"),
-        ("SparksDrums:Sparks_Drums_Titanium", "Titanium Drums", "v30.40"),
+        (
+            "SparksDrums:Sparks_Drums_Titanium",
+            "Titanium Drums",
+            "v30.40",
+        ),
         ("SparksMic:Sparks_Mic_StagePro", "Stage Pro Mic", "v31.40"),
-        ("SparksKeyboard:Sparks_Keytar_SynthWave", "SynthWave Keytar", "v31.40"),
-        ("SparksSong:JamTrack_Released_Anthem", "Released Jam Track", "v31.40"),
-        ("AthenaShoe:Shoes_Released_Classic", "Released Classic Kicks", "v33.30"),
-        ("CosmeticShoes:Shoes_Released_Modern", "Released Modern Kicks", "v34.40"),
+        (
+            "SparksKeyboard:Sparks_Keytar_SynthWave",
+            "SynthWave Keytar",
+            "v31.40",
+        ),
+        (
+            "SparksSong:JamTrack_Released_Anthem",
+            "Released Jam Track",
+            "v31.40",
+        ),
+        (
+            "AthenaShoe:Shoes_Released_Classic",
+            "Released Classic Kicks",
+            "v33.30",
+        ),
+        (
+            "CosmeticShoes:Shoes_Released_Modern",
+            "Released Modern Kicks",
+            "v34.40",
+        ),
     ];
     for (template, name, version) in modern {
         items.push(released_item(template, name, version, 1000, None, &[]));
@@ -1146,10 +1334,8 @@ mod tests {
 
     #[test]
     fn future_release_manifest_ingests_dynamically() {
-        let dir = std::env::temp_dir().join(format!(
-            "projectr_future_catalog_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_future_catalog_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(
@@ -1167,7 +1353,10 @@ mod tests {
         let catalog = MasterCatalog::ingest_items(items, "future-test");
         assert_eq!(catalog.audit.accepted, 1);
         assert_eq!(catalog.audit.rejected, 2);
-        assert_eq!(catalog.items[0].era_id.as_deref(), Some("FutureEra(45, 20)"));
+        assert_eq!(
+            catalog.items[0].era_id.as_deref(),
+            Some("FutureEra(45, 20)")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

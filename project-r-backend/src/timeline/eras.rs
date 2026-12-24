@@ -231,14 +231,7 @@ fn canonical_final_build(major: u32, minor: u32) -> String {
     }
 }
 
-fn season(
-    id: &str,
-    label: &str,
-    chapter: u32,
-    season: u32,
-    major: u32,
-    minor: u32,
-) -> EraEntry {
+fn season(id: &str, label: &str, chapter: u32, season: u32, major: u32, minor: u32) -> EraEntry {
     let v = canonical_final_build(major, minor);
     entry(
         id,
@@ -464,9 +457,7 @@ impl EraVersionTable {
             .iter()
             .find(|e| {
                 e.final_build.to_ascii_lowercase() == wanted_lower
-                    || e.final_build
-                        .trim_start_matches('v')
-                        .to_ascii_lowercase()
+                    || e.final_build.trim_start_matches('v').to_ascii_lowercase()
                         == wanted_lower.trim_start_matches('v')
             })
             .cloned()
@@ -479,7 +470,9 @@ impl EraVersionTable {
     fn first_entry_at_or_after(&self, version: Version) -> Option<EraEntry> {
         self.entries
             .iter()
-            .find(|e| !e.is_future() && e.final_version >= version && !matches!(e.kind, EraKind::Infinite))
+            .find(|e| {
+                !e.is_future() && e.final_version >= version && !matches!(e.kind, EraKind::Infinite)
+            })
             .cloned()
     }
 
@@ -503,9 +496,7 @@ impl EraVersionTable {
         // Versions in the gap after Ch7MS1 (43.11) before 44.00 inherit the
         // latest static era, and cannot exceed the next release boundary.
         if version > Version::new(43, 11) && version < Version::new(44, 0) {
-            return self
-                .lookup("Ch7MS1")
-                .expect("Ch7MS1 in canonical table");
+            return self.lookup("Ch7MS1").expect("Ch7MS1 in canonical table");
         }
         Self::current_live()
     }
@@ -548,10 +539,11 @@ impl EraVersionTable {
     /// entries are returned unchanged.
     pub fn register_future_era(&mut self, major: u32, minor: u32) -> EraEntry {
         let entry = Self::future_era(major, minor);
-        if let Some(existing) = self.entries.iter().find(|e| {
-            e.kind
-                == (EraKind::Future { major, minor })
-        }) {
+        if let Some(existing) = self
+            .entries
+            .iter()
+            .find(|e| e.kind == (EraKind::Future { major, minor }))
+        {
             return existing.clone();
         }
         self.entries.push(entry.clone());
@@ -599,7 +591,10 @@ impl EraVersionTable {
             if version > infinite.final_version {
                 infinite.final_version = version;
                 infinite.final_build = format!("v{}.{:02}", version.major, version.minor);
-                infinite.label = format!("Fortnite Infinite Season 1 (v{}.{:02})", version.major, version.minor);
+                infinite.label = format!(
+                    "Fortnite Infinite Season 1 (v{}.{:02})",
+                    version.major, version.minor
+                );
             }
             return Ok(infinite);
         }
@@ -608,13 +603,16 @@ impl EraVersionTable {
     }
 
     pub fn resolve_client_build(&self, raw: &str) -> Result<(ClientBuild, EraEntry), String> {
-        let client = ClientBuild::parse(raw)
-            .ok_or_else(|| format!("Unsupported client build '{raw}'"))?;
+        let client =
+            ClientBuild::parse(raw).ok_or_else(|| format!("Unsupported client build '{raw}'"))?;
         let era = self.resolve(raw)?;
         Ok((client, era))
     }
 
-    pub fn resolve_from_user_agent(&self, user_agent: &str) -> Result<(ClientBuild, EraEntry), String> {
+    pub fn resolve_from_user_agent(
+        &self,
+        user_agent: &str,
+    ) -> Result<(ClientBuild, EraEntry), String> {
         self.resolve_client_build(user_agent)
     }
 
@@ -633,7 +631,6 @@ impl EraVersionTable {
     pub fn for_version(&self, raw: &str) -> Result<EraEntry, String> {
         self.resolve(raw)
     }
-
 
     /// The online clock walks the season rows starting at `start_era`, then
     /// synthesizes future eras after InfiniteS1. Index 0 is the start era.
@@ -780,7 +777,9 @@ mod tests {
         assert!(era.is_future());
         assert_eq!(era.future_pair(), Some((45, 20)));
         // v44.20 extends InfiniteS1 without a code change.
-        let (_, inf) = table.resolve_from_user_agent("++Fortnite+Release-44.20-CL-99").unwrap();
+        let (_, inf) = table
+            .resolve_from_user_agent("++Fortnite+Release-44.20-CL-99")
+            .unwrap();
         assert_eq!(inf.id, "InfiniteS1");
         assert_eq!(inf.final_version, Version::new(44, 20));
     }
@@ -791,7 +790,13 @@ mod tests {
         assert_eq!(table.bucket_for_version(Version::new(12, 41)).id, "Ch2S2");
         assert_eq!(table.bucket_for_version(Version::new(1, 8)).id, "Ch1S1");
         assert_eq!(table.bucket_for_version(Version::new(43, 11)).id, "Ch7MS1");
-        assert_eq!(table.bucket_for_version(Version::new(44, 10)).id, "InfiniteS1");
-        assert_eq!(table.bucket_for_version(Version::new(46, 5)).id, "FutureEra(46, 5)");
+        assert_eq!(
+            table.bucket_for_version(Version::new(44, 10)).id,
+            "InfiniteS1"
+        );
+        assert_eq!(
+            table.bucket_for_version(Version::new(46, 5)).id,
+            "FutureEra(46, 5)"
+        );
     }
 }

@@ -4,6 +4,7 @@
 #include "../stw/StwCampaignManager.h"
 #include "../../ue_helpers.h"
 #include "../../ue_reflection.h"
+#include "../security/SafetyHooks.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -636,7 +637,9 @@ bool DispatchIncomingProcessEventRpc(const std::string& function_name,
                                      void* object,
                                      const void* params,
                                      size_t params_size) {
-    if (function_name.empty()) return false;
+    if (!ProjectR::Security::ValidateIncomingRpcPayload(function_name, object, params, params_size)) {
+        return false;
+    }
 
     auto& stw = ProjectR::STW::StwCampaignManager::Get();
     auto& modern = ProjectR::Gameplay::ModernMechanicsManager::Get();

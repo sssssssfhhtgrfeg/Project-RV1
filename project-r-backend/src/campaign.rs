@@ -441,17 +441,15 @@ impl CampaignProfile {
     /// `SetActiveHeroLoadout`, `AssignHeroToAll`).
     pub fn set_hero_loadout(&mut self, payload: &Value) -> Result<Value, String> {
         let requested_id = payload_str(payload, &["loadoutId", "loadout_id", "id"]);
-        let target_id = requested_id
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                if self.active_hero_loadout_id.trim().is_empty() {
-                    "loadout_1".to_string()
-                } else {
-                    self.active_hero_loadout_id.clone()
-                }
-            });
-        let hero_id = payload_str(payload, &["heroId", "hero_id", "commanderId", "hero"])
-            .map(str::to_string);
+        let target_id = requested_id.map(str::to_string).unwrap_or_else(|| {
+            if self.active_hero_loadout_id.trim().is_empty() {
+                "loadout_1".to_string()
+            } else {
+                self.active_hero_loadout_id.clone()
+            }
+        });
+        let hero_id =
+            payload_str(payload, &["heroId", "hero_id", "commanderId", "hero"]).map(str::to_string);
         if let Some(id) = &hero_id {
             let Some(hero) = self.heroes.iter().find(|h| h.id.eq_ignore_ascii_case(id)) else {
                 return Err(format!("Hero {id} is not owned in this campaign profile."));
@@ -462,7 +460,13 @@ impl CampaignProfile {
         }
         let support_ids = payload_str_vec(
             payload,
-            &["supportIds", "support_ids", "supportHeroIds", "supportHeroes", "supports"],
+            &[
+                "supportIds",
+                "support_ids",
+                "supportHeroIds",
+                "supportHeroes",
+                "supports",
+            ],
         );
         if let Some(supports) = &support_ids {
             for id in supports {
@@ -557,23 +561,20 @@ impl CampaignProfile {
 
     /// Assign a Survivor to a squad (and optionally make them squad lead).
     pub fn assign_survivor(&mut self, payload: &Value) -> Result<Value, String> {
-        let survivor_id = payload_str(
-            payload,
-            &["survivorId", "survivor_id", "id", "templateId"],
-        )
-        .ok_or_else(|| "survivorId is required.".to_string())?;
+        let survivor_id = payload_str(payload, &["survivorId", "survivor_id", "id", "templateId"])
+            .ok_or_else(|| "survivorId is required.".to_string())?;
         let squad = payload_str(payload, &["squad", "squadName"]).map(str::to_string);
         let is_lead = payload
             .get("isLead")
             .or_else(|| payload.get("is_lead"))
             .or_else(|| payload.get("lead"))
             .and_then(Value::as_bool);
-        let Some(idx) = self
-            .survivors
-            .iter()
-            .position(|s| s.id.eq_ignore_ascii_case(survivor_id) || s.name.eq_ignore_ascii_case(survivor_id))
-        else {
-            return Err(format!("Survivor {survivor_id} is not in your campaign profile."));
+        let Some(idx) = self.survivors.iter().position(|s| {
+            s.id.eq_ignore_ascii_case(survivor_id) || s.name.eq_ignore_ascii_case(survivor_id)
+        }) else {
+            return Err(format!(
+                "Survivor {survivor_id} is not in your campaign profile."
+            ));
         };
         if let Some(squad) = &squad {
             let normalized = match squad.to_ascii_lowercase().as_str() {
@@ -991,7 +992,15 @@ impl CampaignProfile {
     pub fn craft_world_item(&mut self, payload: &Value) -> Result<Value, String> {
         let raw = payload_str(
             payload,
-            &["schematicId", "schematic_id", "recipeId", "recipe_id", "itemId", "templateId", "id"],
+            &[
+                "schematicId",
+                "schematic_id",
+                "recipeId",
+                "recipe_id",
+                "itemId",
+                "templateId",
+                "id",
+            ],
         )
         .ok_or_else(|| "schematicId is required for CraftWorldItem.".to_string())?;
         let cleaned = raw
@@ -1027,12 +1036,15 @@ impl CampaignProfile {
             obj.insert("source".to_string(), json!("CraftWorldItem"));
             obj.insert("count".to_string(), json!(count));
             obj.insert("backpack".to_string(), json!(self.backpack));
-            obj.insert("craftedCount".to_string(), json!(self
-                .schematics
-                .iter()
-                .find(|s| s.id.eq_ignore_ascii_case(&schematic.id))
-                .map(|s| s.crafted_count)
-                .unwrap_or(0)));
+            obj.insert(
+                "craftedCount".to_string(),
+                json!(self
+                    .schematics
+                    .iter()
+                    .find(|s| s.id.eq_ignore_ascii_case(&schematic.id))
+                    .map(|s| s.crafted_count)
+                    .unwrap_or(0)),
+            );
         }
         self.updated_at = Utc::now().to_rfc3339();
         Ok(crafted)
@@ -1660,7 +1672,10 @@ pub async fn get_campaign(
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
     let profile = load_campaign(&state, &account_id);
-    (StatusCode::OK, Json(campaign_response_with_state(&state, &profile)))
+    (
+        StatusCode::OK,
+        Json(campaign_response_with_state(&state, &profile)),
+    )
 }
 
 /// `PUT /api/projectr/stw/campaign/:account_id` — replace the whole profile.
@@ -1674,7 +1689,10 @@ pub async fn put_campaign(
     profile.recompute_power_level();
     profile.updated_at = Utc::now().to_rfc3339();
     match save_campaign(&state, &profile) {
-        Ok(()) => (StatusCode::OK, Json(campaign_response_with_state(&state, &profile))),
+        Ok(()) => (
+            StatusCode::OK,
+            Json(campaign_response_with_state(&state, &profile)),
+        ),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -1783,9 +1801,11 @@ pub async fn post_mission_complete(
     }
     let _ = state.store.mutate_account(&account_id, |vault| {
         vault.stw_power_level = profile.power_level;
-        if profile.storm_shield.iter().any(|s| {
-            s.zone.eq_ignore_ascii_case("TwinePeaks") && (s.unlocked || s.completed)
-        }) {
+        if profile
+            .storm_shield
+            .iter()
+            .any(|s| s.zone.eq_ignore_ascii_case("TwinePeaks") && (s.unlocked || s.completed))
+        {
             vault.stw_twine_peaks_unlocked = true;
         }
         Ok(())
@@ -2239,9 +2259,12 @@ pub fn apply_mcp_operation(
             let mut body = payload.clone();
             if lower == "setactiveheroloadout" {
                 if let Some(loadout_id) = payload_str(payload, &["loadoutId", "loadout_id", "id"]) {
-                    let obj = body.as_object_mut().ok_or_else(|| "Invalid payload.".to_string())?;
+                    let obj = body
+                        .as_object_mut()
+                        .ok_or_else(|| "Invalid payload.".to_string())?;
                     obj.insert("active".to_string(), json!(true));
-                    obj.entry("loadoutId".to_string()).or_insert_with(|| json!(loadout_id));
+                    obj.entry("loadoutId".to_string())
+                        .or_insert_with(|| json!(loadout_id));
                 }
             }
             let result = profile.set_hero_loadout(&body)?;
@@ -2269,14 +2292,8 @@ pub fn apply_mcp_operation(
             let mut reward = profile.claim_daily_quest(&quest_id)?;
             let vbucks = reward.get("vbucks").and_then(Value::as_i64).unwrap_or(0);
             let xp = reward.get("xp").and_then(Value::as_u64).unwrap_or(0);
-            let balance = grant_stw_rewards(
-                &state.store,
-                account_id,
-                vbucks,
-                xp,
-                &[],
-                "stw_daily_quest",
-            )?;
+            let balance =
+                grant_stw_rewards(&state.store, account_id, vbucks, xp, &[], "stw_daily_quest")?;
             if let Some(obj) = reward.as_object_mut() {
                 obj.insert("newVbucksBalance".to_string(), json!(balance));
                 obj.insert("dailyQuests".to_string(), json!(profile.daily_quests));
@@ -2822,12 +2839,13 @@ mod tests {
         let mut p = default_campaign_profile("tester");
         let rewards = p.apply_mission("Stonewood", "StormShieldDefense", 10, true);
         assert_eq!(rewards["vbucksReward"], 50);
-        assert!(p
-            .vbucks_alerts
-            .iter()
-            .find(|a| a.zone == "Stonewood")
-            .unwrap()
-            .claimed);
+        assert!(
+            p.vbucks_alerts
+                .iter()
+                .find(|a| a.zone == "Stonewood")
+                .unwrap()
+                .claimed
+        );
         assert_eq!(
             p.daily_quests
                 .iter()
@@ -2857,12 +2875,13 @@ mod tests {
             1
         );
         assert!(p.reset_daily_cycle("2999-01-01"));
-        assert!(!p
-            .vbucks_alerts
-            .iter()
-            .find(|a| a.zone == "Stonewood")
-            .unwrap()
-            .claimed);
+        assert!(
+            !p.vbucks_alerts
+                .iter()
+                .find(|a| a.zone == "Stonewood")
+                .unwrap()
+                .claimed
+        );
         assert_eq!(
             p.daily_quests
                 .iter()
@@ -2885,7 +2904,10 @@ mod tests {
         config.storage.database_file = String::new();
         let store = VaultStore::open(&config).expect("open store");
         let account = "StwProgressTester";
-        let baseline = store.get_or_create_account(account, account).unwrap().vbucks;
+        let baseline = store
+            .get_or_create_account(account, account)
+            .unwrap()
+            .vbucks;
         let first = claim_starter_pack(&store, account).unwrap();
         assert_eq!(first["alreadyClaimed"], false);
         assert_eq!(first["vbucks"], 200);

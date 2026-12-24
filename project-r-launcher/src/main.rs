@@ -333,7 +333,8 @@ impl ProjectRLauncherApp {
                 );
                 return;
             }
-            if let Some(folder_version) = detect_version_from_folder(Path::new(&self.build_folder)) {
+            if let Some(folder_version) = detect_version_from_folder(Path::new(&self.build_folder))
+            {
                 if folder_version != live_build {
                     self.status_log = format!(
                         "Build mismatch blocked: {} is live on v{} ({}), but the selected build folder is v{}. Point Build Folder to a v{} build.",

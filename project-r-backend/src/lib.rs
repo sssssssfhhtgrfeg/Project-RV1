@@ -14,6 +14,7 @@ pub mod catalog {
     }
 }
 
+pub mod cosmetic_locks;
 pub mod era_catalog;
 pub mod permanent_shop;
 pub mod shop_engine;
