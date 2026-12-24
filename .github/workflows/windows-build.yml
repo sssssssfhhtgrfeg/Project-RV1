@@ -500,7 +500,7 @@ jobs:
           path: release-assets
 
       - name: Download macOS Apple Silicon bundle artifact
-        if: needs.bundles-macos.result == 'success'
+        if: needs.bundles-macos.result != 'skipped'
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -508,7 +508,7 @@ jobs:
           path: release-assets
 
       - name: Download macOS Intel bundle artifact
-        if: needs.bundles-macos.result == 'success'
+        if: needs.bundles-macos.result != 'skipped'
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -615,7 +615,7 @@ jobs:
                 exit 1
               fi
             fi
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Project R v${base_version} (build ${GITHUB_RUN_NUMBER})" --notes-file "$notes"
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Project R v${base_version} (build ${GITHUB_RUN_NUMBER})" --notes-file "$notes_file"
             gh release upload "$tag" "${files[@]}" --clobber
             asset_count=$(gh release view "$tag" --json assets --jq '.assets | length')
             echo "Draft $tag asset count: $asset_count (expected ${#files[@]})."
@@ -636,7 +636,7 @@ jobs:
                 exit 1
               fi
             fi
-            gh release create "$tag" --draft --verify-tag --target "$GITHUB_SHA" --title "Project R $tag" --notes-file "$notes"
+            gh release create "$tag" --draft --verify-tag --target "$GITHUB_SHA" --title "Project R $tag" --notes-file "$notes_file"
             gh release upload "$tag" "${files[@]}" --clobber
             asset_count=$(gh release view "$tag" --json assets --jq '.assets | length')
             if [ "$asset_count" -lt "${#files[@]}" ]; then

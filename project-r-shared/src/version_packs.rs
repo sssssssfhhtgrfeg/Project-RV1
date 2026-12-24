@@ -552,7 +552,7 @@ pub fn ensure_version_pack_with(
     auto_dir: &Path,
     allow_auto: bool,
 ) -> Result<PackResolution, String> {
-    let requested = normalize_pack_version(version);
+    let requested = auto_pack_version(version).unwrap_or_else(|| normalize_pack_version(version));
     if requested.is_empty() {
         return Err("version is empty".to_string());
     }
@@ -1050,6 +1050,17 @@ mod tests {
         let again = ensure_version_pack_with("45.00", Some(&primary), &auto_dir, true).unwrap();
         assert!(again.exact && !again.auto_generated && again.source == "auto");
         assert_eq!(again.pack.label, created.pack.label);
+
+        // Non-canonical requests canonicalize first and find the saved pack
+        // instead of re-synthesizing and rewriting it.
+        let short = ensure_version_pack_with("45", Some(&primary), &auto_dir, true).unwrap();
+        assert!(short.exact && !short.auto_generated && short.source == "auto");
+        assert_eq!(short.pack.version, "45.00");
+        let created_v = ensure_version_pack_with("v47.2", None, &auto_dir, true).unwrap();
+        assert_eq!(created_v.pack.version, "47.02");
+        let alias = ensure_version_pack_with("47.2", Some(&primary), &auto_dir, true).unwrap();
+        assert!(alias.exact && !alias.auto_generated && alias.source == "auto");
+        assert_eq!(alias.pack.version, "47.02");
 
         // Without a primary folder packs also go to the auto folder.
         let created2 = ensure_version_pack_with("46.10", None, &auto_dir, true).unwrap();

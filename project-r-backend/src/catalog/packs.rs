@@ -110,7 +110,7 @@ fn new_years_active(now: DateTime<Utc>) -> bool {
 
 /// Active packs for a specific UTC instant. The First-Time Join Pack is always
 /// listed; seasonal packs follow their UTC date windows. `force_all` returns
-/// all three for purchase interception and admin tooling.
+/// all three for admin tooling.
 pub fn get_active_special_packs_at(force_all: bool, now: DateTime<Utc>) -> Vec<SpecialPack> {
     all_special_packs()
         .into_iter()
@@ -128,9 +128,24 @@ pub fn get_active_special_packs(force_all: bool) -> Vec<SpecialPack> {
     get_active_special_packs_at(force_all, Utc::now())
 }
 
-pub fn find_active_pack(offer_id: &str) -> Option<SpecialPack> {
+/// Find a currently purchasable pack by offer ID at a specific instant.
+pub fn find_active_pack_at(offer_id: &str, now: DateTime<Utc>) -> Option<SpecialPack> {
     let wanted = offer_id.trim();
-    get_active_special_packs(true)
+    get_active_special_packs_at(false, now)
+        .into_iter()
+        .find(|pack| pack.offer_id.eq_ignore_ascii_case(wanted))
+}
+
+/// Find a currently purchasable pack by offer ID (seasonal windows enforced).
+pub fn find_active_pack(offer_id: &str) -> Option<SpecialPack> {
+    find_active_pack_at(offer_id, Utc::now())
+}
+
+/// Find any pack by offer ID, including out-of-season seasonal packs (admin).
+#[allow(dead_code)]
+pub fn find_pack_by_offer_id(offer_id: &str) -> Option<SpecialPack> {
+    let wanted = offer_id.trim();
+    all_special_packs()
         .into_iter()
         .find(|pack| pack.offer_id.eq_ignore_ascii_case(wanted))
 }
@@ -297,12 +312,73 @@ fn gift_loot_list(pack: &SpecialPack) -> Vec<Value> {
 }
 
 /// Attach the in-game reward-opening gift box. Existing cosmetics are kept in
-/// place; only the gift box is added or refreshed.
+/// place. When an earlier unopened box is still present, its loot list and
+/// message are merged into the same `GiftBox:GB_MakeGood` item instead of
+/// being overwritten, and Currency entries are summed.
 fn attach_gift_box(vault: &mut AccountVault, pack: &SpecialPack, now: DateTime<Utc>) -> bool {
     let Some(athena) = vault.profiles.get_mut("athena") else {
         return false;
     };
-    let loot_list = gift_loot_list(pack);
+    let mut loot_list = Vec::<Value>::new();
+    let mut old_message = String::new();
+    if let Some(existing) = athena.items.get(GIFT_BOX_TEMPLATE) {
+        let opened = existing
+            .attributes
+            .get("item_seen")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !opened {
+            if let Some(old) = existing
+                .attributes
+                .get("lootList")
+                .and_then(Value::as_array)
+            {
+                loot_list.extend(old.iter().cloned());
+            }
+            old_message = existing
+                .attributes
+                .get("params")
+                .and_then(|params| params.get("userMessage"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+        }
+    }
+    for entry in gift_loot_list(pack) {
+        let kind = entry
+            .get("itemType")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let qty = entry.get("quantity").and_then(Value::as_i64).unwrap_or(1);
+        if kind == "Currency:MtxPurchased" {
+            if let Some(currency) = loot_list.iter_mut().find(|old| {
+                old.get("itemType").and_then(Value::as_str) == Some("Currency:MtxPurchased")
+            }) {
+                let old_qty = currency
+                    .get("quantity")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                currency["quantity"] = json!(old_qty.saturating_add(qty));
+                continue;
+            }
+        } else if loot_list
+            .iter()
+            .any(|old| old.get("itemType").and_then(Value::as_str) == Some(kind.as_str()))
+        {
+            continue;
+        }
+        loot_list.push(entry);
+    }
+    let new_message = format!("{} opened! Your rewards are ready.", pack.title);
+    let message = if old_message.is_empty() {
+        new_message
+    } else if old_message.contains(&pack.title) {
+        old_message
+    } else {
+        format!("{old_message} {new_message}")
+    };
     athena.items.insert(
         GIFT_BOX_TEMPLATE.to_string(),
         McpItem {
@@ -312,9 +388,7 @@ fn attach_gift_box(vault: &mut AccountVault, pack: &SpecialPack, now: DateTime<U
                 "variants": [],
                 "packId": pack.pack_id,
                 "vbucksBonus": pack.vbucks_bonus,
-                "params": {
-                    "userMessage": format!("{} opened! Your rewards are ready.", pack.title)
-                },
+                "params": { "userMessage": message },
                 "lootList": loot_list,
             }),
             quantity: 1,
@@ -612,6 +686,52 @@ mod tests {
             .items
             .contains_key(GIFT_BOX_TEMPLATE));
         assert!(!claim_special_pack(&mut vault, "collector", &new_year));
+    }
+
+    #[test]
+    fn active_pack_lookup_respects_seasonal_windows() {
+        let dec23 = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 23, 12, 0, 0).unwrap();
+        let feb1 = chrono::TimeZone::with_ymd_and_hms(&Utc, 2027, 2, 1, 12, 0, 0).unwrap();
+        assert!(find_active_pack_at("projectr_pack_christmas_2026", dec23).is_some());
+        assert!(find_active_pack_at("projectr_pack_new_years_2027", dec23).is_none());
+        assert!(find_active_pack_at("projectr_pack_christmas_2026", feb1).is_none());
+        assert!(find_active_pack_at("projectr_pack_new_years_2027", feb1).is_none());
+        assert!(find_active_pack_at("projectr_pack_first_join_v1", feb1).is_some());
+    }
+
+    #[test]
+    fn second_pack_claim_merges_unopened_gift_box_loot() {
+        let mut vault =
+            build_default_vault("gifter", "Gifter", ProgressionMode::Progression, 5000, 0);
+        let first = find_pack_by_id(FIRST_TIME_JOIN_PACK_ID).unwrap();
+        let christmas = find_pack_by_id(CHRISTMAS_PACK_ID).unwrap();
+        assert!(claim_special_pack(&mut vault, "gifter", &first));
+        assert!(claim_special_pack(&mut vault, "gifter", &christmas));
+        let gift_box = &vault.profiles["athena"].items[GIFT_BOX_TEMPLATE];
+        let loot = gift_box.attributes["lootList"]
+            .as_array()
+            .expect("gift box lootList");
+        for tid in [
+            "AthenaCharacter:CID_017_Athena_Commando_M",
+            "AthenaCharacter:CID_049_Athena_Commando_M_HolidayGingerbread",
+            "AthenaPickaxe:Pickaxe_ID_015_HolidayCandyCane",
+        ] {
+            assert!(
+                loot.iter().any(|entry| entry["itemType"] == tid),
+                "missing {tid} in merged gift box"
+            );
+        }
+        let currency: Vec<i64> = loot
+            .iter()
+            .filter(|entry| entry["itemType"] == "Currency:MtxPurchased")
+            .map(|entry| entry["quantity"].as_i64().unwrap_or(0))
+            .collect();
+        assert_eq!(currency, vec![1600]);
+        let message = gift_box.attributes["params"]["userMessage"]
+            .as_str()
+            .unwrap_or("");
+        assert!(message.contains("First-Time Join Pack"));
+        assert!(message.contains("Christmas / Winterfest Pack 2026"));
     }
 
     #[test]

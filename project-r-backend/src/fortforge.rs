@@ -586,9 +586,15 @@ fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
     }
     let mut bytes = Vec::new();
     resp.into_reader()
-        .take(MAX_MAPPINGS_BYTES)
+        .take(MAX_MAPPINGS_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("read failed: {e}"))?;
+    if bytes.len() as u64 > MAX_MAPPINGS_BYTES {
+        return Err(format!(
+            "mappings file exceeds the {} byte limit",
+            MAX_MAPPINGS_BYTES
+        ));
+    }
     if bytes.is_empty() {
         return Err("downloaded file is empty".to_string());
     }
@@ -793,8 +799,8 @@ async fn resolve_build_id(req: &ImportRequest) -> Result<String, (StatusCode, St
     for row in rows {
         let row_ver = row
             .get("version")
-            .or_else(|| row.get("title"))
             .and_then(|v| v.as_str())
+            .or_else(|| row.get("title").and_then(|v| v.as_str()))
             .unwrap_or("")
             .trim_start_matches('v')
             .trim_start_matches('V')

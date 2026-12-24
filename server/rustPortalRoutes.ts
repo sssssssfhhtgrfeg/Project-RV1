@@ -500,7 +500,7 @@ router.post('/api/vault/shop/custom', async (req, res) => {
       });
     }
   }
-  if (offers.length === 0 || offers.length > 24) {
+  if (offers.length === 0 || offers.length > 12) {
     res.status(400).json({ error: 'Add between 1 and 12 items to the custom shop.' });
     return;
   }

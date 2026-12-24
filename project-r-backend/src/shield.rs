@@ -88,7 +88,12 @@ impl ShieldRuntime {
                 secret
             });
 
-        let admin_token = std::env::var("PROJECTR_ADMIN_TOKEN")
+        let stored_admin_token = registry
+            .kv_get(KvTable::RuntimeMeta, "admin_token")
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty());
+        let env_admin_token = std::env::var("PROJECTR_ADMIN_TOKEN")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -97,22 +102,20 @@ impl ShieldRuntime {
                     .ok()
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
-            })
-            .or_else(|| {
-                registry
-                    .kv_get(KvTable::RuntimeMeta, "admin_token")
-                    .ok()
-                    .flatten()
-                    .filter(|s| !s.trim().is_empty())
-            })
-            .unwrap_or_else(|| {
+            });
+        // A pinned key in SQLite stays in place across temporary env overrides
+        // and key rotation. Only a generated first-start token is persisted, so
+        // the portal and admin site share it after restarts.
+        let admin_token = match (env_admin_token, stored_admin_token) {
+            (Some(env), _) => env,
+            (None, Some(stored)) => stored,
+            (None, None) => {
                 let token = format!("pr_admin_{}", Uuid::new_v4().simple());
                 tracing::info!("[ProjectR-Backend] Generated admin dashboard token: {token}");
+                let _ = registry.kv_put(KvTable::RuntimeMeta, "admin_token", &token);
                 token
-            });
-        // Keep one permanent admin key in the shared SQLite store so the Node
-        // portal and admin site use the same key after restarts.
-        let _ = registry.kv_put(KvTable::RuntimeMeta, "admin_token", &admin_token);
+            }
+        };
 
         // Export the resolved secret to child processes (headless game servers)
         // so they validate the same session tokens. A host-provided env value is

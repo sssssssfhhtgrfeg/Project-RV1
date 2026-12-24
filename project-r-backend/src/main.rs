@@ -81,6 +81,9 @@ struct AppState {
     auto_update: Arc<RwLock<Arc<AutoUpdateManifest>>>,
     catalog_cache: Arc<RwLock<Option<(String, axum::body::Bytes)>>>,
     console_bridge: Arc<console_bridge::ConsoleBridge>,
+    /// Serializes storefront refresh, custom-shop writes, and manual rotates so
+    /// a stale auto refresh cannot overwrite a just-saved custom shop.
+    storefront_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -832,6 +835,7 @@ fn save_storefront_shop(
 }
 
 async fn get_or_refresh_shop(state: &AppState) -> Result<project_r_shared::ShopAiCatalog, String> {
+    let _storefront_guard = state.storefront_lock.lock().await;
     let now = Utc::now();
     let hour = state.config.shop_ai.rotation_hour.min(23);
     let slot = shop::shop_slot(now, hour);
@@ -947,6 +951,7 @@ async fn storefront_catalog(
 /// `POST /api/projectr/shop/rotate` — manual rotate. Each call increments the
 /// slot's manual counter so the shop is different from the previous one.
 async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let _storefront_guard = state.storefront_lock.lock().await;
     let manifest = manifest_snapshot(&state);
     let now = Utc::now();
     let slot = shop::shop_slot(now, state.config.shop_ai.rotation_hour.min(23));
@@ -1037,6 +1042,7 @@ async fn set_custom_shop(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CustomStorefrontRequest>,
 ) -> impl IntoResponse {
+    let _storefront_guard = state.storefront_lock.lock().await;
     if req.offers.is_empty() || req.offers.len() > 12 {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -1143,6 +1149,7 @@ async fn set_custom_shop(
 /// `POST /api/projectr/shop/auto` — leave custom mode and restore the automatic
 /// shop rotation for the current slot and build.
 async fn reset_custom_shop(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let _storefront_guard = state.storefront_lock.lock().await;
     if let Err(e) = state.store.state_delete(STOREFRONT_CATALOG_KEY) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
@@ -1694,8 +1701,8 @@ async fn mcp_client_command(
                 .unwrap_or(-1);
 
             // Persistent seasonal special packs (First-Time Join, Christmas,
-            // New Year's). Lookup uses force_all=true as specified; one-time
-            // claims are enforced per account inside the redb vault.
+            // New Year's). Only packs inside their UTC date window can be
+            // purchased; one-time claims are enforced per account inside the vault.
             if let Some(pack) = crate::catalog::packs::find_active_pack(offer_id) {
                 if expected_price >= 0 && expected_price != pack.vbucks_price {
                     return api_error(
@@ -1951,10 +1958,16 @@ async fn mcp_client_command(
                 "toAccountId",
             ])
             .unwrap_or_default();
-            if recipient.is_empty() {
+            if !crate::progression::valid_account_id(&recipient) {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    "Invalid gift payload: missing recipientAccountId",
+                    "Invalid gift payload: missing or invalid recipientAccountId",
+                );
+            }
+            if recipient.eq_ignore_ascii_case(&account_id) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "You cannot gift a catalog item to yourself.",
                 );
             }
             let gift_wrap = pick_str(&["giftWrapId", "gift_wrap_id", "wrapId", "wrapTemplateId"]);
@@ -1986,32 +1999,77 @@ async fn mcp_client_command(
                         state
                             .store
                             .mutate_account(&receipt.recipient_account_id, |rv| {
-                                if let Some(athena) = rv.profiles.get_mut("athena") {
-                                    for tid in &receipt.template_ids {
-                                        athena.items.insert(
-                                            tid.clone(),
-                                            McpItem {
-                                                template_id: tid.clone(),
-                                                attributes: json!({
-                                                    "item_seen": false,
-                                                    "purchased_via": "ProjectR-Gift",
-                                                    "gifted_by": receipt.sender_account_id,
-                                                    "gift_message": receipt.message,
-                                                }),
-                                                quantity: 1,
-                                            },
-                                        );
-                                    }
-                                    athena.rvn += 1;
-                                    athena.command_revision += 1;
-                                    athena.updated = Utc::now();
+                                let Some(athena) = rv.profiles.get_mut("athena") else {
+                                    return Err(
+                                    "Recipient account has no athena profile to receive the gift."
+                                        .to_string(),
+                                );
+                                };
+                                for tid in &receipt.template_ids {
+                                    athena.items.insert(
+                                        tid.clone(),
+                                        McpItem {
+                                            template_id: tid.clone(),
+                                            attributes: json!({
+                                                "item_seen": false,
+                                                "purchased_via": "ProjectR-Gift",
+                                                "gifted_by": receipt.sender_account_id,
+                                                "gift_message": receipt.message,
+                                            }),
+                                            quantity: 1,
+                                        },
+                                    );
                                 }
+                                athena.rvn += 1;
+                                athena.command_revision += 1;
+                                athena.updated = Utc::now();
                                 Ok(())
                             });
-                    let delivery_ok = delivered.is_ok();
+                    if let Err(err) = delivered {
+                        // Refund the sender when delivery fails; never report success.
+                        let refunded = state.store.mutate_account(&account_id, |v| {
+                            v.vbucks = v.vbucks.saturating_add(receipt.total_mtx_paid);
+                            if let Some(common_core) = v.profiles.get_mut("common_core") {
+                                if let Some(mtx) =
+                                    common_core.items.get_mut("Currency:MtxPurchased")
+                                {
+                                    mtx.quantity = v.vbucks;
+                                }
+                                common_core.rvn += 1;
+                                common_core.command_revision += 1;
+                                common_core.updated = Utc::now();
+                            }
+                            Ok(())
+                        });
+                        match refunded {
+                            Ok(_) => {
+                                let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                                    &account_id,
+                                    "ShopAI_GiftRefunded",
+                                ));
+                                return api_error(
+                                    StatusCode::BAD_GATEWAY,
+                                    format!("Gift delivery failed; sender refunded. {err}"),
+                                );
+                            }
+                            Err(refund_err) => {
+                                tracing::error!(
+                                    "Gift delivery failed for {} and sender refund for {} failed: {err}; {refund_err}",
+                                    receipt.recipient_account_id,
+                                    account_id
+                                );
+                                return api_error(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    format!(
+                                        "Gift delivery failed and the sender refund failed: {err}; refund error: {refund_err}"
+                                    ),
+                                );
+                            }
+                        }
+                    }
                     let gift_record = json!({
                         "receipt": receipt,
-                        "delivered": delivery_ok,
+                        "delivered": true,
                         "deliveredAt": Utc::now(),
                     });
                     let _ = state.registry.kv_put(
@@ -2031,12 +2089,10 @@ async fn mcp_client_command(
                         &account_id,
                         "ShopAI_GiftSent",
                     ));
-                    if delivery_ok {
-                        let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
-                            &receipt.recipient_account_id,
-                            "ShopAI_GiftReceived",
-                        ));
-                    }
+                    let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                        &receipt.recipient_account_id,
+                        "ShopAI_GiftReceived",
+                    ));
                     let profile = vault
                         .profiles
                         .get(parsed_profile.as_str())
@@ -2910,15 +2966,23 @@ async fn admin_vault_snapshot(
         Ok(id) => id,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
     };
-    match state
-        .store
-        .get_or_create_account(&account_id, "ProjectRUser")
-    {
-        Ok(vault) => (
+    let existing = if account_id == "ProjectR_OfflineUser" {
+        state
+            .store
+            .get_or_create_account(&account_id, "ProjectRUser")
+            .map(Some)
+    } else {
+        state.store.get_account(&account_id)
+    };
+    match existing {
+        Ok(Some(vault)) => (
             StatusCode::OK,
             Json(serde_json::to_value(vault).unwrap_or_default()),
         )
             .into_response(),
+        Ok(None) => {
+            api_error(StatusCode::NOT_FOUND, "Account vault was not found.").into_response()
+        }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
@@ -3254,11 +3318,11 @@ async fn account_query(
     let display = vault
         .map(|v| v.display_name)
         .unwrap_or_else(|| "ProjectRUser".to_string());
-    Json(json!({
+    Json(json!([{
         "id": "ProjectR_OfflineUser",
         "displayName": display,
         "externalAuths": {}
-    }))
+    }]))
 }
 
 async fn try_play_on_platform() -> impl IntoResponse {
@@ -4324,6 +4388,7 @@ async fn main() {
         auto_update: Arc::new(RwLock::new(Arc::new(startup_manifest))),
         catalog_cache: Arc::new(RwLock::new(None)),
         console_bridge: Arc::new(console_bridge::ConsoleBridge::new()),
+        storefront_lock: Arc::new(tokio::sync::Mutex::new(())),
     });
 
     // Bind guard: loopback and private LAN only. A public address requires the

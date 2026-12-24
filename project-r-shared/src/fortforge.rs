@@ -38,7 +38,7 @@ pub fn target_device_for_platform(platform: &str) -> Option<TargetDevicePlatform
         "switch" | "nintendo_switch" => Some(TargetDevicePlatform::SwitchJailbroken),
         "ios" | "iphone" | "ipad" => Some(TargetDevicePlatform::IosChapter1S3),
         "android" | "apk" => Some(TargetDevicePlatform::Android),
-        "macos" | "mac" | "mac_intel" | "apple_intel" | "intel" => {
+        "macos" | "mac" | "mac_intel" | "apple_intel" => {
             Some(TargetDevicePlatform::MacAppleSilicon)
         }
         _ => None,

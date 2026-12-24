@@ -682,7 +682,7 @@ impl TargetDevicePlatform {
             "steamos" | "steamdeck" | "steam_deck" | "handheld_linux" => Some(Self::HandheldLinux),
             "chromebook" | "chromeos" | "crostini" => Some(Self::Chromebook),
             "mac" | "macos" | "mac_apple" | "apple_silicon" | "m1" | "m2" | "m3" | "m4" | "m5"
-            | "m6" | "mac_intel" | "apple_intel" | "intel" | "x86_64_mac" | "macbook" | "imac"
+            | "m6" | "mac_intel" | "apple_intel" | "x86_64_mac" | "macbook" | "imac"
             | "mac_mini" | "mac_studio" | "mac_pro" => Some(Self::MacAppleSilicon),
             "xbox" | "xbox_dev" | "xbox_dev_mode" | "xbox_one" | "xbox_one_x" | "xbox_one_s"
             | "xbox_series" | "xbox_series_x" | "xbox_series_s" => Some(Self::XboxDevMode),

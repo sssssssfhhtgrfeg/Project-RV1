@@ -4,12 +4,17 @@
 //! process. The hook DLL reads the game server's live GUObjectArray / FName /
 //! ProcessEvent probe state through this C ABI export.
 
+use std::cell::RefCell;
 #[cfg(any(windows, test))]
 use std::ffi::CStr;
 use std::ffi::{c_char, CString};
-use std::sync::{Mutex, OnceLock};
 
-static STATUS_CACHE: OnceLock<Mutex<CString>> = OnceLock::new();
+thread_local! {
+    /// Per-thread status buffer. A pointer returned by `cached_status_pointer`
+    /// stays valid until the next call on the same thread replaces it.
+    static STATUS_CACHE: RefCell<CString> =
+        RefCell::new(CString::new("{}").expect("valid JSON"));
+}
 
 pub fn status_json() -> String {
     query_gs_status()
@@ -17,14 +22,16 @@ pub fn status_json() -> String {
 
 fn cached_status_pointer() -> *const c_char {
     let json = query_gs_status();
-    let lock = STATUS_CACHE.get_or_init(|| Mutex::new(CString::new("{}").expect("valid JSON")));
-    if let Ok(mut guard) = lock.lock() {
-        *guard = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
-        return guard.as_ptr();
-    }
-    c"{}".as_ptr()
+    let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
+    STATUS_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        *guard = value;
+        guard.as_ptr()
+    })
 }
 
+/// Returns reflection status JSON. The returned pointer is owned by the
+/// calling thread's cache and stays valid until the next call on that thread.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetReflectionStatusJson() -> *const c_char {
     cached_status_pointer()

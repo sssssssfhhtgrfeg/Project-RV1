@@ -7,17 +7,27 @@ use crate::db::{DiscordLinkRecord, VaultStore};
 use crate::security;
 use crate::{api_error, AppState};
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::http::header::LOCATION;
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
 pub const BOT_OWNER_DEFAULT_DISPLAY_NAME: &str = "[EPIC] carmiela";
 const OAUTH_STATE_TTL_SECS: i64 = 600;
+
+/// Public origins of the private admin site that may receive the Discord OAuth
+/// redirect. Override with a comma-separated `PROJECTR_ADMIN_SITE_URL` when the
+/// admin site moves.
+pub const ADMIN_SITE_DEFAULT_ORIGINS: [&str; 2] = [
+    "https://project-r-admin-ker4ud.freebuff.site",
+    "https://project-r-admin-ker4ud-preview.freebuff.site",
+];
 
 #[derive(Debug, Clone)]
 struct DiscordOAuthConfig {
@@ -35,13 +45,21 @@ fn env_non_empty(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn oauth_config() -> Result<DiscordOAuthConfig, String> {
+fn oauth_config(
+    fallback_client_id: &str,
+    default_http_port: u16,
+) -> Result<DiscordOAuthConfig, String> {
     let client_id = env_non_empty("DISCORD_CLIENT_ID")
+        .or_else(|| {
+            let fallback = fallback_client_id.trim();
+            (!fallback.is_empty()).then(|| fallback.to_string())
+        })
         .ok_or_else(|| "DISCORD_CLIENT_ID is not configured.".to_string())?;
     let client_secret = env_non_empty("DISCORD_CLIENT_SECRET")
         .ok_or_else(|| "DISCORD_CLIENT_SECRET is not configured.".to_string())?;
-    let redirect_uri = env_non_empty("DISCORD_REDIRECT_URI")
-        .unwrap_or_else(|| "http://127.0.0.1:3551/api/auth/discord/callback".to_string());
+    let redirect_uri = env_non_empty("DISCORD_REDIRECT_URI").unwrap_or_else(|| {
+        format!("http://127.0.0.1:{default_http_port}/api/auth/discord/callback")
+    });
     let dev_discord_ids = env_non_empty("DEV_DISCORD_IDS")
         .map(|raw| {
             raw.split(',')
@@ -65,6 +83,52 @@ pub fn parse_dev_ids(raw: &str) -> Vec<String> {
         .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
         .map(ToString::to_string)
         .collect()
+}
+
+fn host_is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("127.0.0.1") || host.eq_ignore_ascii_case("localhost")
+}
+
+/// Normalize and validate a `returnTo` origin for the Discord OAuth callback.
+/// Only loopback HTTP origins (local admin-site development) and the configured
+/// admin-site origin are accepted, with no path, query, or credentials.
+pub fn allowed_admin_return_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return None;
+    }
+    let uri = Uri::from_str(trimmed).ok()?;
+    let scheme = uri.scheme_str()?;
+    let authority = uri.authority()?;
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    let path = uri.path();
+    if !path.is_empty() && path != "/" {
+        return None;
+    }
+    if uri.query().is_some() {
+        return None;
+    }
+    let host = authority.host();
+    let origin = match authority.port_u16() {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    };
+    if host_is_loopback(host) && scheme.eq_ignore_ascii_case("http") {
+        return Some(origin);
+    }
+    let configured = env_non_empty("PROJECTR_ADMIN_SITE_URL");
+    let allowed = match configured.as_deref() {
+        Some(csv) => csv
+            .split(',')
+            .map(|item| item.trim().trim_end_matches('/'))
+            .any(|item| !item.is_empty() && origin.eq_ignore_ascii_case(item)),
+        None => ADMIN_SITE_DEFAULT_ORIGINS
+            .iter()
+            .any(|item| origin.eq_ignore_ascii_case(item)),
+    };
+    allowed.then_some(origin)
 }
 
 /// Pure owner/dev role decision. Bot owner (`user.id == app.owner.id`) or an
@@ -258,7 +322,7 @@ fn consume_oauth_state(
     store: &VaultStore,
     nonce: &str,
     now: i64,
-) -> Result<(), (StatusCode, String)> {
+) -> Result<Value, (StatusCode, String)> {
     if nonce.is_empty()
         || nonce.len() > 128
         || !nonce
@@ -271,10 +335,11 @@ fn consume_oauth_state(
         ));
     }
     let state_key = format!("discord_oauth_state:{nonce}");
+    // Atomic take-and-delete: two concurrent callbacks cannot both consume
+    // the same nonce, and a failed delete cannot leave it replayable.
     let saved = store
-        .state_get(&state_key)
+        .state_take(&state_key)
         .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err))?;
-    let _ = store.state_delete(&state_key);
     let Some(saved) = saved else {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -288,7 +353,15 @@ fn consume_oauth_state(
             "OAuth state nonce has expired.".to_string(),
         ));
     }
-    Ok(())
+    Ok(saved)
+}
+
+fn oauth_error_response(status: StatusCode, message: String, return_to: Option<&str>) -> Response {
+    if let Some(origin) = return_to {
+        let location = format!("{origin}#discord_error={}", urlencode(&message));
+        return (StatusCode::FOUND, [(LOCATION, location)]).into_response();
+    }
+    api_error(status, message).into_response()
 }
 
 // ---------- Shared identity helpers ----------
@@ -370,14 +443,49 @@ fn session_from_headers(state: &AppState, headers: &HeaderMap) -> Option<securit
 // ---------- OAuth endpoints ----------
 
 /// `GET /api/auth/discord/login` — returns the Discord authorize URL and a
-/// one-time state nonce. The state expires after 10 minutes.
-pub async fn discord_login(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let cfg = match oauth_config() {
+/// one-time state nonce. The state expires after 10 minutes. When `returnTo`
+/// names the admin site origin, the callback redirects back there with the
+/// session token in the URL fragment.
+#[derive(Debug, Deserialize)]
+pub struct DiscordLoginQuery {
+    #[serde(default, alias = "returnTo", alias = "return_to", alias = "origin")]
+    pub return_to: Option<String>,
+}
+
+pub async fn discord_login(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DiscordLoginQuery>,
+) -> impl IntoResponse {
+    let return_to = match query
+        .return_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(raw) => match allowed_admin_return_origin(raw) {
+            Some(origin) => Some(origin),
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "returnTo must be the admin site origin or a localhost/127.0.0.1 origin.",
+                )
+                .into_response()
+            }
+        },
+        None => None,
+    };
+    let cfg = match oauth_config(
+        &state.config.discord.client_id,
+        state.config.network.http_eos_port,
+    ) {
         Ok(cfg) => cfg,
         Err(err) => return api_error(StatusCode::SERVICE_UNAVAILABLE, err).into_response(),
     };
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let state_value = json!({ "nonce": nonce, "issuedAt": Utc::now().timestamp() });
+    let mut state_value = json!({ "nonce": nonce, "issuedAt": Utc::now().timestamp() });
+    if let Some(origin) = &return_to {
+        state_value["returnTo"] = json!(origin);
+    }
     if let Err(err) = state
         .store
         .state_put(&format!("discord_oauth_state:{nonce}"), &state_value)
@@ -406,20 +514,39 @@ pub struct DiscordCallbackQuery {
 }
 
 /// `GET /api/auth/discord/callback` — exchanges the authorization code, checks
-/// bot ownership, links the account and returns a signed session JWT.
+/// bot ownership, links the account and returns a signed session JWT. When the
+/// login started with a validated `returnTo`, it redirects to that admin-site
+/// origin with the token in the URL fragment instead of returning JSON.
 pub async fn discord_callback(
     State(state): State<Arc<AppState>>,
     Query(query): Query<DiscordCallbackQuery>,
-) -> impl IntoResponse {
+) -> Response {
+    let state_meta = match query
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(nonce) => match consume_oauth_state(&state.store, nonce, Utc::now().timestamp()) {
+            Ok(meta) => Some(meta),
+            Err((status, err)) => return api_error(status, err).into_response(),
+        },
+        None => None,
+    };
+    let return_to = state_meta
+        .as_ref()
+        .and_then(|meta| meta.get("returnTo").and_then(Value::as_str))
+        .and_then(allowed_admin_return_origin);
+    let return_to_ref = return_to.as_deref();
     if let Some(err) = query.error {
-        return api_error(
+        return oauth_error_response(
             StatusCode::BAD_REQUEST,
             format!(
                 "Discord authorization failed: {}",
                 query.error_description.unwrap_or(err)
             ),
-        )
-        .into_response();
+            return_to_ref,
+        );
     }
     let Some(code) = query
         .code
@@ -427,26 +554,27 @@ pub async fn discord_callback(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        return api_error(
+        return oauth_error_response(
             StatusCode::BAD_REQUEST,
-            "Missing Discord authorization code.",
-        )
-        .into_response();
+            "Missing Discord authorization code.".to_string(),
+            return_to_ref,
+        );
     };
-    let Some(nonce) = query
-        .state
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return api_error(StatusCode::BAD_REQUEST, "Missing OAuth state nonce.").into_response();
-    };
-    if let Err((status, err)) = consume_oauth_state(&state.store, nonce, Utc::now().timestamp()) {
-        return api_error(status, err).into_response();
+    if state_meta.is_none() {
+        return oauth_error_response(
+            StatusCode::BAD_REQUEST,
+            "Missing OAuth state nonce.".to_string(),
+            return_to_ref,
+        );
     }
-    let cfg = match oauth_config() {
+    let cfg = match oauth_config(
+        &state.config.discord.client_id,
+        state.config.network.http_eos_port,
+    ) {
         Ok(cfg) => cfg,
-        Err(err) => return api_error(StatusCode::SERVICE_UNAVAILABLE, err).into_response(),
+        Err(err) => {
+            return oauth_error_response(StatusCode::SERVICE_UNAVAILABLE, err, return_to_ref)
+        }
     };
     let code_owned = code.to_string();
     let cfg_for_exchange = cfg.clone();
@@ -457,7 +585,7 @@ pub async fn discord_callback(
     .unwrap_or_else(|e| Err(format!("Discord exchange task failed: {e}")));
     let access_token = match token_result {
         Ok(token) => token,
-        Err(err) => return api_error(StatusCode::BAD_GATEWAY, err).into_response(),
+        Err(err) => return oauth_error_response(StatusCode::BAD_GATEWAY, err, return_to_ref),
     };
     let access_for_user = access_token.clone();
     let user_result = tokio::task::spawn_blocking(move || fetch_discord_user(&access_for_user))
@@ -465,7 +593,7 @@ pub async fn discord_callback(
         .unwrap_or_else(|e| Err(format!("Discord profile task failed: {e}")));
     let discord_user = match user_result {
         Ok(user) => user,
-        Err(err) => return api_error(StatusCode::BAD_GATEWAY, err).into_response(),
+        Err(err) => return oauth_error_response(StatusCode::BAD_GATEWAY, err, return_to_ref),
     };
     let bot_token = cfg.bot_token.clone();
     let owner_result =
@@ -486,12 +614,27 @@ pub async fn discord_callback(
     .unwrap_or_else(|e| Err(format!("Discord link task failed: {e}")));
     let link = match link_result {
         Ok(link) => link,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
+        Err(err) => return oauth_error_response(StatusCode::BAD_REQUEST, err, return_to_ref),
     };
     let (token, exp) = match register_session_token(&state, &link) {
         Ok(v) => v,
-        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+        Err(err) => {
+            return oauth_error_response(StatusCode::INTERNAL_SERVER_ERROR, err, return_to_ref)
+        }
     };
+    if let Some(origin) = return_to_ref {
+        let hash = format!(
+            "discord_token={}&discord_account={}&discord_username={}&discord_display_name={}&discord_role={}&discord_bot_owner={}",
+            urlencode(&token),
+            urlencode(&link.account_id),
+            urlencode(&link.username),
+            urlencode(&link.display_name),
+            urlencode(&link.role),
+            if link.is_bot_owner { "1" } else { "0" },
+        );
+        let location = format!("{origin}#{hash}");
+        return (StatusCode::FOUND, [(LOCATION, location)]).into_response();
+    }
     (
         StatusCode::OK,
         Json(json!({
@@ -678,7 +821,10 @@ pub async fn admin_discord_link(
     if let Err(err) = discord_account_id(discord_id) {
         return api_error(StatusCode::BAD_REQUEST, err).into_response();
     }
-    let cfg = oauth_config();
+    let cfg = oauth_config(
+        &state.config.discord.client_id,
+        state.config.network.http_eos_port,
+    );
     let dev_csv = cfg
         .as_ref()
         .map(|c| c.dev_discord_ids.join(","))
@@ -727,7 +873,9 @@ pub async fn admin_discord_link(
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
     let display_name = if let Some(vault) = &existing_vault {
-        let linked_dev = existing_link.as_ref().map(|l| l.is_dev()).unwrap_or(false);
+        // Use the freshly computed role, not the stale stored link, so a user
+        // removed from DEV_DISCORD_IDS loses any bracketed dev display name.
+        let linked_dev = role == "dev";
         if linked_dev || is_bot_owner {
             // Preserve a custom bracketed dev name; otherwise use owner default.
             if vault.display_name.contains('[') || linked_dev {
@@ -1017,6 +1165,42 @@ mod tests {
         assert!(validate_display_name("ab", false).is_err());
         assert!(validate_display_name("a".repeat(33).as_str(), true).is_err());
         assert!(validate_display_name("bad name!", true).is_err());
+    }
+
+    #[test]
+    fn admin_return_origin_allowlist_is_strict() {
+        assert_eq!(
+            allowed_admin_return_origin("https://project-r-admin-ker4ud.freebuff.site"),
+            Some("https://project-r-admin-ker4ud.freebuff.site".to_string())
+        );
+        assert_eq!(
+            allowed_admin_return_origin("https://project-r-admin-ker4ud.freebuff.site/"),
+            Some("https://project-r-admin-ker4ud.freebuff.site".to_string())
+        );
+        assert_eq!(
+            allowed_admin_return_origin("https://project-r-admin-ker4ud-preview.freebuff.site"),
+            Some("https://project-r-admin-ker4ud-preview.freebuff.site".to_string())
+        );
+        assert_eq!(
+            allowed_admin_return_origin("http://127.0.0.1:8080"),
+            Some("http://127.0.0.1:8080".to_string())
+        );
+        assert_eq!(
+            allowed_admin_return_origin("http://localhost:4173/"),
+            Some("http://localhost:4173".to_string())
+        );
+        assert!(allowed_admin_return_origin("https://evil.example").is_none());
+        assert!(allowed_admin_return_origin("http://192.168.1.5:8080").is_none());
+        assert!(allowed_admin_return_origin("http://127.0.0.1@evil.example").is_none());
+        assert!(
+            allowed_admin_return_origin("https://project-r-admin-ker4ud.freebuff.site/path")
+                .is_none()
+        );
+        assert!(
+            allowed_admin_return_origin("https://project-r-admin-ker4ud.freebuff.site?x=1")
+                .is_none()
+        );
+        assert!(allowed_admin_return_origin("javascript:alert(1)").is_none());
     }
 
     #[test]

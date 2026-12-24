@@ -1283,18 +1283,20 @@ bool ReflectionResolver::SetStringProperty(UObject* obj, const std::string& name
     if (info.Size < static_cast<int32_t>(sizeof(FString))) return false;
     const uintptr_t addr = reinterpret_cast<uintptr_t>(obj) + static_cast<uintptr_t>(info.Offset);
     if (!IsWritable(reinterpret_cast<const void*>(addr), sizeof(FString))) return false;
-    // Keep the wide buffer alive for the immediate OnRep call and any copy the
-    // engine performs during the same thread slice.
-    thread_local std::wstring wide_buffer;
-    wide_buffer.clear();
-    wide_buffer.reserve(value.size() + 1);
-    for (unsigned char c : value) wide_buffer.push_back(static_cast<wchar_t>(c));
-    wide_buffer.push_back(L'\0');
-    FString temp{};
-    temp.Data = wide_buffer.data();
-    temp.NumElements = static_cast<int32_t>(wide_buffer.size());
-    temp.MaxElements = temp.NumElements;
-    return Write(reinterpret_cast<void*>(addr), temp);
+    FString current{};
+    if (!Read(reinterpret_cast<const void*>(addr), current)) return false;
+    const int64_t needed = static_cast<int64_t>(value.size()) + 1;
+    if (!current.Data || current.MaxElements < needed || current.MaxElements > (1 << 20)) return false;
+    // Update the engine-owned buffer in place. Never point FString.Data at a
+    // local or thread-local buffer: the engine frees Data with FMemory.
+    if (!IsWritable(current.Data, static_cast<size_t>(needed) * sizeof(wchar_t))) return false;
+    std::wstring wide;
+    wide.reserve(static_cast<size_t>(needed));
+    for (unsigned char c : value) wide.push_back(static_cast<wchar_t>(c));
+    wide.push_back(L'\0');
+    if (!WriteBytes(current.Data, wide.data(), wide.size() * sizeof(wchar_t))) return false;
+    current.NumElements = static_cast<int32_t>(wide.size());
+    return Write(reinterpret_cast<void*>(addr), current);
 }
 
 bool ReflectionResolver::GetVectorProperty(const UObject* obj, const std::string& name, FVector& out) const {

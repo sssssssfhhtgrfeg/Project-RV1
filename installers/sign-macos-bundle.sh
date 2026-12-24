@@ -29,6 +29,8 @@ for tool in codesign security zip unzip file; do
     command -v "$tool" >/dev/null 2>&1 || { echo "[sign-macos] ERROR: $tool not found." >&2; exit 1; }
 done
 [ -f "$ZIP" ] || { echo "[sign-macos] ERROR: $ZIP not found." >&2; exit 1; }
+# Resolve the zip path now: the re-zip below runs after cd into a temp dir.
+ZIP="$(cd "$(dirname "$ZIP")" && pwd)/$(basename "$ZIP")"
 
 TMP="$(mktemp -d)"
 KEYCHAIN=""

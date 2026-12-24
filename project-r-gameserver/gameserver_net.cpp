@@ -319,7 +319,9 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
             existing->Connected = true;
             existing->LastPacketTime = ElapsedNow();
             existing->PlatformId = platform_id;
-            if (!display_name.empty()) existing->DisplayName = verified_display;
+            if (!Trim(display_name).empty() && !verified_display.empty() && verified_display != account) {
+                existing->DisplayName = verified_display;
+            }
             if (!custom_key.empty()) existing->CustomKey = custom_key;
             id = existing->PlayerId;
             welcome = *existing;

@@ -78,8 +78,7 @@ pub struct RotationReport {
     pub forced: bool,
 }
 
-/// Legacy next 00:00 UTC boundary strictly after `now` (kept for tests and callers).
-#[allow(dead_code)]
+/// Next 00:00 UTC boundary strictly after `now` (daily quest reset).
 pub fn next_utc_midnight(now: DateTime<Utc>) -> DateTime<Utc> {
     let tomorrow = now.date_naive() + Duration::days(1);
     let naive = tomorrow.and_hms_opt(0, 0, 0).expect("valid midnight");
@@ -104,7 +103,19 @@ where
     Tz::Offset: std::fmt::Display,
 {
     let naive = date.and_hms_opt(hour.min(23), 0, 0)?;
-    tz.from_local_datetime(&naive).earliest()
+    if let Some(exact) = tz.from_local_datetime(&naive).earliest() {
+        return Some(exact);
+    }
+    // DST spring-forward gap: resolve to the first valid local instant after
+    // the gap instead of returning a boundary that moves on every call.
+    let mut shifted = naive;
+    for _ in 0..3 {
+        shifted += Duration::hours(1);
+        if let Some(exact) = tz.from_local_datetime(&shifted).earliest() {
+            return Some(exact);
+        }
+    }
+    None
 }
 
 /// Automatic shop slot in a given timezone: the shop opens at `rotation_hour`
@@ -130,8 +141,12 @@ where
             (yesterday, prev, start)
         }
         None => {
-            // DST gap at the boundary: keep the shop open for 24 hours from now.
-            let fallback = local_now.clone();
+            // Unresolvable boundary (should not happen with the gap fallback):
+            // anchor to local midnight so the slot stays stable for the day.
+            let fallback = tz
+                .from_local_datetime(&today.and_hms_opt(0, 0, 0).expect("valid midnight"))
+                .earliest()
+                .unwrap_or_else(|| local_now.clone());
             (today, fallback.clone(), fallback + Duration::hours(24))
         }
     };
@@ -329,6 +344,9 @@ pub fn manifest_manual_nonce(state: &AppState, slot_key: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Increment the manual rotation counter. Callers must hold the storefront
+/// lock (`AppState::storefront_lock`) so concurrent rotates cannot read the
+/// same counter or interleave with custom-shop writes.
 pub fn bump_manifest_manual_nonce(state: &AppState, slot_key: &str) -> Result<u64, String> {
     let next = manifest_manual_nonce(state, slot_key).saturating_add(1);
     state
@@ -485,7 +503,7 @@ pub fn status(state: &AppState) -> Value {
         "expiresAt": storefront.as_ref().map(|c| c.expires_at.to_rfc3339()),
         "dailyQuests": DAILY_QUESTS.len(),
         "weeklyQuests": WEEKLY_QUESTS.len(),
-        "questResetUtc": next.to_rfc3339(),
+        "questResetUtc": next_utc_midnight(now).to_rfc3339(),
     })
 }
 
@@ -575,7 +593,11 @@ pub async fn get_quests(
     Path(account_id): Path<String>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    match state.store.get_or_create_account(&account_id, &account_id) {
+    let now = Utc::now();
+    match state
+        .store
+        .mutate_account_changed(&account_id, |vault| Ok(ensure_quests(vault, now)))
+    {
         Ok(vault) => {
             let completed = vault.quests.iter().filter(|q| q.completed).count();
             (
@@ -585,8 +607,8 @@ pub async fn get_quests(
                     "quests": vault.quests,
                     "completed": completed,
                     "total": vault.quests.len(),
-                    "daySeed": day_seed(Utc::now()),
-                    "weekSeed": week_seed(Utc::now()),
+                    "daySeed": day_seed(now),
+                    "weekSeed": week_seed(now),
                     "xp": vault.xp,
                     "vbucks": vault.vbucks,
                 })),

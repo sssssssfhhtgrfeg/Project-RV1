@@ -172,15 +172,6 @@ pub fn load_online_profile(
         .map_err(|e| format!("Corrupt online profile for {account_id}: {e}"))
 }
 
-pub fn save_online_profile(state: &AppState, profile: &OnlineProfile) -> Result<(), String> {
-    let raw = serde_json::to_string(profile).map_err(|e| e.to_string())?;
-    state.registry.kv_put(
-        KvTable::OnlineProfiles,
-        &online_key(&profile.account_id),
-        &raw,
-    )
-}
-
 /// Build the online profile from a committed vault snapshot when no separate
 /// online record exists yet.
 pub fn online_profile_from_vault(vault: &AccountVault) -> OnlineProfile {
@@ -213,50 +204,62 @@ pub fn record_online_reward(
     body_sha256: String,
     signature: String,
 ) -> Result<OnlineProfile, String> {
-    let mut profile = load_online_profile(state, account_id)?
-        .unwrap_or_else(|| online_profile_from_vault(vault_after));
     let mode = format!("{:?}", req.mode);
     let xp_awarded = xp_gained;
     let is_stw = mode.contains("SaveTheWorld");
     let is_creative = mode.contains("Creative");
-    profile.account_id = account_id.to_string();
-    profile.xp = vault_after.xp;
-    profile.battle_pass_level = vault_after.battle_pass_level;
-    profile.vbucks = reward.new_vbucks_balance;
-    profile.matches_played = profile.matches_played.saturating_add(1);
-    profile.eliminations = profile.eliminations.saturating_add(req.eliminations as u64);
-    if req.victory_royale {
-        profile.wins = profile.wins.saturating_add(1);
-    }
-    if is_stw && req.stw_mission_completed {
-        profile.stw_missions_completed = profile.stw_missions_completed.saturating_add(1);
-    }
-    if is_creative && req.creative_minutes > 0 {
-        profile.creative_minutes = profile
-            .creative_minutes
-            .saturating_add(req.creative_minutes as u64);
-    }
-    profile.updated_at = Utc::now().to_rfc3339();
-    profile.reward_ledger.push(OnlineRewardRecord {
-        reward_id: uuid::Uuid::new_v4().to_string(),
-        mode,
-        xp_earned: req.xp_earned.unwrap_or(0),
-        xp_awarded,
-        vbucks_awarded: reward.vbucks_awarded,
-        victory_royale: req.victory_royale,
-        eliminations: req.eliminations,
-        stw_mission_completed: req.stw_mission_completed,
-        creative_minutes: req.creative_minutes,
-        body_sha256,
-        signature,
-        committed_at: profile.updated_at.clone(),
-    });
-    if profile.reward_ledger.len() > 500 {
-        let drain = profile.reward_ledger.len() - 500;
-        profile.reward_ledger.drain(0..drain);
-    }
-    save_online_profile(state, &profile)?;
-    Ok(profile)
+    let mut updated_profile: Option<OnlineProfile> = None;
+    state.registry.kv_update(
+        KvTable::OnlineProfiles,
+        &online_key(account_id),
+        |existing_raw| {
+            let mut profile = match existing_raw {
+                Some(raw) => serde_json::from_str::<OnlineProfile>(raw)
+                    .map_err(|e| format!("Corrupt online profile for {account_id}: {e}"))?,
+                None => online_profile_from_vault(vault_after),
+            };
+            profile.account_id = account_id.to_string();
+            profile.xp = vault_after.xp;
+            profile.battle_pass_level = vault_after.battle_pass_level;
+            profile.vbucks = reward.new_vbucks_balance;
+            profile.matches_played = profile.matches_played.saturating_add(1);
+            profile.eliminations = profile.eliminations.saturating_add(req.eliminations as u64);
+            if req.victory_royale {
+                profile.wins = profile.wins.saturating_add(1);
+            }
+            if is_stw && req.stw_mission_completed {
+                profile.stw_missions_completed = profile.stw_missions_completed.saturating_add(1);
+            }
+            if is_creative && req.creative_minutes > 0 {
+                profile.creative_minutes = profile
+                    .creative_minutes
+                    .saturating_add(req.creative_minutes as u64);
+            }
+            profile.updated_at = Utc::now().to_rfc3339();
+            profile.reward_ledger.push(OnlineRewardRecord {
+                reward_id: uuid::Uuid::new_v4().to_string(),
+                mode: mode.clone(),
+                xp_earned: req.xp_earned.unwrap_or(0),
+                xp_awarded,
+                vbucks_awarded: reward.vbucks_awarded,
+                victory_royale: req.victory_royale,
+                eliminations: req.eliminations,
+                stw_mission_completed: req.stw_mission_completed,
+                creative_minutes: req.creative_minutes,
+                body_sha256: body_sha256.clone(),
+                signature: signature.clone(),
+                committed_at: profile.updated_at.clone(),
+            });
+            if profile.reward_ledger.len() > 500 {
+                let drain = profile.reward_ledger.len() - 500;
+                profile.reward_ledger.drain(0..drain);
+            }
+            let raw = serde_json::to_string(&profile).map_err(|e| e.to_string())?;
+            updated_profile = Some(profile);
+            Ok(raw)
+        },
+    )?;
+    Ok(updated_profile.expect("kv_update always builds an online profile"))
 }
 
 #[derive(Debug, Deserialize)]

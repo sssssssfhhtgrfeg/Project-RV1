@@ -216,9 +216,9 @@ public:
     bool GetObjectProperty(const UObject* obj, const std::string& name, UObject*& out) const;
     bool SetObjectProperty(UObject* obj, const std::string& name, UObject* value) const;
     bool GetStringProperty(const UObject* obj, const std::string& name, std::string& out) const;
-    // Writes a temporary FString view (valid until the next call on this
-    // thread) into a reflected FString/FName property. Use only for
-    // short-lived values such as display names that are copied immediately.
+    // Writes value in place into a reflected FString property when the
+    // existing engine-owned buffer has enough capacity. Returns false instead
+    // of aliasing a temporary buffer or freeing engine memory.
     bool SetStringProperty(UObject* obj, const std::string& name, const std::string& value) const;
     bool GetVectorProperty(const UObject* obj, const std::string& name, FVector& out) const;
     bool SetVectorProperty(UObject* obj, const std::string& name, const FVector& value) const;

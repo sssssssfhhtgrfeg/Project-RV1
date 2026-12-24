@@ -479,11 +479,16 @@ E2EResult RunE2ETest(const E2EOptions& options) {
     {
         auto& manager = GameModeManager::Instance();
         const std::string previous_version = manager.CurrentBuildVersion();
+        const std::string previous_playlist = manager.CurrentPlaylist();
+        const bool previous_explicit = manager.PlaylistExplicit();
         manager.SetBuildVersion("44.10");
         const VersionPackInfo pack = VersionPackStore::Instance().Current();
         const bool registry_has_default =
             !pack.DefaultPlaylist.empty() && PlaylistRegistry::Instance().Find(pack.DefaultPlaylist) != nullptr;
-        const bool playlist_applied = manager.CurrentPlaylist() == pack.DefaultPlaylist;
+        // An explicit playlist (PROJECTR_PLAYLIST or SetPlaylist) stays active by design.
+        const bool playlist_applied = previous_explicit
+                                          ? manager.CurrentPlaylist() == previous_playlist
+                                          : manager.CurrentPlaylist() == pack.DefaultPlaylist;
         if (pack.Loaded && pack.Exact && pack.Version == "44.10" && pack.SeasonNum == 44 &&
             registry_has_default && playlist_applied && !pack.Playlists.empty()) {
             pass("version-pack", "44.10 pack loaded from " + pack.FilePath + " (default " +
@@ -500,6 +505,7 @@ E2EResult RunE2ETest(const E2EOptions& options) {
                                      std::string(registry_has_default ? "yes" : "no"));
         }
         manager.SetBuildVersion(previous_version);
+        if (previous_explicit) manager.SetPlaylist(previous_playlist);
     }
 
     // ---- 4c. Auto-update manifest + sandbox command parsing ------------------

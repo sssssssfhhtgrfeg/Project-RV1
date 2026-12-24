@@ -158,9 +158,14 @@ pub fn apply_style_to_vault(vault: &mut AccountVault, parsed: &ParsedStyle) {
             "set" | "add" => {
                 let owned = entry.owned.entry(channel.to_string()).or_default();
                 if !owned.iter().any(|tag| tag.eq_ignore_ascii_case(option)) {
+                    // Oversized vectors from older data must also end at 64:
+                    // drain enough leading tags to leave room for the new one.
+                    if owned.len() >= 64 {
+                        let excess = owned.len() - 63;
+                        owned.drain(0..excess);
+                    }
                     owned.push(option.to_string());
                 }
-                owned.truncate(64);
                 entry.active.insert(channel.to_string(), option.to_string());
                 entry
                     .hidden_channels
@@ -566,6 +571,36 @@ mod tests {
                 .get("Material")
                 .map(String::as_str),
             Some("Mat1")
+        );
+    }
+
+    #[test]
+    fn style_add_evicts_enough_tags_from_oversized_owned_vectors() {
+        let cfg = temp_config();
+        let store = VaultStore::open(&cfg).expect("open sqlite vault");
+        let template = "AthenaCharacter:CID_001_Athena_Commando_F_Default";
+        let key = template.to_ascii_lowercase();
+        let first = parse_style_request(&style_req(template, "add", "Material", "Mat0")).unwrap();
+        let mut vault = store
+            .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")
+            .unwrap();
+        apply_style_to_vault(&mut vault, &first);
+        let entry = vault.item_styles.get_mut(&key).expect("style entry");
+        let owned = entry.owned.get_mut("Material").expect("owned tags");
+        for i in 1..70 {
+            owned.push(format!("Mat{i}"));
+        }
+        assert_eq!(owned.len(), 70);
+
+        let next = parse_style_request(&style_req(template, "add", "Material", "MatNew")).unwrap();
+        apply_style_to_vault(&mut vault, &next);
+        let entry = &vault.item_styles[&key];
+        let owned = &entry.owned["Material"];
+        assert_eq!(owned.len(), 64);
+        assert_eq!(owned.last().map(String::as_str), Some("MatNew"));
+        assert_eq!(
+            entry.active.get("Material").map(String::as_str),
+            Some("MatNew")
         );
     }
 

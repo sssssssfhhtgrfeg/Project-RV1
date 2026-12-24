@@ -427,12 +427,14 @@ function initStudio() {
     }
   };
 
-  const renderStudio = () => {
+  const renderStudio = ({ syncInputs = true } = {}) => {
     const current = store.current;
-    nameInput.value = current.name;
-    styleSelect.value = current.style;
-    levelInput.value = String(current.level);
-    winsInput.value = String(current.wins);
+    if (syncInputs) {
+      nameInput.value = current.name;
+      styleSelect.value = current.style;
+      levelInput.value = String(current.level);
+      winsInput.value = String(current.wins);
+    }
     for (const slot of STUDIO_SLOTS) {
       if (options[slot.key]) options[slot.key].value = current.slots[slot.key];
     }
@@ -472,27 +474,42 @@ function initStudio() {
     persist();
   };
 
-  const syncFromControls = () => {
+  const syncFromControls = ({ syncInputs = false } = {}) => {
     const current = store.current;
     current.name = nameInput.value.trim().slice(0, 32) || 'My Locker';
     for (const slot of STUDIO_SLOTS) {
       if (options[slot.key]) current.slots[slot.key] = studioItem(slot.key, options[slot.key].value).id;
     }
     current.style = STUDIO_STYLES.includes(styleSelect.value) ? styleSelect.value : 'default';
-    const level = Number(levelInput.value);
-    current.level = Number.isFinite(level) ? Math.max(1, Math.min(1000, Math.trunc(level))) : 1;
-    const wins = Number(winsInput.value);
-    current.wins = Number.isFinite(wins) ? Math.max(0, Math.min(100000, Math.trunc(wins))) : 0;
+    const rawLevel = levelInput.value.trim();
+    if (rawLevel !== '') {
+      const level = Number(rawLevel);
+      if (Number.isFinite(level)) current.level = Math.max(1, Math.min(1000, Math.trunc(level)));
+    }
+    const rawWins = winsInput.value.trim();
+    if (rawWins !== '') {
+      const wins = Number(rawWins);
+      if (Number.isFinite(wins)) current.wins = Math.max(0, Math.min(100000, Math.trunc(wins)));
+    }
     setStatus('Saved in this browser.');
-    renderStudio();
+    renderStudio({ syncInputs });
   };
 
-  nameInput.addEventListener('input', syncFromControls);
-  styleSelect.addEventListener('change', syncFromControls);
-  levelInput.addEventListener('input', syncFromControls);
-  winsInput.addEventListener('input', syncFromControls);
+  const commitControls = () => syncFromControls({ syncInputs: true });
+  const syncTyping = () => syncFromControls({ syncInputs: false });
+
+  nameInput.addEventListener('input', syncTyping);
+  nameInput.addEventListener('change', commitControls);
+  nameInput.addEventListener('blur', commitControls);
+  styleSelect.addEventListener('change', commitControls);
+  levelInput.addEventListener('input', syncTyping);
+  levelInput.addEventListener('change', commitControls);
+  levelInput.addEventListener('blur', commitControls);
+  winsInput.addEventListener('input', syncTyping);
+  winsInput.addEventListener('change', commitControls);
+  winsInput.addEventListener('blur', commitControls);
   for (const slot of STUDIO_SLOTS) {
-    if (options[slot.key]) options[slot.key].addEventListener('change', syncFromControls);
+    if (options[slot.key]) options[slot.key].addEventListener('change', commitControls);
   }
 
   const randomButton = document.getElementById('btnStudioRandom');
