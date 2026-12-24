@@ -140,12 +140,16 @@ jobs:
             echo "::error::objdump not found; cannot verify ProjectR_GS.dll exports."
             exit 1
           fi
-          # Parse only the indented export name-pointer table body. Newer
-          # binutils adds an `-- Ordinal Base N` suffix and a column header line
-          # (and `+base[...]` columns per entry), so accept both layouts and stop
-          # at the first non-indented line.
+          # Parse only the export name-pointer table body. Newer binutils adds
+          # an `-- Ordinal Base N` suffix and an `Ordinal Hint Name` column
+          # header before indented `[ordinal]` entries; accept both layouts,
+          # skip blank separator lines, and stop at the end of the table.
           EXPORTS=$("$OBJDUMP" -p "$OUT/ProjectR_GS.dll" | \
-            awk '/\[Ordinal\/Name Pointer\] Table/{in_table=1; next} in_table && /^[ \t]+/ {print; next} in_table {exit}' | \
+            awk '/\[Ordinal\/Name Pointer\] Table/{in_table=1; next}
+                 in_table && /^[[:space:]]*\[[[:space:]]*[0-9]+\]/{seen=1; print; next}
+                 in_table && /^[[:space:]]*$/ {if (seen) exit; next}
+                 in_table && /Ordinal[[:space:]]+Hint[[:space:]]+Name/{next}
+                 in_table {exit}' | \
             grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u || true)
           COUNT=$(printf '%s\n' "$EXPORTS" | grep -c . || true)
           echo "ProjectR_GS_* exports: $COUNT (expected 28)"
