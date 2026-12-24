@@ -171,9 +171,7 @@ pub fn backend_port_for_host(host: &str, http_port: u16, xmpp_port: u16) -> u16 
 
 #[cfg(windows)]
 pub mod win {
-    use super::{
-        backend_http_port, backend_port_for_host, backend_xmpp_port, rewrite_backend_url,
-    };
+    use super::{backend_http_port, backend_port_for_host, backend_xmpp_port, rewrite_backend_url};
     use retour::GenericDetour;
     use std::collections::VecDeque;
     use std::ffi::{c_char, c_int, c_void, CStr, CString};

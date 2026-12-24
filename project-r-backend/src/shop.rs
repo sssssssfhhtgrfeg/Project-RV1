@@ -31,8 +31,7 @@ pub const DEFAULT_ROTATION_HOUR: u32 = 20;
 /// Seven-day exclusivity for FNCS Champion / Monthly Cup bundles before they
 /// rotate into the Item Shop for V-Bucks.
 #[allow(dead_code)]
-pub const COMPETITIVE_SHOP_EXCLUSIVITY_SECONDS: i64 =
-    crate::fncs::FNCS_EXCLUSIVITY_SECONDS;
+pub const COMPETITIVE_SHOP_EXCLUSIVITY_SECONDS: i64 = crate::fncs::FNCS_EXCLUSIVITY_SECONDS;
 
 /// Delayed competitive bundle offers unlocked for `now`/`build` after their
 /// 7-day exclusivity window. Axe/Blade of Champions templates are stripped and

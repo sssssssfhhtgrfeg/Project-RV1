@@ -8,11 +8,11 @@
 //! chapter game server process. A season advance stops the old process; the
 //! next request spawns the new chapter's DLL.
 
-use crate::season_timeline::{
-    effective_build_version, effective_dll_name, gate_client_build, load_server_state,
-    CommunityServerState,
-};
 use crate::db::DbPool;
+use crate::season_timeline::{
+    chapter_timing, effective_build_version, effective_dll_name, gate_client_build,
+    load_server_state, CommunityServerState,
+};
 use crate::{api_error, AppState};
 use axum::body::Bytes;
 use axum::extract::{Query, State};
@@ -42,6 +42,11 @@ pub struct ActiveLaunchPlan {
     pub udp_port: u16,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    pub chapter_started_at: String,
+    pub chapter_ends_at: String,
+    pub days_remaining: i64,
+    pub next_chapter_build: String,
+    pub countdown_label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,6 +137,7 @@ pub fn resolve_active_plan(
     playlist: &str,
 ) -> Result<(CommunityServerState, ActiveLaunchPlan), String> {
     let state = load_server_state(db)?;
+    let timing = chapter_timing(&state);
     let build_version = effective_build_version(&state);
     let dll_name = effective_dll_name(&state);
     let dll_path = resolve_dll_path(config, &dll_name);
@@ -149,12 +155,37 @@ pub fn resolve_active_plan(
     args.push(format!("-ProjectRGsDll={dll_name}"));
     let env = vec![
         ("PROJECTR_ACTIVE_BUILD".to_string(), build_version.clone()),
-        ("PROJECTR_ACTIVE_CHAPTER".to_string(), state.active_chapter_code.clone()),
-        ("PROJECTR_GS_DLL".to_string(), dll_path.to_string_lossy().to_string()),
+        (
+            "PROJECTR_ACTIVE_CHAPTER".to_string(),
+            state.active_chapter_code.clone(),
+        ),
+        (
+            "PROJECTR_GS_DLL".to_string(),
+            dll_path.to_string_lossy().to_string(),
+        ),
         ("PROJECTR_GS_DLL_NAME".to_string(), dll_name.clone()),
-        ("PROJECTR_GAMESERVER_DLL".to_string(), dll_path.to_string_lossy().to_string()),
+        (
+            "PROJECTR_GAMESERVER_DLL".to_string(),
+            dll_path.to_string_lossy().to_string(),
+        ),
         ("PROJECTR_PLAYLIST".to_string(), playlist.to_string()),
         ("PROJECTR_UDP_PORT".to_string(), port.to_string()),
+        (
+            "PROJECTR_CHAPTER_STARTED_AT".to_string(),
+            timing.chapter_started_at.clone(),
+        ),
+        (
+            "PROJECTR_CHAPTER_ENDS_AT".to_string(),
+            timing.chapter_ends_at.clone(),
+        ),
+        (
+            "PROJECTR_NEXT_CHAPTER_BUILD".to_string(),
+            timing.next_chapter_build.clone(),
+        ),
+        (
+            "PROJECTR_DAYS_REMAINING".to_string(),
+            timing.days_remaining.to_string(),
+        ),
     ];
     let plan = ActiveLaunchPlan {
         chapter_code: state.active_chapter_code.clone(),
@@ -167,19 +198,32 @@ pub fn resolve_active_plan(
         udp_port: port,
         args,
         env,
+        chapter_started_at: timing.chapter_started_at,
+        chapter_ends_at: timing.chapter_ends_at,
+        days_remaining: timing.days_remaining,
+        next_chapter_build: timing.next_chapter_build,
+        countdown_label: timing.countdown_label,
     };
     Ok((state, plan))
 }
 
 /// Return the active launch plan as JSON.
 pub fn plan_json(db: &DbPool, config: &ProjectRConfig, playlist: &str) -> Result<Value, String> {
-    let (state, plan) = resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist)?;
+    let (state, plan) =
+        resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist)?;
     Ok(json!({
         "ok": true,
         "activeOnly": true,
         "state": state,
         "plan": plan,
         "dllExists": Path::new(&plan.dll_path).is_file(),
+        "chapterStartedAt": plan.chapter_started_at,
+        "chapterEndsAt": plan.chapter_ends_at,
+        "daysRemaining": plan.days_remaining,
+        "days_remaining": plan.days_remaining,
+        "nextChapterBuild": plan.next_chapter_build,
+        "next_chapter_build": plan.next_chapter_build,
+        "countdownLabel": plan.countdown_label,
     }))
 }
 
@@ -192,15 +236,17 @@ pub fn gate_and_plan(
     playlist: &str,
 ) -> Result<ActiveLaunchPlan, crate::season_timeline::BuildGateError> {
     let (_, live_build) = gate_client_build(db, requested_build)?;
-    let (_, mut plan) = resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist)
-        .map_err(|err| crate::season_timeline::BuildGateError {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            code: "GS_PLAN_UNAVAILABLE",
-            message: format!("Active game server plan is unavailable: {err}"),
-            active_chapter_code: "CH1".to_string(),
-            live_build_version: "10.40".to_string(),
-            gameserver_dll: "ProjectR_GS_v10_40.dll".to_string(),
-        })?;
+    let (_, mut plan) =
+        resolve_active_plan(db, config, config.network.gameserver_udp_port, playlist).map_err(
+            |err| crate::season_timeline::BuildGateError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                code: "GS_PLAN_UNAVAILABLE",
+                message: format!("Active game server plan is unavailable: {err}"),
+                active_chapter_code: "CH1".to_string(),
+                live_build_version: "10.40".to_string(),
+                gameserver_dll: "ProjectR_GS_v10_40.dll".to_string(),
+            },
+        )?;
     // CH7+ accepts future builds on the open-ended finale; keep the plan's DLL
     // and live build label authoritative while exposing the accepted build.
     if plan.build_version != live_build && !live_build.trim().is_empty() {
@@ -311,9 +357,12 @@ pub fn spawn_active_game_server(
     for (key, value) in &plan.env {
         command.env(key, value);
     }
-    let child = command
-        .spawn()
-        .map_err(|err| format!("spawn active {} server {}: {err}", plan.chapter_code, plan.executable))?;
+    let child = command.spawn().map_err(|err| {
+        format!(
+            "spawn active {} server {}: {err}",
+            plan.chapter_code, plan.executable
+        )
+    })?;
     let record = ActiveProcessRecord {
         chapter_code: plan.chapter_code,
         chapter: state.active_chapter,
@@ -504,10 +553,7 @@ pub async fn http_stop_active(
         .into_response()
 }
 
-fn admin_gate(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(), Response> {
+fn admin_gate(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     match crate::security::admin_access_for_runtime(&state.shield, headers, None) {
         Ok(()) => Ok(()),
         Err(status) => Err(api_error(
@@ -534,10 +580,14 @@ pub fn router() -> Router<crate::RouterState> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::season_timeline::set_optional_toggle;
     use crate::db::VaultStore;
+    use crate::season_timeline::set_optional_toggle;
 
-    fn temp_setup() -> (std::sync::Arc<VaultStore>, ProjectRConfig, std::path::PathBuf) {
+    fn temp_setup() -> (
+        std::sync::Arc<VaultStore>,
+        ProjectRConfig,
+        std::path::PathBuf,
+    ) {
         let dir = std::env::temp_dir().join(format!(
             "projectr_gsmgr_test_{}",
             uuid::Uuid::new_v4().simple()

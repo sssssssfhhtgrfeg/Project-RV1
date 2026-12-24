@@ -1,4 +1,5 @@
 #include "ue_reflection.h"
+#include "src/reflection/SafeProcessEvent.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1545,9 +1546,10 @@ void ReflectionResolver::ProcessEvent(UObject* obj, UObject* function, void* par
     const std::string function_path = GetObjectPath(function);
     RecordReflectionOperation(object_path, function_path);
     RecordObservedProcessEventFunction(GetObjectName(function));
-    using ProcessEventFn = void(__fastcall*)(UObject*, UObject*, void*);
+    using ProcessEventFn = ProjectR::Reflection::ProcessEventFn;
     auto fn = reinterpret_cast<ProcessEventFn>(ProcessEventAddr_);
-    fn(obj, function, params);
+    ProjectR::Reflection::SafeInvoker::NativeProcessEvent.store(fn, std::memory_order_release);
+    ProjectR::Reflection::SafeInvoker::TryProcessEvent(obj, function, params);
 }
 
 bool ReflectionResolver::ResolveFunctionParams(const UObject* function, std::vector<PropertyInfo>& out_params,

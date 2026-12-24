@@ -163,14 +163,19 @@ pub fn detect_version_from_folder(build_folder: &Path) -> Option<String> {
             let before_ok = start == 0
                 || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'.');
             let end = start + needle.len();
-            let after_ok = end == bytes.len()
-                || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'.');
+            let after_ok =
+                end == bytes.len() || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'.');
             if before_ok && after_ok {
                 matched = true;
                 break;
             }
         }
-        if matched && best.as_ref().map(|(len, _)| needle.len() > *len).unwrap_or(true) {
+        if matched
+            && best
+                .as_ref()
+                .map(|(len, _)| needle.len() > *len)
+                .unwrap_or(true)
+        {
             best = Some((needle.len(), preset.version));
         }
     }

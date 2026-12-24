@@ -144,8 +144,8 @@ pub extern "C" fn ProjectR_Hook_RevokeAdmin() {
 /// calling thread's cache and stays valid until the next call on that thread.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetTrainerStateJson() -> *const c_char {
-    let json = std::panic::catch_unwind(trainer::snapshot_json)
-        .unwrap_or_else(|_| "{}".to_string());
+    let json =
+        std::panic::catch_unwind(trainer::snapshot_json).unwrap_or_else(|_| "{}".to_string());
     let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
     TRAINER_JSON.with(|cell| {
         let mut guard = cell.borrow_mut();
@@ -176,8 +176,8 @@ pub extern "C" fn ProjectR_Hook_GetReplayBaseUrl() -> *const c_char {
 /// Returns replay hook policy and recording state JSON. Thread-local buffer.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetReplayConfigJson() -> *const c_char {
-    let json = std::panic::catch_unwind(hooks_replays::config_json)
-        .unwrap_or_else(|_| "{}".to_string());
+    let json =
+        std::panic::catch_unwind(hooks_replays::config_json).unwrap_or_else(|_| "{}".to_string());
     let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
     REPLAY_CONFIG_JSON.with(|cell| {
         let mut guard = cell.borrow_mut();
@@ -222,8 +222,8 @@ pub extern "C" fn ProjectR_Hook_NotifyStopRecordingReplay() -> bool {
 /// returned pointer is owned by the calling thread's cache.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetLiveChapterStatusJson() -> *const c_char {
-    let json = std::panic::catch_unwind(live_status::status_json)
-        .unwrap_or_else(|_| "{}".to_string());
+    let json =
+        std::panic::catch_unwind(live_status::status_json).unwrap_or_else(|_| "{}".to_string());
     let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
     LIVE_STATUS_JSON.with(|cell| {
         let mut guard = cell.borrow_mut();
@@ -241,9 +241,7 @@ pub extern "C" fn ProjectR_Hook_RefreshLiveChapterStatus() -> bool {
 /// Offline/missing status returns true (never blocks local play).
 #[no_mangle]
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub extern "C" fn ProjectR_Hook_IsBuildAllowedForLiveChapter(
-    build_ptr: *const c_char,
-) -> bool {
+pub extern "C" fn ProjectR_Hook_IsBuildAllowedForLiveChapter(build_ptr: *const c_char) -> bool {
     std::panic::catch_unwind(|| {
         if build_ptr.is_null() {
             return true;
@@ -272,7 +270,9 @@ pub extern "C" fn ProjectR_Hook_ApplyMcpLoadoutSlot(
         let account = if account_id_ptr.is_null() {
             String::new()
         } else {
-            unsafe { CStr::from_ptr(account_id_ptr) }.to_string_lossy().to_string()
+            unsafe { CStr::from_ptr(account_id_ptr) }
+                .to_string_lossy()
+                .to_string()
         };
         let slot = unsafe { CStr::from_ptr(slot_ptr) }.to_string_lossy();
         let template = unsafe { CStr::from_ptr(template_id_ptr) }.to_string_lossy();

@@ -232,11 +232,7 @@ fn require_record_owner(auth: &AuthContext, record: &ReplayRecord) -> Result<(),
     if auth.admin || auth.account_id == record.account_id {
         Ok(())
     } else {
-        Err(api_error(
-            StatusCode::FORBIDDEN,
-            "Replay belongs to another account.",
-        )
-        .into_response())
+        Err(api_error(StatusCode::FORBIDDEN, "Replay belongs to another account.").into_response())
     }
 }
 
@@ -328,9 +324,7 @@ fn verify_replay_hmac(
     if matched {
         Ok(())
     } else {
-        Err(
-            api_error(StatusCode::UNAUTHORIZED, "Invalid replay HMAC signature.").into_response(),
-        )
+        Err(api_error(StatusCode::UNAUTHORIZED, "Invalid replay HMAC signature.").into_response())
     }
 }
 
@@ -339,12 +333,15 @@ fn verify_session(
     query: &HashMap<String, String>,
     record: &ReplayRecord,
 ) -> Result<(), Response> {
-    let supplied = query_str(query, &["sessionId", "session_id", "session", "uploadSession"])
-        .or_else(|| {
-            header_str(headers, "x-projectr-replay-session")
-                .or_else(|| header_str(headers, "x-replay-session"))
-                .map(str::to_string)
-        });
+    let supplied = query_str(
+        query,
+        &["sessionId", "session_id", "session", "uploadSession"],
+    )
+    .or_else(|| {
+        header_str(headers, "x-projectr-replay-session")
+            .or_else(|| header_str(headers, "x-replay-session"))
+            .map(str::to_string)
+    });
     if let Some(session) = supplied {
         if session != record.session_id {
             return Err(api_error(
@@ -392,15 +389,12 @@ fn value_as_string(value: &Value) -> Option<String> {
 
 fn value_as_i64(value: &Value) -> Option<i64> {
     match value {
-        Value::Number(n) => n
-            .as_i64()
-            .or_else(|| n.as_f64().map(|f| f.round() as i64)),
-        Value::String(s) => s.trim().parse::<i64>().ok().or_else(|| {
-            s.trim()
-                .parse::<f64>()
-                .ok()
-                .map(|f| f.round() as i64)
-        }),
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
+        Value::String(s) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| s.trim().parse::<f64>().ok().map(|f| f.round() as i64)),
         Value::Bool(b) => Some(i64::from(*b)),
         _ => None,
     }
@@ -431,18 +425,12 @@ fn body_bool(body: &Value, keys: &[&str]) -> Option<bool> {
     json_lookup(body, keys).and_then(value_as_bool)
 }
 
-fn meta_string(
-    query: &HashMap<String, String>,
-    body: &Value,
-    keys: &[&str],
-) -> Option<String> {
+fn meta_string(query: &HashMap<String, String>, body: &Value, keys: &[&str]) -> Option<String> {
     body_string(body, keys).or_else(|| query_str(query, keys))
 }
 
 fn meta_i64(query: &HashMap<String, String>, body: &Value, keys: &[&str]) -> Option<i64> {
-    body_i64(body, keys).or_else(|| {
-        query_str(query, keys).and_then(|raw| raw.parse::<i64>().ok())
-    })
+    body_i64(body, keys).or_else(|| query_str(query, keys).and_then(|raw| raw.parse::<i64>().ok()))
 }
 
 fn meta_bool(query: &HashMap<String, String>, body: &Value, keys: &[&str]) -> Option<bool> {
@@ -494,10 +482,7 @@ fn time_query_to_ms(raw: &str) -> Option<i64> {
     }
 }
 
-fn length_ms_from_request(
-    query: &HashMap<String, String>,
-    body: &Value,
-) -> Option<i64> {
+fn length_ms_from_request(query: &HashMap<String, String>, body: &Value) -> Option<i64> {
     if let Some(ms) = meta_i64(
         query,
         body,
@@ -511,8 +496,7 @@ fn length_ms_from_request(
     ) {
         return Some(ms.max(0));
     }
-    query_str(query, &["time", "mTime2", "lastChunkTime"])
-        .and_then(|raw| time_query_to_ms(&raw))
+    query_str(query, &["time", "mTime2", "lastChunkTime"]).and_then(|raw| time_query_to_ms(&raw))
 }
 
 fn parse_body_json(body: &Bytes) -> Result<Value, Response> {
@@ -542,11 +526,15 @@ fn resolve_build_version(
     meta_string(
         query,
         body,
-        &["buildVersion", "build_version", "BuildVersion", "networkVersion", "version"],
+        &[
+            "buildVersion",
+            "build_version",
+            "BuildVersion",
+            "networkVersion",
+            "version",
+        ],
     )
-    .or_else(|| {
-        header_str(headers, "x-projectr-build").map(str::to_string)
-    })
+    .or_else(|| header_str(headers, "x-projectr-build").map(str::to_string))
     .or_else(|| {
         state
             .active_build_version
@@ -1185,10 +1173,22 @@ fn apply_header_metadata(record: &mut ReplayRecord, data: &[u8]) {
     let Ok(value) = serde_json::from_slice::<Value>(trimmed) else {
         return;
     };
-    if let Some(playlist) = body_string(&value, &["playlistName", "playlist_name", "PlaylistName", "playlist"]) {
+    if let Some(playlist) = body_string(
+        &value,
+        &["playlistName", "playlist_name", "PlaylistName", "playlist"],
+    ) {
         record.playlist_name = playlist;
     }
-    if let Some(build) = body_string(&value, &["buildVersion", "build_version", "BuildVersion", "AppName", "app"]) {
+    if let Some(build) = body_string(
+        &value,
+        &[
+            "buildVersion",
+            "build_version",
+            "BuildVersion",
+            "AppName",
+            "app",
+        ],
+    ) {
         record.build_version = build;
     }
     if let Some(changelist) = body_i64(&value, &["changelist", "Changelist", "CL", "cl"]) {
@@ -1197,7 +1197,16 @@ fn apply_header_metadata(record: &mut ReplayRecord, data: &[u8]) {
     if let Some(players) = body_i64(&value, &["playerCount", "player_count", "PlayerCount"]) {
         record.player_count = i32_clamped(players);
     }
-    if let Some(length) = body_i64(&value, &["lengthMs", "length_ms", "DemoTimeInMs", "demoTimeInMs", "durationMs"]) {
+    if let Some(length) = body_i64(
+        &value,
+        &[
+            "lengthMs",
+            "length_ms",
+            "DemoTimeInMs",
+            "demoTimeInMs",
+            "durationMs",
+        ],
+    ) {
         record.length_ms = length.max(0);
     }
     if let Some(eliminations) = body_i64(&value, &["eliminations", "Eliminations"]) {
@@ -1206,15 +1215,21 @@ fn apply_header_metadata(record: &mut ReplayRecord, data: &[u8]) {
     if let Some(placement) = body_i64(&value, &["placement", "Placement"]) {
         record.placement = i32_clamped(placement);
     }
-    if let Some(name) = body_string(&value, &["friendlyName", "friendly_name", "FriendlyName", "name"]) {
+    if let Some(name) = body_string(
+        &value,
+        &["friendlyName", "friendly_name", "FriendlyName", "name"],
+    ) {
         if record.friendly_name.is_empty() || record.friendly_name == record.replay_id {
             record.friendly_name = name;
         }
     }
     if record.timestamp_utc <= 0 {
-        if let Some(ts) = json_lookup(&value, &["timestampUtc", "timestamp_utc", "Timestamp", "timestamp"])
-            .and_then(value_as_string)
-            .and_then(|raw| parse_timestamp(&raw))
+        if let Some(ts) = json_lookup(
+            &value,
+            &["timestampUtc", "timestamp_utc", "Timestamp", "timestamp"],
+        )
+        .and_then(value_as_string)
+        .and_then(|raw| parse_timestamp(&raw))
         {
             record.timestamp_utc = ts;
         }
@@ -1252,14 +1267,9 @@ pub async fn start_uploading(
     if let Err(response) = check_rate_limit(&auth.account_id, config.rate_limit_per_minute) {
         return response;
     }
-    if let Err(response) = verify_replay_hmac(
-        &state,
-        &headers,
-        &query,
-        &auth.account_id,
-        &replay_id,
-        None,
-    ) {
+    if let Err(response) =
+        verify_replay_hmac(&state, &headers, &query, &auth.account_id, &replay_id, None)
+    {
         return response;
     }
     let body_json = match parse_body_json(&body) {
@@ -1291,16 +1301,35 @@ pub async fn start_uploading(
     let friendly_name = meta_string(
         &query,
         &body_json,
-        &["friendlyName", "friendly_name", "FriendlyName", "ReplayName", "name"],
+        &[
+            "friendlyName",
+            "friendly_name",
+            "FriendlyName",
+            "ReplayName",
+            "name",
+        ],
     )
-    .map(|name| sanitize_friendly_name(&name).unwrap_or_else(|_| default_friendly_name(&replay_id, &playlist, &build_version)))
+    .map(|name| {
+        sanitize_friendly_name(&name)
+            .unwrap_or_else(|_| default_friendly_name(&replay_id, &playlist, &build_version))
+    })
     .unwrap_or_else(|| default_friendly_name(&replay_id, &playlist, &build_version));
-    let changelist = meta_i64(&query, &body_json, &["changelist", "Changelist", "CL", "cl"])
-        .unwrap_or(0);
+    let changelist = meta_i64(
+        &query,
+        &body_json,
+        &["changelist", "Changelist", "CL", "cl"],
+    )
+    .unwrap_or(0);
     let timestamp_utc = meta_string(
         &query,
         &body_json,
-        &["timestamp", "Timestamp", "timestampUtc", "timestamp_utc", "createdAt"],
+        &[
+            "timestamp",
+            "Timestamp",
+            "timestampUtc",
+            "timestamp_utc",
+            "createdAt",
+        ],
     )
     .or_else(|| {
         meta_i64(
@@ -1314,15 +1343,17 @@ pub async fn start_uploading(
     .unwrap_or_else(|| Utc::now().timestamp());
     let length_ms = length_ms_from_request(&query, &body_json).unwrap_or(0);
     let player_count = i32_clamped(
-        meta_i64(&query, &body_json, &["playerCount", "player_count", "PlayerCount"])
-            .unwrap_or(0),
+        meta_i64(
+            &query,
+            &body_json,
+            &["playerCount", "player_count", "PlayerCount"],
+        )
+        .unwrap_or(0),
     );
-    let eliminations = i32_clamped(
-        meta_i64(&query, &body_json, &["eliminations", "Eliminations"]).unwrap_or(0),
-    );
-    let placement = i32_clamped(
-        meta_i64(&query, &body_json, &["placement", "Placement"]).unwrap_or(0),
-    );
+    let eliminations =
+        i32_clamped(meta_i64(&query, &body_json, &["eliminations", "Eliminations"]).unwrap_or(0));
+    let placement =
+        i32_clamped(meta_i64(&query, &body_json, &["placement", "Placement"]).unwrap_or(0));
     let session_id = Uuid::new_v4().to_string();
     let storage_path = format!("{account_id}/{replay_id}");
     if existing.is_some() {
@@ -1439,7 +1470,11 @@ pub async fn upload_file(
     let mut record = match db_get_replay(db, &replay_id) {
         Ok(Some(record)) => record,
         Ok(None) => {
-            return api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} was not initialized with startUploading.")).into_response()
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("Replay {replay_id} was not initialized with startUploading."),
+            )
+            .into_response()
         }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
@@ -1482,7 +1517,10 @@ pub async fn upload_file(
     if projected > config.max_replay_bytes {
         return api_error(
             StatusCode::PAYLOAD_TOO_LARGE,
-            format!("Replay exceeds the {} byte per-replay limit.", config.max_replay_bytes),
+            format!(
+                "Replay exceeds the {} byte per-replay limit.",
+                config.max_replay_bytes
+            ),
         )
         .into_response();
     }
@@ -1495,7 +1533,9 @@ pub async fn upload_file(
     if let Some(ms) = length_ms_from_request(&query, &json!({})) {
         record.length_ms = ms.max(0);
     }
-    if let Some(header_ms) = header_str(&headers, "x-replay-length-ms").and_then(|v| v.parse::<i64>().ok()) {
+    if let Some(header_ms) =
+        header_str(&headers, "x-replay-length-ms").and_then(|v| v.parse::<i64>().ok())
+    {
         record.length_ms = header_ms.max(0);
     }
     record.file_size_bytes = replay_dir_stats(&dir)
@@ -1550,7 +1590,11 @@ pub async fn stop_uploading(
     let mut record = match db_get_replay(db, &replay_id) {
         Ok(Some(record)) => record,
         Ok(None) => {
-            return api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response()
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("Replay {replay_id} not found."),
+            )
+            .into_response()
         }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
@@ -1585,12 +1629,20 @@ pub async fn stop_uploading(
     if let Some(ms) = length_ms_from_request(&query, &body_json) {
         record.length_ms = ms.max(0);
     }
-    if let Some(name) = meta_string(&query, &body_json, &["friendlyName", "friendly_name", "name"]) {
+    if let Some(name) = meta_string(
+        &query,
+        &body_json,
+        &["friendlyName", "friendly_name", "name"],
+    ) {
         if let Ok(clean) = sanitize_friendly_name(&name) {
             record.friendly_name = clean;
         }
     }
-    if let Some(players) = meta_i64(&query, &body_json, &["playerCount", "player_count", "PlayerCount"]) {
+    if let Some(players) = meta_i64(
+        &query,
+        &body_json,
+        &["playerCount", "player_count", "PlayerCount"],
+    ) {
         record.player_count = i32_clamped(players);
     }
     if let Some(placement) = meta_i64(&query, &body_json, &["placement", "Placement"]) {
@@ -1608,10 +1660,8 @@ pub async fn stop_uploading(
     )
     .unwrap_or(false);
     record.file_size_bytes = stats.total_bytes as i64;
-    record.is_corrupted = explicit_corrupt
-        || !stats.has_header
-        || !stats.has_stream
-        || stats.total_bytes == 0;
+    record.is_corrupted =
+        explicit_corrupt || !stats.has_header || !stats.has_stream || stats.total_bytes == 0;
     record.is_complete = true;
     if record.timestamp_utc <= 0 {
         record.timestamp_utc = Utc::now().timestamp();
@@ -1667,9 +1717,17 @@ pub async fn stop_uploading(
 // ---------------------------------------------------------------------------
 
 fn list_include_corrupted(query: &HashMap<String, String>) -> bool {
-    query_str(query, &["includeCorrupted", "include_corrupted", "showCorrupted"])
-        .map(|raw| matches!(raw.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
-        .unwrap_or(false)
+    query_str(
+        query,
+        &["includeCorrupted", "include_corrupted", "showCorrupted"],
+    )
+    .map(|raw| {
+        matches!(
+            raw.to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+    .unwrap_or(false)
 }
 
 fn list_response(
@@ -1680,17 +1738,27 @@ fn list_response(
 ) -> Response {
     let filter_version = query_str(
         query,
-        &["buildVersion", "build_version", "build", "networkVersion", "network_version"],
+        &[
+            "buildVersion",
+            "build_version",
+            "build",
+            "networkVersion",
+            "network_version",
+        ],
     )
     .or_else(|| {
-        query_str(query, &["version"]).filter(|value| {
-            value.contains('.') || value.to_ascii_lowercase().starts_with("ot")
-        })
+        query_str(query, &["version"])
+            .filter(|value| value.contains('.') || value.to_ascii_lowercase().starts_with("ot"))
     })
     .or_else(|| header_str(headers, "x-projectr-build").map(str::to_string));
     let compatibility = query_str(
         query,
-        &["compatibility", "networkFamily", "network_family", "eraFamily"],
+        &[
+            "compatibility",
+            "networkFamily",
+            "network_family",
+            "eraFamily",
+        ],
     )
     .map(|value| value.to_ascii_lowercase());
     let filtered: Vec<ReplayRecord> = records
@@ -1738,8 +1806,11 @@ fn list_account_for(
         return api_error(StatusCode::BAD_REQUEST, err).into_response();
     }
     if !auth.admin && auth.account_id != account_id {
-        return api_error(StatusCode::FORBIDDEN, "Cannot list replays for another account.")
-            .into_response();
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "Cannot list replays for another account.",
+        )
+        .into_response();
     }
     let config = ReplayStoreConfig::from_state(state);
     if let Err(response) = check_rate_limit(&auth.account_id, config.rate_limit_per_minute) {
@@ -1817,13 +1888,21 @@ pub async fn cloudstorage_get_replay(
         return api_error(StatusCode::BAD_REQUEST, err).into_response();
     }
     if !auth.admin && auth.account_id != account_id {
-        return api_error(StatusCode::FORBIDDEN, "Cannot inspect another account's replay.").into_response();
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "Cannot inspect another account's replay.",
+        )
+        .into_response();
     }
     match db_get_replay(state.store.db(), &replay_id) {
         Ok(Some(record)) if record.account_id == account_id || auth.admin => {
             Json(record_to_json(&record)).into_response()
         }
-        Ok(_) => api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(_) => api_error(
+            StatusCode::NOT_FOUND,
+            format!("Replay {replay_id} not found."),
+        )
+        .into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }
@@ -1852,7 +1931,11 @@ pub async fn get_replay_metadata(
             }
             Json(record_to_json(&record)).into_response()
         }
-        Ok(None) => api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            format!("Replay {replay_id} not found."),
+        )
+        .into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }
@@ -1892,7 +1975,8 @@ pub async fn replay_summary(
             let mut accounts: Vec<String> = Vec::new();
             for record in &records {
                 total_bytes = total_bytes.saturating_add(record.file_size_bytes);
-                total_eliminations = total_eliminations.saturating_add(i64::from(record.eliminations));
+                total_eliminations =
+                    total_eliminations.saturating_add(i64::from(record.eliminations));
                 if !accounts.contains(&record.account_id) {
                     accounts.push(record.account_id.clone());
                 }
@@ -1974,7 +2058,13 @@ async fn serve_replay_file(
     }
     let record = match db_get_replay(state.store.db(), replay_id) {
         Ok(Some(record)) => record,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("Replay {replay_id} not found."),
+            )
+            .into_response()
+        }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
     if let Err(response) = require_record_owner(&auth, &record) {
@@ -1990,35 +2080,56 @@ async fn serve_replay_file(
     ) {
         return response;
     }
-    let path = match resolve_existing_replay_file(&config, &record.account_id, &record.replay_id, filename).await {
+    let path = match resolve_existing_replay_file(
+        &config,
+        &record.account_id,
+        &record.replay_id,
+        filename,
+    )
+    .await
+    {
         Ok(path) => path,
         Err(err) => return api_error(StatusCode::NOT_FOUND, err).into_response(),
     };
     let meta = match tokio::fs::metadata(&path).await {
         Ok(meta) => meta,
-        Err(_) => return api_error(StatusCode::NOT_FOUND, "Replay file not found.").into_response(),
+        Err(_) => {
+            return api_error(StatusCode::NOT_FOUND, "Replay file not found.").into_response()
+        }
     };
     let file = match tokio::fs::File::open(&path).await {
         Ok(file) => file,
-        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+        Err(err) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response()
+        }
     };
     let dir = path.parent().unwrap_or_else(|| FsPath::new("."));
     let num_chunks = replay_num_chunks(dir).await;
-    let state_label = if record.is_corrupted { "Error" } else { "Recorded" };
-    let stream = futures_util::stream::unfold((file, vec![0u8; 64 * 1024]), |(mut file, mut buf)| async move {
-        match file.read(&mut buf).await {
-            Ok(0) => None,
-            Ok(n) => {
-                let chunk = Bytes::copy_from_slice(&buf[..n]);
-                Some((Ok::<Bytes, std::io::Error>(chunk), (file, buf)))
+    let state_label = if record.is_corrupted {
+        "Error"
+    } else {
+        "Recorded"
+    };
+    let stream = futures_util::stream::unfold(
+        (file, vec![0u8; 64 * 1024]),
+        |(mut file, mut buf)| async move {
+            match file.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(n) => {
+                    let chunk = Bytes::copy_from_slice(&buf[..n]);
+                    Some((Ok::<Bytes, std::io::Error>(chunk), (file, buf)))
+                }
+                Err(err) => Some((Err(err), (file, buf))),
             }
-            Err(err) => Some((Err(err), (file, buf))),
-        }
-    });
+        },
+    );
     let mut response = Response::new(Body::from_stream(stream));
     *response.status_mut() = StatusCode::OK;
     let out_headers = response.headers_mut();
-    out_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    out_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
     content_header(out_headers, "Content-Length", &meta.len().to_string());
     content_header(out_headers, "NumChunks", &num_chunks.to_string());
     content_header(out_headers, "Time", &record.length_ms.to_string());
@@ -2026,7 +2137,11 @@ async fn serve_replay_file(
     content_header(out_headers, "MTime1", &meta.len().to_string());
     content_header(out_headers, "MTime2", &meta.len().to_string());
     content_header(out_headers, "X-Replay-Id", &record.replay_id);
-    content_header(out_headers, "X-Replay-Timestamp", &record.timestamp_utc.to_string());
+    content_header(
+        out_headers,
+        "X-Replay-Timestamp",
+        &record.timestamp_utc.to_string(),
+    );
     response
 }
 
@@ -2069,7 +2184,13 @@ pub async fn list_event_groups(
     let config = ReplayStoreConfig::from_state(&state);
     let record = match db_get_replay(state.store.db(), &replay_id) {
         Ok(Some(record)) => record,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("Replay {replay_id} not found."),
+            )
+            .into_response()
+        }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
     if let Err(response) = require_record_owner(&auth, &record) {
@@ -2123,14 +2244,24 @@ pub async fn start_downloading(
     }
     let record = match db_get_replay(state.store.db(), &replay_id) {
         Ok(Some(record)) => record,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("Replay {replay_id} not found."),
+            )
+            .into_response()
+        }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
     if let Err(response) = require_record_owner(&auth, &record) {
         return response;
     }
     if !record.is_complete {
-        return api_error(StatusCode::CONFLICT, "Replay upload has not been finalized.").into_response();
+        return api_error(
+            StatusCode::CONFLICT,
+            "Replay upload has not been finalized.",
+        )
+        .into_response();
     }
     let dir = match replay_directory(&config.root, &record.account_id, &record.replay_id) {
         Ok(dir) => dir,
@@ -2138,7 +2269,11 @@ pub async fn start_downloading(
     };
     let num_chunks = replay_num_chunks(&dir).await;
     let viewer_id = Uuid::new_v4().to_string();
-    let state_label = if record.is_corrupted { "Error" } else { "Recorded" };
+    let state_label = if record.is_corrupted {
+        "Error"
+    } else {
+        "Recorded"
+    };
     let mut item = record_to_json(&record);
     if let Some(object) = item.as_object_mut() {
         object.insert("State".to_string(), json!(state_label));
@@ -2193,7 +2328,11 @@ pub async fn patch_replay_entry(
         },
         None => None,
     };
-    let pinned = meta_bool(&query, &body_json, &["isPinned", "is_pinned", "pinned", "shouldKeep"]);
+    let pinned = meta_bool(
+        &query,
+        &body_json,
+        &["isPinned", "is_pinned", "pinned", "shouldKeep"],
+    );
     if friendly_name.is_none() && pinned.is_none() {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -2203,7 +2342,13 @@ pub async fn patch_replay_entry(
     }
     let record = match db_get_replay(state.store.db(), &replay_id) {
         Ok(Some(record)) => record,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("Replay {replay_id} not found."),
+            )
+            .into_response()
+        }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
     if let Err(response) = require_record_owner(&auth, &record) {
@@ -2226,7 +2371,11 @@ pub async fn patch_replay_entry(
             })),
         )
             .into_response(),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            format!("Replay {replay_id} not found."),
+        )
+        .into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     }
 }
@@ -2250,7 +2399,13 @@ pub async fn delete_replay_entry(
     }
     let record = match db_get_replay(state.store.db(), &replay_id) {
         Ok(Some(record)) => record,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, format!("Replay {replay_id} not found.")).into_response(),
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("Replay {replay_id} not found."),
+            )
+            .into_response()
+        }
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
     if let Err(response) = require_record_owner(&auth, &record) {
@@ -2263,15 +2418,16 @@ pub async fn delete_replay_entry(
     let mut disk_deleted = false;
     if let Ok(dir) = replay_directory(&config.root, &record.account_id, &record.replay_id) {
         match tokio::fs::symlink_metadata(&dir).await {
-            Ok(meta) if meta.file_type().is_dir() => {
-                match tokio::fs::remove_dir_all(&dir).await {
-                    Ok(()) => disk_deleted = true,
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => {
-                        tracing::warn!("[ProjectR-Backend] Failed to delete replay dir {}: {err}", dir.display());
-                    }
+            Ok(meta) if meta.file_type().is_dir() => match tokio::fs::remove_dir_all(&dir).await {
+                Ok(()) => disk_deleted = true,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    tracing::warn!(
+                        "[ProjectR-Backend] Failed to delete replay dir {}: {err}",
+                        dir.display()
+                    );
                 }
-            }
+            },
             Ok(_) => {
                 disk_deleted = tokio::fs::remove_file(&dir).await.is_ok();
             }
@@ -2294,18 +2450,31 @@ pub async fn delete_replay_entry(
 
 pub fn router() -> Router<crate::RouterState> {
     let upload_routes = Router::new()
-        .route("/fortnite/api/game/v2/replays/:replay_id/startUploading", post(start_uploading))
+        .route(
+            "/fortnite/api/game/v2/replays/:replay_id/startUploading",
+            post(start_uploading),
+        )
         .route(
             "/fortnite/api/game/v2/replays/:replay_id/file/:filename",
             post(upload_file).get(download_file),
         )
-        .route("/fortnite/api/game/v2/replays/:replay_id/stopUploading", post(stop_uploading))
-        .layer(DefaultBodyLimit::max(DEFAULT_MAX_REPLAY_FILE_BYTES as usize));
+        .route(
+            "/fortnite/api/game/v2/replays/:replay_id/stopUploading",
+            post(stop_uploading),
+        )
+        .layer(DefaultBodyLimit::max(
+            DEFAULT_MAX_REPLAY_FILE_BYTES as usize,
+        ));
     let legacy_upload_routes = Router::new()
         .route("/replay/:replay_id/startUploading", post(start_uploading))
-        .route("/replay/:replay_id/file/:filename", post(upload_file).get(download_file))
+        .route(
+            "/replay/:replay_id/file/:filename",
+            post(upload_file).get(download_file),
+        )
         .route("/replay/:replay_id/stopUploading", post(stop_uploading))
-        .layer(DefaultBodyLimit::max(DEFAULT_MAX_REPLAY_FILE_BYTES as usize));
+        .layer(DefaultBodyLimit::max(
+            DEFAULT_MAX_REPLAY_FILE_BYTES as usize,
+        ));
     Router::new()
         .route("/fortnite/api/game/v2/replays", get(list_replays_http))
         // Axum requires one parameter name per path position. The GET handler
@@ -2317,13 +2486,31 @@ pub fn router() -> Router<crate::RouterState> {
                 .patch(patch_replay_entry)
                 .delete(delete_replay_entry),
         )
-        .route("/fortnite/api/game/v2/replays/id/:replay_id", get(get_replay_metadata))
-        .route("/fortnite/api/game/v2/replays/:replay_id/startDownloading", get(start_downloading))
-        .route("/fortnite/api/game/v2/replays/:replay_id/event", get(list_event_groups))
-        .route("/fortnite/api/game/v2/replays/:replay_id/event/:event_name", get(get_event_file))
+        .route(
+            "/fortnite/api/game/v2/replays/id/:replay_id",
+            get(get_replay_metadata),
+        )
+        .route(
+            "/fortnite/api/game/v2/replays/:replay_id/startDownloading",
+            get(start_downloading),
+        )
+        .route(
+            "/fortnite/api/game/v2/replays/:replay_id/event",
+            get(list_event_groups),
+        )
+        .route(
+            "/fortnite/api/game/v2/replays/:replay_id/event/:event_name",
+            get(get_event_file),
+        )
         .route("/fortnite/api/v2/replays", get(list_replays_http))
-        .route("/fortnite/api/v2/replays/:replay_id", get(list_account_replays))
-        .route("/fortnite/api/cloudstorage/user/:account_id/replays", get(list_account_replays))
+        .route(
+            "/fortnite/api/v2/replays/:replay_id",
+            get(list_account_replays),
+        )
+        .route(
+            "/fortnite/api/cloudstorage/user/:account_id/replays",
+            get(list_account_replays),
+        )
         .route(
             "/fortnite/api/cloudstorage/user/:account_id/replays/:replay_id",
             get(cloudstorage_get_replay),
@@ -2334,7 +2521,10 @@ pub fn router() -> Router<crate::RouterState> {
         .route("/replay", get(list_replays_http))
         .route("/replay/:replay_id", get(list_account_replays))
         .route("/replay/id/:replay_id", get(get_replay_metadata))
-        .route("/replay/:replay_id/startDownloading", get(start_downloading))
+        .route(
+            "/replay/:replay_id/startDownloading",
+            get(start_downloading),
+        )
         .route("/replay/:replay_id/event", get(list_event_groups))
         .route("/replay/:replay_id/event/:event_name", get(get_event_file))
         .merge(upload_routes)
@@ -2401,18 +2591,16 @@ mod replay_library_tests {
             xmpp_access_tokens: Arc::new(std::sync::RwLock::new(HashMap::new())),
             token_owners: Arc::new(std::sync::RwLock::new(HashMap::new())),
             active_build_version: Arc::new(std::sync::RwLock::new("44.10".to_string())),
-            remote_launcher: Arc::new(std::sync::RwLock::new(
-                crate::LauncherRemoteState {
-                    pending_action: None,
-                    build_version: "44.10".to_string(),
-                    playlist_id: "Playlist_DefaultSolo".to_string(),
-                    bot_count: 99,
-                    inject_gameserver: true,
-                    session_active: false,
-                    last_requested_by: None,
-                    updated_at: Utc::now(),
-                },
-            )),
+            remote_launcher: Arc::new(std::sync::RwLock::new(crate::LauncherRemoteState {
+                pending_action: None,
+                build_version: "44.10".to_string(),
+                playlist_id: "Playlist_DefaultSolo".to_string(),
+                bot_count: 99,
+                inject_gameserver: true,
+                session_active: false,
+                last_requested_by: None,
+                updated_at: Utc::now(),
+            })),
             target_device: Arc::new(std::sync::RwLock::new(target_device)),
             lan_host_ip: Arc::new(std::sync::RwLock::new("127.0.0.1".to_string())),
             registry,
@@ -2474,7 +2662,10 @@ mod replay_library_tests {
 
     fn json_body(bytes: &[u8]) -> Value {
         serde_json::from_slice(bytes).unwrap_or_else(|err| {
-            panic!("invalid JSON response: {err}: {}", String::from_utf8_lossy(bytes))
+            panic!(
+                "invalid JSON response: {err}: {}",
+                String::from_utf8_lossy(bytes)
+            )
         })
     }
 
@@ -2539,7 +2730,8 @@ mod replay_library_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn replay_lifecycle_traversal_hmac_and_quota() {
-        let root = std::env::temp_dir().join(format!("projectr-replay-test-{}", Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("projectr-replay-test-{}", Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).expect("create temp test root");
         let replay_root = root.join("replays");
         let replay_root_str = replay_root.to_string_lossy().to_string();
@@ -2554,8 +2746,11 @@ mod replay_library_tests {
         ]);
         let state = test_state(&root);
         let (token, _, _) = crate::issue_access_token(&state, "acct_replay").expect("issue token");
-        let (other_token, _, _) = crate::issue_access_token(&state, "acct_other").expect("issue token");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind test server");
+        let (other_token, _, _) =
+            crate::issue_access_token(&state, "acct_other").expect("issue token");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test server");
         let addr = listener.local_addr().expect("test address");
         let base = format!("http://{addr}");
         // Build the complete HTTP router so route merges with the legacy
@@ -2566,7 +2761,14 @@ mod replay_library_tests {
         });
 
         // Auth and traversal rejection.
-        let (status, _) = http("GET", format!("{base}/fortnite/api/game/v2/replays"), None, Vec::new(), Vec::new()).await;
+        let (status, _) = http(
+            "GET",
+            format!("{base}/fortnite/api/game/v2/replays"),
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .await;
         assert_eq!(status, 401);
         for bad_id in ["bad_id", "bad.id", "bad..id", "bad%5Cid", "bad%2Fid"] {
             let (status, _) = http(
@@ -2577,7 +2779,10 @@ mod replay_library_tests {
                 b"{}".to_vec(),
             )
             .await;
-            assert!(status == 400 || status == 404, "bad replay id {bad_id} returned {status}");
+            assert!(
+                status == 400 || status == 404,
+                "bad replay id {bad_id} returned {status}"
+            );
         }
         let (status, _) = http(
             "GET",
@@ -2619,14 +2824,27 @@ mod replay_library_tests {
             start_body,
         )
         .await;
-        assert_eq!(status, 200, "startUploading: {}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            status,
+            200,
+            "startUploading: {}",
+            String::from_utf8_lossy(&body)
+        );
         let start_json = json_body(&body);
-        let session_id = start_json["sessionId"].as_str().expect("sessionId").to_string();
+        let session_id = start_json["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
         let upload_hmac = start_json["hmac"].as_str().expect("hmac").to_string();
         assert!(start_json["uploadUrlTemplate"].as_str().is_some());
 
         // Filename traversal and bad HMAC rejection.
-        for bad_file in ["stream..hidden", "other.bin", "stream.a%2Fb", "replay.header%2F.."] {
+        for bad_file in [
+            "stream..hidden",
+            "other.bin",
+            "stream.a%2Fb",
+            "replay.header%2F..",
+        ] {
             let (status, _) = http(
                 "POST",
                 format!("{base}/fortnite/api/game/v2/replays/{replay_id}/file/{bad_file}"),
@@ -2635,7 +2853,10 @@ mod replay_library_tests {
                 b"x".to_vec(),
             )
             .await;
-            assert!(status == 400 || status == 404, "bad filename {bad_file} returned {status}");
+            assert!(
+                status == 400 || status == 404,
+                "bad filename {bad_file} returned {status}"
+            );
         }
         let (status, _) = http(
             "POST",
@@ -2675,11 +2896,18 @@ mod replay_library_tests {
                 data,
             )
             .await;
-            assert_eq!(status, 200, "upload {filename}: {}", String::from_utf8_lossy(&body));
+            assert_eq!(
+                status,
+                200,
+                "upload {filename}: {}",
+                String::from_utf8_lossy(&body)
+            );
         }
         let (status, _) = http(
             "POST",
-            format!("{base}/fortnite/api/game/v2/replays/{replay_id}/file/stream.0?sessionId=wrong"),
+            format!(
+                "{base}/fortnite/api/game/v2/replays/{replay_id}/file/stream.0?sessionId=wrong"
+            ),
             Some(token.clone()),
             Vec::new(),
             b"x".to_vec(),
@@ -2688,7 +2916,11 @@ mod replay_library_tests {
         assert_eq!(status, 409);
 
         // stopUploading finalizes the record.
-        let expected_size = header_bytes.len() + checkpoint_bytes.len() + stream0_bytes.len() + stream1_bytes.len() + event_bytes.len();
+        let expected_size = header_bytes.len()
+            + checkpoint_bytes.len()
+            + stream0_bytes.len()
+            + stream1_bytes.len()
+            + event_bytes.len();
         let (status, body) = http(
             "POST",
             format!("{base}/fortnite/api/game/v2/replays/{replay_id}/stopUploading"),
@@ -2703,11 +2935,19 @@ mod replay_library_tests {
             .unwrap(),
         )
         .await;
-        assert_eq!(status, 200, "stopUploading: {}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            status,
+            200,
+            "stopUploading: {}",
+            String::from_utf8_lossy(&body)
+        );
         let stop_json = json_body(&body);
         assert_eq!(stop_json["isCorrupted"], json!(false));
         assert_eq!(stop_json["isComplete"], json!(true));
-        assert_eq!(stop_json["fileSizeBytes"].as_i64(), Some(expected_size as i64));
+        assert_eq!(
+            stop_json["fileSizeBytes"].as_i64(),
+            Some(expected_size as i64)
+        );
         assert_eq!(stop_json["eliminations"].as_i64(), Some(7));
         assert_eq!(stop_json["placement"].as_i64(), Some(3));
 
@@ -2763,7 +3003,10 @@ mod replay_library_tests {
         )
         .await;
         assert_eq!(status, 200);
-        assert_eq!(json_body(&body)["replays"].as_array().map(Vec::len), Some(0));
+        assert_eq!(
+            json_body(&body)["replays"].as_array().map(Vec::len),
+            Some(0)
+        );
 
         // Account isolation.
         let (status, _) = http(
@@ -2785,7 +3028,12 @@ mod replay_library_tests {
             Vec::new(),
         )
         .await;
-        assert_eq!(status, 200, "startDownloading: {}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            status,
+            200,
+            "startDownloading: {}",
+            String::from_utf8_lossy(&body)
+        );
         let dl = json_body(&body);
         assert_eq!(dl["State"], json!("Recorded"));
         assert_eq!(dl["NumChunks"].as_i64(), Some(2));
@@ -2863,7 +3111,10 @@ mod replay_library_tests {
         let summary_replays = summary["replays"].as_array().expect("summary replays");
         assert_eq!(summary_replays.len(), 1);
         assert_eq!(summary_replays[0]["friendlyName"], json!("Renamed Replay"));
-        assert_eq!(summary_replays[0]["playlistName"], json!("Playlist_LateGame"));
+        assert_eq!(
+            summary_replays[0]["playlistName"],
+            json!("Playlist_LateGame")
+        );
         assert_eq!(summary_replays[0]["botCount"].as_i64(), Some(99));
         assert_eq!(summary_replays[0]["placement"].as_i64(), Some(3));
         assert_eq!(summary_replays[0]["eliminations"].as_i64(), Some(7));
@@ -2887,7 +3138,12 @@ mod replay_library_tests {
             Vec::new(),
         )
         .await;
-        assert_eq!(status, 200, "lifecycle delete: {}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            status,
+            200,
+            "lifecycle delete: {}",
+            String::from_utf8_lossy(&body)
+        );
         assert!(json_body(&body)["deleted"].as_bool().unwrap_or(false));
         assert!(!replay_root.join("acct_replay").join(replay_id).exists());
 
@@ -2972,7 +3228,10 @@ mod replay_library_tests {
         for (filename, data) in [
             ("replay.header", b"H".as_slice()),
             ("stream.0", b"S".as_slice()),
-            ("event.0", br#"[{"type":"elimination"},{"event":"player_eliminated"}]"#.as_slice()),
+            (
+                "event.0",
+                br#"[{"type":"elimination"},{"event":"player_eliminated"}]"#.as_slice(),
+            ),
         ] {
             let (status, _) = http(
                 "POST",

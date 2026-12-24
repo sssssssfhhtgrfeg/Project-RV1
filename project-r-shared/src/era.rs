@@ -221,14 +221,10 @@ fn parse_numeric(raw: &str) -> Option<(u32, u32)> {
             .strip_prefix("v")
             .or_else(|| candidate.trim().strip_prefix('v'))
         {
-            let token: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
+            let token: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if !token.is_empty()
                 && rest[token.len()..].chars().all(|c| {
-                    c.is_ascii_whitespace()
-                        || matches!(c, '-' | '+' | '(' | ')' | ';' | ',')
+                    c.is_ascii_whitespace() || matches!(c, '-' | '+' | '(' | ')' | ';' | ',')
                 })
             {
                 if let Ok(major) = token.parse::<u32>() {
@@ -375,10 +371,7 @@ mod tests {
             parse_version_tuple("++Fortnite+Release-44.10-CL-41993247"),
             Some((44, 10, 41_993_247))
         );
-        assert_eq!(
-            parse_version_tuple("v31.40"),
-            Some((31, 40, 0))
-        );
+        assert_eq!(parse_version_tuple("v31.40"), Some((31, 40, 0)));
         assert_eq!(
             parse_version_tuple("Cert-CL-3532353"),
             Some((0, 1, 3_532_353))

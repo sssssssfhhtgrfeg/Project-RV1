@@ -1413,7 +1413,10 @@ async fn execute_slash_command(
                     }
                     Ok(r) => (
                         "Season advance failed".to_string(),
-                        format!("Backend returned HTTP {}. Check the admin token and backend logs.", r.status()),
+                        format!(
+                            "Backend returned HTTP {}. Check the admin token and backend logs.",
+                            r.status()
+                        ),
                         COLOR_RED,
                     ),
                     Err(e) => (

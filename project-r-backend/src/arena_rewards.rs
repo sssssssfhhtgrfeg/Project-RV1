@@ -173,7 +173,10 @@ pub fn division_rewards() -> Vec<ArenaDivisionReward> {
                     categories.push(tpl.category.clone());
                 }
             }
-            let template_ids = templates.iter().map(|tpl| tpl.template_id.clone()).collect();
+            let template_ids = templates
+                .iter()
+                .map(|tpl| tpl.template_id.clone())
+                .collect();
             ArenaDivisionReward {
                 tier,
                 division: division.name.clone(),
@@ -196,7 +199,9 @@ pub fn reward_for_division_name(name: &str) -> Option<ArenaDivisionReward> {
 }
 
 pub fn reward_for_tier(tier: u32) -> Option<ArenaDivisionReward> {
-    division_rewards().into_iter().find(|reward| reward.tier == tier)
+    division_rewards()
+        .into_iter()
+        .find(|reward| reward.tier == tier)
 }
 
 /// Base (pre-multiplier) match V-Bucks for arena/ranked placement + elims.
@@ -238,7 +243,12 @@ fn validate_account(account_id: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn add_reward_items(vault: &mut AccountVault, template_ids: &[String], category: &str, now: DateTime<Utc>) -> Vec<String> {
+fn add_reward_items(
+    vault: &mut AccountVault,
+    template_ids: &[String],
+    category: &str,
+    now: DateTime<Utc>,
+) -> Vec<String> {
     let mut added = Vec::new();
     if let Some(athena) = vault.profiles.get_mut("athena") {
         for tid in template_ids {
@@ -350,7 +360,11 @@ pub struct UrgentQuestProgress {
     pub reward_xp: i64,
 }
 
-pub fn ensure_urgent_quests(db: &DbPool, account_id: &str, now: DateTime<Utc>) -> Result<(), String> {
+pub fn ensure_urgent_quests(
+    db: &DbPool,
+    account_id: &str,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
     let account_id = validate_account(account_id)?;
     let ts = now.to_rfc3339();
     db.with_tx(|tx| {
@@ -402,7 +416,9 @@ pub fn list_urgent_quests(
                     .iter()
                     .find(|d| d.quest_id == quest_id);
                 Ok(UrgentQuestProgress {
-                    name: def.map(|d| d.name.to_string()).unwrap_or_else(|| quest_id.clone()),
+                    name: def
+                        .map(|d| d.name.to_string())
+                        .unwrap_or_else(|| quest_id.clone()),
                     metric: def.map(|d| d.metric.to_string()).unwrap_or_default(),
                     quest_id,
                     progress,
@@ -501,7 +517,11 @@ pub fn claim_urgent_quests(
              WHERE account_id = ?1 AND completed = 1 AND claimed = 0"
         };
         let map_row = |row: &rusqlite::Row<'_>| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
         };
         let mut out = Vec::new();
         if let Some(qid) = quest_id {
@@ -563,7 +583,9 @@ pub fn claim_urgent_quests(
         .iter()
         .filter(|(qid, _, _)| claimed_ids.contains(qid))
         .filter_map(|(qid, vbucks, xp)| {
-            let def = URGENT_QUEST_DEFINITIONS.iter().find(|d| d.quest_id == qid)?;
+            let def = URGENT_QUEST_DEFINITIONS
+                .iter()
+                .find(|d| d.quest_id == qid)?;
             Some(UrgentQuestProgress {
                 quest_id: qid.clone(),
                 name: def.name.to_string(),
@@ -633,7 +655,8 @@ fn record_division_grant(
     season_key: &str,
     now: DateTime<Utc>,
 ) -> Result<(), String> {
-    let templates = serde_json::to_string(&reward.template_ids).unwrap_or_else(|_| "[]".to_string());
+    let templates =
+        serde_json::to_string(&reward.template_ids).unwrap_or_else(|_| "[]".to_string());
     db.with_tx(|tx| {
         tx.execute(
             "INSERT OR IGNORE INTO arena_rewards (account_id, chapter, division_tier, \
@@ -967,11 +990,17 @@ pub async fn http_urgent_claim(
         .filter(|v| !v.is_empty());
     match claim_urgent_quests(&state.store, &account_id, quest_id, Utc::now()) {
         Ok(outcome) => {
-            let _ = state.xmpp_tx.send(crate::xmpp::build_profile_refresh_stanza(
-                &account_id,
-                "ArenaUrgentQuestClaimed",
-            ));
-            (StatusCode::OK, Json(json!({ "ok": true, "claim": outcome }))).into_response()
+            let _ = state
+                .xmpp_tx
+                .send(crate::xmpp::build_profile_refresh_stanza(
+                    &account_id,
+                    "ArenaUrgentQuestClaimed",
+                ));
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "claim": outcome })),
+            )
+                .into_response()
         }
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
     }
@@ -1128,7 +1157,8 @@ mod tests {
             ..Default::default()
         };
         let outcome = record_arena_match(db, &submission, now).unwrap();
-        let rewards = apply_arena_match_rewards(&store, "arena_vault_human", &outcome, &None, now).unwrap();
+        let rewards =
+            apply_arena_match_rewards(&store, "arena_vault_human", &outcome, &None, now).unwrap();
         assert_eq!(rewards["granted"], json!(true));
         assert_eq!(rewards["matchVbucks"], json!(188));
         assert_eq!(rewards["matchXp"], json!(313));
@@ -1166,12 +1196,15 @@ mod tests {
         // Third match completes the repeatable "play 3" urgent quest.
         update_urgent_quest_progress(db, "arena_vault_human", 1, 0, now).unwrap();
         let list = list_urgent_quests(db, "arena_vault_human").unwrap();
-        assert!(list
-            .iter()
-            .find(|q| q.quest_id == "ranked_urgent_play")
-            .unwrap()
-            .completed);
-        let claim = claim_urgent_quests(&store, "arena_vault_human", Some("ranked_urgent_play"), now).unwrap();
+        assert!(
+            list.iter()
+                .find(|q| q.quest_id == "ranked_urgent_play")
+                .unwrap()
+                .completed
+        );
+        let claim =
+            claim_urgent_quests(&store, "arena_vault_human", Some("ranked_urgent_play"), now)
+                .unwrap();
         assert_eq!(claim.claimed.len(), 1);
         assert_eq!(claim.vbucks, 150);
         let after_claim = store.get_account("arena_vault_human").unwrap().unwrap();
@@ -1189,7 +1222,8 @@ mod tests {
         update_urgent_quest_progress(db, "arena_vault_human", 1, 0, now).unwrap();
         update_urgent_quest_progress(db, "arena_vault_human", 1, 0, now).unwrap();
         let claim2 =
-            claim_urgent_quests(&store, "arena_vault_human", Some("ranked_urgent_play"), now).unwrap();
+            claim_urgent_quests(&store, "arena_vault_human", Some("ranked_urgent_play"), now)
+                .unwrap();
         assert_eq!(claim2.claimed.len(), 1);
         assert_eq!(claim2.vbucks, 150);
         let _ = std::fs::remove_dir_all(&dir);

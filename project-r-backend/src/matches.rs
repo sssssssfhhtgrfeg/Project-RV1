@@ -589,7 +589,8 @@ pub async fn create_match(
         .filter(|v| !v.is_empty())
         .map(str::to_string);
     if let Some(build) = body_build {
-        if let Err(gate) = crate::season_timeline::gate_client_build(state.store.db(), Some(&build)) {
+        if let Err(gate) = crate::season_timeline::gate_client_build(state.store.db(), Some(&build))
+        {
             return (gate.status, Json(gate.json())).into_response();
         }
     }
@@ -1098,7 +1099,7 @@ pub async fn matchmaking_ticket(
             "expiresInSeconds": 300,
         })),
     )
-    .into_response()
+        .into_response()
 }
 
 /// `GET /fortnite/api/matchmaking/session/:session_id`
@@ -1241,7 +1242,8 @@ pub async fn matchmaking_session_join(
         .map(str::trim)
         .filter(|v| !v.is_empty())
     {
-        if let Err(gate) = crate::season_timeline::gate_client_build(state.store.db(), Some(build)) {
+        if let Err(gate) = crate::season_timeline::gate_client_build(state.store.db(), Some(build))
+        {
             return (gate.status, Json(gate.json())).into_response();
         }
     }
@@ -1292,7 +1294,13 @@ pub struct CommitMatchRequest {
     #[serde(default, alias = "victoryRoyale")]
     pub victory_royale: bool,
     /// Strict bot exclusion flag (`bIsBot` / `isBot` / `is_bot`).
-    #[serde(default, alias = "is_bot", alias = "isBot", alias = "bIsBot", alias = "b_is_bot")]
+    #[serde(
+        default,
+        alias = "is_bot",
+        alias = "isBot",
+        alias = "bIsBot",
+        alias = "b_is_bot"
+    )]
     pub is_bot: bool,
     #[serde(default)]
     pub mode: Option<String>,
@@ -1337,7 +1345,12 @@ fn validate_commit_account(account_id: &str) -> Result<String, String> {
 }
 
 fn infer_commit_target(req: &CommitMatchRequest) -> &'static str {
-    if let Some(target) = req.target.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    if let Some(target) = req
+        .target
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
         let lower = target.to_ascii_lowercase();
         if lower.contains("fncs") {
             return "fncs";
@@ -1359,7 +1372,11 @@ fn infer_commit_target(req: &CommitMatchRequest) -> &'static str {
     if event.starts_with("cup") || event.contains("monthly_cup") || event.contains("tournament") {
         return "cup";
     }
-    let playlist = req.playlist_id.as_deref().unwrap_or("").to_ascii_lowercase();
+    let playlist = req
+        .playlist_id
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if playlist.contains("ranked") || playlist.contains("habanero") {
         return "ranked";
     }
@@ -1385,7 +1402,9 @@ pub fn commit_match(
         )
     })?;
     let now = Utc::now();
-    let placement = req.placement.unwrap_or(if req.victory_royale { 1 } else { 100 });
+    let placement = req
+        .placement
+        .unwrap_or(if req.victory_royale { 1 } else { 100 });
     if !(1..=100).contains(&placement) {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -1443,7 +1462,9 @@ pub fn commit_match(
             } else {
                 match crate::tournaments::ensure_current_cup(db, now) {
                     Ok(cup) => cup.cup_id,
-                    Err(err) => return Err((StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": err }))),
+                    Err(err) => {
+                        return Err((StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": err })))
+                    }
                 }
             };
             let submission = crate::tournaments::CupMatchSubmission {

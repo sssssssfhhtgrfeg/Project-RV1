@@ -22,8 +22,7 @@ use std::time::Duration;
 const SCHEMA_SQL: &str = include_str!("../migrations/20261224_sqlite_wal.sql");
 const CREW_SCHEMA_SQL: &str = include_str!("../migrations/20261225_crew_subscriptions.sql");
 const REPLAYS_SCHEMA_SQL: &str = include_str!("../migrations/20261226_game_replays.sql");
-const COMPETITIVE_SCHEMA_SQL: &str =
-    include_str!("../migrations/20261227_competitive_systems.sql");
+const COMPETITIVE_SCHEMA_SQL: &str = include_str!("../migrations/20261227_competitive_systems.sql");
 const COMMUNITY_FINALE_SCHEMA_SQL: &str =
     include_str!("../migrations/20261228_community_finale.sql");
 const SPRITES_AND_LAUNCH_SCHEMA_SQL: &str =

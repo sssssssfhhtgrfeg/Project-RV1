@@ -72,7 +72,12 @@ pub struct BackportManifest {
     pub name: Option<String>,
     #[serde(default, alias = "template_ids", alias = "templates", alias = "items")]
     pub template_ids: Vec<String>,
-    #[serde(default, alias = "min_build_version", alias = "minBuild", alias = "build")]
+    #[serde(
+        default,
+        alias = "min_build_version",
+        alias = "minBuild",
+        alias = "build"
+    )]
     pub min_build_version: Option<String>,
     #[serde(default, alias = "requiredChapter", alias = "chapter")]
     pub chapter: Option<u32>,
@@ -548,7 +553,10 @@ fn walk_archives(
             if path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.eq_ignore_ascii_case(CUSTOM_COSMETICS_DIR_NAME) || n.to_ascii_lowercase().starts_with("custom"))
+                .map(|n| {
+                    n.eq_ignore_ascii_case(CUSTOM_COSMETICS_DIR_NAME)
+                        || n.to_ascii_lowercase().starts_with("custom")
+                })
                 .unwrap_or(false)
             {
                 *skipped_custom += 1;
@@ -570,7 +578,8 @@ fn walk_archives(
 }
 
 fn upsert_bundle(db: &DbPool, bundle: &BackportBundle) -> Result<(), String> {
-    let templates = serde_json::to_string(&bundle.template_ids).unwrap_or_else(|_| "[]".to_string());
+    let templates =
+        serde_json::to_string(&bundle.template_ids).unwrap_or_else(|_| "[]".to_string());
     let tags = serde_json::to_string(&bundle.pool_tags).unwrap_or_else(|_| "[]".to_string());
     db.with_tx(|tx| {
         tx.execute(
@@ -614,8 +623,16 @@ pub fn scan_backports(
     active_chapter: u32,
     now: DateTime<Utc>,
 ) -> Result<BackportScanReport, String> {
-    if is_custom_path(root) || root.to_string_lossy().to_ascii_lowercase().contains("custom") {
-        return Err("CustomCosmetics is cut and is never scanned; scan the Backports/ folder only.".to_string());
+    if is_custom_path(root)
+        || root
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains("custom")
+    {
+        return Err(
+            "CustomCosmetics is cut and is never scanned; scan the Backports/ folder only."
+                .to_string(),
+        );
     }
     let mut skipped_custom = 0usize;
     let mut files = Vec::new();
@@ -625,8 +642,7 @@ pub fn scan_backports(
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut bundles = Vec::new();
     for (path, _) in &files {
-        if let Some(bundle) =
-            build_bundle_from_file(root, path, active_build, active_chapter, now)
+        if let Some(bundle) = build_bundle_from_file(root, path, active_build, active_chapter, now)
         {
             upsert_bundle(db, &bundle)?;
             bundles.push(bundle);
@@ -752,7 +768,12 @@ fn default_backports_root() -> PathBuf {
         }
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    if cwd.file_name().and_then(|n| n.to_str()).map(|n| n.eq_ignore_ascii_case(BACKPORTS_DIR_NAME)).unwrap_or(false) {
+    if cwd
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case(BACKPORTS_DIR_NAME))
+        .unwrap_or(false)
+    {
         return cwd;
     }
     let direct = cwd.join(BACKPORTS_DIR_NAME);
@@ -896,23 +917,35 @@ mod tests {
         let root = dir.join("Backports");
         fs::create_dir_all(root.join("nested")).unwrap();
         fs::create_dir_all(root.join("CustomCosmetics")).unwrap();
-        fs::write(root.join("CustomCosmetics").join("MyCustomSkin.pak"), b"custom").unwrap();
+        fs::write(
+            root.join("CustomCosmetics").join("MyCustomSkin.pak"),
+            b"custom",
+        )
+        .unwrap();
         fs::write(root.join("nested").join("Galaxy_Chapter5.pak"), b"x").unwrap();
-        fs::write(root.join("nested").join("Galaxy_Chapter5.json"), br#"{
+        fs::write(
+            root.join("nested").join("Galaxy_Chapter5.json"),
+            br#"{
             "bundleId": "backport_galaxy_ch5",
             "name": "Galaxy Chapter 5 Backport",
             "minBuildVersion": "26.30",
             "chapter": 5,
             "poolTags": ["cup", "shop"]
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
         fs::write(root.join("Chapter7_FNCS.utoc"), b"x").unwrap();
-        fs::write(root.join("Chapter7_FNCS.json"), br#"{
+        fs::write(
+            root.join("Chapter7_FNCS.json"),
+            br#"{
             "bundleId": "backport_fncs_ch7",
             "name": "FNCS Chapter 7 Backport",
             "minBuildVersion": "43.11",
             "chapter": 7,
             "poolTags": ["fncs"]
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
 
         // Active build is legacy Chapter 1 v10.40: all newer bundles verified
         // unavailable so legacy clients never crash on unsupported assets.
@@ -929,7 +962,10 @@ mod tests {
             .find(|b| b.bundle_id == "backport_galaxy_ch5")
             .unwrap();
         assert_eq!(ch5.chapter, 5);
-        assert_eq!(ch5.template_ids, vec!["AthenaCharacter:CID_Backport_galaxy_chapter5"]);
+        assert_eq!(
+            ch5.template_ids,
+            vec!["AthenaCharacter:CID_Backport_galaxy_chapter5"]
+        );
         assert!(ch5.pool_tags.contains(&"cup".to_string()));
         assert!(ch5.pool_tags.contains(&"shop".to_string()));
         assert!(pool_bundles(db).is_empty());
@@ -967,36 +1003,13 @@ mod tests {
 
     #[test]
     fn pure_verification_checks_build_chapter_and_known_templates() {
-        let ok = verify_assets_for_build(
-            "backport_test",
-            &[],
-            "26.30",
-            5,
-            &[],
-            "26.30",
-            5,
-        );
+        let ok = verify_assets_for_build("backport_test", &[], "26.30", 5, &[], "26.30", 5);
         assert!(ok.available);
-        let old_build = verify_assets_for_build(
-            "backport_test",
-            &[],
-            "26.30",
-            5,
-            &[],
-            "10.40",
-            5,
-        );
+        let old_build = verify_assets_for_build("backport_test", &[], "26.30", 5, &[], "10.40", 5);
         assert!(!old_build.available);
         assert!(old_build.reason.unwrap().contains("26.30"));
-        let old_chapter = verify_assets_for_build(
-            "backport_test",
-            &[],
-            "10.40",
-            5,
-            &[],
-            "18.40",
-            2,
-        );
+        let old_chapter =
+            verify_assets_for_build("backport_test", &[], "10.40", 5, &[], "18.40", 2);
         assert!(!old_chapter.available);
         let known_new = verify_assets_for_build(
             "backport_test",
@@ -1009,15 +1022,17 @@ mod tests {
         );
         assert!(!known_new.available);
         assert!(!known_new.unsupported_templates.is_empty());
-        assert!(verify_assets_for_build(
-            "backport_test",
-            &["AthenaCharacter:CID_Backport_Test".to_string()],
-            "10.40",
-            1,
-            &[],
-            "10.40",
-            1
-        )
-        .available);
+        assert!(
+            verify_assets_for_build(
+                "backport_test",
+                &["AthenaCharacter:CID_Backport_Test".to_string()],
+                "10.40",
+                1,
+                &[],
+                "10.40",
+                1
+            )
+            .available
+        );
     }
 }

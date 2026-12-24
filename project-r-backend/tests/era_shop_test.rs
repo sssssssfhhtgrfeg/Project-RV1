@@ -2,6 +2,7 @@
 //! dual-gate filtering, 01:00 UTC non-repeating shop and offline/online
 //! database isolation.
 
+use chrono::{Duration, TimeZone, Utc};
 use project_r_backend::catalog::ingest::{
     builtin_released_catalog_items, MasterCatalog, ReleaseAuditFilter,
 };
@@ -16,7 +17,6 @@ use project_r_backend::timeline::clock::{
 };
 use project_r_backend::timeline::eras::{EraVersionTable, Version};
 use project_r_shared::{ProjectRConfig, StorageMode};
-use chrono::{Duration, TimeZone, Utc};
 
 #[test]
 fn every_required_season_resolves_from_ch1s1_through_future_v45_20() {
@@ -142,13 +142,7 @@ fn release_audit_filter_blocks_every_unreleased_encrypted_and_dev_item() {
     encrypted_pak.release_date = None;
     assert!(!filter.accepts(&encrypted_pak));
 
-    for prefix in [
-        "CID_NPC_",
-        "CID_TBD_",
-        "WID_Test_",
-        "Dev_",
-        "QA_",
-    ] {
+    for prefix in ["CID_NPC_", "CID_TBD_", "WID_Test_", "Dev_", "QA_"] {
         let mut bad = base.clone();
         bad.template_id = format!("AthenaCharacter:{prefix}Hidden");
         bad.id = format!("{prefix}Hidden");
@@ -201,10 +195,23 @@ fn dual_gate_blocks_newer_era_and_old_client_asset_types() {
             .unwrap()
     ));
 
-    let old_client = EraCatalogFilter::new(table.resolve("InfiniteS1").unwrap(), Version::new(27, 11));
-    assert!(!old_client.accepts(catalog.find_template("AthenaShoe:Shoes_Released_Classic").unwrap()));
-    assert!(!old_client.accepts(catalog.find_template("SparksSong:JamTrack_Released_Anthem").unwrap()));
-    assert!(!old_client.accepts(catalog.find_template("VehicleCosmetics_Body:CarBody_Octane_Classic").unwrap()));
+    let old_client =
+        EraCatalogFilter::new(table.resolve("InfiniteS1").unwrap(), Version::new(27, 11));
+    assert!(!old_client.accepts(
+        catalog
+            .find_template("AthenaShoe:Shoes_Released_Classic")
+            .unwrap()
+    ));
+    assert!(!old_client.accepts(
+        catalog
+            .find_template("SparksSong:JamTrack_Released_Anthem")
+            .unwrap()
+    ));
+    assert!(!old_client.accepts(
+        catalog
+            .find_template("VehicleCosmetics_Body:CarBody_Octane_Classic")
+            .unwrap()
+    ));
     assert!(old_client
         .filter_items(&catalog.items)
         .iter()
@@ -212,12 +219,14 @@ fn dual_gate_blocks_newer_era_and_old_client_asset_types() {
 
     // Older client connecting to a newer active server gets incompatible
     // slots deterministically substituted with valid items <= client.version.
-    let mut engine = ProceduralShopEngine::with_history(
-        catalog.clone(),
-        ShopRotationHistory::default(),
-    );
+    let mut engine =
+        ProceduralShopEngine::with_history(catalog.clone(), ShopRotationHistory::default());
     let now = Utc.with_ymd_and_hms(2026, 12, 24, 1, 0, 0).unwrap();
-    let base = engine.generate_shop(now, &table.resolve("InfiniteS1").unwrap(), Version::new(44, 10));
+    let base = engine.generate_shop(
+        now,
+        &table.resolve("InfiniteS1").unwrap(),
+        Version::new(44, 10),
+    );
     let filtered = filter_shop_for_client(
         &base,
         &table.resolve("InfiniteS1").unwrap(),
@@ -338,14 +347,12 @@ fn fourteen_consecutive_0100_utc_rotations_are_distinct_with_no_back_to_back_rep
             "cycle {day} must not repeat an earlier shop"
         );
         signatures.push(signature);
-        let repeated_offers: Vec<&String> =
-            previous_offer_ids.intersection(&offer_ids).collect();
+        let repeated_offers: Vec<&String> = previous_offer_ids.intersection(&offer_ids).collect();
         assert!(
             repeated_offers.is_empty(),
             "cycle {day} repeated offers from the previous cycle: {repeated_offers:?}"
         );
-        let repeated_items: Vec<&String> =
-            previous_item_ids.intersection(&item_ids).collect();
+        let repeated_items: Vec<&String> = previous_item_ids.intersection(&item_ids).collect();
         assert!(
             repeated_items.is_empty(),
             "cycle {day} repeated items from the previous cycle: {repeated_items:?}"
@@ -390,11 +397,7 @@ fn fourteen_consecutive_0100_utc_rotations_are_distinct_with_no_back_to_back_rep
     assert!(!previous_offer_ids.is_empty());
 
     // JSON shape exposes the exact required section ids.
-    let last_shop = engine.preview_shop(
-        start + Duration::days(14),
-        &active,
-        Version::new(44, 10),
-    );
+    let last_shop = engine.preview_shop(start + Duration::days(14), &active, Version::new(44, 10));
     let json = build_storefront_json(&last_shop);
     let section_ids: Vec<&str> = json["storefronts"]
         .as_array()
@@ -424,9 +427,7 @@ fn offline_and_online_databases_and_tokens_remain_fully_isolated() {
     // Canonical default paths are the documented data/offline and data/online
     // files, never shared.
     let defaults = ProjectRConfig::default();
-    let canonical_offline = defaults
-        .storage
-        .database_path(StorageMode::OfflineLocal);
+    let canonical_offline = defaults.storage.database_path(StorageMode::OfflineLocal);
     let canonical_online = defaults
         .storage
         .database_path(StorageMode::OnlineMultiplayer);
@@ -462,7 +463,10 @@ fn offline_and_online_databases_and_tokens_remain_fully_isolated() {
 
     // Write a profile/shop-history marker into each SQLite database and prove
     // neither connection can see the other mode's rows.
-    for (path, marker) in [(&offline_path, "offline_only"), (&online_path, "online_only")] {
+    for (path, marker) in [
+        (&offline_path, "offline_only"),
+        (&online_path, "online_only"),
+    ] {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
@@ -480,10 +484,18 @@ fn offline_and_online_databases_and_tokens_remain_fully_isolated() {
     let offline_conn = rusqlite::Connection::open(&offline_path).unwrap();
     let online_conn = rusqlite::Connection::open(&online_path).unwrap();
     let offline_marker: String = offline_conn
-        .query_row("SELECT value FROM mode_probe WHERE key='marker'", [], |row| row.get(0))
+        .query_row(
+            "SELECT value FROM mode_probe WHERE key='marker'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     let online_marker: String = online_conn
-        .query_row("SELECT value FROM mode_probe WHERE key='marker'", [], |row| row.get(0))
+        .query_row(
+            "SELECT value FROM mode_probe WHERE key='marker'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(offline_marker, "offline_only");
     assert_eq!(online_marker, "online_only");
@@ -509,7 +521,9 @@ fn offline_and_online_databases_and_tokens_remain_fully_isolated() {
         Err("OFFLINE_MODE_TOKEN_REJECTED")
     );
     assert!(check_token_storage_mode(&offline_token, StorageMode::OfflineLocal).is_ok());
-    assert!(check_token_storage_mode("projectr_token_test", StorageMode::OnlineMultiplayer).is_ok());
+    assert!(
+        check_token_storage_mode("projectr_token_test", StorageMode::OnlineMultiplayer).is_ok()
+    );
 
     // Online clock advances one season per 365 days; override wins.
     let epoch = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
@@ -519,16 +533,9 @@ fn offline_and_online_databases_and_tokens_remain_fully_isolated() {
         override_era: None,
     };
     assert_eq!(clock.active_era_at(epoch).id, "Ch1S1");
+    assert_eq!(clock.active_era_at(epoch + Duration::days(365)).id, "Ch1S2");
     assert_eq!(
-        clock
-            .active_era_at(epoch + Duration::days(365))
-            .id,
-        "Ch1S2"
-    );
-    assert_eq!(
-        clock
-            .active_era_at(epoch + Duration::days(365 * 2))
-            .id,
+        clock.active_era_at(epoch + Duration::days(365 * 2)).id,
         "Ch1S3"
     );
     let overridden = OnlineEraClock {

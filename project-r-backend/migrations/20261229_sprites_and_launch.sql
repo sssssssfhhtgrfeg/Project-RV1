@@ -49,3 +49,8 @@ CREATE TABLE IF NOT EXISTS account_migrations (
     summary_json TEXT NOT NULL,
     migrated_at TEXT NOT NULL
 );
+
+ALTER TABLE server_state ADD COLUMN chapter_started_at TEXT;
+ALTER TABLE server_state ADD COLUMN chapter_ends_at TEXT;
+ALTER TABLE server_state ADD COLUMN ranked_split_index INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fncs_grants ADD COLUMN archived_sequence INTEGER NOT NULL DEFAULT 0;

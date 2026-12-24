@@ -295,7 +295,8 @@ pub fn run_standalone_verification(mock_verify: bool) -> Result<(), String> {
             return Err("Supported seasons (OT1 - 44.10) endpoint verification failed".to_string());
         }
         for ver in [
-            "44.10", "43.11", "31.40", "27.11", "14.60", "12.61", "8.51", "3.6", "1.10", "OT11", "OT6.5", "OT1",
+            "44.10", "43.11", "31.40", "27.11", "14.60", "12.61", "8.51", "3.6", "1.10", "OT11",
+            "OT6.5", "OT1",
         ] {
             let vc = http_request(
                 &http_addr,

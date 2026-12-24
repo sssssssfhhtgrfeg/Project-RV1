@@ -147,21 +147,25 @@ pub fn replay_base_url() -> String {
 /// WinHTTP connect hook for replay service hosts.
 pub fn base_connection_target() -> (String, u16) {
     let base = replay_base_url();
-    let rest = base.split_once("://").map(|(_, r)| r).unwrap_or(base.as_str());
+    let rest = base
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(base.as_str());
     let authority = rest
         .split(['/', '?', '#'])
         .next()
         .unwrap_or("127.0.0.1:3551");
-    let default_port = if base.starts_with("https://") { 443 } else { 80 };
+    let default_port = if base.starts_with("https://") {
+        443
+    } else {
+        80
+    };
     match authority.rsplit_once(':') {
         Some((host, port)) if port.parse::<u16>().is_ok() && !host.is_empty() => (
             host.trim_matches(['[', ']']).to_string(),
             port.parse::<u16>().unwrap_or(default_port),
         ),
-        _ => (
-            authority.trim_matches(['[', ']']).to_string(),
-            default_port,
-        ),
+        _ => (authority.trim_matches(['[', ']']).to_string(), default_port),
     }
 }
 
@@ -521,10 +525,14 @@ mod tests {
         assert!(is_replay_endpoint(
             "https://fortnite-public-service-prod.example/fortnite/api/game/v2/replays/abc/file/replay.header"
         ));
-        assert!(is_replay_endpoint("/replay/session-1/startDownloading?numChunks=2"));
+        assert!(is_replay_endpoint(
+            "/replay/session-1/startDownloading?numChunks=2"
+        ));
         assert!(is_replay_endpoint("replay/session-1/file/stream.0"));
         assert!(!is_replay_endpoint("https://example.com/api/storefront"));
-        assert!(!is_replay_endpoint("https://example.com/api/projectr/replays/summary"));
+        assert!(!is_replay_endpoint(
+            "https://example.com/api/projectr/replays/summary"
+        ));
 
         assert_eq!(
             route_replay_url(
@@ -535,7 +543,11 @@ mod tests {
             "http://127.0.0.1:3551/fortnite/api/game/v2/replays/r1/file/replay.header?x=1"
         );
         assert_eq!(
-            route_replay_url("https://replay.example.net/replay/r1/startUploading", base, true),
+            route_replay_url(
+                "https://replay.example.net/replay/r1/startUploading",
+                base,
+                true
+            ),
             "http://127.0.0.1:3551/fortnite/api/game/v2/replays/r1/startUploading"
         );
         assert_eq!(
@@ -582,7 +594,10 @@ mod tests {
             assert!(is_allowed_replay_function(name), "expected allowed: {name}");
         }
         for blocked in ["", "god", "GiveItem", "cheatscript", "shot"] {
-            assert!(!is_allowed_replay_function(blocked), "unexpected: {blocked}");
+            assert!(
+                !is_allowed_replay_function(blocked),
+                "unexpected: {blocked}"
+            );
         }
     }
 

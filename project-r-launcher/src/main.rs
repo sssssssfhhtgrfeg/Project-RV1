@@ -333,7 +333,8 @@ impl ProjectRLauncherApp {
                 );
                 return;
             }
-            if let Some(folder_version) = detect_version_from_folder(Path::new(&self.build_folder)) {
+            if let Some(folder_version) = detect_version_from_folder(Path::new(&self.build_folder))
+            {
                 if folder_version != live_build {
                     self.status_log = format!(
                         "Build mismatch blocked: {} is live on v{} ({}), but the selected build folder is v{}. Point Build Folder to a v{} build.",
@@ -782,6 +783,26 @@ impl eframe::App for ProjectRLauncherApp {
                 if let Some(status) = &self.server_status {
                     if let Some(message) = status["message"].as_str() {
                         ui.label(message);
+                    }
+                    if let Some(countdown) = status["countdownLabel"]
+                        .as_str()
+                        .or_else(|| status["countdown_label"].as_str())
+                    {
+                        ui.colored_label(egui::Color32::from_rgb(255, 196, 87), countdown);
+                    } else if let (Some(days), Some(next)) = (
+                        status["days_remaining"].as_i64(),
+                        status["next_chapter_build"].as_str(),
+                    ) {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(255, 196, 87),
+                            format!(
+                                "Active Era: {} (v{}) — Next Chapter Rotation in {} Days (next v{})",
+                                status["activeChapterCode"].as_str().unwrap_or("?"),
+                                status["liveBuildVersion"].as_str().unwrap_or("?"),
+                                days,
+                                next
+                            ),
+                        );
                     }
                 }
                 ui.label("New: build files are scanned before every launch, and the hook bridges console commands. See Start Here for the task list and descriptions.");

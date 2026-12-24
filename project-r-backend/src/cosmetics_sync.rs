@@ -92,7 +92,10 @@ impl FncsBundle {
         }
         self.name.to_ascii_lowercase().contains(&needle)
             || self.bundle_id.to_ascii_lowercase().contains(&needle)
-            || self.set_backend_value.to_ascii_lowercase().contains(&needle)
+            || self
+                .set_backend_value
+                .to_ascii_lowercase()
+                .contains(&needle)
             || self
                 .aliases
                 .iter()
@@ -340,7 +343,11 @@ pub fn fncs_major_bundles() -> Vec<FncsBundle> {
     for bundle in discovered_catalog().fncs_major_bundles {
         upsert_bundle(&mut out, bundle);
     }
-    out.sort_by(|a, b| a.chapter.cmp(&b.chapter).then(a.bundle_id.cmp(&b.bundle_id)));
+    out.sort_by(|a, b| {
+        a.chapter
+            .cmp(&b.chapter)
+            .then(a.bundle_id.cmp(&b.bundle_id))
+    });
     out
 }
 
@@ -350,7 +357,11 @@ pub fn cup_exclusive_bundles() -> Vec<FncsBundle> {
     for bundle in discovered_catalog().cup_exclusive_bundles {
         upsert_bundle(&mut out, bundle);
     }
-    out.sort_by(|a, b| a.chapter.cmp(&b.chapter).then(a.bundle_id.cmp(&b.bundle_id)));
+    out.sort_by(|a, b| {
+        a.chapter
+            .cmp(&b.chapter)
+            .then(a.bundle_id.cmp(&b.bundle_id))
+    });
     out
 }
 
@@ -552,7 +563,10 @@ pub fn is_competitive_fncs_item(value: &Value) -> bool {
         .and_then(Value::as_str)
         .or_else(|| value.pointer("/set/value").and_then(Value::as_str));
     let tags = extract_gameplay_tags(value);
-    let name = value.get("name").and_then(Value::as_str).unwrap_or_default();
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
     match_competitive_item(set, &tags, name, id).is_some()
 }
@@ -610,7 +624,10 @@ fn chapter_from_intro(value: &Value) -> u32 {
     // Fallback: derive from explicit "Chapter N" text or CH<N> markers.
     let text = format!(
         "{} {}",
-        value.get("name").and_then(Value::as_str).unwrap_or_default(),
+        value
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
         value.get("id").and_then(Value::as_str).unwrap_or_default()
     )
     .to_ascii_lowercase();
@@ -877,7 +894,10 @@ pub fn discover_from_api_json(json: &Value) -> DiscoveryResult {
     let mut items = Vec::new();
     for ((set_backend, chapter), group_items) in groups {
         for item in &group_items {
-            if !items.iter().any(|existing: &FncsCosmetic| existing.id == item.id) {
+            if !items
+                .iter()
+                .any(|existing: &FncsCosmetic| existing.id == item.id)
+            {
                 items.push(item.clone());
             }
         }
@@ -907,9 +927,7 @@ pub fn discover_from_api_json(json: &Value) -> DiscoveryResult {
 }
 
 /// Convenience alias returning only the two bundle lists.
-pub fn discover_bundles_from_api_json(
-    json: &Value,
-) -> (Vec<FncsBundle>, Vec<FncsBundle>) {
+pub fn discover_bundles_from_api_json(json: &Value) -> (Vec<FncsBundle>, Vec<FncsBundle>) {
     let result = discover_from_api_json(json);
     (result.fncs_major_bundles, result.cup_exclusive_bundles)
 }
@@ -1071,7 +1089,9 @@ pub fn ingest_discovery(json: Option<&Value>, local_dir: Option<&Path>) -> Disco
     if let Some(dir) = local_dir {
         let local = scan_local_pak_directory(dir);
         result.local_files.extend(local.local_files);
-        result.cup_exclusive_bundles.extend(local.cup_exclusive_bundles);
+        result
+            .cup_exclusive_bundles
+            .extend(local.cup_exclusive_bundles);
         result.matched_items += local.matched_items;
     }
     if result.source.is_empty() {
@@ -1112,8 +1132,8 @@ pub fn fetch_live_catalog(url: Option<&str>) -> Result<DiscoveryResult, String> 
     let body = response
         .into_string()
         .map_err(|e| format!("Cosmetics API response read failed: {e}"))?;
-    let json: Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Cosmetics API JSON parse failed: {e}"))?;
+    let json: Value =
+        serde_json::from_str(&body).map_err(|e| format!("Cosmetics API JSON parse failed: {e}"))?;
     let mut result = discover_from_api_json(&json);
     result.source = url;
     Ok(result)
@@ -1170,10 +1190,10 @@ fn merge_discovery_into(target: &mut DiscoveryResult, source: &DiscoveryResult) 
 /// Template IDs that are permanently locked to 1st-place FNCS Grand Finals
 /// champions. They must never enter the Item Shop.
 pub const PERMANENT_CHAMPION_EXCLUSIVE_TEMPLATES: &[&str] = &[
-    "AthenaPickaxe:Pickaxe_ID_376_FNCS",             // The Axe of Champions
-    "AthenaPickaxe:Pickaxe_ID_804_FNCSS20Male",      // The Axe of Champions 2.0
-    "AthenaPickaxe:Pickaxe_FNCSChampion",            // The Axe of Champions 3.0
-    "AthenaPickaxe:Pickaxe_FNCS_S32",                // Blade of Champions
+    "AthenaPickaxe:Pickaxe_ID_376_FNCS", // The Axe of Champions
+    "AthenaPickaxe:Pickaxe_ID_804_FNCSS20Male", // The Axe of Champions 2.0
+    "AthenaPickaxe:Pickaxe_FNCSChampion", // The Axe of Champions 3.0
+    "AthenaPickaxe:Pickaxe_FNCS_S32",    // Blade of Champions
 ];
 
 pub fn is_permanent_exclusive_template(template_id: &str) -> bool {
@@ -1198,7 +1218,10 @@ pub fn is_permanent_exclusive_template(template_id: &str) -> bool {
 pub fn is_permanent_exclusive_item(item: &FncsCosmetic) -> bool {
     is_permanent_exclusive_template(&item.template_id)
         || item.name.to_ascii_lowercase().contains("axe of champions")
-        || item.name.to_ascii_lowercase().contains("blade of champions")
+        || item
+            .name
+            .to_ascii_lowercase()
+            .contains("blade of champions")
 }
 
 /// Base V-Bucks value for an item based on its Athena template category.
@@ -1215,8 +1238,12 @@ pub fn template_price(template_id: &str) -> i64 {
         "AthenaItemWrap" => 500,
         "AthenaDance" => 500,
         "AthenaSkyDiveContrail" => 300,
-        "AthenaMusicPack" | "AthenaLoadingScreen" | "AthenaBannerToken" | "AthenaSpray"
-        | "AthenaEmoji" | "AthenaToy" => 200,
+        "AthenaMusicPack"
+        | "AthenaLoadingScreen"
+        | "AthenaBannerToken"
+        | "AthenaSpray"
+        | "AthenaEmoji"
+        | "AthenaToy" => 200,
         "AthenaShoe" => 1000,
         _ => 500,
     }
@@ -1450,8 +1477,7 @@ mod tests {
     fn preseeded_catalog_has_all_chapters_and_real_ids() {
         let items = seeded_items();
         assert!(items.iter().any(|i| {
-            i.template_id == "AthenaCharacter:CID_478_Athena_Commando_F_WorldCup"
-                && i.chapter == 1
+            i.template_id == "AthenaCharacter:CID_478_Athena_Commando_F_WorldCup" && i.chapter == 1
         }));
         assert!(matching_items("World Cup Warrior")
             .iter()
@@ -1474,10 +1500,11 @@ mod tests {
             "Competitor's Skyblades",
         ] {
             assert!(
-                matching_items(name)
-                    .iter()
-                    .any(|i| i.name.to_ascii_lowercase().contains(&name.to_ascii_lowercase())
-                        || i.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))),
+                matching_items(name).iter().any(|i| i
+                    .name
+                    .to_ascii_lowercase()
+                    .contains(&name.to_ascii_lowercase())
+                    || i.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))),
                 "missing seeded item {name}"
             );
         }
@@ -1494,9 +1521,7 @@ mod tests {
             );
         }
         assert!(majors.iter().any(|b| b.name.contains("World Cup")));
-        assert!(majors
-            .iter()
-            .any(|b| b.name.contains("FNCS Invader")));
+        assert!(majors.iter().any(|b| b.name.contains("FNCS Invader")));
         assert!(majors.iter().any(|b| b.name.contains("Chapter 7")));
     }
 
@@ -1583,22 +1608,19 @@ mod tests {
             .find(|b| b.set_backend_value == "Cup_Competitive")
             .expect("cup bundle");
         assert_eq!(cup.chapter, 9);
-        assert!(cup.template_ids.contains(&"AthenaCharacter:Character_RankedTournamentTest".to_string()));
+        assert!(cup
+            .template_ids
+            .contains(&"AthenaCharacter:Character_RankedTournamentTest".to_string()));
         // Promo-tag-only item is matched and grouped too.
-        assert!(result
-            .items
-            .iter()
-            .any(|i| i.id == "Wrap_PromoOnly"));
+        assert!(result.items.iter().any(|i| i.id == "Wrap_PromoOnly"));
         // Unrelated item is excluded.
         assert!(!result.items.iter().any(|i| i.id == "CID_Unrelated"));
     }
 
     #[test]
     fn local_utoc_pak_scan_enqueues_matching_files() {
-        let root = std::env::temp_dir().join(format!(
-            "projectr_fncs_scan_{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("projectr_fncs_scan_{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("nested")).unwrap();
         fs::write(root.join("FNCS_Chapter9_Champion_Assets.utoc"), b"x").unwrap();
         fs::write(root.join("nested").join("Ranked_Blitz_P.pak"), b"x").unwrap();
@@ -1658,9 +1680,7 @@ mod tests {
                 "AthenaCharacter:CID_One".to_string(),
                 "AthenaPickaxe:Pickaxe_FNCSChampion".to_string(),
             ],
-            champion_exclusive_template_ids: vec![
-                "AthenaPickaxe:Pickaxe_FNCSChampion".to_string()
-            ],
+            champion_exclusive_template_ids: vec!["AthenaPickaxe:Pickaxe_FNCSChampion".to_string()],
             aliases: Vec::new(),
             source: "test".to_string(),
             items: Vec::new(),

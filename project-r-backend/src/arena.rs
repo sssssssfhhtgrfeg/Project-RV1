@@ -156,8 +156,9 @@ pub fn track_for_chapter(chapter: u32) -> ArenaTrack {
         vbucks_multiplier: ARENA_VBUCKS_MULTIPLIER,
         xp_multiplier: ARENA_XP_MULTIPLIER,
         ranked_synced: modern,
-        placement_scoring: "Top-15-only placement table (+65 win down to +22 for 13th-15th; 0 for 16th-100th)"
-            .to_string(),
+        placement_scoring:
+            "Top-15-only placement table (+65 win down to +22 for 13th-15th; 0 for 16th-100th)"
+                .to_string(),
         divisions,
         human_only: true,
     }
@@ -262,11 +263,7 @@ fn build_progress(
     track: ArenaTrack,
 ) -> ArenaProgress {
     let division = division_for_hype(&track, hype);
-    let next = track
-        .divisions
-        .iter()
-        .find(|d| d.min_hype > hype)
-        .cloned();
+    let next = track.divisions.iter().find(|d| d.min_hype > hype).cloned();
     ArenaProgress {
         account_id,
         chapter,
@@ -622,7 +619,11 @@ async fn http_progress(
 ) -> Response {
     let chapter = request_chapter(&headers, &state, &query, None);
     match get_arena_progress(state.store.db(), &account_id, chapter) {
-        Ok(progress) => (StatusCode::OK, Json(json!({ "ok": true, "progress": progress }))).into_response(),
+        Ok(progress) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "progress": progress })),
+        )
+            .into_response(),
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
     }
 }
@@ -638,11 +639,8 @@ async fn http_record_match(
         match serde_json::from_slice(&body) {
             Ok(v) => v,
             Err(err) => {
-                return api_error(
-                    StatusCode::BAD_REQUEST,
-                    format!("Invalid JSON body: {err}"),
-                )
-                .into_response()
+                return api_error(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {err}"))
+                    .into_response()
             }
         }
     };
@@ -705,12 +703,7 @@ async fn http_leaderboard(
     Path(chapter): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let parsed_chapter = request_chapter(
-        &headers,
-        &state,
-        &query,
-        chapter.parse::<u32>().ok(),
-    );
+    let parsed_chapter = request_chapter(&headers, &state, &query, chapter.parse::<u32>().ok());
     let limit = query_value(&query, &["limit"])
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(100);
@@ -735,11 +728,20 @@ pub fn router() -> Router<crate::RouterState> {
     Router::new()
         .route("/api/projectr/arena/tracks", get(http_tracks))
         .route("/api/projectr/ranked/tracks", get(http_tracks))
-        .route("/api/projectr/arena/progress/:account_id", get(http_progress))
+        .route(
+            "/api/projectr/arena/progress/:account_id",
+            get(http_progress),
+        )
         .route("/api/projectr/arena/match", post(http_record_match))
         .route("/api/projectr/arena/progress", post(http_record_match))
-        .route("/api/projectr/arena/leaderboard", get(http_leaderboard_current))
-        .route("/api/projectr/arena/leaderboard/:chapter", get(http_leaderboard))
+        .route(
+            "/api/projectr/arena/leaderboard",
+            get(http_leaderboard_current),
+        )
+        .route(
+            "/api/projectr/arena/leaderboard/:chapter",
+            get(http_leaderboard),
+        )
 }
 
 async fn http_leaderboard_current(
@@ -791,14 +793,20 @@ mod tests {
     fn tracks_cover_every_chapter_and_future_without_ceiling() {
         assert_eq!(track_for_chapter(1).era, CompetitiveEra::PreArenaEra);
         assert_eq!(track_for_chapter(2).era, CompetitiveEra::ClassicArenaEra);
-        assert_eq!(track_for_chapter(4).era, CompetitiveEra::ModernRankedHabaneroEra);
+        assert_eq!(
+            track_for_chapter(4).era,
+            CompetitiveEra::ModernRankedHabaneroEra
+        );
         assert_eq!(track_for_chapter(7).mode, "Ranked");
         let future = track_for_chapter(15);
         assert_eq!(future.chapter, 15);
         assert_eq!(future.era, CompetitiveEra::ModernRankedHabaneroEra);
         assert!(future.human_only);
         assert_eq!(track_for_build("++Fortnite+Release-45.00-CL-1").chapter, 8);
-        assert_eq!(track_for_build("++Fortnite+Release-12.41-CL-1").mode, "Arena");
+        assert_eq!(
+            track_for_build("++Fortnite+Release-12.41-CL-1").mode,
+            "Arena"
+        );
         assert!(tracks_through(10).len() == 10);
         assert!(all_tracks().len() >= 7);
         let ch4 = track_for_chapter(4);

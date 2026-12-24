@@ -98,7 +98,10 @@ impl EraCatalogFilter {
     }
 
     pub fn filter_items_owned(&self, items: Vec<CatalogItem>) -> Vec<CatalogItem> {
-        items.into_iter().filter(|item| self.accepts(item)).collect()
+        items
+            .into_iter()
+            .filter(|item| self.accepts(item))
+            .collect()
     }
 
     /// Deterministically substitute an incompatible slot with a valid released
@@ -153,9 +156,7 @@ fn slot_matches(item: &CatalogItem, wanted: &str) -> bool {
         "pickaxe" | "harvesting_tool" | "athenapickaxe" => kind == "athenapickaxe",
         "glider" | "athenaglider" => kind == "athenaglider",
         "wrap" | "athenaitemwrap" => kind == "athenaitemwrap",
-        "glider_or_wrap" | "glider/wrap" => {
-            kind == "athenaglider" || kind == "athenaitemwrap"
-        }
+        "glider_or_wrap" | "glider/wrap" => kind == "athenaglider" || kind == "athenaitemwrap",
         "backpack" | "backbling" | "athenabackpack" => kind == "athenabackpack",
         "moneypack" | "money_pack" | "mtxpack" => kind == "mtxpack",
         other => kind == other,
@@ -191,7 +192,11 @@ mod tests {
         let catalog = builtin_released_catalog_items();
         let filter = EraCatalogFilter::new(era("Ch2S2"), Version::new(44, 10));
         for item in filter.filter_items(&catalog) {
-            assert!(item.version().unwrap() <= Version::new(12, 61), "{}", item.template_id);
+            assert!(
+                item.version().unwrap() <= Version::new(12, 61),
+                "{}",
+                item.template_id
+            );
         }
     }
 
@@ -199,7 +204,12 @@ mod tests {
     fn gate_b_blocks_future_items_and_modern_assets_on_old_client() {
         let catalog = builtin_released_catalog_items();
         let filter = EraCatalogFilter::new(era("InfiniteS1"), Version::new(27, 11));
-        assert!(!filter.accepts(catalog.iter().find(|i| i.template_id.contains("Shoes_Released")).unwrap()));
+        assert!(!filter.accepts(
+            catalog
+                .iter()
+                .find(|i| i.template_id.contains("Shoes_Released"))
+                .unwrap()
+        ));
         assert!(!EraCatalogFilter::asset_type_supported(
             "VehicleCosmetics_Body:Car",
             Version::new(27, 11)

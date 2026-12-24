@@ -93,7 +93,8 @@ fn env_bool(name: &str) -> Option<bool> {
 /// True when replay recording/HTTP streamer routing is enabled by environment,
 /// launcher config and the active era (`record_replays` in `eras.toml`).
 pub fn recording_enabled(config: &ProjectRConfig) -> bool {
-    if let Some(forced) = env_bool("PROJECTR_RECORD_REPLAYS").or_else(|| env_bool("PROJECTR_REPLAYS"))
+    if let Some(forced) =
+        env_bool("PROJECTR_RECORD_REPLAYS").or_else(|| env_bool("PROJECTR_REPLAYS"))
     {
         return forced;
     }
@@ -147,7 +148,8 @@ pub fn validate_replay_filename(filename: &str) -> Result<(), String> {
         .or_else(|| filename.strip_prefix("stream."))
         .or_else(|| filename.strip_prefix("event."))
         .ok_or_else(|| {
-            "filename must be replay.header or start with checkpoint., stream. or event.".to_string()
+            "filename must be replay.header or start with checkpoint., stream. or event."
+                .to_string()
         })?;
     if suffix.is_empty() || suffix.len() > 120 {
         return Err("replay chunk suffix must be 1..=120 characters".to_string());
@@ -179,9 +181,10 @@ pub fn validate_account_segment(account_id: &str) -> Result<(), String> {
     {
         return Err("account_id contains a path traversal sequence".to_string());
     }
-    if !account_id.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'@' | b'|' | b'-' | b'+')
-    }) {
+    if !account_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'@' | b'|' | b'-' | b'+'))
+    {
         return Err("account_id contains unsupported characters".to_string());
     }
     Ok(())
@@ -190,7 +193,11 @@ pub fn validate_account_segment(account_id: &str) -> Result<(), String> {
 /// Canonical network family for cross-era checks.
 pub fn replay_network_family(version: &str) -> &'static str {
     let normalized = normalize_version(version);
-    if let Some(major) = normalized.split('.').next().and_then(|s| s.parse::<u32>().ok()) {
+    if let Some(major) = normalized
+        .split('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+    {
         if major == 0 {
             return "ue4";
         }
@@ -363,7 +370,10 @@ mod tests {
     fn version_compatibility_aliases_ot1_and_blocks_cross_family() {
         assert!(replay_versions_compatible("OT1", "12.41"));
         assert!(replay_versions_compatible("v12.41", "12.41"));
-        assert!(replay_versions_compatible("++Fortnite+Release-44.10", "44.10"));
+        assert!(replay_versions_compatible(
+            "++Fortnite+Release-44.10",
+            "44.10"
+        ));
         assert!(replay_versions_compatible("44.10", "44.10"));
         assert!(!replay_versions_compatible("12.41", "44.10"));
         assert_eq!(replay_network_family("12.41"), "ue4");
