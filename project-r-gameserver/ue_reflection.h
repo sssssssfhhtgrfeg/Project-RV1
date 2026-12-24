@@ -254,12 +254,22 @@ public:
     bool ResolveFunctionParams(const UObject* function, std::vector<PropertyInfo>& out_params,
                                int32_t& out_buffer_size, bool* out_has_return = nullptr) const;
 
+#ifdef PROJECTR_PROBE_SELF_TEST
+    // Host-only hooks for tests/windows_stub/reflection_probe_test.cpp.
+    void TestResetProbeState(uintptr_t image_base, size_t image_size);
+    bool TestProbeObjectArray(uintptr_t addr);
+    bool TestProbeNamePool(uintptr_t addr);
+    bool TestProbeProcessEvent(uintptr_t addr);
+    bool TestProbeVersionFamily();
+    void TestSetInitialized(bool value) { Initialized_ = value; }
+#endif
+
 private:
     ReflectionResolver() = default;
 
     uintptr_t FindPattern(const char* pattern) const;
     uintptr_t FindPatternRange(const char* pattern, uintptr_t start, size_t size) const;
-    static uintptr_t ResolveRipRelative(uintptr_t instr_addr, int disp_offset, int instr_len);
+    uintptr_t ResolveRipRelative(uintptr_t instr_addr, int disp_offset, int instr_len) const;
 
     bool ProbeObjectArray(uintptr_t addr);
     bool ProbeNamePool(uintptr_t addr);

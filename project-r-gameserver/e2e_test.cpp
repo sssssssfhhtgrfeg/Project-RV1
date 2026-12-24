@@ -683,15 +683,23 @@ E2EResult RunE2ETest(const E2EOptions& options) {
 
     // ---- 5b. Two-client display-name propagation ----------------------------
     if (connected_all && server_players >= static_cast<size_t>(clients)) {
-        const NetPlayer* host = GameServerNet::Instance().FindPlayerByAccount("e2e_host");
-        const NetPlayer* guest = GameServerNet::Instance().FindPlayerByAccount("e2e_guest_1");
-        const bool names_ok = host && guest && host->DisplayName == "[EPIC] carmiela" &&
-                              guest->DisplayName == "E2E e2e_guest_1";
+        // FindPlayerByAccount returns a thread-local snapshot, so copy each name
+        // before the next lookup overwrites that snapshot.
+        std::string host_name;
+        std::string guest_name;
+        if (const NetPlayer* host = GameServerNet::Instance().FindPlayerByAccount("e2e_host")) {
+            host_name = host->DisplayName;
+        }
+        if (const NetPlayer* guest = GameServerNet::Instance().FindPlayerByAccount("e2e_guest_1")) {
+            guest_name = guest->DisplayName;
+        }
+        const bool names_ok = host_name == "[EPIC] carmiela" && guest_name == "E2E e2e_guest_1";
         if (names_ok) {
-            pass("display-names", std::string("host='") + host->DisplayName + "' guest='" + guest->DisplayName +
+            pass("display-names", "host='" + host_name + "' guest='" + guest_name +
                                        "' across 2 connected clients");
         } else {
-            fail("display-names", "server did not preserve the verified display names for both clients");
+            fail("display-names", "host='" + host_name + "' guest='" + guest_name +
+                                       "' (expected host='[EPIC] carmiela' guest='E2E e2e_guest_1')");
         }
     } else {
         skip("display-names", "clients not connected");

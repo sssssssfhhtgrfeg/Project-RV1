@@ -29,7 +29,7 @@ mod xmpp;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
@@ -2895,16 +2895,31 @@ async fn admin_toggle_progression(
     }
 }
 
-async fn admin_vault_snapshot(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminVaultQuery {
+    #[serde(default, alias = "account_id")]
+    account_id: Option<String>,
+}
+
+async fn admin_vault_snapshot(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<AdminVaultQuery>,
+) -> impl IntoResponse {
+    let account_id = match portal_equip_account_id(query.account_id.as_deref()) {
+        Ok(id) => id,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    };
     match state
         .store
-        .get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")
+        .get_or_create_account(&account_id, "ProjectRUser")
     {
         Ok(vault) => (
             StatusCode::OK,
             Json(serde_json::to_value(vault).unwrap_or_default()),
-        ),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        )
+            .into_response(),
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
 
@@ -3351,6 +3366,59 @@ async fn admin_reload_eras_config(
     }
 }
 
+/// Load key=value pairs from an optional local `.env` file without overriding
+/// variables that the host already set. The Node portal uses dotenv; this keeps
+/// the Rust backend on the same local configuration path.
+fn load_local_dotenv() {
+    let Ok(raw) = std::fs::read_to_string(".env") else {
+        return;
+    };
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() || std::env::var_os(key).is_some() {
+            continue;
+        }
+        let mut value = value.trim().to_string();
+        if value.len() >= 2
+            && ((value.starts_with('"') && value.ends_with('"'))
+                || (value.starts_with('\'') && value.ends_with('\'')))
+        {
+            value = value[1..value.len() - 1].to_string();
+        }
+        std::env::set_var(key, value);
+    }
+}
+
+/// Chrome Private Network Access preflight: an HTTPS admin site may call the
+/// loopback HTTP API only when the preflight response opts in explicitly.
+async fn allow_private_network(
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    let requested = request
+        .headers()
+        .get("access-control-request-private-network")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let mut response = next.run(request).await;
+    if requested {
+        response.headers_mut().insert(
+            HeaderName::from_static("access-control-allow-private-network"),
+            HeaderValue::from_static("true"),
+        );
+    }
+    response
+}
+
 fn build_http_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -3705,6 +3773,7 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .merge(admin_protected_routes(state.clone()))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
+        .layer(middleware::from_fn(allow_private_network))
         .with_state(state)
 }
 
@@ -4015,6 +4084,7 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
             get(campaign::get_campaign),
         )
         .route("/api/projectr/passes/:account_id", get(passes::get_passes))
+        .route("/api/projectr/equip", post(portal_equip))
         .route(
             "/api/projectr/creative/islands",
             get(creative::list_creative_islands),
@@ -4023,6 +4093,7 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .merge(admin_protected_routes(state.clone()))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
+        .layer(middleware::from_fn(allow_private_network))
         .with_state(state)
 }
 
@@ -4170,6 +4241,7 @@ fn run_scan_auto_update_cli(args: &[String]) -> i32 {
 
 #[tokio::main]
 async fn main() {
+    load_local_dotenv();
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     if cli_args.iter().any(|a| a == "--scan-auto-update") {
         let code = run_scan_auto_update_cli(&cli_args);

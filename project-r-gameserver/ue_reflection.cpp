@@ -248,7 +248,42 @@ ReflectionResolver& ReflectionResolver::Instance() {
     return inst;
 }
 
-uintptr_t ReflectionResolver::ResolveRipRelative(uintptr_t instr_addr, int disp_offset, int instr_len) {
+#ifdef PROJECTR_PROBE_SELF_TEST
+void ReflectionResolver::TestResetProbeState(uintptr_t image_base, size_t image_size) {
+    ImageBase_ = image_base;
+    ImageSize_ = image_size;
+    ObjectLayout_ = EObjectArrayLayout::Unknown;
+    NameLayout_ = ENamePoolLayout::Unknown;
+    ObjectArrayOffset_ = 0;
+    ObjectCountOffset_ = 0x0C;
+    GObjectsAddr_ = 0;
+    GNamesAddr_ = 0;
+    ProcessEventAddr_ = 0;
+    LegacyNameOffset_ = 8;
+    VersionFamily_ = EUeVersionFamily::Unknown;
+    Initialized_ = false;
+    std::lock_guard<std::mutex> lock(g_cache_mutex);
+    NameCache_.clear();
+}
+
+bool ReflectionResolver::TestProbeObjectArray(uintptr_t addr) {
+    return ProbeObjectArray(addr);
+}
+
+bool ReflectionResolver::TestProbeNamePool(uintptr_t addr) {
+    return ProbeNamePool(addr);
+}
+
+bool ReflectionResolver::TestProbeProcessEvent(uintptr_t addr) {
+    return ProbeProcessEvent(addr);
+}
+
+bool ReflectionResolver::TestProbeVersionFamily() {
+    return ProbeVersionFamily();
+}
+#endif
+
+uintptr_t ReflectionResolver::ResolveRipRelative(uintptr_t instr_addr, int disp_offset, int instr_len) const {
     if (!instr_addr) return 0;
     int32_t disp = 0;
     if (!Read(reinterpret_cast<const void*>(instr_addr + disp_offset), disp)) return 0;
@@ -436,6 +471,7 @@ bool ReflectionResolver::ProbeObjectArray(uintptr_t addr) {
             if (max_elements < 1000 || max_elements > 50'000'000 || num_elements <= 0 ||
                 num_elements > max_elements) continue;
             if (!plausible_first(ptr, true, num_elements)) continue;
+            GObjectsAddr_ = addr;
             ObjectLayout_ = EObjectArrayLayout::Chunked64k;
             ObjectArrayOffset_ = offset;
             ObjectCountOffset_ = static_cast<uint8_t>(num_off);
@@ -451,6 +487,7 @@ bool ReflectionResolver::ProbeObjectArray(uintptr_t addr) {
                 Read(reinterpret_cast<const void*>(base + 0x0C), num_elements) &&
                 max_elements >= 1000 && max_elements <= 50'000'000 && num_elements > 0 &&
                 num_elements <= max_elements && plausible_first(items, false, num_elements)) {
+                GObjectsAddr_ = addr;
                 ObjectLayout_ = EObjectArrayLayout::LegacyContiguous;
                 ObjectArrayOffset_ = offset;
                 ObjectCountOffset_ = 0x0C;
@@ -472,7 +509,11 @@ bool ReflectionResolver::ProbeProcessEvent(uintptr_t addr) {
     const bool mov_prologue = code[0] == 0x48 && code[1] == 0x89 && code[2] == 0x5C;
     const bool mov_rax_prologue = code[0] == 0x48 && code[1] == 0x8B && code[2] == 0xC4;
     const bool mov_rbx_prologue = code[0] == 0x4C && code[1] == 0x8B && code[2] == 0xDC;
-    return push_prologue || mov_prologue || mov_rax_prologue || mov_rbx_prologue;
+    if (push_prologue || mov_prologue || mov_rax_prologue || mov_rbx_prologue) {
+        ProcessEventAddr_ = addr;
+        return true;
+    }
+    return false;
 }
 
 bool ReflectionResolver::ProbeVersionFamily() {

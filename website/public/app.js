@@ -188,6 +188,399 @@ function initSeasonalTheme(now = new Date()) {
   return true;
 }
 
+const STUDIO_STORAGE_KEY = 'project_r_locker_studio_v1';
+
+const STUDIO_SLOTS = [
+  { key: 'outfit', label: 'Outfit', selectId: 'studioOutfit' },
+  { key: 'backpack', label: 'Back Bling', selectId: 'studioBackpack' },
+  { key: 'pickaxe', label: 'Pickaxe', selectId: 'studioPickaxe' },
+  { key: 'glider', label: 'Glider', selectId: 'studioGlider' },
+  { key: 'emote', label: 'Emote', selectId: 'studioEmote' },
+  { key: 'wrap', label: 'Wrap', selectId: 'studioWrap' },
+  { key: 'kicks', label: 'Kicks', selectId: 'studioKicks' },
+  { key: 'vehicle', label: 'Vehicle', selectId: 'studioVehicle' },
+];
+
+const STUDIO_ITEMS = {
+  outfit: [
+    { id: 'AthenaCharacter:CID_028_Athena_Commando_F', name: 'Renegade Raider' },
+    { id: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval', name: 'Black Knight' },
+    { id: 'AthenaCharacter:Character_BananaAdventure', name: 'Adventure Peely' },
+    { id: 'AthenaCharacter:Character_AuraCop_Bullet', name: 'Outlaw Midas' },
+    { id: 'AthenaCharacter:Character_CritterBran', name: 'Storm-Wild Raven' },
+    { id: 'AthenaCharacter:Character_FearlessFlightHero', name: 'Spider-Man (Miles Morales)' },
+    { id: 'AthenaCharacter:CID_971_Athena_Commando_M_Jupiter_S0Z6M', name: 'Master Chief' },
+    { id: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone', name: 'Travis Scott' },
+    { id: 'AthenaCharacter:Character_PillowMill_Mastery', name: 'Gwenpool' },
+    { id: 'AthenaCharacter:Character_BuffCatCruise', name: 'Purradise Meowscles' },
+    { id: 'AthenaCharacter:Character_GrimeHold', name: 'Blinky Fishstick' },
+    { id: 'AthenaCharacter:CID_030_Athena_Commando_M_Halloween', name: 'Skull Trooper' },
+    { id: 'AthenaCharacter:Character_TreasureHunterFashionsFNCS', name: 'Championship Aura' },
+    { id: 'AthenaCharacter:Character_GnocchiTea', name: 'Lara Croft (2000s)' },
+    { id: 'AthenaCharacter:CID_964_Athena_Commando_M_Historian_869BC', name: 'Kratos' },
+    { id: 'AthenaCharacter:CID_A_256_Athena_Commando_F_UproarBraids_8IOZW', name: 'Arcane Jinx' },
+  ],
+  backpack: [
+    { id: 'AthenaBackpack:BID_004_BlackKnight', name: 'Black Shield' },
+    { id: 'AthenaBackpack:BID_029_RetroGrey', name: 'Backup Plan' },
+    { id: 'AthenaBackpack:Backpack_ComicPop_Bass', name: 'Pop Squid' },
+    { id: 'AthenaBackpack:BID_147_LilKev', name: "Lil' Kev" },
+    { id: 'AthenaBackpack:Backpack_GnatGala', name: 'Crystal Lake Life Preserver' },
+    { id: 'AthenaBackpack:Backpack_PuffinSmile', name: "Spider-Man Noir's Satchel" },
+    { id: 'AthenaBackpack:Backpack_AnglePatch_Lodge_Cape', name: "Doom's Cloak" },
+    { id: 'AthenaBackpack:Backpack_PillowMill', name: "Gwenpool's Katanas" },
+  ],
+  pickaxe: [
+    { id: 'AthenaPickaxe:DefaultPickaxe', name: 'Default Pickaxe' },
+    { id: 'AthenaPickaxe:Pickaxe_ID_179_StarWand', name: 'Star Wand' },
+    { id: 'AthenaPickaxe:Pickaxe_ID_565_DarkMinionMale1H', name: 'Razor Wing' },
+    { id: 'AthenaPickaxe:Pickaxe_ID_508_HistorianMale_6BQSW', name: 'Leviathan Axe' },
+    { id: 'AthenaPickaxe:Pickaxe_ID_769_JourneyMentorFemale', name: 'Handaxes of the Raven Clan' },
+  ],
+  glider: [
+    { id: 'AthenaGlider:FounderUmbrella', name: "Founder's Umbrella" },
+    { id: 'AthenaGlider:Glider_Warthog', name: 'Mako' },
+    { id: 'AthenaGlider:Glider_ID_058_Shark', name: 'Laser Chomp' },
+    { id: 'AthenaGlider:Glider_ID_068_GarageBand', name: 'Hot Ride' },
+  ],
+  emote: [
+    { id: 'AthenaDance:EID_Floss', name: 'Floss' },
+    { id: 'AthenaDance:EID_TakeTheL', name: 'Take The L' },
+    { id: 'AthenaDance:EID_ElectroShuffle', name: 'Electro Shuffle' },
+    { id: 'AthenaDance:EID_DanceMoves', name: 'Dance Moves' },
+    { id: 'AthenaDance:EID_BestMates', name: 'Best Mates' },
+    { id: 'AthenaDance:EID_KeplerFemale_C98JD', name: 'Burst Case Scenario' },
+    { id: 'AthenaDance:EID_GoodVibes', name: 'Orange Justice' },
+    { id: 'AthenaDance:EID_Fresh', name: 'Fresh' },
+  ],
+  wrap: [
+    { id: 'AthenaItemWrap:Wrap_012_DragonMask', name: 'Golden Clouds' },
+    { id: 'AthenaItemWrap:Wrap_372_ButterflyWings', name: 'Crystal Wings' },
+    { id: 'AthenaItemWrap:Wrap_349_Cranium', name: 'Doomed Echo' },
+    { id: 'AthenaItemWrap:ChillyFabric', name: 'Aurora Royale' },
+    { id: 'AthenaItemWrap:Wrap_001_ArcticCamo', name: 'Arctic Camo' },
+    { id: 'AthenaItemWrap:Wrap_002_HolidayGreen', name: 'Festive Paper' },
+    { id: 'AthenaItemWrap:Wrap_003_AnodizedRed', name: 'Ultra Red' },
+    { id: 'AthenaItemWrap:Wrap_004_DurrBurgerPJs', name: 'Durrr Burger' },
+    { id: 'AthenaItemWrap:Wrap_005_CarbonFiber', name: 'Carbon & Gold' },
+    { id: 'AthenaItemWrap:Wrap_006_Ice', name: 'Indigo Ice' },
+    { id: 'AthenaItemWrap:Wrap_007_CandyCane', name: 'Candy Cane' },
+  ],
+  kicks: [
+    { id: 'CosmeticShoes:Shoes_AbyssBlot', name: 'Squiddy Steppers' },
+    { id: 'CosmeticShoes:Shoes_Acidwhale', name: "Alastor's Smile Slippers" },
+    { id: 'CosmeticShoes:Shoes_AlignLapelLump', name: "adidas XLG Squid 'Ink'" },
+    { id: 'CosmeticShoes:Shoes_AlignLapelThought', name: "adidas XLG Squid 'Solar Orange'" },
+    { id: 'CosmeticShoes:Shoes_AloofAtomPond', name: "Nike Air Max 95 OG 'Neon'" },
+    { id: 'CosmeticShoes:Shoes_AloofAtomPuddle', name: "Air Jordan 6 'Carmine'" },
+    { id: 'CosmeticShoes:Shoes_AmberVine', name: 'Patch Patrollers' },
+    { id: 'CosmeticShoes:Shoes_AmbleSpudGrill', name: "Crocs Classic Cozzzy Slipper 'Buffalo Check'" },
+    { id: 'CosmeticShoes:Shoes_AmbleSpudSear', name: "Crocs Classic Clog 'Varsity Red'" },
+  ],
+  vehicle: [
+    { id: 'VehicleCosmetics_Body:CarBody_O2', name: 'Octane ZSR' },
+    { id: 'VehicleCosmetics_Body:CarBody_Keanu', name: 'Mako' },
+    { id: 'VehicleCosmetics_Skin:CarSkin_CatnapAltoLivery01', name: 'Beast' },
+    { id: 'VehicleCosmetics_Body:Body_Akuma', name: 'Nissan Fairlady Z' },
+    { id: 'VehicleCosmetics_Body:CarBody_Alokin', name: 'Ford Mustang GTD' },
+    { id: 'VehicleCosmetics_Body:CarBody_Amber', name: "007's Aston Martin DB5" },
+    { id: 'VehicleCosmetics_Body:CarBody_Arrow', name: 'McLaren P1' },
+    { id: 'VehicleCosmetics_Body:CarBody_Backfire', name: 'Backfire' },
+    { id: 'VehicleCosmetics_Body:CarBody_BB', name: 'Battle Bus' },
+  ],
+};
+
+const STUDIO_DEFAULT = {
+  name: 'My Locker',
+  slots: {
+    outfit: 'AthenaCharacter:CID_028_Athena_Commando_F',
+    backpack: 'AthenaBackpack:BID_004_BlackKnight',
+    pickaxe: 'AthenaPickaxe:Pickaxe_ID_179_StarWand',
+    glider: 'AthenaGlider:FounderUmbrella',
+    emote: 'AthenaDance:EID_Floss',
+    wrap: 'AthenaItemWrap:Wrap_012_DragonMask',
+    kicks: 'CosmeticShoes:Shoes_AloofAtomPond',
+    vehicle: 'VehicleCosmetics_Body:CarBody_O2',
+  },
+  style: 'default',
+  level: 100,
+  wins: 12,
+};
+
+const STUDIO_STYLES = ['default', 'gold', 'shadow', 'ice', 'neon', 'ember'];
+
+function studioItem(slot, id) {
+  const pool = STUDIO_ITEMS[slot] || [];
+  return pool.find((item) => item.id === id) || pool[0] || { id: '', name: 'None' };
+}
+
+function cloneStudio(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function normalizeStudio(raw) {
+  const base = cloneStudio(STUDIO_DEFAULT);
+  if (!raw || typeof raw !== 'object') return base;
+  if (typeof raw.name === 'string' && raw.name.trim()) base.name = raw.name.trim().slice(0, 32);
+  for (const slot of STUDIO_SLOTS) {
+    const id = raw.slots && typeof raw.slots[slot.key] === 'string' ? raw.slots[slot.key] : '';
+    base.slots[slot.key] = studioItem(slot.key, id).id;
+  }
+  if (STUDIO_STYLES.includes(raw.style)) base.style = raw.style;
+  const level = Number(raw.level);
+  if (Number.isFinite(level)) base.level = Math.max(1, Math.min(1000, Math.trunc(level)));
+  const wins = Number(raw.wins);
+  if (Number.isFinite(wins)) base.wins = Math.max(0, Math.min(100000, Math.trunc(wins)));
+  return base;
+}
+
+function encodeStudio(value) {
+  const payload = JSON.stringify({
+    n: value.name,
+    o: value.slots,
+    s: value.style,
+    l: value.level,
+    w: value.wins,
+  });
+  const bytes = new TextEncoder().encode(payload);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function decodeStudio(code) {
+  const binary = atob(String(code || '').trim());
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  const parsed = JSON.parse(new TextDecoder().decode(bytes));
+  return normalizeStudio({
+    name: parsed.n,
+    slots: parsed.o,
+    style: parsed.s,
+    level: parsed.l,
+    wins: parsed.w,
+  });
+}
+
+function initStudio() {
+  const preview = document.getElementById('studioPreview');
+  const nameInput = document.getElementById('studioName');
+  const styleSelect = document.getElementById('studioStyle');
+  const levelInput = document.getElementById('studioLevel');
+  const winsInput = document.getElementById('studioWins');
+  const shareInput = document.getElementById('studioShare');
+  const status = document.getElementById('studioStatus');
+  const presetsSelect = document.getElementById('studioPresets');
+  if (!preview || !nameInput || !styleSelect || !levelInput || !winsInput || !shareInput) return;
+
+  const options = {};
+  for (const slot of STUDIO_SLOTS) {
+    const select = document.getElementById(slot.selectId);
+    if (!select) continue;
+    for (const item of STUDIO_ITEMS[slot.key]) {
+      const option = document.createElement('option');
+      option.value = item.id;
+      option.textContent = item.name;
+      select.appendChild(option);
+    }
+    options[slot.key] = select;
+  }
+
+  let store = { current: cloneStudio(STUDIO_DEFAULT), presets: {} };
+  try {
+    const saved = JSON.parse(localStorage.getItem(STUDIO_STORAGE_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      store.current = normalizeStudio(saved.current);
+      if (saved.presets && typeof saved.presets === 'object' && !Array.isArray(saved.presets)) {
+        for (const [name, preset] of Object.entries(saved.presets)) {
+          if (typeof name === 'string' && name.trim()) store.presets[name.slice(0, 32)] = normalizeStudio(preset);
+        }
+      }
+    }
+  } catch { /* private browsing */ }
+
+  const persist = () => {
+    try {
+      localStorage.setItem(STUDIO_STORAGE_KEY, JSON.stringify(store));
+    } catch { /* private browsing */ }
+  };
+
+  const setStatus = (text) => {
+    if (status) status.textContent = text;
+  };
+
+  const renderPresets = () => {
+    if (!presetsSelect) return;
+    presetsSelect.replaceChildren();
+    const names = Object.keys(store.presets).sort((a, b) => a.localeCompare(b));
+    if (!names.length) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = '— No saved presets —';
+      presetsSelect.appendChild(option);
+      return;
+    }
+    for (const name of names) {
+      const option = document.createElement('option');
+      option.value = name;
+      option.textContent = name;
+      presetsSelect.appendChild(option);
+    }
+  };
+
+  const renderStudio = () => {
+    const current = store.current;
+    nameInput.value = current.name;
+    styleSelect.value = current.style;
+    levelInput.value = String(current.level);
+    winsInput.value = String(current.wins);
+    for (const slot of STUDIO_SLOTS) {
+      if (options[slot.key]) options[slot.key].value = current.slots[slot.key];
+    }
+    const outfitIndex = Math.max(0, STUDIO_ITEMS.outfit.findIndex((item) => item.id === current.slots.outfit));
+    preview.dataset.outfit = String(outfitIndex % 8);
+    preview.dataset.style = current.style;
+    const outfit = studioItem('outfit', current.slots.outfit);
+    const avatar = document.getElementById('studioAvatar');
+    const previewName = document.getElementById('studioPreviewName');
+    const previewMeta = document.getElementById('studioPreviewMeta');
+    const chips = document.getElementById('studioChips');
+    if (avatar) avatar.textContent = outfit.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'PR';
+    if (previewName) previewName.textContent = outfit.name;
+    if (previewMeta) previewMeta.textContent = `${current.name} · Level ${current.level} · ${current.wins} wins`;
+    if (chips) {
+      chips.replaceChildren();
+      for (const slot of STUDIO_SLOTS.slice(1)) {
+        const chip = document.createElement('span');
+        chip.className = 'studio-chip';
+        chip.textContent = `${slot.label}: ${studioItem(slot.key, current.slots[slot.key]).name}`;
+        chips.appendChild(chip);
+      }
+    }
+    shareInput.value = encodeStudio(current);
+    persist();
+  };
+
+  const syncFromControls = () => {
+    const current = store.current;
+    current.name = nameInput.value.trim().slice(0, 32) || 'My Locker';
+    for (const slot of STUDIO_SLOTS) {
+      if (options[slot.key]) current.slots[slot.key] = studioItem(slot.key, options[slot.key].value).id;
+    }
+    current.style = STUDIO_STYLES.includes(styleSelect.value) ? styleSelect.value : 'default';
+    const level = Number(levelInput.value);
+    current.level = Number.isFinite(level) ? Math.max(1, Math.min(1000, Math.trunc(level))) : 1;
+    const wins = Number(winsInput.value);
+    current.wins = Number.isFinite(wins) ? Math.max(0, Math.min(100000, Math.trunc(wins))) : 0;
+    setStatus('Saved in this browser.');
+    renderStudio();
+  };
+
+  nameInput.addEventListener('input', syncFromControls);
+  styleSelect.addEventListener('change', syncFromControls);
+  levelInput.addEventListener('input', syncFromControls);
+  winsInput.addEventListener('input', syncFromControls);
+  for (const slot of STUDIO_SLOTS) {
+    if (options[slot.key]) options[slot.key].addEventListener('change', syncFromControls);
+  }
+
+  const randomButton = document.getElementById('btnStudioRandom');
+  if (randomButton) {
+    randomButton.addEventListener('click', () => {
+      for (const slot of STUDIO_SLOTS) {
+        const pool = STUDIO_ITEMS[slot.key];
+        store.current.slots[slot.key] = pool[Math.floor(Math.random() * pool.length)].id;
+      }
+      store.current.style = STUDIO_STYLES[Math.floor(Math.random() * STUDIO_STYLES.length)];
+      setStatus('Randomized a fresh locker.');
+      renderStudio();
+    });
+  }
+
+  const resetButton = document.getElementById('btnStudioReset');
+  if (resetButton) {
+    resetButton.addEventListener('click', () => {
+      store.current = cloneStudio(STUDIO_DEFAULT);
+      setStatus('Reset to the default locker.');
+      renderStudio();
+    });
+  }
+
+  const copyButton = document.getElementById('btnStudioCopy');
+  if (copyButton) {
+    copyButton.addEventListener('click', async () => {
+      const code = encodeStudio(store.current);
+      shareInput.value = code;
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      } catch {
+        shareInput.select();
+        copied = document.execCommand('copy');
+      }
+      setStatus(copied ? 'Share code copied.' : 'Select the share code and copy it.');
+    });
+  }
+
+  const importButton = document.getElementById('btnStudioImport');
+  if (importButton) {
+    importButton.addEventListener('click', () => {
+      try {
+        store.current = decodeStudio(shareInput.value);
+        setStatus('Share code imported.');
+        renderStudio();
+      } catch {
+        setStatus('That share code is not valid.');
+      }
+    });
+  }
+
+  const saveButton = document.getElementById('btnStudioSave');
+  if (saveButton) {
+    saveButton.addEventListener('click', () => {
+      const name = (store.current.name || 'My Locker').trim().slice(0, 32) || 'My Locker';
+      store.presets[name] = cloneStudio(store.current);
+      persist();
+      renderPresets();
+      if (presetsSelect) presetsSelect.value = name;
+      setStatus(`Saved preset \"${name}\".`);
+    });
+  }
+
+  const loadButton = document.getElementById('btnStudioLoad');
+  if (loadButton) {
+    loadButton.addEventListener('click', () => {
+      const name = presetsSelect ? presetsSelect.value : '';
+      const preset = store.presets[name];
+      if (!preset) {
+        setStatus('Choose a saved preset first.');
+        return;
+      }
+      store.current = normalizeStudio(preset);
+      setStatus(`Loaded preset \"${name}\".`);
+      renderStudio();
+    });
+  }
+
+  const deleteButton = document.getElementById('btnStudioDelete');
+  if (deleteButton) {
+    deleteButton.addEventListener('click', () => {
+      const name = presetsSelect ? presetsSelect.value : '';
+      if (!name || !store.presets[name]) {
+        setStatus('Choose a saved preset first.');
+        return;
+      }
+      delete store.presets[name];
+      persist();
+      renderPresets();
+      setStatus(`Deleted preset \"${name}\".`);
+    });
+  }
+
+  renderPresets();
+  renderStudio();
+}
+
 const year = document.querySelector('[data-year]');
 if (year) year.textContent = String(new Date().getFullYear());
 
@@ -195,5 +588,6 @@ initSeasonalTheme();
 initNav();
 initCopyButtons();
 initCommands();
+initStudio();
 window.addEventListener('hashchange', openGuideFromHash);
 openGuideFromHash();
