@@ -915,10 +915,10 @@ mod tests {
         assert_eq!(ot.pack.version, "OT1");
 
         // Unlisted build inside the supported range falls back to the nearest
-        // lower pack (43.10 -> 40.00).
+        // lower final-update pack (43.10 -> 42.40 Ch7S4; Ch7MS1 is 43.11).
         let fallback = resolve_version_pack(None, "43.10").unwrap();
         assert!(!fallback.exact && fallback.fallback && fallback.supported);
-        assert_eq!(fallback.pack.version, "40.00");
+        assert_eq!(fallback.pack.version, "42.40");
 
         // Future builds (v45.00+ / Chapter 8+) are supported dynamically and
         // fall back to the nearest pack until a dedicated pack is generated.

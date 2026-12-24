@@ -8,6 +8,8 @@ mod backport_scanner;
 mod campaign;
 mod catalog;
 mod companion;
+#[allow(dead_code)]
+mod era_catalog;
 mod console_bridge;
 mod cosmetics_sync;
 mod creative;
@@ -28,13 +30,19 @@ mod progression;
 mod registry;
 mod replay_library;
 mod replays;
+mod routes;
+mod cosmetic_locks;
 mod security;
 mod shield;
 mod season_timeline;
 mod shop;
 mod shop_ai;
+#[allow(dead_code)]
+mod shop_engine;
 mod social;
 mod stateful;
+#[allow(dead_code)]
+mod timeline;
 mod tournaments;
 mod winterfest;
 mod xmpp;
@@ -165,7 +173,18 @@ fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
 }
 
 fn issue_access_token(state: &AppState, account_id: &str) -> Result<(String, i64, String), String> {
-    let token = format!("projectr_token_{}", Uuid::new_v4());
+    // Offline-issued tokens carry an explicit prefix so the online storage
+    // boundary can reject them with 403 OFFLINE_MODE_TOKEN_REJECTED even if a
+    // token registry is ever shared.
+    let prefix = match state
+        .config
+        .storage
+        .effective_mode(&state.config.project)
+    {
+        project_r_shared::StorageMode::OfflineLocal => timeline::clock::OFFLINE_TOKEN_PREFIX,
+        project_r_shared::StorageMode::OnlineMultiplayer => "projectr_token_",
+    };
+    let token = format!("{prefix}{}", Uuid::new_v4());
     let expires_at = Utc::now() + chrono::Duration::hours(8);
     let expires_at_unix = expires_at.timestamp();
     {
@@ -922,6 +941,319 @@ async fn cloudstorage_system_file(
         .into_response()
 }
 
+const ONLINE_OVERRIDE_KEY: &str = "online_timeline_override";
+const PROCEDURAL_SHOP_KEY: &str = "procedural_shop_current_v1";
+const PROCEDURAL_PENDING_KEY: &str = "procedural_shop_pending_v1";
+const PROCEDURAL_HISTORY_KEY: &str = "shop_rotation_history";
+
+fn effective_storage_mode(state: &AppState) -> project_r_shared::StorageMode {
+    state
+        .config
+        .storage
+        .effective_mode(&state.config.project)
+}
+
+fn load_online_override(state: &AppState) -> Option<timeline::eras::EraEntry> {
+    let value = state.store.state_get(ONLINE_OVERRIDE_KEY).ok().flatten()?;
+    let era_id = value
+        .get("eraId")
+        .or_else(|| value.get("era_id"))
+        .and_then(Value::as_str)?;
+    timeline::eras::EraVersionTable::canonical()
+        .resolve(era_id)
+        .ok()
+}
+
+fn active_era_for_state(state: &AppState, now: chrono::DateTime<Utc>) -> timeline::eras::EraEntry {
+    match effective_storage_mode(state) {
+        project_r_shared::StorageMode::OnlineMultiplayer => {
+            timeline::clock::OnlineEraClock::from_config(&state.config)
+                .with_override(load_online_override(state))
+                .active_era_at(now)
+        }
+        project_r_shared::StorageMode::OfflineLocal => {
+            timeline::clock::offline_era_for_selected(&state.config, None)
+        }
+    }
+}
+
+/// Reject offline-issued tokens (or explicit offline headers) on online
+/// endpoints with `403 Forbidden: OFFLINE_MODE_TOKEN_REJECTED`.
+async fn storage_mode_token_guard(
+    State(state): State<Arc<AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mode = effective_storage_mode(&state);
+    let offline_marker = request
+        .headers()
+        .get("x-projectr-storage-mode")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().eq_ignore_ascii_case("offline") || v.trim().eq_ignore_ascii_case("offline_local"))
+        .unwrap_or(false);
+    let token = bearer_token(request.headers());
+    let rejected = offline_marker
+        || match token {
+            Some(token) => timeline::clock::check_token_storage_mode(token, mode).is_err(),
+            None => false,
+        };
+    if rejected {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "errorCode": "OFFLINE_MODE_TOKEN_REJECTED",
+                "error": "OFFLINE_MODE_TOKEN_REJECTED",
+                "message": "403 Forbidden: OFFLINE_MODE_TOKEN_REJECTED",
+                "offlineModeTokenRejected": true,
+            })),
+        )
+            .into_response();
+    }
+    next.run(request).await
+}
+
+fn load_procedural_history(state: &AppState) -> shop_engine::ShopRotationHistory {
+    state
+        .store
+        .state_get(PROCEDURAL_HISTORY_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_value::<shop_engine::ShopRotationHistory>(value).ok())
+        .unwrap_or_default()
+}
+
+fn save_procedural_history(state: &AppState, history: &shop_engine::ShopRotationHistory) -> Result<(), String> {
+    let value = serde_json::to_value(history)
+        .map_err(|e| format!("Failed to serialize shop history: {e}"))?;
+    state.store.state_put(PROCEDURAL_HISTORY_KEY, &value)
+}
+
+fn generate_base_procedural_shop(
+    state: &AppState,
+    active: &timeline::eras::EraEntry,
+    now: chrono::DateTime<Utc>,
+) -> Result<shop_engine::ProceduralShop, String> {
+    let history = load_procedural_history(state);
+    let catalog = catalog::ingest::MasterCatalog::load_all(None, None);
+    let mut engine = shop_engine::ProceduralShopEngine::with_history(catalog, history);
+    let generated = engine.generate_shop(now, active, active.final_version);
+    let base = shop_engine::filter_shop_for_client(
+        &generated,
+        active,
+        active.final_version,
+        &engine.catalog,
+    );
+    save_procedural_history(state, &engine.history)?;
+    Ok(base)
+}
+
+fn get_or_generate_procedural_shop(
+    state: &AppState,
+    active: &timeline::eras::EraEntry,
+    now: chrono::DateTime<Utc>,
+) -> Result<shop_engine::ProceduralShop, String> {
+    let slot = shop_engine::shop_slot_utc(now);
+    if let Some(saved) = state
+        .store
+        .state_get(PROCEDURAL_SHOP_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_value::<shop_engine::ProceduralShop>(value).ok())
+    {
+        if saved.slot_key == slot.slot_key
+            && saved.expires_at > now
+            && saved.active_era_id == active.id
+        {
+            return Ok(saved);
+        }
+    }
+    // Promote a shop pre-generated 5 seconds before 01:00 UTC.
+    if let Some(pending) = state
+        .store
+        .state_get(PROCEDURAL_PENDING_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_value::<shop_engine::ProceduralShop>(value).ok())
+    {
+        if pending.opens_at_utc <= now && pending.expires_at > now {
+            let value = serde_json::to_value(&pending)
+                .map_err(|e| format!("Failed to serialize pregenerated shop: {e}"))?;
+            state.store.state_put(PROCEDURAL_SHOP_KEY, &value)?;
+            let _ = state.store.state_delete(PROCEDURAL_PENDING_KEY);
+            return Ok(pending);
+        }
+    }
+    let base = generate_base_procedural_shop(state, active, now)?;
+    let value = serde_json::to_value(&base)
+        .map_err(|e| format!("Failed to serialize procedural shop: {e}"))?;
+    state.store.state_put(PROCEDURAL_SHOP_KEY, &value)?;
+    Ok(base)
+}
+
+/// Pre-generate the next 01:00 UTC shop 5 seconds early and broadcast the
+/// XMPP `com.epicgames.catalog.catalog_outdated` stanza.
+pub(crate) fn pregenerate_next_procedural_shop(
+    state: &AppState,
+    now: chrono::DateTime<Utc>,
+) -> Result<bool, String> {
+    if !shop_engine::pregeneration_window_open(now) {
+        return Ok(false);
+    }
+    let next_reset = shop_engine::next_shop_reset_utc(now);
+    if let Some(pending) = state
+        .store
+        .state_get(PROCEDURAL_PENDING_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_value::<shop_engine::ProceduralShop>(value).ok())
+    {
+        if pending.opens_at_utc >= next_reset {
+            return Ok(false);
+        }
+    }
+    let active = active_era_for_state(state, next_reset);
+    let pending = generate_base_procedural_shop(state, &active, next_reset)?;
+    let value = serde_json::to_value(&pending)
+        .map_err(|e| format!("Failed to serialize pregenerated shop: {e}"))?;
+    state.store.state_put(PROCEDURAL_PENDING_KEY, &value)?;
+    let stanza = xmpp::build_catalog_outdated_stanza(None);
+    let _ = state.xmpp_tx.send(stanza.clone());
+    for account in state.store.list_account_ids().unwrap_or_default() {
+        let _ = state
+            .xmpp_tx
+            .send(xmpp::build_catalog_outdated_stanza(Some(&account)));
+    }
+    Ok(true)
+}
+
+fn procedural_shop_for_client(
+    state: &AppState,
+    client_version: &str,
+    now: chrono::DateTime<Utc>,
+) -> Result<(shop_engine::ProceduralShop, catalog::ingest::MasterCatalog), String> {
+    let active = active_era_for_state(state, now);
+    let base = get_or_generate_procedural_shop(state, &active, now)?;
+    let client = timeline::eras::Version::parse(client_version)
+        .unwrap_or(active.final_version);
+    let catalog = catalog::ingest::MasterCatalog::load_all(None, None);
+    let filtered = shop_engine::filter_shop_for_client(&base, &active, client, &catalog);
+    Ok((filtered, catalog))
+}
+
+fn timeline_status_json(state: &AppState) -> Value {
+    let now = Utc::now();
+    let mode = effective_storage_mode(state);
+    let active = active_era_for_state(state, now);
+    let clock = timeline::clock::OnlineEraClock::from_config(&state.config)
+        .with_override(load_online_override(state));
+    let slot = shop_engine::shop_slot_utc(now);
+    json!({
+        "mode": mode.as_str(),
+        "storageMode": mode,
+        "activeServerEra": active.id,
+        "active_server_era": active.id,
+        "activeEraId": active.id,
+        "finalVersion": active.final_build,
+        "final_version": active.final_build,
+        "activeEra": active,
+        "onlineClock": clock.snapshot(now),
+        "offlineDatabase": state.config.storage.database_path(project_r_shared::StorageMode::OfflineLocal).display().to_string(),
+        "onlineDatabase": state.config.storage.database_path(project_r_shared::StorageMode::OnlineMultiplayer).display().to_string(),
+        "shopResetUtc": "01:00:00Z",
+        "shopSlot": slot,
+        "pregenerateWindowSeconds": shop_engine::SHOP_PREGENERATE_SECONDS,
+        "historyCycles": load_procedural_history(state).cycles.len(),
+    })
+}
+
+async fn get_timeline_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(timeline_status_json(&state))
+}
+
+async fn get_procedural_shop_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let now = Utc::now();
+    let active = active_era_for_state(&state, now);
+    match get_or_generate_procedural_shop(&state, &active, now) {
+        Ok(shop) => Json(json!({
+            "rotationId": shop.rotation_id,
+            "slotKey": shop.slot_key,
+            "opensAtUtc": shop.opens_at_utc.to_rfc3339(),
+            "expiration": shop.expiration.to_rfc3339(),
+            "activeEra": active.id,
+            "weeklyCount": shop.weekly_storefront.len(),
+            "dailyCount": shop.daily_storefront.len(),
+            "moneyPackCount": shop.special_featured.len(),
+            "seasonalTabs": shop.seasonal_tabs.iter().map(|t| t.tab_id.clone()).collect::<Vec<_>>(),
+            "historyCycles": load_procedural_history(&state).cycles.len(),
+        })),
+        Err(err) => Json(json!({"error": err})),
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TimelineOverrideRequest {
+    #[serde(default, alias = "era_id", alias = "eraId", alias = "active_server_era", alias = "activeServerEra")]
+    era: Option<String>,
+    #[serde(default, alias = "build_version")]
+    build_version: Option<String>,
+    #[serde(default)]
+    clear: bool,
+}
+
+async fn post_timeline_override(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<TimelineOverrideRequest>,
+) -> impl IntoResponse {
+    if req.clear {
+        let _ = state.store.state_delete(ONLINE_OVERRIDE_KEY);
+        return (StatusCode::OK, Json(timeline_status_json(&state))).into_response();
+    }
+    let raw = req
+        .era
+        .as_deref()
+        .or(req.build_version.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let Some(raw) = raw else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Body must include era, eraId, activeServerEra or buildVersion (or clear=true).",
+        )
+        .into_response();
+    };
+    let table = timeline::eras::EraVersionTable::canonical();
+    let resolved = match table.resolve(raw) {
+        Ok(era) => era,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    };
+    let record = timeline::clock::TimelineOverride {
+        era_id: resolved.id.clone(),
+        final_version: resolved.final_build.clone(),
+        overridden_at: Utc::now().to_rfc3339(),
+        source: "admin_api".to_string(),
+    };
+    let value = serde_json::to_value(&record).unwrap_or_else(|_| json!({}));
+    if let Err(err) = state.store.state_put(ONLINE_OVERRIDE_KEY, &value) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "override": record,
+            "activeEra": resolved,
+            "status": timeline_status_json(&state),
+        })),
+    )
+        .into_response()
+}
+
+async fn delete_timeline_override(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let _ = state.store.state_delete(ONLINE_OVERRIDE_KEY);
+    (StatusCode::OK, Json(timeline_status_json(&state)))
+}
+
 const STOREFRONT_CATALOG_KEY: &str = "storefront_catalog";
 const STOREFRONT_CUSTOM_NAME_KEY: &str = "storefront_custom_name";
 
@@ -1049,10 +1381,26 @@ async fn storefront_catalog(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
+    let client_version = extract_client_version(&headers, &state);
+    let custom_mode = load_saved_storefront_shop(&state)
+        .map(|saved| saved.rotation_id.starts_with("custom_"))
+        .unwrap_or(false);
+    if !custom_mode {
+        let _storefront_guard = state.storefront_lock.lock().await;
+        let now = Utc::now();
+        match procedural_shop_for_client(&state, &client_version, now) {
+            Ok((shop, _catalog)) => {
+                let body = shop_engine::build_storefront_json(&shop);
+                return (StatusCode::OK, Json(body)).into_response();
+            }
+            Err(err) => {
+                tracing::warn!("[ProjectR-Shop] Procedural shop failed, falling back: {err}");
+            }
+        }
+    }
     match get_or_refresh_shop(&state).await {
         Ok(shop) => {
             let manifest = manifest_snapshot(&state);
-            let client_version = extract_client_version(&headers, &state);
             let era = project_r_shared::eras::EraCapabilities::for_version(&client_version);
             let mut catalog = shop_ai::build_storefront_catalog_for_era(&shop, &manifest, &era);
             let section = if is_chapter1_build_version(&client_version) {
@@ -4512,6 +4860,10 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .layer(axum_middleware::from_fn(allow_private_network))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            storage_mode_token_guard,
+        ))
         .with_state(RouterState(state))
 }
 
@@ -4602,6 +4954,9 @@ fn extra_routes() -> Router<RouterState> {
             "/api/projectr/orchestrator/servers",
             get(orchestrator::list_servers),
         )
+        .route("/api/projectr/timeline/status", get(get_timeline_status))
+        .route("/api/projectr/timeline", get(get_timeline_status))
+        .route("/api/projectr/shop/engine/status", get(get_procedural_shop_status))
         .route(
             "/api/projectr/shop/rotation/status",
             get(shop::get_rotation_status),
@@ -4627,6 +4982,8 @@ fn extra_routes() -> Router<RouterState> {
         .merge(fncs::router())
         .merge(arena::router())
         .merge(season_timeline::router())
+        .merge(routes::sprites::router())
+        .merge(routes::router())
         .merge(gs_manager::router())
         .merge(arena_rewards::router())
         .merge(tournaments::router())
@@ -4741,6 +5098,12 @@ fn admin_protected_routes(state: Arc<AppState>) -> Router<RouterState> {
         .route(
             "/api/admin/discord/lookup",
             get(discord_auth::admin_discord_lookup),
+        )
+        .route(
+            "/api/admin/timeline/override",
+            post(post_timeline_override)
+                .get(get_timeline_status)
+                .delete(delete_timeline_override),
         )
         .route("/api/projectr/admin/season", post(admin_set_season))
         .route("/api/projectr/admin/locker", post(admin_locker_command))
@@ -4857,6 +5220,10 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .layer(axum_middleware::from_fn(allow_private_network))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            storage_mode_token_guard,
+        ))
         .with_state(RouterState(state))
 }
 
@@ -5038,7 +5405,7 @@ async fn main() {
         }
     };
 
-    let registry = match registry::RegistryStore::open(&config.storage.database_dir) {
+    let registry = match registry::RegistryStore::open_for_config(&config) {
         Ok(r) => r,
         Err(e) => {
             error!("[ProjectR-Backend] Failed to initialize universe registry: {e}");

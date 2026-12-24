@@ -180,7 +180,213 @@ pub fn saved_dir_suffix_for_version(version: &str) -> String {
     }
 }
 
+/// Canonical final-update anchors for every season. Each preset uses the last
+/// released patch of that season (OT1–Cert, Ch1S1–Ch7MS1, InfiniteS1) so every
+/// weapon, style, live-event asset and released cosmetic is available.
 pub fn supported_season_presets() -> Vec<SeasonPreset> {
+    fn preset(
+        version: &str,
+        season_num: u32,
+        label: &str,
+        engine_label: &str,
+    ) -> SeasonPreset {
+        let (major, _) = parse_major_minor(version);
+        let playlist = if major <= 1 {
+            "Playlist_Campaign_TwinePeaks"
+        } else {
+            "Playlist_DefaultSolo"
+        };
+        SeasonPreset {
+            version: version.to_string(),
+            season_num,
+            label: format!("{label} (v{version})"),
+            engine_label: engine_label.to_string(),
+            ue_generation: detect_ue_generation(version),
+            uses_locker_v4: major >= 28,
+            uses_iostore: major >= 14,
+            default_playlist: playlist.to_string(),
+        }
+    }
+    vec![
+        preset("44.10", 44, "Fortnite Infinite Season 1", "UE 5.6"),
+        preset("43.11", 43, "Chapter 7 Mini Season 1 (Treasure Hunters)", "UE 5.6"),
+        preset("42.40", 42, "Chapter 7 Season 4 (Override)", "UE 5.6"),
+        preset("41.30", 41, "Chapter 7 Season 3 (Runners)", "UE 5.6"),
+        preset("40.41", 40, "Chapter 7 Season 2 (Showdown)", "UE 5.6"),
+        preset("39.51", 39, "Chapter 7 Season 1 (Pacific Break)", "UE 5.6"),
+        preset("38.11", 38, "Chapter 6 Mini Season 2 (The Simpsons)", "UE 5.5"),
+        preset("37.50", 37, "Chapter 6 Season 4", "UE 5.5"),
+        preset("36.30", 36, "Chapter 6 Season 3", "UE 5.5"),
+        preset("35.20", 35, "Chapter 6 Mini Season 1 (Galactic Battle)", "UE 5.5"),
+        preset("34.40", 34, "Chapter 6 Season 2", "UE 5.5"),
+        preset("33.30", 33, "Chapter 6 Season 1", "UE 5.5"),
+        preset("32.11", 32, "Chapter 5 Remix", "UE 5.4"),
+        preset("31.40", 31, "Chapter 5 Season 4", "UE 5.4"),
+        preset("30.40", 30, "Chapter 5 Season 3", "UE 5.4"),
+        preset("29.40", 29, "Chapter 5 Season 2", "UE 5.4"),
+        preset("28.30", 28, "Chapter 5 Season 1", "UE 5.4"),
+        preset("27.11", 27, "Chapter 4 Season OG", "UE 5.3"),
+        preset("26.30", 26, "Chapter 4 Season 4", "UE 5.1"),
+        preset("25.30", 25, "Chapter 4 Season 3", "UE 5.1"),
+        preset("24.40", 24, "Chapter 4 Season 2", "UE 5.1"),
+        preset("23.50", 23, "Chapter 4 Season 1", "UE 5.1"),
+        preset("22.40", 22, "Chapter 3 Season 4", "UE 5.0"),
+        preset("21.51", 21, "Chapter 3 Season 3", "UE 5.0"),
+        preset("20.40", 20, "Chapter 3 Season 2", "UE 5.0"),
+        preset("19.40", 19, "Chapter 3 Season 1", "UE 5.0"),
+        preset("18.40", 18, "Chapter 2 Season 8", "UE 4.27"),
+        preset("17.50", 17, "Chapter 2 Season 7", "UE 4.27"),
+        preset("16.50", 16, "Chapter 2 Season 6", "UE 4.26"),
+        preset("15.50", 15, "Chapter 2 Season 5", "UE 4.26"),
+        preset("14.60", 14, "Chapter 2 Season 4", "UE 4.26"),
+        preset("13.40", 13, "Chapter 2 Season 3", "UE 4.25"),
+        preset("12.61", 12, "Chapter 2 Season 2", "UE 4.25"),
+        preset("11.50", 11, "Chapter 2 Season 1", "UE 4.24"),
+        preset("10.40", 10, "Chapter 1 Season X", "UE 4.23"),
+        preset("9.41", 9, "Chapter 1 Season 9", "UE 4.23"),
+        preset("8.51", 8, "Chapter 1 Season 8", "UE 4.22"),
+        preset("7.40", 7, "Chapter 1 Season 7", "UE 4.21"),
+        preset("6.31", 6, "Chapter 1 Season 6", "UE 4.21"),
+        preset("5.41", 5, "Chapter 1 Season 5", "UE 4.20"),
+        preset("4.5", 4, "Chapter 1 Season 4", "UE 4.20"),
+        preset("3.6", 3, "Chapter 1 Season 3", "UE 4.19"),
+        preset("2.5.0", 2, "Chapter 1 Season 2", "UE 4.18"),
+        preset("1.10", 1, "Chapter 1 Season 1", "UE 4.16"),
+        SeasonPreset {
+            version: "Cert-CL-3532353".to_string(),
+            season_num: 0,
+            label: "Cert — July 2017 Launch (Cert-CL-3532353)".to_string(),
+            engine_label: "UE 4.16".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT11".to_string(),
+            season_num: 0,
+            label: "Online Test 11 (OT11 — Pre-Release Alpha)".to_string(),
+            engine_label: "UE 4.14".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT10".to_string(),
+            season_num: 0,
+            label: "Online Test 10 (OT10 — Alpha)".to_string(),
+            engine_label: "UE 4.12".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT9".to_string(),
+            season_num: 0,
+            label: "Online Test 9 (OT9 — Alpha)".to_string(),
+            engine_label: "UE 4.12".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT8".to_string(),
+            season_num: 0,
+            label: "Online Test 8 (OT8 — Alpha)".to_string(),
+            engine_label: "UE 4.11".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT7".to_string(),
+            season_num: 0,
+            label: "Online Test 7 (OT7 — Alpha)".to_string(),
+            engine_label: "UE 4.11".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT6".to_string(),
+            season_num: 0,
+            label: "Online Test 6 (OT6 — Classic Alpha)".to_string(),
+            engine_label: "UE 4.11".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT6.5".to_string(),
+            season_num: 0,
+            label: "Online Test 6.5 (OT6.5 — Classic Alpha)".to_string(),
+            engine_label: "UE 4.11".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT5".to_string(),
+            season_num: 0,
+            label: "Online Test 5 (OT5 — Alpha)".to_string(),
+            engine_label: "UE 4.11".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT4".to_string(),
+            season_num: 0,
+            label: "Online Test 4 (OT4 — Alpha)".to_string(),
+            engine_label: "UE 4.11".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT3".to_string(),
+            season_num: 0,
+            label: "Online Test 3 (OT3 — Alpha)".to_string(),
+            engine_label: "UE 4.10".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT2".to_string(),
+            season_num: 0,
+            label: "Online Test 2 (OT2 — Alpha)".to_string(),
+            engine_label: "UE 4.10".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+        SeasonPreset {
+            version: "OT1".to_string(),
+            season_num: 0,
+            label: "Online Test 1 (OT1 — Earliest Alpha)".to_string(),
+            engine_label: "UE 4.10".to_string(),
+            ue_generation: UeGeneration::Ue4Legacy,
+            uses_locker_v4: false,
+            uses_iostore: false,
+            default_playlist: "Playlist_Campaign_TwinePeaks".to_string(),
+        },
+    ]
+}
+
+#[allow(dead_code)]
+fn legacy_supported_season_presets() -> Vec<SeasonPreset> {
     vec![
         SeasonPreset {
             version: "44.10".to_string(),
@@ -442,11 +648,141 @@ pub struct NetworkSection {
     pub net_tick_rate: u32,
 }
 
+/// Hard isolation boundary between single-player offline data and the
+/// shared multiplayer database. Each mode owns separate SQLite files and
+/// separate shop history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageMode {
+    #[default]
+    #[serde(alias = "offline", alias = "offline_local")]
+    OfflineLocal,
+    #[serde(alias = "online", alias = "online_multiplayer", alias = "multiplayer")]
+    OnlineMultiplayer,
+}
+
+impl StorageMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OfflineLocal => "offline_local",
+            Self::OnlineMultiplayer => "online_multiplayer",
+        }
+    }
+
+    pub fn is_online(self) -> bool {
+        matches!(self, Self::OnlineMultiplayer)
+    }
+}
+
+impl std::fmt::Display for StorageMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+fn default_offline_db_path() -> String {
+    "data/offline/project_r_offline.db".to_string()
+}
+
+fn default_online_db_path() -> String {
+    "data/online/project_r_online.db".to_string()
+}
+
+fn default_online_start_era() -> String {
+    "InfiniteS1".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorageSection {
     pub database_dir: String,
     pub database_file: String,
     pub pak_data_dir: String,
+    /// Explicit storage boundary. `project.mode = "multiplayer"` also selects
+    /// [`StorageMode::OnlineMultiplayer`] for backward compatibility.
+    #[serde(default)]
+    pub mode: StorageMode,
+    /// Separate database files required by the offline/online isolation rule.
+    #[serde(default = "default_offline_db_path")]
+    pub offline_database_path: String,
+    #[serde(default = "default_online_db_path")]
+    pub online_database_path: String,
+    /// Unix timestamp at which the multiplayer 1-season-per-year clock starts.
+    #[serde(default = "default_online_epoch_timestamp")]
+    pub epoch_start_timestamp: i64,
+    /// First era on the online annual clock.
+    #[serde(default = "default_online_start_era")]
+    pub online_start_era: String,
+}
+
+fn default_online_epoch_timestamp() -> i64 {
+    // 2026-01-01T00:00:00Z: the first annual online season starts here.
+    1_767_225_600
+}
+
+impl StorageSection {
+    /// Effective storage mode. Explicit `storage.mode` wins; otherwise the
+    /// legacy multiplayer project mode selects the online database.
+    pub fn effective_mode(&self, project: &ProjectSection) -> StorageMode {
+        if self.mode == StorageMode::OnlineMultiplayer || project.is_multiplayer() {
+            StorageMode::OnlineMultiplayer
+        } else {
+            StorageMode::OfflineLocal
+        }
+    }
+
+    /// Resolve the canonical isolated SQLite path for `mode`.
+    ///
+    /// The default `./ProjectR_Data` directory maps to the literal documented
+    /// paths `data/offline/project_r_offline.db` and
+    /// `data/online/project_r_online.db`. Custom data directories (used by
+    /// tests and portable installs) keep both databases inside that directory.
+    pub fn database_path(&self, mode: StorageMode) -> std::path::PathBuf {
+        let configured = match mode {
+            StorageMode::OfflineLocal => self.offline_database_path.trim(),
+            StorageMode::OnlineMultiplayer => self.online_database_path.trim(),
+        };
+        let default_configured = configured.is_empty()
+            || configured == default_offline_db_path()
+            || configured == default_online_db_path();
+        let dir = self.database_dir.trim();
+        let canonical_default = dir.is_empty()
+            || dir == "./ProjectR_Data"
+            || dir == "ProjectR_Data"
+            || dir == "."
+            || dir == "data";
+        if !default_configured {
+            return std::path::PathBuf::from(configured);
+        }
+        if canonical_default {
+            match mode {
+                StorageMode::OfflineLocal => {
+                    std::path::PathBuf::from(default_offline_db_path())
+                }
+                StorageMode::OnlineMultiplayer => {
+                    std::path::PathBuf::from(default_online_db_path())
+                }
+            }
+        } else {
+            let folder = match mode {
+                StorageMode::OfflineLocal => "offline",
+                StorageMode::OnlineMultiplayer => "online",
+            };
+            let file = match mode {
+                StorageMode::OfflineLocal => "project_r_offline.db",
+                StorageMode::OnlineMultiplayer => "project_r_online.db",
+            };
+            std::path::PathBuf::from(dir).join(folder).join(file)
+        }
+    }
+
+    /// Path of the registry KV SQLite database for `mode`. It is always a
+    /// sibling of the mode's vault database, never shared across modes.
+    pub fn registry_database_path(&self, mode: StorageMode) -> std::path::PathBuf {
+        let db = self.database_path(mode);
+        db.parent()
+            .map(|p| p.join("projectr_registry.db"))
+            .unwrap_or_else(|| std::path::PathBuf::from("projectr_registry.db"))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1256,6 +1592,11 @@ impl Default for ProjectRConfig {
                 database_dir: "./ProjectR_Data".to_string(),
                 database_file: "./ProjectR_Data/projectr_vault.redb".to_string(),
                 pak_data_dir: "./ProjectR_Data".to_string(),
+                mode: StorageMode::OfflineLocal,
+                offline_database_path: default_offline_db_path(),
+                online_database_path: default_online_db_path(),
+                epoch_start_timestamp: default_online_epoch_timestamp(),
+                online_start_era: default_online_start_era(),
             },
             launcher: LauncherSection {
                 game_executable: "FortniteClient-Win64-Shipping.exe".to_string(),

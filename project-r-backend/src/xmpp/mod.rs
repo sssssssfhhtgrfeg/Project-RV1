@@ -66,6 +66,12 @@ pub fn build_profile_refresh_stanza_named(
     )
 }
 
+/// Catalog-outdated push. Broadcast 5 seconds before the 01:00 UTC (8:00 PM
+/// EST) shop reset so online clients flip their storefront live at 8 PM EST.
+pub fn build_catalog_outdated_stanza(account_id: Option<&str>) -> String {
+    crate::shop_engine::build_catalog_outdated_stanza(account_id, chrono::Utc::now())
+}
+
 /// Parsed view of one inbound XMPP stanza.
 #[derive(Debug, Default, Clone)]
 struct Stanza {

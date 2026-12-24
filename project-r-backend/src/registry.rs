@@ -110,10 +110,38 @@ pub struct RegistryStore {
 }
 
 impl RegistryStore {
+    #[allow(dead_code)]
     pub fn open(database_dir: &str) -> Result<Arc<Self>, String> {
         let dir = PathBuf::from(database_dir);
         fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
         let sqlite_path = dir.join("projectr.db");
+        let pool = DbPool::open(&sqlite_path)?;
+        let store = Arc::new(Self {
+            pool,
+            database_dir: dir.clone(),
+            discovered: RwLock::new(DiscoveredRegistry::default()),
+        });
+        store.import_legacy_redb(&dir)?;
+        if let Ok(Some(raw)) = store.kv_get(KvTable::Discovered, "snapshot") {
+            if let Ok(parsed) = serde_json::from_str::<DiscoveredRegistry>(&raw) {
+                if let Ok(mut guard) = store.discovered.write() {
+                    *guard = parsed;
+                }
+            }
+        }
+        Ok(store)
+    }
+
+    /// Open the registry KV store in the mode-isolated database for `config`.
+    /// Offline (`data/offline/`) and online (`data/online/`) never share state.
+    pub fn open_for_config(config: &project_r_shared::ProjectRConfig) -> Result<Arc<Self>, String> {
+        let mode = config.storage.effective_mode(&config.project);
+        let sqlite_path = config.storage.registry_database_path(mode);
+        let dir = sqlite_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
         let pool = DbPool::open(&sqlite_path)?;
         let store = Arc::new(Self {
             pool,

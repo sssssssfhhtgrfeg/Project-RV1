@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
 use project_r_shared::{
     AccountVault, ProjectRConfig, QuestCategory, QuestProgress, ShopAiCatalog, ShopAiEntry,
 };
@@ -197,9 +197,16 @@ pub fn shop_slot_with_offset(now_utc: DateTime<Utc>, hour: u32, offset_seconds: 
     shop_slot_in_timezone(now_utc, hour, &tz)
 }
 
-/// Shop slot in the machine's local timezone.
-pub fn shop_slot(now_utc: DateTime<Utc>, hour: u32) -> ShopSlot {
-    shop_slot_in_timezone(now_utc, hour, &Local)
+/// Canonical shop slot anchored to 01:00:00 UTC (8:00 PM EST). The legacy
+/// `hour` argument is ignored so every caller flips at the exact same reset.
+pub fn shop_slot(now_utc: DateTime<Utc>, _hour: u32) -> ShopSlot {
+    let slot = crate::shop_engine::shop_slot_utc(now_utc);
+    ShopSlot {
+        slot_key: slot.slot_key,
+        rotation_hour_local: 1,
+        opens_at_utc: slot.opens_at_utc,
+        next_rotation_utc: slot.expires_at_utc,
+    }
 }
 
 fn day_seed(now: DateTime<Utc>) -> String {
@@ -470,6 +477,13 @@ pub fn scheduler_tick(
     state: &AppState,
     now: DateTime<Utc>,
 ) -> Result<Option<RotationReport>, String> {
+    // Pre-generate the next shop 5 seconds before 01:00 UTC and push the XMPP
+    // catalog_outdated stanza so clients refresh live at 8:00 PM EST.
+    if crate::shop_engine::pregeneration_window_open(now) {
+        if let Err(err) = crate::pregenerate_next_procedural_shop(state, now) {
+            tracing::warn!("[ProjectR-Shop] Pre-generation failed: {err}");
+        }
+    }
     let hour = configured_rotation_hour(&state.config);
     let slot = shop_slot(now, hour);
     let stored_next = meta_get(state, META_NEXT)
@@ -529,6 +543,9 @@ pub fn status(state: &AppState) -> Value {
         "rotationCount": rotation_count(state),
         "secondsUntilRotation": (next - now).num_seconds().max(0),
         "rotationHourLocal": hour,
+        "resetHourUtc": crate::shop_engine::SHOP_RESET_UTC_HOUR,
+        "resetLocalTime": "8:00 PM EST",
+        "resetTimezone": "UTC",
         "slotKey": slot.slot_key,
         "opensAtUtc": slot.opens_at_utc.to_rfc3339(),
         "mode": if custom_mode { "custom" } else { "auto" },
@@ -560,7 +577,9 @@ pub fn spawn_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
             Ok(None) => {}
             Err(err) => tracing::warn!("[ProjectR-Shop] Startup rotation failed: {err}"),
         }
-        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
+        // 1-second ticks guarantee the 5-second pre-generation window before
+        // 01:00 UTC is never skipped.
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
         ticker.tick().await;
         loop {
             ticker.tick().await;

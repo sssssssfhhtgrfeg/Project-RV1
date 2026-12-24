@@ -279,8 +279,8 @@ mod tests {
             Some("12.61")
         );
         assert_eq!(
-            detect_version_from_name("Fortnite_3.5_Ch1S3").as_deref(),
-            Some("3.50")
+            detect_version_from_name("Fortnite_3.6_Ch1S3").as_deref(),
+            Some("3.6")
         );
         assert_eq!(
             detect_version_from_name("Fortnite_OT11_Alpha"),
@@ -305,7 +305,7 @@ mod tests {
         fs::create_dir_all(&games).unwrap();
         make_build(&games.join("Fortnite_44.10"), true);
         make_build(&games.join("Fortnite OT6.5"), false);
-        make_build(&games.join("Fortnite_3.5_Ch1S3"), true);
+        make_build(&games.join("Fortnite_3.6_Ch1S3"), true);
         fs::create_dir_all(games.join("NotAFortniteGame")).unwrap();
         // Version-less build folder must be skipped.
         make_build(&games.join("MysteryBuild"), true);
@@ -317,8 +317,8 @@ mod tests {
         assert!(v44.label.contains("44.10"));
         let ot = by_name("Fortnite OT6.5").expect("OT6.5 build must be detected");
         assert_eq!(ot.version, "OT6.5");
-        let ch1 = by_name("Fortnite_3.5_Ch1S3").expect("3.5 build must be detected");
-        assert_eq!(ch1.version, "3.50");
+        let ch1 = by_name("Fortnite_3.6_Ch1S3").expect("3.6 build must be detected");
+        assert_eq!(ch1.version, "3.6");
         assert!(by_name("NotAFortniteGame").is_none());
         assert!(by_name("MysteryBuild").is_none());
 

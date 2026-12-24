@@ -148,12 +148,33 @@ pub fn native_macos_binary(build_folder: &Path) -> Option<PathBuf> {
 
 pub fn detect_version_from_folder(build_folder: &Path) -> Option<String> {
     let text = build_folder.to_string_lossy();
+    let bytes = text.as_bytes();
+    let mut best: Option<(usize, String)> = None;
     for preset in supported_season_presets() {
-        if text.contains(&preset.version) {
-            return Some(preset.version);
+        let needle = preset.version.as_bytes();
+        if needle.is_empty() || needle.len() > bytes.len() {
+            continue;
+        }
+        let mut matched = false;
+        for start in 0..=bytes.len() - needle.len() {
+            if &bytes[start..start + needle.len()] != needle {
+                continue;
+            }
+            let before_ok = start == 0
+                || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'.');
+            let end = start + needle.len();
+            let after_ok = end == bytes.len()
+                || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'.');
+            if before_ok && after_ok {
+                matched = true;
+                break;
+            }
+        }
+        if matched && best.as_ref().map(|(len, _)| needle.len() > *len).unwrap_or(true) {
+            best = Some((needle.len(), preset.version));
         }
     }
-    None
+    best.map(|(_, version)| version)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
