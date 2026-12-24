@@ -203,7 +203,10 @@ impl<'a> SafeReader<'a> {
         self.read_bytes(len).map(|_| ())
     }
 
-    pub fn read_array<const N: usize>(&mut self, context: &'static str) -> Result<[u8; N], ArchiveError> {
+    pub fn read_array<const N: usize>(
+        &mut self,
+        context: &'static str,
+    ) -> Result<[u8; N], ArchiveError> {
         let available = self.remaining();
         let bytes = self
             .read_bytes(N)
@@ -226,28 +229,23 @@ impl<'a> SafeReader<'a> {
     }
 
     pub fn read_u16_le(&mut self, context: &'static str) -> Result<u16, ArchiveError> {
-        self.read_array::<2>(context)
-            .map(u16::from_le_bytes)
+        self.read_array::<2>(context).map(u16::from_le_bytes)
     }
 
     pub fn read_u32_le(&mut self, context: &'static str) -> Result<u32, ArchiveError> {
-        self.read_array::<4>(context)
-            .map(u32::from_le_bytes)
+        self.read_array::<4>(context).map(u32::from_le_bytes)
     }
 
     pub fn read_i32_le(&mut self, context: &'static str) -> Result<i32, ArchiveError> {
-        self.read_array::<4>(context)
-            .map(i32::from_le_bytes)
+        self.read_array::<4>(context).map(i32::from_le_bytes)
     }
 
     pub fn read_u64_le(&mut self, context: &'static str) -> Result<u64, ArchiveError> {
-        self.read_array::<8>(context)
-            .map(u64::from_le_bytes)
+        self.read_array::<8>(context).map(u64::from_le_bytes)
     }
 
     pub fn read_i64_le(&mut self, context: &'static str) -> Result<i64, ArchiveError> {
-        self.read_array::<8>(context)
-            .map(i64::from_le_bytes)
+        self.read_array::<8>(context).map(i64::from_le_bytes)
     }
 
     pub fn read_u24_le(&mut self, context: &'static str) -> Result<u32, ArchiveError> {
@@ -371,7 +369,8 @@ pub(crate) fn read_at(
     len: usize,
     context: &'static str,
 ) -> Result<Vec<u8>, ArchiveError> {
-    let len_u64 = u64::try_from(len).map_err(|_| ArchiveError::invalid(context, "length overflow"))?;
+    let len_u64 =
+        u64::try_from(len).map_err(|_| ArchiveError::invalid(context, "length overflow"))?;
     let end = offset
         .checked_add(len_u64)
         .ok_or_else(|| ArchiveError::invalid(context, "offset overflow"))?;
@@ -414,4 +413,3 @@ pub(crate) fn decrypt_aes256_ecb(key: &[u8; 32], data: &mut [u8]) -> Result<(), 
 pub(crate) fn align_up_16(len: u64) -> Option<u64> {
     len.checked_add(15).map(|value| value & !15)
 }
-

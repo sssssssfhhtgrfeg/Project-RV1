@@ -104,7 +104,10 @@ impl fmt::Display for BlockError {
                 write!(f, "block size {requested} exceeds limit {limit}")
             }
             Self::SizeMismatch { expected, actual } => {
-                write!(f, "decoded size {actual} does not match expected {expected}")
+                write!(
+                    f,
+                    "decoded size {actual} does not match expected {expected}"
+                )
             }
             Self::Truncated { expected, actual } => {
                 write!(f, "truncated stream: decoded {actual} of {expected} bytes")
@@ -153,10 +156,11 @@ pub fn decompress_block_with_library_dir(
             limit: MAX_BLOCK_SIZE,
         });
     }
-    let expected = usize::try_from(expected_uncompressed_len).map_err(|_| BlockError::TooLarge {
-        requested: expected_uncompressed_len,
-        limit: MAX_BLOCK_SIZE,
-    })?;
+    let expected =
+        usize::try_from(expected_uncompressed_len).map_err(|_| BlockError::TooLarge {
+            requested: expected_uncompressed_len,
+            limit: MAX_BLOCK_SIZE,
+        })?;
     if expected == 0 {
         if src.is_empty() {
             return Ok(Vec::new());
@@ -261,12 +265,11 @@ fn decode_reader<R: Read>(
 
 fn decode_lz4(src: &[u8], expected: usize) -> Result<Vec<u8>, BlockError> {
     let mut out = alloc_output(expected)?;
-    let decoded = lz4_flex::block::decompress_into(src, &mut out).map_err(|error| {
-        BlockError::Codec {
+    let decoded =
+        lz4_flex::block::decompress_into(src, &mut out).map_err(|error| BlockError::Codec {
             method: "LZ4",
             detail: error.to_string(),
-        }
-    })?;
+        })?;
     if decoded != expected {
         return Err(BlockError::SizeMismatch {
             expected,
@@ -348,7 +351,8 @@ mod native {
     unsafe impl Sync for LoadedOodle {}
 
     fn cache() -> &'static Mutex<BTreeMap<PathBuf, Option<Arc<LoadedOodle>>>> {
-        static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, Option<Arc<LoadedOodle>>>>> = OnceLock::new();
+        static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, Option<Arc<LoadedOodle>>>>> =
+            OnceLock::new();
         CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
     }
 
@@ -418,9 +422,7 @@ mod native {
     }
 
     fn load(dir: &Path) -> Option<Arc<LoadedOodle>> {
-        let mut guard = cache()
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut guard = cache().lock().unwrap_or_else(|poison| poison.into_inner());
         if let Some(cached) = guard.get(dir) {
             return cached.clone();
         }
@@ -580,12 +582,8 @@ mod tests {
         let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         zlib.write_all(&payload).unwrap();
         let zlib_bytes = zlib.finish().unwrap();
-        let decoded = decompress_block(
-            CompressionMethod::Zlib,
-            &zlib_bytes,
-            payload.len() as u64,
-        )
-        .unwrap();
+        let decoded =
+            decompress_block(CompressionMethod::Zlib, &zlib_bytes, payload.len() as u64).unwrap();
         assert_eq!(decoded, payload);
 
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -596,12 +594,9 @@ mod tests {
         assert_eq!(decoded, payload);
 
         let truncated = zlib_bytes.get(..zlib_bytes.len() / 2).unwrap();
-        assert!(decompress_block(
-            CompressionMethod::Zlib,
-            truncated,
-            payload.len() as u64
-        )
-        .is_err());
+        assert!(
+            decompress_block(CompressionMethod::Zlib, truncated, payload.len() as u64).is_err()
+        );
     }
 
     #[test]
@@ -617,10 +612,8 @@ mod tests {
 
     #[test]
     fn oodle_kraken_and_mermaid_fixtures_decode_pure_rust() {
-        let no_native = std::env::temp_dir().join(format!(
-            "projectr_no_native_{}",
-            uuid::Uuid::new_v4()
-        ));
+        let no_native =
+            std::env::temp_dir().join(format!("projectr_no_native_{}", uuid::Uuid::new_v4()));
         let kraken = decompress_block_with_library_dir(
             CompressionMethod::Oodle,
             kraken_fixture(),
@@ -643,10 +636,8 @@ mod tests {
 
     #[test]
     fn missing_or_invalid_native_library_falls_back_to_pure_oodle() {
-        let dir = std::env::temp_dir().join(format!(
-            "projectr_bad_oodle_dll_{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("projectr_bad_oodle_dll_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake_name = if cfg!(target_os = "windows") {
             "oo2core_9_win64.dll"

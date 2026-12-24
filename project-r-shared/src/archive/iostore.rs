@@ -47,7 +47,9 @@ impl IostoreTocHeader {
         let mut reader = SafeReader::new(data);
         let magic = reader.read_array::<16>("utoc magic")?;
         if &magic != TOC_MAGIC {
-            return Err(ArchiveError::InvalidMagic { context: "utoc header" });
+            return Err(ArchiveError::InvalidMagic {
+                context: "utoc header",
+            });
         }
         let raw_version = reader.read_u8("utoc version")?;
         let version_u32 = u32::from(raw_version);
@@ -146,10 +148,7 @@ impl IostoreTocHeader {
             u64::MAX
         } else {
             if raw_partition_size == 0 {
-                return Err(ArchiveError::invalid(
-                    "utoc header",
-                    "zero partition size",
-                ));
+                return Err(ArchiveError::invalid("utoc header", "zero partition size"));
             }
             raw_partition_size
         };
@@ -235,14 +234,11 @@ impl IostoreArchive {
     pub fn open(utoc_path: &Path) -> Result<Self, ArchiveError> {
         let bytes = read_file_bounded(utoc_path, MAX_INDEX_BYTES, "utoc size")?;
         let mut reader = SafeReader::new(&bytes);
-        let header = IostoreTocHeader::parse(
-            bytes
-                .get(..TOC_HEADER_SIZE)
-                .ok_or_else(|| ArchiveError::truncated("utoc header", TOC_HEADER_SIZE, bytes.len()))?,
-        )?;
+        let header = IostoreTocHeader::parse(bytes.get(..TOC_HEADER_SIZE).ok_or_else(|| {
+            ArchiveError::truncated("utoc header", TOC_HEADER_SIZE, bytes.len())
+        })?)?;
         reader.skip(TOC_HEADER_SIZE)?;
-        let entry_count =
-            cap_count(header.entry_count, MAX_INDEX_ENTRIES, "utoc entry count")?;
+        let entry_count = cap_count(header.entry_count, MAX_INDEX_ENTRIES, "utoc entry count")?;
         let block_count = cap_count(
             header.compressed_block_count,
             MAX_COMPRESSION_BLOCKS,
@@ -644,9 +640,11 @@ impl IostoreArchive {
                     compressed_len,
                     "ucas block",
                 )?;
-                decompress_block(method, &raw, expected_u64).map_err(|error| ArchiveError::Block {
-                    block_offset: block.offset,
-                    error,
+                decompress_block(method, &raw, expected_u64).map_err(|error| {
+                    ArchiveError::Block {
+                        block_offset: block.offset,
+                        error,
+                    }
                 })?
             };
             let block_logical_start = block_index
@@ -830,7 +828,13 @@ mod tests {
     #[test]
     fn reads_uncompressed_and_prefixed_chunks() {
         let payload = b"Hello IoSt!";
-        let toc = build_toc(&[], &[(0, payload.len() as u32, payload.len() as u32, 0)], 0, payload.len() as u64, 0);
+        let toc = build_toc(
+            &[],
+            &[(0, payload.len() as u32, payload.len() as u32, 0)],
+            0,
+            payload.len() as u64,
+            0,
+        );
         let (utoc, dir) = temp_pair("plain", &toc, payload);
         let archive = IostoreArchive::open(&utoc).unwrap();
         assert_eq!(archive.header().version, 4);
@@ -860,13 +864,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let oodle = include_bytes!("../../tests/fixtures/oodle_kraken_single_symbol.ooz");
-        let toc = build_toc(
-            &["Oodle"],
-            &[(0, oodle.len() as u32, 100, 1)],
-            0,
-            100,
-            1,
-        );
+        let toc = build_toc(&["Oodle"], &[(0, oodle.len() as u32, 100, 1)], 0, 100, 1);
         let (utoc, dir) = temp_pair("oodle", &toc, oodle);
         let archive = IostoreArchive::open(&utoc).unwrap();
         let decoded = archive.read_chunk(0, &[], 1024).unwrap();
@@ -878,17 +876,17 @@ mod tests {
     fn rejects_corrupt_blocks_and_huge_headers() {
         let mut bad = Vec::new();
         bad.extend_from_slice(b"not-zlib-payload");
-        let toc = build_toc(
-            &["Zlib"],
-            &[(0, bad.len() as u32, 64, 1)],
-            0,
-            64,
-            1,
-        );
+        let toc = build_toc(&["Zlib"], &[(0, bad.len() as u32, 64, 1)], 0, 64, 1);
         let (utoc, dir) = temp_pair("bad", &toc, &bad);
         let archive = IostoreArchive::open(&utoc).unwrap();
         let error = archive.read_chunk(0, &[], 1024).unwrap_err();
-        assert!(matches!(error, ArchiveError::Block { block_offset: 0, .. }));
+        assert!(matches!(
+            error,
+            ArchiveError::Block {
+                block_offset: 0,
+                ..
+            }
+        ));
         let _ = std::fs::remove_dir_all(&dir);
 
         let mut huge = build_toc(&[], &[], 0, 0, 0);
@@ -900,13 +898,7 @@ mod tests {
         let error = IostoreTocHeader::parse(&huge).unwrap_err();
         assert!(matches!(error, ArchiveError::Bounds { .. }));
 
-        let toc = build_toc(
-            &["FutureCodec"],
-            &[(0, 4, 4, 1)],
-            0,
-            4,
-            1,
-        );
+        let toc = build_toc(&["FutureCodec"], &[(0, 4, 4, 1)], 0, 4, 1);
         let (utoc, dir) = temp_pair("future", &toc, b"abcd");
         let archive = IostoreArchive::open(&utoc).unwrap();
         let error = archive.read_chunk(0, &[], 1024).unwrap_err();

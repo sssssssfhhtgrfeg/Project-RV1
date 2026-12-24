@@ -49,24 +49,25 @@ impl PakFooter {
                 }),
             };
         }
-        let slot_index = index.checked_sub(1).ok_or_else(|| ArchiveError::UnsupportedCodec {
-            name: format!("pak codec slot {index}"),
-        })?;
-        let slot_index = usize::try_from(slot_index).map_err(|_| ArchiveError::UnsupportedCodec {
-            name: format!("pak codec slot {index}"),
-        })?;
-        let name = self
-            .compression_names
-            .get(slot_index)
+        let slot_index = index
+            .checked_sub(1)
             .ok_or_else(|| ArchiveError::UnsupportedCodec {
                 name: format!("pak codec slot {index}"),
             })?;
+        let slot_index =
+            usize::try_from(slot_index).map_err(|_| ArchiveError::UnsupportedCodec {
+                name: format!("pak codec slot {index}"),
+            })?;
+        let name = self.compression_names.get(slot_index).ok_or_else(|| {
+            ArchiveError::UnsupportedCodec {
+                name: format!("pak codec slot {index}"),
+            }
+        })?;
         if name.is_empty() {
             return Ok(CompressionMethod::None);
         }
-        CompressionMethod::parse_name(name).ok_or_else(|| ArchiveError::UnsupportedCodec {
-            name: name.clone(),
-        })
+        CompressionMethod::parse_name(name)
+            .ok_or_else(|| ArchiveError::UnsupportedCodec { name: name.clone() })
     }
 }
 
@@ -177,14 +178,7 @@ impl PakArchive {
                 if decrypt_aes256_ecb(key, &mut decrypted).is_err() {
                     continue;
                 }
-                match parse_pak_index(
-                    &decrypted,
-                    &footer,
-                    v8a,
-                    &mut file,
-                    file_len,
-                    Some(key),
-                ) {
+                match parse_pak_index(&decrypted, &footer, v8a, &mut file, file_len, Some(key)) {
                     Ok((entries, issues)) => {
                         return Ok(Self {
                             path: path.to_path_buf(),
@@ -203,7 +197,9 @@ impl PakArchive {
             if let Some(error) = last_error {
                 return Err(error);
             }
-            return Err(ArchiveError::Encrypted { context: "pak index" });
+            return Err(ArchiveError::Encrypted {
+                context: "pak index",
+            });
         }
 
         let (entries, issues) =
@@ -241,9 +237,9 @@ impl PakArchive {
         if let Some(key) = self.index_key {
             return Ok(key);
         }
-        keys.first()
-            .copied()
-            .ok_or(ArchiveError::Encrypted { context: "pak entry" })
+        keys.first().copied().ok_or(ArchiveError::Encrypted {
+            context: "pak entry",
+        })
     }
 
     /// Decompress up to `max_bytes` of one entry without panicking on corrupt
@@ -276,8 +272,13 @@ impl PakArchive {
             });
         }
         let mut file = File::open(&self.path).map_err(ArchiveError::io)?;
-        let header =
-            read_inline_header_from_file(&mut file, self.file_len, entry.offset, self.footer.version, self.v8a)?;
+        let header = read_inline_header_from_file(
+            &mut file,
+            self.file_len,
+            entry.offset,
+            self.footer.version,
+            self.v8a,
+        )?;
         if header.uncompressed_size != entry.uncompressed_size
             || header.compressed_size != entry.compressed_size
             || header.compression_index != entry.compression_index
@@ -340,8 +341,9 @@ impl PakArchive {
                     aligned_len,
                     "pak encrypted stored block",
                 )?;
-                decrypt_aes256_ecb(&key, &mut raw)
-                    .map_err(|_| ArchiveError::Encrypted { context: "pak stored entry" })?;
+                decrypt_aes256_ecb(&key, &mut raw).map_err(|_| ArchiveError::Encrypted {
+                    context: "pak stored entry",
+                })?;
                 raw.truncate(target_prefix);
                 return Ok(raw);
             }
@@ -371,9 +373,12 @@ impl PakArchive {
             if out.len() >= target_prefix {
                 break;
             }
-            let remaining = entry.uncompressed_size.checked_sub(produced).ok_or_else(|| {
-                ArchiveError::invalid("pak compressed entry", "uncompressed cursor overflow")
-            })?;
+            let remaining = entry
+                .uncompressed_size
+                .checked_sub(produced)
+                .ok_or_else(|| {
+                    ArchiveError::invalid("pak compressed entry", "uncompressed cursor overflow")
+                })?;
             if remaining == 0 {
                 break;
             }
@@ -439,18 +444,13 @@ impl PakArchive {
                     aligned_len,
                     "pak encrypted block",
                 )?;
-                decrypt_aes256_ecb(&key, &mut raw)
-                    .map_err(|_| ArchiveError::Encrypted { context: "pak entry block" })?;
+                decrypt_aes256_ecb(&key, &mut raw).map_err(|_| ArchiveError::Encrypted {
+                    context: "pak entry block",
+                })?;
                 raw.truncate(block_len);
                 raw
             } else {
-                read_at(
-                    &mut file,
-                    self.file_len,
-                    abs_offset,
-                    block_len,
-                    "pak block",
-                )?
+                read_at(&mut file, self.file_len, abs_offset, block_len, "pak block")?
             };
             let decoded =
                 decompress_block(method, &block_bytes, expected_u64).map_err(|error| {
@@ -462,15 +462,15 @@ impl PakArchive {
             block_bytes.clear();
             let remaining_prefix = target_prefix.saturating_sub(out.len());
             let take = decoded.len().min(remaining_prefix);
-            let piece = decoded.get(..take).ok_or_else(|| {
-                ArchiveError::invalid("pak block", "decoded prefix left bounds")
-            })?;
+            let piece = decoded
+                .get(..take)
+                .ok_or_else(|| ArchiveError::invalid("pak block", "decoded prefix left bounds"))?;
             out.extend_from_slice(piece);
             let decoded_len = u64::try_from(decoded.len())
                 .map_err(|_| ArchiveError::invalid("pak block", "decoded length overflow"))?;
-            produced = produced.checked_add(decoded_len).ok_or_else(|| {
-                ArchiveError::invalid("pak block", "decoded total overflow")
-            })?;
+            produced = produced
+                .checked_add(decoded_len)
+                .ok_or_else(|| ArchiveError::invalid("pak block", "decoded total overflow"))?;
         }
         if out.len() < target_prefix {
             return Err(ArchiveError::Truncated {
@@ -649,15 +649,7 @@ fn parse_pak_index(
     let mut reader = SafeReader::new(index);
     let mount = reader.read_fstring("pak mount point")?;
     if footer.version >= 10 {
-        parse_path_hash_index(
-            &mut reader,
-            &mount,
-            footer,
-            v8a,
-            file,
-            file_len,
-            index_key,
-        )
+        parse_path_hash_index(&mut reader, &mount, footer, v8a, file, file_len, index_key)
     } else {
         let count = reader.read_u32_le("pak entry count")?;
         let count_usize = cap_count(count, MAX_INDEX_ENTRIES, "pak entry count")?;
@@ -775,11 +767,18 @@ fn parse_path_hash_index(
         None
     };
     let encoded_size = reader.read_u32_le("pak encoded entries size")?;
-    let encoded_size_usize = cap_count(encoded_size, MAX_INDEX_ENTRIES * 64, "pak encoded entries size")?;
+    let encoded_size_usize = cap_count(
+        encoded_size,
+        MAX_INDEX_ENTRIES * 64,
+        "pak encoded entries size",
+    )?;
     let encoded_blob = reader.read_bytes(encoded_size_usize)?;
     let non_encoded_count = reader.read_u32_le("pak non-encoded entry count")?;
-    let non_encoded_count_usize =
-        cap_count(non_encoded_count, MAX_INDEX_ENTRIES, "pak non-encoded entry count")?;
+    let non_encoded_count_usize = cap_count(
+        non_encoded_count,
+        MAX_INDEX_ENTRIES,
+        "pak non-encoded entry count",
+    )?;
     let mut non_encoded = Vec::new();
     non_encoded
         .try_reserve_exact(non_encoded_count_usize)
@@ -812,10 +811,9 @@ fn parse_path_hash_index(
         let key = index_key.ok_or(ArchiveError::Encrypted {
             context: "pak full directory index",
         })?;
-        decrypt_aes256_ecb(key, &mut directory_bytes)
-            .map_err(|_| ArchiveError::Encrypted {
-                context: "pak full directory index",
-            })?;
+        decrypt_aes256_ecb(key, &mut directory_bytes).map_err(|_| ArchiveError::Encrypted {
+            context: "pak full directory index",
+        })?;
     }
     let mut directory_reader = SafeReader::new(&directory_bytes);
     let directory_count = directory_reader.read_u32_le("pak directory count")?;
@@ -891,7 +889,11 @@ fn parse_encoded_entry(blob: &[u8]) -> Result<PakEntry, ArchiveError> {
     let compression_index = (bits >> 23) & 0x3f;
     let encrypted = (bits & (1 << 22)) != 0;
     let block_count_u32 = (bits >> 6) & 0xffff;
-    let block_count = cap_count(block_count_u32, MAX_BLOCKS_PER_ENTRY, "encoded pak block count")?;
+    let block_count = cap_count(
+        block_count_u32,
+        MAX_BLOCKS_PER_ENTRY,
+        "encoded pak block count",
+    )?;
     let block_size_code = bits & 0x3f;
     let compression_block_size = if block_size_code == 0x3f {
         u64::from(reader.read_u32_le("encoded pak block size")?)
@@ -980,8 +982,9 @@ fn parse_encoded_entry(blob: &[u8]) -> Result<PakEntry, ArchiveError> {
                     .ok_or_else(|| ArchiveError::invalid("encoded pak entry", "block overflow"))?;
                 blocks.push(PakBlock { start: cursor, end });
                 let advance = if encrypted {
-                    align_up_16(size)
-                        .ok_or_else(|| ArchiveError::invalid("encoded pak entry", "block overflow"))?
+                    align_up_16(size).ok_or_else(|| {
+                        ArchiveError::invalid("encoded pak entry", "block overflow")
+                    })?
                 } else {
                     size
                 };
@@ -1225,10 +1228,8 @@ mod tests {
             let (stored, compression_index) = match method {
                 CompressionMethod::None => (payload.to_vec(), 0u32),
                 CompressionMethod::Zlib => {
-                    let mut encoder = flate2::write::ZlibEncoder::new(
-                        Vec::new(),
-                        flate2::Compression::default(),
-                    );
+                    let mut encoder =
+                        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
                     encoder.write_all(payload).unwrap();
                     (encoder.finish().unwrap(), 1u32)
                 }
@@ -1309,7 +1310,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("projectr_pakbad_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("corrupt.pak");
-        let mut pak = build_flat_pak(&[("bad.uasset", b"hello world hello world", CompressionMethod::Zlib)]);
+        let mut pak = build_flat_pak(&[(
+            "bad.uasset",
+            b"hello world hello world",
+            CompressionMethod::Zlib,
+        )]);
         // Corrupt the first payload byte after the in-data header.
         let header_size = 53 + 4 + 16;
         pak[header_size] ^= 0xff;
@@ -1366,7 +1371,13 @@ mod tests {
         assert_eq!(parsed.uncompressed_size, 100);
         assert_eq!(parsed.compressed_size, 50);
         assert_eq!(parsed.compression_index, 1);
-        assert_eq!(parsed.blocks, vec![PakBlock { start: 73, end: 123 }]);
+        assert_eq!(
+            parsed.blocks,
+            vec![PakBlock {
+                start: 73,
+                end: 123
+            }]
+        );
         let mut huge_blob = blob.clone();
         huge_blob[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         huge_blob[8..12].copy_from_slice(&u32::MAX.to_le_bytes());

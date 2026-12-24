@@ -590,12 +590,8 @@ mod tests {
 
         let good_payload = b"CID_123_TestHero WID_456_TestRifle".to_vec();
         let good_offset = data.len() as u64;
-        let good_header = inline_header(
-            good_payload.len() as u64,
-            good_payload.len() as u64,
-            0,
-            &[],
-        );
+        let good_header =
+            inline_header(good_payload.len() as u64, good_payload.len() as u64, 0, &[]);
         data.extend_from_slice(&good_header);
         data.extend_from_slice(&good_payload);
         records.push(("good.uasset".to_string(), good_offset, good_header));
@@ -751,19 +747,20 @@ mod tests {
         let utoc_path = dir.join("pakchunk1-WindowsClient.utoc");
         std::fs::write(&utoc_path, toc).unwrap();
         std::fs::write(dir.join("pakchunk1-WindowsClient.ucas"), ucas).unwrap();
-        let result =
-            scan_archive_path(&utoc_path, &[], &ArchiveScanOptions::default()).unwrap();
+        let result = scan_archive_path(&utoc_path, &[], &ArchiveScanOptions::default()).unwrap();
         assert_eq!(result.container, ArchiveContainer::Iostore);
         assert_eq!(result.entries_scanned, 2);
         assert_eq!(result.chunks_scanned, 1);
         assert_eq!(result.skipped_entries, 1);
         assert_eq!(result.issues.len(), 1);
         assert_eq!(result.issues[0].block_offset, Some(0));
-        assert!(result
-            .items
-            .iter()
-            .any(|item| item.kind == ArchiveItemKind::ItemId
-                && item.text == "CID_777_IoStoreHero"));
+        assert!(
+            result
+                .items
+                .iter()
+                .any(|item| item.kind == ArchiveItemKind::ItemId
+                    && item.text == "CID_777_IoStoreHero")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

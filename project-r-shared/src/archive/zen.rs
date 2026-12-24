@@ -78,7 +78,11 @@ impl ZenPackageHeader {
 /// Parse the Zen package header from the start of an export bundle chunk.
 pub fn parse_zen_package_header(data: &[u8]) -> Result<ZenPackageHeader, ArchiveError> {
     if data.len() < 40 {
-        return Err(ArchiveError::truncated("zen package summary", 40, data.len()));
+        return Err(ArchiveError::truncated(
+            "zen package summary",
+            40,
+            data.len(),
+        ));
     }
     let mut last_error: Option<ArchiveError> = None;
     // UE 5.3+ has three extra summary offsets (52 bytes); UE 5.0-5.2 has 40.
@@ -245,18 +249,24 @@ fn parse_with_summary_size(
     let import_map_offset = reader.read_i32_le("zen import map offset")?;
     let export_map_offset = reader.read_i32_le("zen export map offset")?;
     let export_bundle_entries_offset = reader.read_i32_le("zen export bundle entries offset")?;
-    let (dependency_bundle_headers_offset, dependency_bundle_entries_offset, imported_package_names_offset) =
-        if summary_size >= 52 {
-            (
-                Some(reader.read_i32_le("zen dependency bundle headers offset")?),
-                Some(reader.read_i32_le("zen dependency bundle entries offset")?),
-                Some(reader.read_i32_le("zen imported package names offset")?),
-            )
-        } else {
-            (None, None, None)
-        };
+    let (
+        dependency_bundle_headers_offset,
+        dependency_bundle_entries_offset,
+        imported_package_names_offset,
+    ) = if summary_size >= 52 {
+        (
+            Some(reader.read_i32_le("zen dependency bundle headers offset")?),
+            Some(reader.read_i32_le("zen dependency bundle entries offset")?),
+            Some(reader.read_i32_le("zen imported package names offset")?),
+        )
+    } else {
+        (None, None, None)
+    };
     for (name, offset) in [
-        ("imported public export hashes", imported_public_export_hashes_offset),
+        (
+            "imported public export hashes",
+            imported_public_export_hashes_offset,
+        ),
         ("import map", import_map_offset),
         ("export map", export_map_offset),
         ("export bundle entries", export_bundle_entries_offset),
@@ -292,10 +302,7 @@ fn parse_with_summary_size(
         match parse_fname_batch(rest) {
             Ok((name_batch, _used)) => {
                 if name_batch.is_empty() {
-                    last_error = Some(ArchiveError::invalid(
-                        "zen name batch",
-                        "empty name batch",
-                    ));
+                    last_error = Some(ArchiveError::invalid("zen name batch", "empty name batch"));
                     continue;
                 }
                 let mapped_index = name_index & 0x3FFF_FFFF;
@@ -467,7 +474,10 @@ mod tests {
         let versioning = parsed.versioning_info.unwrap();
         assert_eq!(versioning.package_version_ue5, 1009);
         assert_eq!(versioning.custom_version_count, 1);
-        assert_eq!(parsed.package_name, "/Game/Athena/Items/Cosmetics/CID_777_Hero");
+        assert_eq!(
+            parsed.package_name,
+            "/Game/Athena/Items/Cosmetics/CID_777_Hero"
+        );
 
         // UE 5.5+ inserts 8 bytes of cell offsets before the name batch.
         let mut with_cells = Vec::new();
@@ -477,7 +487,10 @@ mod tests {
         let header_size = 52 + with_cells.len();
         let header = zen_header(&with_cells, 0, header_size);
         let parsed = parse_zen_package_header(&header).unwrap();
-        assert_eq!(parsed.package_name, "/Game/Athena/Items/Cosmetics/CID_777_Hero");
+        assert_eq!(
+            parsed.package_name,
+            "/Game/Athena/Items/Cosmetics/CID_777_Hero"
+        );
     }
 
     #[test]
