@@ -34,6 +34,13 @@ std::mutex g_admin_mtx;
 // Player account ID -> steady-clock expiry (ms) for an explicit admin session.
 std::unordered_map<std::string, long long> g_whitelisted_admins;
 
+struct PendingRespawn {
+    ProjectR::UE::FVector Location{};
+    long long ExpiresAtMs = 0;
+};
+// One-shot, short-lived server approvals for respawn teleports.
+std::unordered_map<std::string, PendingRespawn> g_approved_respawns;
+
 std::string LowerCopy(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -71,6 +78,21 @@ bool IsAdminWhitelistedLocked(const std::string& player_id) {
         return false;
     }
     return true;
+}
+
+bool ConsumeApprovedRespawnLocked(const std::string& player_id, const ProjectR::UE::FVector& next_pos) {
+    auto it = g_approved_respawns.find(player_id);
+    if (it == g_approved_respawns.end()) return false;
+    if (it->second.ExpiresAtMs <= SteadyNowMs()) {
+        g_approved_respawns.erase(it);
+        return false;
+    }
+    const double dx = next_pos.X - it->second.Location.X;
+    const double dy = next_pos.Y - it->second.Location.Y;
+    const double dz = next_pos.Z - it->second.Location.Z;
+    const bool matches = std::sqrt(dx * dx + dy * dy + dz * dz) <= 100.0;
+    if (matches) g_approved_respawns.erase(it);
+    return matches;
 }
 
 // Keep in sync with projectr_anticheat.toml.
@@ -629,7 +651,16 @@ bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
         g_violations.fetch_add(1);
         return false;
     }
-    if (dist > 20000.0) return true; // server-authoritative respawn / teleport step
+    // A single-step teleport beyond 20,000 units is never normal movement.
+    // Only an explicit, one-shot server respawn approval can authorize it.
+    if (dist > 20000.0) {
+        {
+            std::lock_guard<std::mutex> lock(g_admin_mtx);
+            if (ConsumeApprovedRespawnLocked(player_id, next_pos)) return true;
+        }
+        g_violations.fetch_add(1);
+        return false;
+    }
     double limit = kMaxValidSpeedUnitsPerSec;
     const ClientPlatform platform = ClientPlatformOf(player_id);
     if (IsTranslationPlatform(platform)) {
@@ -639,10 +670,22 @@ bool ServerShield::ValidatePlayerMovement(const std::string& player_id,
     }
     const double speed = dist / delta_seconds;
     if (!std::isfinite(speed) || speed > limit) {
+        {
+            std::lock_guard<std::mutex> lock(g_admin_mtx);
+            if (ConsumeApprovedRespawnLocked(player_id, next_pos)) return true;
+        }
         g_violations.fetch_add(1);
         return false;
     }
     return true;
+}
+
+void ServerShield::ApproveRespawn(const std::string& player_id, const ProjectR::UE::FVector& location) {
+    if (player_id.empty()) return;
+    if (!std::isfinite(location.X) || !std::isfinite(location.Y) || !std::isfinite(location.Z)) return;
+    if (std::abs(location.X) > 400000.0 || std::abs(location.Y) > 400000.0 || std::abs(location.Z) > 200000.0) return;
+    std::lock_guard<std::mutex> lock(g_admin_mtx);
+    g_approved_respawns[player_id] = PendingRespawn{location, SteadyNowMs() + 5000};
 }
 
 bool ServerShield::ValidateFireRate(const std::string& player_id,
@@ -883,6 +926,7 @@ void ServerShield::ResetForTests() {
     {
         std::lock_guard<std::mutex> lock(g_admin_mtx);
         g_whitelisted_admins.clear();
+        g_approved_respawns.clear();
     }
     g_violations.store(0);
 }

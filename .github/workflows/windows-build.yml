@@ -123,18 +123,26 @@ jobs:
             Write-Host "::error::msvc-build.log was not created; the MSVC build failed before MSBuild wrote a log."
           }
 
+      - name: Run C++ anticheat host tests (MSVC)
+        run: |
+          New-Item -ItemType Directory -Force -Path cpp-tests | Out-Null
+          cl /nologo /std:c++20 /EHsc /W4 /WX /DPROJECTR_SYNTAX_CHECK /Iproject-r-gameserver project-r-gameserver\tests\anticheat_test.cpp project-r-gameserver\anticheat.cpp /Fe:cpp-tests\anticheat_test.exe /Fo:cpp-tests\
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\cpp-tests\anticheat_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check ProjectR_GS.dll exports
         run: |
           $dll = "project-r-gameserver\x64\Release\ProjectR_GS.dll"
           if (-not (Test-Path $dll)) { Write-Error "Missing $dll"; exit 1 }
           $exports = @(& dumpbin /exports $dll | Select-String -Pattern 'ProjectR_GS_')
           Write-Host "ProjectR_GS_* exports found: $($exports.Count)"
-          if ($exports.Count -ne 28) {
-            Write-Host "::error::Expected 28 ProjectR_GS_* exports, found $($exports.Count)."
-            Write-Error "Expected 28 ProjectR_GS_* exports, found $($exports.Count)."
+          if ($exports.Count -ne 47) {
+            Write-Host "::error::Expected 47 ProjectR_GS_* exports, found $($exports.Count)."
+            Write-Error "Expected 47 ProjectR_GS_* exports, found $($exports.Count)."
             exit 1
           }
-          "ProjectR_GS.dll exports: $($exports.Count) (expected 28)." >> $env:GITHUB_STEP_SUMMARY
+          "ProjectR_GS.dll exports: $($exports.Count) (expected 47)." >> $env:GITHUB_STEP_SUMMARY
 
       - name: Run E2E test (offline)
         id: e2e_offline

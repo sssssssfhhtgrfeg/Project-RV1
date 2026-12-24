@@ -108,6 +108,12 @@ jobs:
             project-r-gameserver/tests/safety_hooks_test.cpp \
             -o /tmp/safety_hooks_test
           /tmp/safety_hooks_test
+          g++ -std=c++20 -Wall -Wextra -Werror \
+            -DPROJECTR_SYNTAX_CHECK -Iproject-r-gameserver/tests/windows_stub -Iproject-r-gameserver \
+            project-r-gameserver/tests/anticheat_test.cpp \
+            project-r-gameserver/anticheat.cpp \
+            -o /tmp/anticheat_test
+          /tmp/anticheat_test
 
       - name: Check shell scripts and Python patch tools
         run: |
@@ -208,9 +214,9 @@ jobs:
                  in_table {exit}' | \
             grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u || true)
           COUNT=$(printf '%s\n' "$EXPORTS" | grep -c . || true)
-          echo "ProjectR_GS_* exports: $COUNT (expected 28)"
-          if [ "$COUNT" -ne 28 ]; then
-            echo "::error::Expected 28 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
+          echo "ProjectR_GS_* exports: $COUNT (expected 47)"
+          if [ "$COUNT" -ne 47 ]; then
+            echo "::error::Expected 47 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"
             exit 1
           fi
-          echo "Windows cross-compile OK: DLL + E2E exe linked, 28 exports."
+          echo "Windows cross-compile OK: DLL + E2E exe linked, 47 exports."

@@ -97,6 +97,14 @@ public:
             it->second.server_magazine_ammo = std::max(0, ammo);
         }
     }
+    void SetPlayerPosition(const std::string& id, const Vec3& pos, uint64_t tick) {
+        std::scoped_lock lock(mutex_);
+        if (auto it = players_.find(id); it != players_.end()) {
+            it->second.last_valid_pos = pos;
+            it->second.has_initial_pos = true;
+            it->second.last_move_tick = tick;
+        }
+    }
     void TickDecay(double dt) {
         if (dt <= 0.0) return;
         std::scoped_lock lock(mutex_);

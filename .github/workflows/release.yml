@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to create or publish (for example v1.1.0). Leave empty for v<version>.<run>."
+        description: "Release tag to create or publish (for example v1.2.0). Leave empty for v<version>.<run>."
         required: false
         default: ""
 

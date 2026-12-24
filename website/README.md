@@ -8,7 +8,7 @@ Static public landing site for Project R. It has no backend, no accounts, and no
 
 ## Files
 
-- `public/index.html` — single landing page (hero, v1.1 launch-readiness features, shop/Mega-Shop, features, platform tutorials for Windows PC/handheld, Linux/Steam Deck, macOS, VM, Xbox, PS4/PS5, iOS, Android/Chromebook, friends guide, in-game guide, commands, hardware, setup, limits).
+- `public/index.html` — single landing page (hero, v1.2 launch-readiness features, shop/Mega-Shop, features, platform tutorials for Windows PC/handheld, Linux/Steam Deck, macOS, VM, Xbox, PS4/PS5, iOS, Android/Chromebook, friends guide, in-game guide, commands, hardware, setup, limits).
 - `public/styles.css` — purple/indigo/violet theme with soft radial glows, matching the local portal accent.
 - `public/app.js` — command explorer (28 slash commands, category tabs, copy buttons), seasonal theme switch, locker studio, mobile menu, and deep-link opening for platform guides.
 - `public/favicon.svg` — site icon.
