@@ -42,6 +42,7 @@ add_library(ProjectR_GS SHARED
     mcp_loadout_applier.h
     src/gameplay/ModernMechanics.h
     src/rpc/ProcessEventRpcBindings.h
+    src/eras/era_versions.hpp
 )
 
 target_include_directories(ProjectR_GS PRIVATE

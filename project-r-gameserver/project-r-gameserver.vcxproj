@@ -115,6 +115,7 @@
     <ClInclude Include="src\stw\StwCampaignManager.h" />
     <ClInclude Include="src\gameplay\ModernMechanics.h" />
     <ClInclude Include="src\rpc\ProcessEventRpcBindings.h" />
+    <ClInclude Include="src\eras\era_versions.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />

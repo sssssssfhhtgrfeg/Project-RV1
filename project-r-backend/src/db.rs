@@ -26,12 +26,15 @@ const COMPETITIVE_SCHEMA_SQL: &str =
     include_str!("../migrations/20261227_competitive_systems.sql");
 const COMMUNITY_FINALE_SCHEMA_SQL: &str =
     include_str!("../migrations/20261228_community_finale.sql");
+const SPRITES_AND_LAUNCH_SCHEMA_SQL: &str =
+    include_str!("../migrations/20261229_sprites_and_launch.sql");
 const MIGRATIONS: &[(i64, &str, &str)] = &[
     (1, "sqlite_wal_base", SCHEMA_SQL),
     (2, "crew_subscriptions", CREW_SCHEMA_SQL),
     (3, "game_replays", REPLAYS_SCHEMA_SQL),
     (4, "competitive_systems", COMPETITIVE_SCHEMA_SQL),
     (5, "community_finale", COMMUNITY_FINALE_SCHEMA_SQL),
+    (6, "sprites_and_launch", SPRITES_AND_LAUNCH_SCHEMA_SQL),
 ];
 
 const LEGACY_VAULT_MARKER: &str = "migration:legacy_vault_redb_imported";
@@ -298,10 +301,16 @@ impl VaultStore {
     }
 
     pub fn open(config: &ProjectRConfig) -> Result<Arc<Self>, String> {
-        let db_dir = Path::new(&config.storage.database_dir);
-        fs::create_dir_all(db_dir)
+        // Offline and online multiplayer own separate SQLite databases, so a
+        // profile/shop-history row can never bleed across the mode boundary.
+        let mode = config.storage.effective_mode(&config.project);
+        let db_path = config.storage.database_path(mode);
+        let db_dir = db_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        fs::create_dir_all(&db_dir)
             .map_err(|e| format!("Failed to create {}: {e}", db_dir.display()))?;
-        let db_path = db_dir.join("projectr.db");
         // Seamless upgrade from the older SQLite filename. WAL/SHM siblings
         // are renamed with the main file so committed rows are preserved.
         let legacy_sqlite = db_dir.join("project_r.sqlite");

@@ -1,0 +1,671 @@
+{
+  "version": 1,
+  "sprites": [
+    {
+      "id": "WID_Sprite_Held_Water",
+      "name": "Water Sprite",
+      "era": "C6",
+      "type": "active",
+      "rarity": "rare",
+      "variants": [
+        "Base"
+      ]
+    },
+    {
+      "id": "WID_Sprite_Held_Air",
+      "name": "Air Sprite",
+      "era": "C6",
+      "type": "active",
+      "rarity": "rare",
+      "variants": [
+        "Base"
+      ]
+    },
+    {
+      "id": "Athena_Sprite_Earth",
+      "name": "Earth Sprite",
+      "era": "C6",
+      "type": "shrine",
+      "rarity": "rare",
+      "variants": [
+        "Base"
+      ]
+    },
+    {
+      "id": "WID_Sprite_Held_ZeroPoint",
+      "name": "Dash Sprite",
+      "era": "C6",
+      "type": "active",
+      "rarity": "epic",
+      "variants": [
+        "Base"
+      ]
+    },
+    {
+      "id": "WID_Sprite_Held_WhisperRemedySweet",
+      "name": "Superman Sprite",
+      "era": "C6",
+      "type": "active",
+      "rarity": "mythic",
+      "variants": [
+        "Base"
+      ]
+    },
+    {
+      "id": "ESD_EarthSprite",
+      "name": "Earth Companion Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "rare",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Spitfire",
+      "name": "Fire Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "rare",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Water",
+      "name": "Water Companion Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "rare",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_FishySprite",
+      "name": "Fishy Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "rare",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_AirSprite",
+      "name": "Air Companion Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "rare",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_DuckSprite",
+      "name": "Duck Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_GhostSprite",
+      "name": "Ghost Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_DemonSprite",
+      "name": "Demon Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_KingSprite",
+      "name": "King Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_SoccerSprite",
+      "name": "Striker Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_DrifterSprite",
+      "name": "Aura Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_SleepySprite",
+      "name": "Dream Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "legendary",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_PunkSprite",
+      "name": "Punk Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "legendary",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_SevenSprite",
+      "name": "Seven Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "legendary",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_PeelySprite",
+      "name": "Peeky Peely Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "legendary",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_ZeroPoint",
+      "name": "Zero Point Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "mythic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_JohnWick",
+      "name": "John Wick Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "mythic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Ironmouse",
+      "name": "Ironmouse Sprite",
+      "era": "C7",
+      "type": "companion",
+      "rarity": "mythic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Overshield",
+      "name": "Overshield Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_StormScout",
+      "name": "Storm Scout Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Onigiri",
+      "name": "Onigiri Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "rare",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_XRay",
+      "name": "X-Ray Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "legendary",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_MegaMan",
+      "name": "Mega Man Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "mythic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Sonic",
+      "name": "Sonic Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "mythic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Tails",
+      "name": "Tails Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "epic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Shadow",
+      "name": "Shadow Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "mythic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_Klombo",
+      "name": "Klombo Sprite",
+      "era": "C7S4",
+      "type": "companion",
+      "rarity": "legendary",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    },
+    {
+      "id": "ESD_MiniMiku",
+      "name": "Mini Miku Sprite",
+      "era": "C7S5",
+      "type": "companion",
+      "rarity": "mythic",
+      "variants": [
+        "Base",
+        "Gold",
+        "Gummy",
+        "Galaxy",
+        "Holofoil",
+        "Cube",
+        "Quack",
+        "Gem",
+        "Fortune",
+        "Cursed",
+        "Cheat Master",
+        "Infinite",
+        "Out of Time"
+      ]
+    }
+  ]
+}

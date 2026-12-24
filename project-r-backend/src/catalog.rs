@@ -8,6 +8,8 @@ use project_r_shared::{
 use serde_json::json;
 use std::collections::BTreeMap;
 
+#[allow(dead_code)]
+pub mod ingest;
 pub mod packs;
 
 pub struct CatalogEntrySeed {
