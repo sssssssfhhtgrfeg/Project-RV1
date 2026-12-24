@@ -1054,7 +1054,7 @@ impl eframe::App for ProjectRLauncherApp {
 
             LauncherTab::Account => {
                 ui.heading("Account Login & Registration");
-                ui.label("Local accounts are stored by the Rust backend (redb). Logged-in sessions inherit PROJECTR_ACCOUNT_ID.");
+                ui.label("Local accounts are stored by the Rust backend (SQLite WAL). Logged-in sessions pass this account as -AUTH_LOGIN.");
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Backend URL:");
@@ -1152,7 +1152,7 @@ impl eframe::App for ProjectRLauncherApp {
                 });
                 ui.add_space(8.0);
                 ui.label(match &self.logged_in_account {
-                    Some(acc) => format!("Active account: {acc} (PROJECTR_ACCOUNT_ID is set for launched sessions)"),
+                    Some(acc) => format!("Active account: {acc} (launched sessions use -AUTH_LOGIN={acc})"),
                     None => "No account logged in. Offline sessions use ProjectR_OfflineUser.".to_string(),
                 });
                 ui.label(&self.account_status);

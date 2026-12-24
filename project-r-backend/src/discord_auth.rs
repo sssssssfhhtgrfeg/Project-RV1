@@ -775,9 +775,10 @@ pub async fn admin_set_display_name(
         Ok(vault) => {
             let _ = state
                 .xmpp_tx
-                .send(crate::xmpp::build_profile_refresh_stanza(
+                .send(crate::xmpp::build_profile_refresh_stanza_named(
                     &account_id,
                     "DisplayName_Updated",
+                    Some(&vault.display_name),
                 ));
             (
                 StatusCode::OK,

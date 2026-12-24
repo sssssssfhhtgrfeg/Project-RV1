@@ -313,6 +313,11 @@ fn oauth_requested_account(headers: &HeaderMap, body: &[u8]) -> Result<Option<St
     else {
         return Ok(None);
     };
+    // Legacy default launcher login: keep it on the documented single-player
+    // offline account. Logged-in launcher sessions pass their account ID.
+    if raw.eq_ignore_ascii_case("ProjectRUser@projectr.local") {
+        return Ok(None);
+    }
     if let Ok(id) = accounts::validate_account_id(&raw) {
         return Ok(Some(id));
     }
@@ -1536,9 +1541,12 @@ fn apply_equip_to_vault(
 }
 
 fn send_profile_refresh(state: &AppState, account_id: &str, reason: &str) {
-    let _ = state
-        .xmpp_tx
-        .send(xmpp::build_profile_refresh_stanza(account_id, reason));
+    let display_name = social::display_name_for(state, account_id);
+    let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza_named(
+        account_id,
+        reason,
+        Some(&display_name),
+    ));
 }
 
 /// Push a profile refresh to every known account (or the offline default).
@@ -4494,6 +4502,14 @@ mod tests {
     fn oauth_login_names_map_to_distinct_accounts() {
         let no_headers = HeaderMap::new();
         assert_eq!(oauth_requested_account(&no_headers, b"{}").unwrap(), None);
+        assert_eq!(
+            oauth_requested_account(
+                &no_headers,
+                br#"{"username":"ProjectRUser@projectr.local"}"#
+            )
+            .unwrap(),
+            None
+        );
         assert_eq!(
             oauth_requested_account(&no_headers, br#"{"username":"PlayerOne"}"#)
                 .unwrap()

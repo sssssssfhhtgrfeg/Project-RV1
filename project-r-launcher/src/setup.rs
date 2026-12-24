@@ -462,6 +462,23 @@ pub fn build_launch_args(
     ]
 }
 
+/// Use the logged-in launcher account for the client's OAuth login. The
+/// account ID is safe when it passes the same 3-48 character rule as the
+/// backend; missing or invalid values keep the default offline login.
+pub fn apply_logged_in_account(args: &mut [String], account_id: Option<&str>) {
+    let Some(account) = account_id.map(str::trim).filter(|value| {
+        (3..=48).contains(&value.len())
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    }) else {
+        return;
+    };
+    if let Some(login) = args.iter_mut().find(|arg| arg.starts_with("-AUTH_LOGIN=")) {
+        *login = format!("-AUTH_LOGIN={account}");
+    }
+}
+
 pub fn launch_offline_session(
     build_folder: &Path,
     build_version: &str,
@@ -580,12 +597,14 @@ pub fn launch_offline_session(
         ));
     };
 
-    let launch_args = build_launch_args(
+    let mut launch_args = build_launch_args(
         build_version,
         playlist,
         bot_count,
         cfg.network.net_tick_rate,
     );
+    let logged_in = std::env::var("PROJECTR_ACCOUNT_ID").ok();
+    apply_logged_in_account(&mut launch_args, logged_in.as_deref());
 
     let hook_dll = exe_dir.join(&cfg.launcher.hook_dll);
     let gs_dll = exe_dir.join(&cfg.launcher.gameserver_dll);
@@ -750,6 +769,30 @@ mod launch_arg_tests {
         assert!(args.iter().any(|a| a == "-projectr-bots=99"));
         assert!(args.iter().any(|a| a == "-projectr-tickrate=60"));
         assert!(!args.iter().any(|a| a == "-nossl" || a == "-NOSSLPINNING"));
+    }
+
+    #[test]
+    fn logged_in_account_overrides_the_default_login() {
+        let mut args = build_launch_args("44.10", PlaylistOption::BattleRoyale, 99, 60);
+        apply_logged_in_account(&mut args, Some("  Player_Two  "));
+        assert!(args.iter().any(|a| a == "-AUTH_LOGIN=Player_Two"));
+        assert_eq!(
+            args.iter()
+                .filter(|a| a.starts_with("-AUTH_LOGIN="))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalid_logged_in_account_keeps_the_default_login() {
+        for bad in [None, Some(""), Some("ab"), Some("bad id"), Some("a@b")] {
+            let mut args = build_launch_args("44.10", PlaylistOption::BattleRoyale, 99, 60);
+            apply_logged_in_account(&mut args, bad);
+            assert!(args
+                .iter()
+                .any(|a| a == "-AUTH_LOGIN=ProjectRUser@projectr.local"));
+        }
     }
 }
 

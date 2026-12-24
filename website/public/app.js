@@ -20,9 +20,16 @@ const COMMANDS = [
   { name: 'stw', group: 'Shop', desc: 'List playable Save the World missions from Stonewood to Twine Peaks.', usage: '/stw' },
   { name: 'shield', group: 'Diagnostics', desc: 'Check anti-cheat status, loopback isolation, and port bindings.', usage: '/shield' },
   { name: 'ping', group: 'Diagnostics', desc: 'Check bot gateway, vault speed, and backend reachability.', usage: '/ping' },
+  { name: 'link', group: 'Account', desc: 'Link your Discord account to a Project R account (creates one if omitted).', usage: '/link account_id:PlayerOne' },
+  { name: 'profile', group: 'Account', desc: 'Show your linked account display name, role, V-Bucks, and claimed packs.', usage: '/profile' },
+  { name: 'pack', group: 'Account', desc: 'Grant a Special Pack to your linked account with GiftBox delivery.', usage: '/pack pack_id:first_time_join' },
+  { name: 'devname', group: 'Account', desc: 'Set your linked account display name. Brackets and [EPIC] need a dev role or bot owner.', usage: '/devname name:[EPIC] carmiela' },
+  { name: 'offline', group: 'Account', desc: 'Switch this account to Offline Unlock-All mode (no HMAC rewards).', usage: '/offline' },
+  { name: 'online', group: 'Account', desc: 'Switch this account to Online Progression mode with signed match rewards.', usage: '/online' },
+  { name: 'multiplayer', group: 'Launcher', desc: 'Show the separate Multiplayer edition details or queue a multiplayer session.', usage: '/multiplayer action:status' },
 ];
 
-const GROUPS = ['All', 'Start', 'Locker', 'Launcher', 'Shop', 'Diagnostics'];
+const GROUPS = ['All', 'Start', 'Locker', 'Launcher', 'Shop', 'Account', 'Diagnostics'];
 
 function escapeHtml(value) {
   return String(value)

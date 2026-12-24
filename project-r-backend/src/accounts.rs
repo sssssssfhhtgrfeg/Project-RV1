@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 
+use crate::discord_auth::validate_display_name;
 use crate::registry::KvTable;
 use crate::{api_error, AppState};
 
@@ -198,6 +199,25 @@ async fn account_response(
         .into_response()
 }
 
+/// Validate the display name for a new local account. The same rule as the
+/// Discord/admin path applies: regular players get 3-32 safe ASCII characters
+/// and cannot use brackets or `[EPIC]` tags (HTTP 403).
+fn registration_display_name(
+    account_id: &str,
+    raw_display: &str,
+) -> Result<String, (StatusCode, String)> {
+    let raw = raw_display.trim();
+    let candidate = if raw.is_empty() { account_id } else { raw };
+    validate_display_name(candidate, false).map_err(|msg| {
+        let status = if candidate.contains('[') || candidate.contains(']') {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        (status, msg)
+    })
+}
+
 /// `POST /api/projectr/accounts/register` — `{accountId, displayName?, password}`.
 pub async fn post_register(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let payload = parse_body(&body);
@@ -209,11 +229,10 @@ pub async fn post_register(State(state): State<Arc<AppState>>, body: Bytes) -> R
     if let Err(msg) = validate_password(password) {
         return api_error(StatusCode::BAD_REQUEST, msg).into_response();
     }
-    let raw_display = field(&payload, &["displayName", "display_name"]).trim();
-    let display_name = if raw_display.is_empty() {
-        account_id.clone()
-    } else {
-        raw_display.chars().take(48).collect::<String>()
+    let raw_display = field(&payload, &["displayName", "display_name"]);
+    let display_name = match registration_display_name(&account_id, raw_display) {
+        Ok(name) => name,
+        Err((status, msg)) => return api_error(status, msg).into_response(),
     };
     match load_account(&state, &account_id) {
         Ok(Some(_)) => {
@@ -544,6 +563,27 @@ mod tests {
         assert!(validate_account_id("ab").is_err());
         assert!(validate_account_id("bad id").is_err());
         assert!(validate_account_id("bad/id").is_err());
+    }
+
+    #[test]
+    fn registration_display_name_enforces_safe_rules() {
+        assert_eq!(
+            registration_display_name("acct_1", "  Player   One  ").unwrap(),
+            "Player One"
+        );
+        assert_eq!(
+            registration_display_name("acct_1", "   ").unwrap(),
+            "acct_1"
+        );
+        for blocked in ["[EPIC] carmiela", "Player[Dev]", "name]"] {
+            let (status, msg) = registration_display_name("acct_1", blocked).unwrap_err();
+            assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}: {msg}");
+            assert!(msg.contains("reserved"));
+        }
+        for invalid in ["ab", "bad name!", "Player\u{00e9}", "a".repeat(33).as_str()] {
+            let (status, _) = registration_display_name("acct_1", invalid).unwrap_err();
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+        }
     }
 
     #[test]

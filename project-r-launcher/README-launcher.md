@@ -26,13 +26,14 @@ It checks the direct children of each root (one level). A folder is a build when
 
 `Play Offline Session` starts the backend (`ProjectR-Backend`), the Discord bot (`ProjectR-Bot`), and the client executable. Client launch arguments include:
 
+- `-AUTH_LOGIN=<account ID>` when an account is logged in (otherwise the default offline login)
 - `-saveddirsuffix=ProjectR` (isolated save profile)
 - `-projectr-playlist=<playlist>`, `-projectr-bots=<n>`, `-projectr-tickrate=<hz>`, `-projectr-version=<version>`
 - `-AUTH_TYPE=epic`, `-epicportal`, `-skippatchcheck`, `-nossl`, `-NOSSLPINNING`
 
 On Windows the launcher injects `ProjectR_Hook.dll` and, when enabled, `ProjectR_GS.dll` into the client process. The status bar reports each DLL as injected, missing, or failed. On other operating systems the injection step is skipped and the status says so.
 
-If an account is logged in, `PROJECTR_ACCOUNT_ID` is set for the launched session.
+If an account is logged in, the launcher passes its account ID as `-AUTH_LOGIN=<account ID>` so the backend maps that client to the matching account and vault. `PROJECTR_ACCOUNT_ID` is also set for compatibility. Without a login, the default offline login is used.
 
 ## Account API contract
 
