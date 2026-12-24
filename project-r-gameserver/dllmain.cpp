@@ -2,13 +2,19 @@
 
 #include "anticheat.h"
 #include "auto_update_manifest.h"
+#include "bots.h"
 #include "crash_handler.h"
 #include "e2e_test.h"
 #include "events.h"
+#include "fncs.h"
+#include "gamemodes.h"
 #include "hardware_scaler.h"
+#include "replays.h"
 #include "version_pack.h"
 #include "src/rpc/ProcessEventRpcBindings.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -48,6 +54,8 @@ void ConfigureFromEnvironment() {
     if (length > 0 && length < static_cast<DWORD>(sizeof(shield_secret))) {
         ProjectR::Server::ServerShield::Instance().SetTokenSecret(shield_secret);
     }
+    // Server-side replay recording can be disabled with PROJECTR_RECORD_REPLAYS=0.
+    ProjectR::Server::ReplayRecorder::Instance().ReloadConfiguration();
     // Hardware-adaptive profile: PROJECTR_PERF_PROFILE / TICK_RATE / CULL_DISTANCE / AI_HZ.
     ProjectR::Server::HardwareScaler::Instance().ConfigureFromEnvironment();
     // Auto-updated manifest: data/auto_update_manifest.json or ProjectR_Data mirror.
@@ -75,6 +83,59 @@ __declspec(dllexport) bool ProjectR_GS_Init(uint16_t udp_port, uint32_t tick_rat
 
 __declspec(dllexport) void ProjectR_GS_Shutdown() {
     ProjectR::Server::GameModeManager::Instance().Stop();
+    ProjectR::Server::ReplayRecorder::Instance().OnServerShutdown();
+}
+
+namespace {
+
+bool IsLateGamePlaylistName(const std::string& playlist_id) {
+    std::string lower = playlist_id;
+    for (char& c : lower) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return lower.find("lategame") != std::string::npos ||
+           lower.find("late_game") != std::string::npos ||
+           lower.find("bluecheese") != std::string::npos ||
+           lower.find("late game") != std::string::npos;
+}
+
+} // namespace
+
+__declspec(dllexport) bool ProjectR_GS_PrepareReplayRecording() {
+    auto& recorder = ProjectR::Server::ReplayRecorder::Instance();
+    recorder.ReloadConfiguration();
+    recorder.ResolveReflection();
+    return recorder.RecordingEnabled();
+}
+
+__declspec(dllexport) bool ProjectR_GS_StartReplayRecording() {
+    using namespace ProjectR::Server;
+    auto& manager = GameModeManager::Instance();
+    auto& recorder = ReplayRecorder::Instance();
+    recorder.ReloadConfiguration();
+    recorder.ResolveReflection();
+    const std::string playlist = manager.CurrentPlaylist();
+    const std::string build_version = manager.CurrentBuildVersion();
+    const PlaylistRules rules = manager.CurrentRules();
+    const MatchRuntime runtime = manager.Runtime();
+    const auto bots = BotManager::Instance().Snapshot();
+    const int bot_count = static_cast<int>(bots.size());
+    const int max_players = rules.MaxPlayers > 0 ? rules.MaxPlayers : 100;
+    const bool late_game = IsLateGamePlaylistName(playlist);
+    int player_count = std::clamp(runtime.HumanPlayersAtStart + bot_count, 0, max_players);
+    if (late_game) player_count = std::max(player_count, max_players);
+    return recorder.OnMatchStarted(playlist, build_version, player_count, bot_count,
+                                   runtime.StormPhase, late_game);
+}
+
+__declspec(dllexport) bool ProjectR_GS_StopReplayRecording() {
+    return ProjectR::Server::ReplayRecorder::Instance().StopRecording("host_stop");
+}
+
+__declspec(dllexport) const char* ProjectR_GS_ReplayStatusJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::ReplayRecorder::Instance().StatusJson();
+    return cached.c_str();
 }
 
 __declspec(dllexport) uint32_t ProjectR_GS_GetTickRate() {
@@ -141,6 +202,16 @@ __declspec(dllexport) int ProjectR_GS_ProbeReflection() {
     auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
     if (!resolver.Rescan()) return 0;
     return resolver.IsInitialized() ? 1 : 0;
+}
+
+__declspec(dllexport) bool ProjectR_GS_ApplyCompetitiveRules() {
+    return ProjectR::Server::GameModeManager::Instance().ApplyCompetitiveReflectionNow();
+}
+
+__declspec(dllexport) const char* ProjectR_GS_CompetitiveReflectionJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::CompetitiveReflection::Instance().StatusJson();
+    return cached.c_str();
 }
 
 // SEH memory-guard self check: bad pointers must be rejected, and stack reads/

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ProjectR::Server {
@@ -47,6 +48,10 @@ enum class NetMessageType : uint8_t {
     Fire = 16,
     Respawn = 17,
     Reboot = 18,
+    BotRoster = 19,
+    BotCosmeticUpdate = 20,
+    BotLoadoutUpdate = 21,
+    ReplayMarker = 22,
 };
 
 // UE control channel message types used by UWorld::NotifyControlMessage.
@@ -144,7 +149,23 @@ public:
     const NetPlayer* FindPlayer(uint32_t player_id) const;
     const NetPlayer* FindPlayerByAccount(const std::string& account_id) const;
 
+    // ----- Bot cosmetic/loadout replication (100-player / 99-bot) -----
+    // Compact JSON roster with every bot's full cosmetic loadout and current
+    // weapon; sent to late joiners and broadcast when bots respawn/reset.
+    std::string BuildBotRosterJson() const;
+    void SendBotRoster(const NetPlayer& player);
+    // Diffs BotManager snapshots and broadcasts BotCosmeticUpdate /
+    // BotLoadoutUpdate for every changed bot to all connected clients.
+    void BroadcastBotReplication(double delta_seconds = 0.0);
+
     // ----- NetDriver hooks -----
+    struct BotReplicationRecord {
+        uint64_t CosmeticRevision = 0;
+        uint64_t LoadoutRevision = 0;
+        uint64_t Seed = 0;
+        std::string Weapon;
+    };
+
     void InstallReflectionHooks();
     void HookNetDriverTickFlush(ProjectR::UE::UObject* net_driver, double delta_seconds);
     void HookServerAcknowledgePossession(ProjectR::UE::UObject* player_controller, ProjectR::UE::UObject* pawn);
@@ -186,6 +207,13 @@ private:
     ProjectR::UE::UObject* NetDriver_ = nullptr;
     double HookAccumulator_ = 0.0;
     uint64_t HookTicks_ = 0;
+
+    // Bot replication diff cache and elimination dedup, guarded by Mutex_.
+    std::unordered_map<uint32_t, BotReplicationRecord> bot_replication_cache_;
+    bool bot_roster_seeded_ = false;
+    std::string last_elimination_key_;
+    double last_elimination_time_ = -1000.0;
+    bool victory_notified_ = false;
 };
 
 } // namespace ProjectR::Server

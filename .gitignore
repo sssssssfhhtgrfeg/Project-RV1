@@ -94,6 +94,7 @@ Release/
 # Local runtime state, vaults, OAuth state & downloaded cosmetic caches
 cache/
 ProjectR_Data/
+__pycache__/
 *.redb
 data/auto_update_manifest.json
 data/auto_update_index.sqlite*

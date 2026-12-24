@@ -60,6 +60,11 @@ pub fn is_redirect_host(host: &str) -> bool {
     if lower.contains("easyanticheat") {
         return true;
     }
+    if lower.contains("replay")
+        && (lower.contains("fortnite") || lower.contains("epicgames") || lower.contains("akamai"))
+    {
+        return true;
+    }
     const DOMAINS: [&str; 6] = [
         "ol.epicgames.com",
         "epicgames.dev",
@@ -141,6 +146,13 @@ pub fn rewrite_epic_url(url: &str) -> Option<String> {
     rewrite_epic_url_with_ports(url, backend_http_port(), backend_xmpp_port())
 }
 
+/// Rewrite any backend URL: replay streamer endpoints go to the configured
+/// local replay base when recording is enabled, and other Epic hosts use the
+/// regular local backend redirect.
+pub fn rewrite_backend_url(url: &str) -> Option<String> {
+    crate::hooks_replays::rewrite_for_hook(url).or_else(|| rewrite_epic_url(url))
+}
+
 /// Port used for a WinHTTP server name after redirect.
 pub fn backend_port_for_host(host: &str, http_port: u16, xmpp_port: u16) -> u16 {
     let lower = host.to_ascii_lowercase();
@@ -159,7 +171,9 @@ pub fn backend_port_for_host(host: &str, http_port: u16, xmpp_port: u16) -> u16 
 
 #[cfg(windows)]
 pub mod win {
-    use super::{backend_http_port, backend_port_for_host, backend_xmpp_port, rewrite_epic_url};
+    use super::{
+        backend_http_port, backend_port_for_host, backend_xmpp_port, rewrite_backend_url,
+    };
     use retour::GenericDetour;
     use std::collections::VecDeque;
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -307,7 +321,7 @@ pub mod win {
             }
             CURLOPT_URL if !param.is_null() => {
                 let raw = CStr::from_ptr(param as *const c_char).to_string_lossy();
-                if let Some(rewritten) = rewrite_epic_url(&raw) {
+                if let Some(rewritten) = rewrite_backend_url(&raw) {
                     let ptr = stash_cstring(rewritten);
                     return detour.call(curl, option, ptr as *const c_void);
                 }
@@ -338,12 +352,20 @@ pub mod win {
         };
         let host = wide_to_string(server_name).to_ascii_lowercase();
         if super::is_redirect_host(&host) {
-            let port = backend_port_for_host(&host, backend_http_port(), backend_xmpp_port());
-            let loopback: Vec<u16> = "127.0.0.1"
+            let mut target_host = "127.0.0.1".to_string();
+            let mut port = backend_port_for_host(&host, backend_http_port(), backend_xmpp_port());
+            if host.contains("replay") && crate::hooks_replays::recording_enabled() {
+                let (replay_host, replay_port) = crate::hooks_replays::base_connection_target();
+                if !replay_host.is_empty() {
+                    target_host = replay_host;
+                    port = replay_port;
+                }
+            }
+            let wide_target: Vec<u16> = target_host
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();
-            let conn = detour.call(hsession, PCWSTR(loopback.as_ptr()), port, reserved);
+            let conn = detour.call(hsession, PCWSTR(wide_target.as_ptr()), port, reserved);
             track_redirected_conn(conn);
             return conn;
         }
@@ -361,10 +383,11 @@ pub mod win {
     ) -> *mut c_void {
         if let Some(detour) = WINHTTP_REQ_HOOK.get() {
             let obj = wide_to_string(object_name);
-            // Some callers pass an absolute URL in the object name. Rewrite
-            // it to a path when it points at an Epic host.
+            // Some callers pass an absolute URL in the object name. Replay
+            // streamer URLs go to the configured local replay base; other
+            // Epic hosts use the normal local redirect.
             if obj.starts_with("http://") || obj.starts_with("https://") {
-                if let Some(rewritten) = rewrite_epic_url(&obj) {
+                if let Some(rewritten) = rewrite_backend_url(&obj) {
                     if let Some(path) = rewritten
                         .split_once("://")
                         .and_then(|(_, r)| r.split_once('/'))
@@ -372,11 +395,7 @@ pub mod win {
                     {
                         let wide: Vec<u16> =
                             path.encode_utf16().chain(std::iter::once(0)).collect();
-                        let cleaned_flags = if is_redirected_conn(hconnect) {
-                            flags & !WINHTTP_FLAG_SECURE
-                        } else {
-                            flags & !WINHTTP_FLAG_SECURE
-                        };
+                        let cleaned_flags = flags & !WINHTTP_FLAG_SECURE;
                         return detour.call(
                             hconnect,
                             verb,
@@ -385,6 +404,31 @@ pub mod win {
                             referrer,
                             accept_types,
                             cleaned_flags,
+                        );
+                    }
+                }
+            }
+            // Relative streamer paths such as `/replay/...` or
+            // `/fortnite/api/game/v2/replays/...` are mapped onto the local
+            // replay endpoint path while keeping the redirected connection.
+            if obj.starts_with('/') {
+                if let Some(rewritten) = crate::hooks_replays::rewrite_for_hook(&obj) {
+                    if let Some(path) = rewritten
+                        .split_once("://")
+                        .and_then(|(_, r)| r.split_once('/'))
+                        .map(|(_, p)| format!("/{p}"))
+                        .or_else(|| rewritten.starts_with('/').then_some(rewritten.clone()))
+                    {
+                        let wide: Vec<u16> =
+                            path.encode_utf16().chain(std::iter::once(0)).collect();
+                        return detour.call(
+                            hconnect,
+                            verb,
+                            PCWSTR(wide.as_ptr()),
+                            version,
+                            referrer,
+                            accept_types,
+                            flags & !WINHTTP_FLAG_SECURE,
                         );
                     }
                 }

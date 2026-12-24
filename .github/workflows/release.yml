@@ -1,0 +1,332 @@
+name: Release (all platforms + launcher manifest)
+
+on:
+  push:
+    tags: [ "v*", "V*", "[0-9]*" ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create or publish (for example v1.1.0). Leave empty for v<version>.<run>."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: projectr-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  PROJECTR_LAN_IP: 192.168.1.50
+
+jobs:
+  windows:
+    name: Windows bundle + launcher (MSVC x64)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust (stable MSVC x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build Rust workspace (release)
+        run: cargo build --release --locked --workspace
+
+      - name: Build Backport Studio helper
+        continue-on-error: true
+        run: dotnet publish project-r-backporter/project-r-backporter.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o target/release
+
+      - name: Build ProjectR_GS.dll and ProjectR-E2E.exe (MSVC)
+        run: msbuild project-r-gameserver\project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+
+      - name: Install Inno Setup 6
+        run: |
+          $candidates = @()
+          if (${env:ProgramFiles(x86)}) { $candidates += Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }
+          if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe" }
+          $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($cmd) { $candidates += $cmd.Source }
+          $iscc = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows release bundle
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: pwsh -NoProfile -File .\build_release.ps1 -SkipRust -LanIp "$env:PROJECTR_LAN_IP"
+
+      - name: Stage Windows launcher for auto-update
+        run: |
+          $out = "release-assets/windows"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $launcher = "target\release\ProjectR-Launcher.exe"
+          if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { Write-Error "Missing $launcher"; exit 1 }
+          Copy-Item -LiteralPath $launcher -Destination (Join-Path $out "ProjectR-Launcher-windows-x64.exe") -Force
+          $bundle = "dist\ProjectR-Windows-PC-Handheld.zip"
+          if (-not (Test-Path -LiteralPath $bundle -PathType Leaf)) { Write-Error "Missing $bundle"; exit 1 }
+          Copy-Item -LiteralPath $bundle -Destination $out -Force
+          if (Test-Path -LiteralPath "ProjectR-Setup-Windows-x64.exe") {
+            Copy-Item -LiteralPath "ProjectR-Setup-Windows-x64.exe" -Destination $out -Force
+          }
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: release-assets/windows/*
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux + utility bundles + launcher (x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev pkg-config zip python3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Linux and utility bundles
+        env:
+          PROJECTR_BUNDLES_ONLY: linux
+          PROJECTR_BUILD_LAUNCHER: '1'
+        run: bash build_release.sh
+
+      - name: Build released sprite pack
+        run: node scripts/build-sprite-pack.mjs --out dist/ProjectR-Released-Sprites.zip
+
+      - name: Stage Linux launcher and bundles
+        run: |
+          out="release-assets/linux"
+          mkdir -p "$out"
+          if [ ! -x target/release/ProjectR-Launcher ]; then
+            echo "::error::Missing target/release/ProjectR-Launcher; build_release.sh did not build the GUI launcher."
+            exit 1
+          fi
+          cp target/release/ProjectR-Launcher "$out/ProjectR-Launcher-linux-x64"
+          chmod +x "$out/ProjectR-Launcher-linux-x64"
+          cp dist/ProjectR-Linux-SteamDeck.tar.gz dist/ProjectR-Xbox-DevMode.zip dist/ProjectR-PS4-PS5-JB.zip dist/ProjectR-iOS-iPhone-iPad.zip dist/ProjectR-Android-APK.zip dist/ProjectR-Released-Sprites.zip "$out/"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: release-assets/linux/*
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS bundle (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            label: Apple Silicon
+            key: arm64
+            runner: macos-14
+          - arch: intel
+            label: Intel
+            key: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos-${{ matrix.key }}
+
+      - name: Build macOS bundle and launcher
+        env:
+          PROJECTR_BUNDLES_ONLY: macos
+          PROJECTR_MAC_ARCH: ${{ matrix.arch }}
+          PROJECTR_BUILD_LAUNCHER: '1'
+          PROJECTR_MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          PROJECTR_MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          PROJECTR_MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          PROJECTR_MACOS_NOTARY_PROFILE: ${{ secrets.MACOS_NOTARY_PROFILE }}
+        run: bash build_release.sh
+
+      - name: Stage macOS launcher and bundle
+        run: |
+          out="release-assets/macos-${{ matrix.key }}"
+          mkdir -p "$out"
+          if [ ! -x target/release/ProjectR-Launcher ]; then
+            echo "::error::Missing target/release/ProjectR-Launcher; build_release.sh did not build the GUI launcher."
+            exit 1
+          fi
+          cp target/release/ProjectR-Launcher "$out/ProjectR-Launcher-macos-${{ matrix.key }}"
+          chmod +x "$out/ProjectR-Launcher-macos-${{ matrix.key }}"
+          if [ "${{ matrix.key }}" = "arm64" ]; then
+            cp dist/ProjectR-Mac-AppleSilicon.zip "$out/"
+          else
+            cp dist/ProjectR-Mac-Intel.zip "$out/"
+          fi
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-${{ matrix.key }}
+          path: release-assets/macos-${{ matrix.key }}/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish release + latest.json manifest
+    needs: [ windows, linux, macos ]
+    if: always() && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release-assets
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-release
+          path: release-assets
+
+      - name: Download macOS ARM64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release-arm64
+          path: release-assets
+
+      - name: Download macOS x64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release-x64
+          path: release-assets
+
+      - name: Build multiplayer bundles
+        run: |
+          mkdir -p dist
+          unzip -q -o release-assets/ProjectR-Windows-PC-Handheld.zip -d dist
+          tar -xzf release-assets/ProjectR-Linux-SteamDeck.tar.gz -C dist
+          bash build_multiplayer.sh
+          cp dist/ProjectR-Multiplayer-Windows.zip dist/ProjectR-Multiplayer-Linux-Server.tar.gz release-assets/
+          cp config/eras.toml release-assets/eras.toml
+          cp scripts/start_host.ps1 release-assets/start_host.ps1
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          tag="${{ inputs.release_tag || '' }}"
+          if [ -z "$tag" ] && [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          if [ -z "$tag" ]; then
+            version="$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)"
+            version="${version:-1.0.0}"
+            tag="v${version}.${GITHUB_RUN_NUMBER}"
+          fi
+          version="${tag#[vV]}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Generate launcher manifest (latest.json)
+        shell: bash
+        run: |
+          python3 scripts/generate_release_manifest.py \
+            --version "${{ steps.meta.outputs.version }}" \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --notes-file .github/RELEASE-BODY.md \
+            --assets-dir release-assets \
+            --out release-assets/latest.json
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.meta.outputs.tag }}"
+          version="${{ steps.meta.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [ "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = "true" ]; then
+              gh release delete "$tag" --yes
+            else
+              echo "::error::Release $tag already exists. Immutable release assets cannot be changed; push a new version tag."
+              exit 1
+            fi
+          fi
+          mapfile -t files < <(find release-assets -maxdepth 1 -type f -printf '%p\n' | sort)
+          if [ "${#files[@]}" -lt 2 ]; then
+            echo "::error::Release assets are incomplete."
+            exit 1
+          fi
+          create_args=(--draft --title "Project R v${version}" --notes-file .github/RELEASE-BODY.md)
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            create_args+=(--verify-tag)
+          else
+            create_args+=(--target "$GITHUB_SHA")
+          fi
+          gh release create "$tag" "${create_args[@]}"
+          gh release upload "$tag" "${files[@]}" --clobber
+          count="$(gh release view "$tag" --json assets --jq '.assets | length')"
+          if [ "$count" -lt "${#files[@]}" ]; then
+            echo "::error::Release $tag upload incomplete ($count < ${#files[@]})."
+            exit 1
+          fi
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)' >> "$GITHUB_STEP_SUMMARY"

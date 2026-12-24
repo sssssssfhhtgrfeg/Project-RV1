@@ -4,7 +4,7 @@ const COMMANDS = [
   { name: 'play', group: 'Launcher', desc: 'Queue an offline session with playlist, bot fill, and build version.', usage: '/play playlist:Playlist_DefaultSolo bots:99 version:44.10' },
   { name: 'launcher', group: 'Launcher', desc: 'Check status, prepare the build folder, start, or stop ProjectR-Launcher.', usage: '/launcher action:status' },
   { name: 'platform', group: 'Launcher', desc: 'Switch target hardware and get the matching DefaultEngine.ini.', usage: '/platform device:ios_ch1_s3' },
-  { name: 'season', group: 'Launcher', desc: 'Switch the active Fortnite build version (OT1 - 44.10).', usage: '/season version:12.61' },
+  { name: 'season', group: 'Launcher', desc: 'Switch the active Fortnite build version (OT1 - 44.10; Chapter 1 last is 10.40).', usage: '/season version:10.40' },
   { name: 'seasons', group: 'Launcher', desc: 'List supported build versions and mark the active season.', usage: '/seasons' },
   { name: 'stats', group: 'Locker', desc: 'View or edit career wins, eliminations, and Battle Pass level.', usage: '/stats wins:12 eliminations:140 level:85' },
   { name: 'vbucks', group: 'Locker', desc: 'Set your offline V-Bucks balance (0 - 1,000,000).', usage: '/vbucks amount:2800' },

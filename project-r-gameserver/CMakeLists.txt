@@ -18,6 +18,7 @@ add_library(ProjectR_GS SHARED
     version_pack.cpp
     playlist_registry.cpp
     gamemodes.cpp
+    fncs.cpp
     rewards.cpp
     bots.cpp
     npcs.cpp
@@ -26,6 +27,7 @@ add_library(ProjectR_GS SHARED
     metaverse.cpp
     gameplay_modern.cpp
     gameserver_net.cpp
+    replays.cpp
     hardware_scaler.cpp
     events.cpp
     crash_handler.cpp

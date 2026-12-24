@@ -76,7 +76,7 @@ presence_update_secs = 15
 # xbox_dev_mode, ps4_jailbroken, ps5_jailbroken, switch_jailbroken, ios_ch1_s3, android
 target_device = "windows_desktop"
 # Set lan_bridge_enabled = true and your host Mac/PC private LAN IP (e.g. 192.0.2.50)
-# when connecting Xbox Dev Mode, Jailbroken PS5, or iOS (Chapter 1 Season 3, v3.5) over Wi-Fi/LAN.
+# when connecting Xbox Dev Mode, Jailbroken PS5, or iOS (Chapter 1; last released version v10.40, guide example v3.5) over Wi-Fi/LAN.
 lan_bridge_enabled = false
 lan_host_ip = "127.0.0.1"
 display_preset = "auto"
@@ -117,6 +117,18 @@ max_instances = 8
 health_interval_secs = 5
 startup_grace_secs = 20
 log_dir = "./ProjectR_Data/orchestrator_logs"
+
+[replays]
+# Fortnite .replay recording, HTTP Network Replay Streamer upload and Career -> Replays playback.
+# `record_replays = false` (or PROJECTR_RECORD_REPLAYS=0) disables client recording/routing.
+enabled = true
+record_replays = true
+max_per_account = 25
+max_bytes_per_account = 2147483648
+directory = "data/replays"
+rate_limit_per_minute = 240
+max_file_bytes = 67108864
+max_replay_bytes = 2147483648
 
 [bridge]
 # LAN DNS + HTTPS bridge for Xbox Dev Mode and PS4/PS5. Keep disabled for loopback-only PCs.

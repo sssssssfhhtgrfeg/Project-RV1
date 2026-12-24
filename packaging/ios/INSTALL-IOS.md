@@ -1,6 +1,6 @@
 # Project R — iOS (iPhone / iPad) Install Guide
 
-This bundle connects an iPhone or iPad to a Project R host over your private Wi-Fi or a private Tailscale network. It works with **any supported build from `OT1` through `v44.10`** (Chapter 1 Season 3 `v3.5` is the common example). You supply your own legally obtained, decrypted `.ipa`.
+This bundle connects an iPhone or iPad to a Project R host over your private Wi-Fi or a private Tailscale network. It works with **any supported build from `OT1` through `v44.10`** (Chapter 1 `v3.5` is the guide example; the last Chapter 1 version is `v10.40`). You supply your own legally obtained, decrypted `.ipa`.
 
 ## What is in this bundle
 

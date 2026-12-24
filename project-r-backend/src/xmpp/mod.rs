@@ -1,13 +1,14 @@
 pub mod presence;
 
 use futures_util::{Sink, SinkExt, StreamExt};
+use presence::XmppHub;
 use project_r_shared::is_private_lan_ipv4;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 
@@ -167,30 +168,52 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn is_valid_xmpp_auth(auth_text: Option<&str>, tokens: &HashMap<String, i64>) -> bool {
-    let Some(raw) = auth_text else { return false };
-    let Some(decoded) = decode_base64(raw) else {
-        return false;
-    };
+/// Decode the SASL PLAIN password (the issued OAuth access token) after
+/// validating the authzid and username fields.
+fn xmpp_auth_token(auth_text: Option<&str>) -> Option<String> {
+    let raw = auth_text?;
+    let decoded = decode_base64(raw)?;
     let mut fields = decoded.splitn(3, |byte| *byte == 0);
-    let Some(authzid) = fields.next() else {
-        return false;
-    };
-    let Some(username) = fields.next() else {
-        return false;
-    };
-    let Some(password) = fields.next() else {
-        return false;
-    };
+    let authzid = fields.next()?;
+    let username = fields.next()?;
+    let password = fields.next()?;
     if !authzid.is_empty() || (username != b"ProjectRUser" && username != b"ProjectR_OfflineUser") {
-        return false;
+        return None;
     }
-    let Ok(token) = std::str::from_utf8(password) else {
+    let token = std::str::from_utf8(password).ok()?.trim();
+    if token.is_empty() {
+        return None;
+    }
+    Some(token.to_string())
+}
+
+fn is_valid_xmpp_auth(auth_text: Option<&str>, tokens: &HashMap<String, i64>) -> bool {
+    let Some(token) = xmpp_auth_token(auth_text) else {
         return false;
     };
     tokens
-        .get(token)
+        .get(&token)
         .is_some_and(|expires_at| *expires_at > chrono::Utc::now().timestamp())
+}
+
+/// Resolve the account ID bound to an issued access token. Legacy callers
+/// without an owner entry fall back to the offline account so old tests and
+/// single-player clients keep working.
+fn resolve_xmpp_account(
+    auth_text: Option<&str>,
+    tokens: &HashMap<String, i64>,
+    owners: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    if !is_valid_xmpp_auth(auth_text, tokens) {
+        return None;
+    }
+    let token = xmpp_auth_token(auth_text)?;
+    let account = owners
+        .and_then(|map| map.get(&token))
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("ProjectR_OfflineUser");
+    Some(account.to_string())
 }
 
 fn jid_for(account_id: &str, resource: &str) -> String {
@@ -212,8 +235,13 @@ fn build_reply(
     resource: &str,
     tokens: &HashMap<String, i64>,
     allow_private_lan: bool,
+    account_id: Option<&str>,
 ) -> Option<String> {
-    let _ = allow_private_lan;
+    let _ = (allow_private_lan, tokens);
+    let account = account_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("ProjectR_OfflineUser");
     match stanza.tag.as_str() {
         "open" | "stream:stream" => Some(
             "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' from='projectr.local' id='projectr_xmpp_1' version='1.0'/>".to_string(),
@@ -230,8 +258,6 @@ fn build_reply(
             let wants_session = stanza.child_tags.iter().any(|c| c == "session");
             let wants_roster = stanza.child_tags.iter().any(|c| c == "query");
             if wants_bind {
-                let _ = &tokens;
-                let account = "ProjectR_OfflineUser";
                 Some(format!(
                     "<iq type='result' id='{iq_id}' from='projectr.local' to='{}'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>{}</jid></bind></iq>",
                     xml_escape(&to),
@@ -257,14 +283,14 @@ fn build_reply(
         "presence" => {
             if stanza.kind.as_deref() == Some("unavailable") {
                 Some(format!(
-                    "<presence from='{}@projectr.local/{resource}' type='unavailable'/>",
-                    stanza.from.clone().unwrap_or_else(|| "ProjectR_OfflineUser".to_string())
+                    "<presence from='{}' type='unavailable'/>",
+                    jid_for(account, resource)
                 ))
             } else {
                 let to = stanza.to.clone().unwrap_or_else(|| "projectr.local".to_string());
                 Some(format!(
-                    "<presence from='{}@projectr.local/{resource}' to='{}'/>",
-                    "ProjectR_OfflineUser",
+                    "<presence from='{}' to='{}'/>",
+                    jid_for(account, resource),
                     xml_escape(&to)
                 ))
             }
@@ -274,9 +300,13 @@ fn build_reply(
             let to = stanza.to.clone().unwrap_or_default();
             let body = stanza.text.clone().unwrap_or_default();
             if to.contains('@') && !body.is_empty() {
+                let from_jid = stanza
+                    .from
+                    .clone()
+                    .unwrap_or_else(|| jid_for(account, resource));
                 Some(format!(
                     "<message from='{}' to='{}' type='{}'><body>{}</body></message>",
-                    xml_escape(stanza.from.as_deref().unwrap_or("ProjectR_OfflineUser@projectr.local/V31_40")),
+                    xml_escape(&from_jid),
                     xml_escape(&to),
                     xml_escape(stanza.kind.as_deref().unwrap_or("chat")),
                     xml_escape(&body)
@@ -297,20 +327,55 @@ enum FrameAction {
     Relay(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PresenceUpdate {
+    account_id: String,
+    jid: String,
+    raw_status: String,
+    show: String,
+}
+
 #[derive(Default)]
 struct FrameOutcome {
     actions: Vec<FrameAction>,
     disconnect: bool,
+    authenticated_account: Option<String>,
+    presence: Option<PresenceUpdate>,
 }
 
-/// Process one WebSocket text or binary frame with the same stanza rules.
-/// Stream open and auth are allowed before login; every other stanza needs a
-/// valid token, and the reply is built with the live token snapshot.
+/// Process one frame in the legacy tests/helpers without a token-owner map.
+#[cfg(test)]
 fn process_frame(
     frame: &str,
     authenticated: &mut bool,
     resource: &str,
     access_tokens: &RwLock<HashMap<String, i64>>,
+    allow_private_lan: bool,
+) -> FrameOutcome {
+    let mut account = None;
+    process_frame_with_context(
+        frame,
+        authenticated,
+        &mut account,
+        resource,
+        access_tokens,
+        None,
+        allow_private_lan,
+    )
+}
+
+/// Process one WebSocket text or binary frame with the same stanza rules.
+/// Stream open and auth are allowed before login; every other stanza needs a
+/// valid token, and the reply uses the resolved account and live token
+/// snapshot. Successful auth returns the account bound to the issued token so
+/// the connection can register itself in `XmppHub`.
+fn process_frame_with_context(
+    frame: &str,
+    authenticated: &mut bool,
+    account: &mut Option<String>,
+    resource: &str,
+    access_tokens: &RwLock<HashMap<String, i64>>,
+    token_owners: Option<&HashMap<String, String>>,
     allow_private_lan: bool,
 ) -> FrameOutcome {
     let mut outcome = FrameOutcome::default();
@@ -330,9 +395,19 @@ fn process_frame(
             .map(|tokens| tokens.clone())
             .unwrap_or_default();
         let auth_ok = if stanza.tag == "auth" {
-            let ok = is_valid_xmpp_auth(stanza.text.as_deref(), &tokens_snapshot);
-            *authenticated = ok;
-            ok
+            match resolve_xmpp_account(stanza.text.as_deref(), &tokens_snapshot, token_owners) {
+                Some(resolved_account) => {
+                    *authenticated = true;
+                    *account = Some(resolved_account.clone());
+                    outcome.authenticated_account = Some(resolved_account);
+                    true
+                }
+                None => {
+                    *authenticated = false;
+                    *account = None;
+                    false
+                }
+            }
         } else {
             *authenticated
         };
@@ -354,6 +429,7 @@ fn process_frame(
             resource,
             &tokens_snapshot,
             allow_private_lan,
+            account.as_deref(),
         );
         if let Some(reply_text) = reply {
             if stanza.tag == "message" && reply_text.contains("type='chat'") {
@@ -361,6 +437,24 @@ fn process_frame(
             } else {
                 outcome.actions.push(FrameAction::Reply(reply_text));
             }
+        }
+        if stanza.tag == "presence" {
+            let effective_account = account
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("ProjectR_OfflineUser");
+            let show = match stanza.kind.as_deref() {
+                Some("away") => "away",
+                Some("dnd") => "dnd",
+                _ => "chat",
+            };
+            outcome.presence = Some(PresenceUpdate {
+                account_id: effective_account.to_string(),
+                jid: jid_for(effective_account, resource),
+                raw_status: stanza.text.clone().unwrap_or_default(),
+                show: show.to_string(),
+            });
         }
     }
     outcome
@@ -397,6 +491,8 @@ async fn handle_xmpp_connection(
     relay_tx: broadcast::Sender<String>,
     allow_private_lan: bool,
     access_tokens: Arc<RwLock<HashMap<String, i64>>>,
+    token_owners: Arc<RwLock<HashMap<String, String>>>,
+    hub: Arc<XmppHub>,
 ) {
     let peer_is_allowed = stream
         .peer_addr()
@@ -418,41 +514,64 @@ async fn handle_xmpp_connection(
     };
 
     let (mut write, mut read) = ws.split();
+    let (client_tx, mut client_rx) = mpsc::unbounded_channel::<String>();
     let mut authenticated = false;
+    let mut session_account: Option<String> = None;
+    let mut registered_account: Option<String> = None;
     let resource = "V31_40";
 
     loop {
         tokio::select! {
             inbound = read.next() => {
-                match inbound {
-                    Some(Ok(Message::Text(txt))) => {
-                        let outcome = process_frame(
-                            &txt,
-                            &mut authenticated,
-                            resource,
-                            &access_tokens,
-                            allow_private_lan,
-                        );
-                        if !apply_frame_outcome(outcome, &mut write, &relay_tx).await {
+                let text_frame = match inbound {
+                    Some(Ok(Message::Text(txt))) => Some(txt),
+                    Some(Ok(Message::Binary(bin))) => Some(String::from_utf8_lossy(&bin).into_owned()),
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => None,
+                };
+                let Some(txt) = text_frame else { continue; };
+                let owners_snapshot = token_owners
+                    .read()
+                    .map(|owners| owners.clone())
+                    .unwrap_or_default();
+                let outcome = process_frame_with_context(
+                    &txt,
+                    &mut authenticated,
+                    &mut session_account,
+                    resource,
+                    &access_tokens,
+                    Some(&owners_snapshot),
+                    allow_private_lan,
+                );
+                if let Some(account) = outcome.authenticated_account.as_deref() {
+                    if let Some(previous) = registered_account.take() {
+                        if previous != account {
+                            hub.unregister_session(&previous, &client_tx);
+                        }
+                    }
+                    hub.register_session(account, client_tx.clone());
+                    registered_account = Some(account.to_string());
+                }
+                if let Some(presence) = outcome.presence.as_ref() {
+                    hub.update_presence(
+                        &presence.account_id,
+                        &presence.jid,
+                        &presence.raw_status,
+                        &presence.show,
+                    );
+                }
+                if !apply_frame_outcome(outcome, &mut write, &relay_tx).await {
+                    break;
+                }
+            }
+            hub_msg = client_rx.recv() => {
+                match hub_msg {
+                    Some(stanza) => {
+                        if write.send(Message::Text(stanza)).await.is_err() {
                             break;
                         }
                     }
-                    Some(Ok(Message::Binary(bin))) => {
-                        let txt = String::from_utf8_lossy(&bin);
-                        let outcome = process_frame(
-                            &txt,
-                            &mut authenticated,
-                            resource,
-                            &access_tokens,
-                            allow_private_lan,
-                        );
-                        if !apply_frame_outcome(outcome, &mut write, &relay_tx).await {
-                            break;
-                        }
-                    }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Err(_)) => break,
-                    _ => {}
+                    None => break,
                 }
             }
             broadcast_msg = refresh_rx.recv() => {
@@ -463,6 +582,10 @@ async fn handle_xmpp_connection(
                 }
             }
         }
+    }
+
+    if let Some(account) = registered_account.as_deref() {
+        hub.unregister_session(account, &client_tx);
     }
 }
 
@@ -518,11 +641,15 @@ fn split_stanzas(frame: &str) -> Vec<String> {
     out
 }
 
-pub async fn run_xmpp_server(
+/// Start the XMPP WebSocket server with the shared session/presence hub and
+/// token-owner registry used by the HTTP OAuth handlers.
+pub async fn run_xmpp_server_with_hub(
     addr: String,
     tx: broadcast::Sender<String>,
     allow_private_lan: bool,
     access_tokens: Arc<RwLock<HashMap<String, i64>>>,
+    token_owners: Arc<RwLock<HashMap<String, String>>>,
+    hub: Arc<XmppHub>,
 ) -> Result<(), String> {
     let listener = TcpListener::bind(&addr)
         .await
@@ -540,6 +667,8 @@ pub async fn run_xmpp_server(
                     relay,
                     allow_private_lan,
                     access_tokens.clone(),
+                    token_owners.clone(),
+                    hub.clone(),
                 ));
             }
             Err(err) => {
@@ -547,6 +676,27 @@ pub async fn run_xmpp_server(
             }
         }
     }
+}
+
+/// Backwards-compatible entry point for callers that do not have a shared hub.
+#[allow(dead_code)]
+pub async fn run_xmpp_server(
+    addr: String,
+    tx: broadcast::Sender<String>,
+    allow_private_lan: bool,
+    access_tokens: Arc<RwLock<HashMap<String, i64>>>,
+) -> Result<(), String> {
+    let token_owners = Arc::new(RwLock::new(HashMap::new()));
+    let hub = XmppHub::new();
+    run_xmpp_server_with_hub(
+        addr,
+        tx,
+        allow_private_lan,
+        access_tokens,
+        token_owners,
+        hub,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -598,7 +748,7 @@ mod tests {
         assert_eq!(stanza.tag, "iq");
         assert_eq!(stanza.id.as_deref(), Some("bind_1"));
         assert!(stanza.child_tags.iter().any(|c| c == "bind"));
-        let reply = build_reply(&stanza, true, "V31_40", &HashMap::new(), false).unwrap();
+        let reply = build_reply(&stanza, true, "V31_40", &HashMap::new(), false, None).unwrap();
         assert!(reply.contains("<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>"));
         assert!(reply.contains("ProjectR_OfflineUser@projectr.local/V31_40"));
     }
@@ -683,6 +833,129 @@ mod tests {
     }
 
     #[test]
+    fn resolves_account_from_token_owner_and_returns_account_jid() {
+        let tokens = RwLock::new(HashMap::from([(
+            "projectr_token_test".to_string(),
+            i64::MAX,
+        )]));
+        let owners = HashMap::from([("projectr_token_test".to_string(), "acct_alice".to_string())]);
+        let auth_xml =
+            "<auth mechanism='PLAIN'>AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0</auth>";
+        assert_eq!(
+            resolve_xmpp_account(
+                Some("AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0"),
+                &tokens.read().unwrap(),
+                Some(&owners)
+            ),
+            Some("acct_alice".to_string())
+        );
+        assert_eq!(
+            resolve_xmpp_account(
+                Some("AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0"),
+                &tokens.read().unwrap(),
+                None
+            ),
+            Some("ProjectR_OfflineUser".to_string())
+        );
+
+        let mut authenticated = false;
+        let mut account = None;
+        let authed = process_frame_with_context(
+            auth_xml,
+            &mut authenticated,
+            &mut account,
+            "V31_40",
+            &tokens,
+            Some(&owners),
+            false,
+        );
+        assert!(authenticated);
+        assert_eq!(account.as_deref(), Some("acct_alice"));
+        assert_eq!(authed.authenticated_account.as_deref(), Some("acct_alice"));
+        assert!(matches!(
+            authed.actions.first(),
+            Some(FrameAction::Reply(reply)) if reply.contains("<success ")
+        ));
+
+        let bind = process_frame_with_context(
+            "<iq type='set' id='bind_acct'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></iq>",
+            &mut authenticated,
+            &mut account,
+            "V31_40",
+            &tokens,
+            Some(&owners),
+            false,
+        );
+        assert!(matches!(
+            bind.actions.first(),
+            Some(FrameAction::Reply(reply)) if reply.contains("acct_alice@projectr.local/V31_40")
+        ));
+    }
+
+    #[test]
+    fn presence_stanza_emits_hub_update_and_hub_routes_messages() {
+        let tokens = RwLock::new(HashMap::from([(
+            "projectr_token_test".to_string(),
+            i64::MAX,
+        )]));
+        let owners = HashMap::from([("projectr_token_test".to_string(), "acct_alice".to_string())]);
+        let mut authenticated = false;
+        let mut account = None;
+        let _ = process_frame_with_context(
+            "<auth mechanism='PLAIN'>AFByb2plY3RSVXNlcgBwcm9qZWN0cl90b2tlbl90ZXN0</auth>",
+            &mut authenticated,
+            &mut account,
+            "V31_40",
+            &tokens,
+            Some(&owners),
+            false,
+        );
+        let presence = process_frame_with_context(
+            "<presence type='available'><show>chat</show><status>{\"Status\":\"In Game\"}</status></presence>",
+            &mut authenticated,
+            &mut account,
+            "V31_40",
+            &tokens,
+            Some(&owners),
+            false,
+        );
+        let update = presence.presence.expect("presence update");
+        assert_eq!(update.account_id, "acct_alice");
+        assert_eq!(update.jid, "acct_alice@projectr.local/V31_40");
+        assert_eq!(update.show, "chat");
+        assert!(update.raw_status.contains("In Game"));
+
+        let hub = XmppHub::new();
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        hub.register_session("acct_alice", tx.clone());
+        assert!(hub.sessions.contains_key("acct_alice"));
+        hub.update_presence(
+            &update.account_id,
+            &update.jid,
+            &update.raw_status,
+            &update.show,
+        );
+        let presence_msg = rx.try_recv().expect("hub presence delivery");
+        assert!(presence_msg.contains("acct_alice@projectr.local/V31_40"));
+        assert!(presence_msg.contains("In Game"));
+        hub.send_profile_refresh("acct_alice", "athena");
+        let refresh_msg = rx.try_recv().expect("hub profile refresh delivery");
+        assert!(refresh_msg.contains("RefreshProfile"));
+        assert!(hub.presences.contains_key("acct_alice"));
+
+        // A reconnect replaces the sender; the old sender must not remove it.
+        let (new_tx, mut new_rx) = mpsc::unbounded_channel::<String>();
+        hub.register_session("acct_alice", new_tx.clone());
+        hub.unregister_session("acct_alice", &tx);
+        assert!(hub.sessions.contains_key("acct_alice"));
+        hub.send_profile_refresh("acct_alice", "campaign");
+        assert!(new_rx.try_recv().is_ok());
+        hub.unregister_session("acct_alice", &new_tx);
+        assert!(!hub.sessions.contains_key("acct_alice"));
+        assert!(!hub.presences.contains_key("acct_alice"));
+    }
+
+    #[test]
     fn splits_packed_stanzas_and_relays_chat() {
         let frame = "<presence to='a@projectr.local'/><message to='b@projectr.local' type='chat'><body>hello</body></message>";
         let chunks = split_stanzas(frame);
@@ -690,7 +963,7 @@ mod tests {
         let msg = parse_stanza(&chunks[1]).unwrap();
         assert_eq!(msg.tag, "message");
         assert_eq!(msg.text.as_deref(), Some("hello"));
-        let reply = build_reply(&msg, true, "V31_40", &HashMap::new(), false).unwrap();
+        let reply = build_reply(&msg, true, "V31_40", &HashMap::new(), false, None).unwrap();
         assert!(reply.contains("to='b@projectr.local'"));
         assert!(reply.contains("<body>hello</body>"));
     }

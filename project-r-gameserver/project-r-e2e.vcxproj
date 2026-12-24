@@ -52,6 +52,7 @@
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_DEBUG;_CONSOLE;PROJECTR_E2E;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
@@ -92,6 +93,7 @@
     <ClInclude Include="ue_helpers.h" />
     <ClInclude Include="ue5_reflection.hpp" />
     <ClInclude Include="gamemodes.h" />
+    <ClInclude Include="fncs.h" />
     <ClInclude Include="playlist_registry.h" />
     <ClInclude Include="rewards.h" />
     <ClInclude Include="bots.h" />
@@ -101,6 +103,7 @@
     <ClInclude Include="metaverse.h" />
     <ClInclude Include="gameplay_modern.h" />
     <ClInclude Include="gameserver_net.h" />
+    <ClInclude Include="replays.h" />
     <ClInclude Include="hardware_scaler.h" />
     <ClInclude Include="events.h" />
     <ClInclude Include="crash_handler.h" />
@@ -119,6 +122,7 @@
     <ClCompile Include="version_pack.cpp" />
     <ClCompile Include="playlist_registry.cpp" />
     <ClCompile Include="gamemodes.cpp" />
+    <ClCompile Include="fncs.cpp" />
     <ClCompile Include="rewards.cpp" />
     <ClCompile Include="bots.cpp" />
     <ClCompile Include="npcs.cpp" />
@@ -127,6 +131,7 @@
     <ClCompile Include="metaverse.cpp" />
     <ClCompile Include="gameplay_modern.cpp" />
     <ClCompile Include="gameserver_net.cpp" />
+    <ClCompile Include="replays.cpp" />
     <ClCompile Include="hardware_scaler.cpp" />
     <ClCompile Include="events.cpp" />
     <ClCompile Include="crash_handler.cpp" />

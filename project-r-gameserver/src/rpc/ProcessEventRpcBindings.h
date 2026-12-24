@@ -6,8 +6,9 @@
 
 namespace ProjectR::Rpc {
 
-// Incoming UE ProcessEvent RPC payloads. The hook fills these structs from the
-// reflected UFunction parameter buffer before calling the dispatcher.
+// Legacy raw layouts for incoming UE ProcessEvent RPCs. The dispatcher reads
+// reflected UFunction parameters by name and uses these layouts only as a
+// safe fallback when UE reflection is unavailable.
 struct StwMissionStartRpc {
     uint8_t zone = 1;
     uint8_t objective = 0;

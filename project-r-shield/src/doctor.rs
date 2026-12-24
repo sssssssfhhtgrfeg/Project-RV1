@@ -145,7 +145,7 @@ pub fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
             "build_version",
             "pass",
             format!(
-                "configured build {} is inside {}",
+                "configured build {} is supported by the dynamic era parser (configured range {})",
                 build, config.project.supported_version_range
             ),
         );
@@ -394,12 +394,12 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_build_version_and_lan_ip_fail() {
+    fn invalid_build_version_and_lan_ip_fail() {
         let dir = std::env::temp_dir().join(format!("projectr_doctor_bad_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let config_path = write_config(&dir, |cfg| {
-            cfg.project.build_version = "99.00".to_string();
+            cfg.project.build_version = "not-a-build".to_string();
             cfg.platform.lan_bridge_enabled = true;
             cfg.platform.lan_host_ip = "8.8.8.8".to_string();
         });
@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn future_build_with_auto_packs_warns_instead_of_failing() {
+    fn future_build_is_supported_dynamically_with_auto_packs() {
         let dir =
             std::env::temp_dir().join(format!("projectr_doctor_future_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -450,7 +450,7 @@ mod tests {
         let report = run_doctor(&opts);
         assert!(
             report.ok(),
-            "future build should not fail with auto packs: {:?}",
+            "future build should be supported dynamically: {:?}",
             report.checks
         );
         let status = |id: &str| {
@@ -461,7 +461,7 @@ mod tests {
                 .map(|c| c.status.clone())
                 .unwrap_or_default()
         };
-        assert_eq!(status("build_version"), "warn");
+        assert_eq!(status("build_version"), "pass");
         assert_eq!(status("version_pack"), "pass");
         let _ = fs::remove_dir_all(&dir);
     }

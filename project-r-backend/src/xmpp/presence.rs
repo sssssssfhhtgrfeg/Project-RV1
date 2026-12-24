@@ -26,6 +26,31 @@ impl XmppHub {
         Arc::new(Self::default())
     }
 
+    /// Register the live WebSocket sender for one authenticated account.
+    pub fn register_session(&self, account_id: &str, tx: ClientTx) {
+        let key = account_id.trim();
+        if key.is_empty() {
+            return;
+        }
+        self.sessions.insert(key.to_string(), tx);
+    }
+
+    /// Remove a session on disconnect, but never remove a newer reconnect for
+    /// the same account that replaced the old sender.
+    pub fn unregister_session(&self, account_id: &str, tx: &ClientTx) {
+        let key = account_id.trim();
+        if key.is_empty() {
+            return;
+        }
+        let removed = self
+            .sessions
+            .remove_if(key, |_, current| current.same_channel(tx))
+            .is_some();
+        if removed {
+            self.presences.remove(key);
+        }
+    }
+
     pub fn update_presence(&self, account_id: &str, jid: &str, raw_status: &str, show: &str) {
         let mut parsed: Value = serde_json::from_str(raw_status).unwrap_or_else(|_| {
             json!({

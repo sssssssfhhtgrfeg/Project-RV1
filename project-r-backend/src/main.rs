@@ -1,15 +1,18 @@
 mod accounts;
 mod admin;
 mod admin_packs;
+mod arena;
 mod auto_update;
 mod campaign;
 mod catalog;
 mod companion;
 mod console_bridge;
+mod cosmetics_sync;
 mod creative;
 mod db;
 mod discord_auth;
 mod events;
+mod fncs;
 mod fortforge;
 mod matches;
 mod mcp;
@@ -20,6 +23,7 @@ mod passes;
 mod portal_profile;
 mod progression;
 mod registry;
+mod replay_library;
 mod replays;
 mod security;
 mod shield;
@@ -924,7 +928,19 @@ async fn get_or_refresh_shop(state: &AppState) -> Result<project_r_shared::ShopA
     }
     let manifest = manifest_snapshot(state);
     let nonce = shop::manifest_manual_nonce(state, &slot.slot_key);
-    let fresh = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, nonce);
+    let mut fresh = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, nonce);
+    fncs::inject_shop_entries(
+        &mut fresh,
+        fncs::db_delayed_shop_entries(
+            state.store.db(),
+            now,
+            &if manifest.build_version.trim().is_empty() {
+                state.config.project.build_version.clone()
+            } else {
+                manifest.build_version.clone()
+            },
+        ),
+    );
     save_storefront_shop(state, &fresh)?;
     Ok(fresh)
 }
@@ -1034,7 +1050,11 @@ async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoRespons
         Ok(nonce) => nonce,
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let fresh = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, nonce);
+    let mut fresh = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, nonce);
+    fncs::inject_shop_entries(
+        &mut fresh,
+        fncs::db_delayed_shop_entries(state.store.db(), now, &manifest.build_version),
+    );
     if let Err(e) = save_storefront_shop(&state, &fresh) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
@@ -4396,6 +4416,9 @@ fn extra_routes() -> Router<RouterState> {
             "/api/projectr/replays/:id",
             get(replays::get_replay).delete(replays::delete_replay),
         )
+        .merge(replay_library::router())
+        .merge(fncs::router())
+        .merge(arena::router())
         .route("/api/projectr/accounts", get(accounts::list_accounts))
         .route(
             "/api/projectr/accounts/register",
@@ -4937,11 +4960,13 @@ async fn main() {
         ) => {
             if let Err(e) = res { error!("[ProjectR-Backend] Admin API exited: {e}"); }
         }
-        res = xmpp::run_xmpp_server(
+        res = xmpp::run_xmpp_server_with_hub(
             xmpp_addr,
             xmpp_tx,
             allow_private_lan,
             state.xmpp_access_tokens.clone(),
+            state.token_owners.clone(),
+            state.xmpp_hub.clone(),
         ) => {
             if let Err(e) = res { error!("[ProjectR-Backend] XMPP server exited: {e}"); }
         }

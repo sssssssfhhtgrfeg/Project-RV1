@@ -21,9 +21,14 @@ use std::time::Duration;
 
 const SCHEMA_SQL: &str = include_str!("../migrations/20261224_sqlite_wal.sql");
 const CREW_SCHEMA_SQL: &str = include_str!("../migrations/20261225_crew_subscriptions.sql");
+const REPLAYS_SCHEMA_SQL: &str = include_str!("../migrations/20261226_game_replays.sql");
+const COMPETITIVE_SCHEMA_SQL: &str =
+    include_str!("../migrations/20261227_competitive_systems.sql");
 const MIGRATIONS: &[(i64, &str, &str)] = &[
     (1, "sqlite_wal_base", SCHEMA_SQL),
     (2, "crew_subscriptions", CREW_SCHEMA_SQL),
+    (3, "game_replays", REPLAYS_SCHEMA_SQL),
+    (4, "competitive_systems", COMPETITIVE_SCHEMA_SQL),
 ];
 
 const LEGACY_VAULT_MARKER: &str = "migration:legacy_vault_redb_imported";
@@ -1289,8 +1294,8 @@ mod multiplayer_enforcement_tests {
                 .map_err(|e| e.to_string())
             })
             .expect("migration row");
-        assert_eq!(version, 2);
-        assert_eq!(name, "crew_subscriptions");
+        assert_eq!(version, MIGRATIONS.last().map(|m| m.0).unwrap_or(0));
+        assert_eq!(name, "competitive_systems");
         drop(pool);
         // A second open has no pending migrations and keeps the same schema.
         let reopened = DbPool::open(&path).expect("reopen");

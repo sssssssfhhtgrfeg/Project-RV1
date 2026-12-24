@@ -332,7 +332,7 @@ pub fn generate_shop_rotation_at(
     let daily = make_entries("Daily", daily_count, &mut rng);
     let curated_bundles = make_entries("CuratedBundle", curated_count, &mut rng);
 
-    ShopAiCatalog {
+    let mut shop = ShopAiCatalog {
         rotation_id: format!("shopai_{slot_key}_r{rotation_index}"),
         generated_at: now,
         expires_at,
@@ -343,7 +343,12 @@ pub fn generate_shop_rotation_at(
         featured,
         daily,
         curated_bundles,
-    }
+    };
+    crate::fncs::inject_shop_entries(
+        &mut shop,
+        crate::fncs::delayed_shop_entries(now, &config.project.build_version),
+    );
+    shop
 }
 
 #[allow(dead_code)]
@@ -873,7 +878,7 @@ pub fn generate_manifest_shop_at(
     } else {
         String::new()
     };
-    ShopAiCatalog {
+    let mut shop = ShopAiCatalog {
         rotation_id: format!(
             "projectr_offline_{}_{}{}",
             slug(build),
@@ -889,7 +894,15 @@ pub fn generate_manifest_shop_at(
         featured: weekly,
         daily,
         curated_bundles: seasonal,
-    }
+    };
+    // 7-day-delayed FNCS Champion / Monthly Cup bundles rotate into the shop
+    // with dynamic bundle discounting. Permanent Axe/Blade of Champions
+    // templates are stripped by fncs::delayed_shop_entries.
+    crate::fncs::inject_shop_entries(
+        &mut shop,
+        crate::fncs::delayed_shop_entries(now, build),
+    );
+    shop
 }
 
 pub fn generate_manifest_shop(

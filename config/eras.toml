@@ -13,6 +13,7 @@ categories = [
   "AthenaLoadingScreen", "AthenaBannerToken"
 ]
 default_playlist = "Playlist_DefaultSolo"
+record_replays = true
 
 [[eras]]
 name = "mid"
@@ -28,6 +29,7 @@ supports_iostore = true
 requires_ssl_pin_bypass = true
 uses_fname_pool = true
 default_playlist = "Playlist_DefaultSolo"
+record_replays = true
 
 [[eras]]
 name = "modern"
@@ -46,6 +48,7 @@ uses_fname_pool = true
 uses_fproperty = true
 uses_lwc_vectors = true
 default_playlist = "Playlist_DefaultSolo"
+record_replays = true
 
 # Open-ended fallback: future builds (v45.00+ / UE 5.6+) inherit this profile.
 [[eras]]
@@ -65,3 +68,4 @@ uses_fname_pool = true
 uses_fproperty = true
 uses_lwc_vectors = true
 default_playlist = "Playlist_DefaultSolo"
+record_replays = true

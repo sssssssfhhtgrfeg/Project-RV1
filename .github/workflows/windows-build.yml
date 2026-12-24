@@ -3,7 +3,6 @@ name: Windows Bundle (Rust + MSVC)
 on:
   push:
     branches: [ main ]
-    tags: [ "v*", "V*", "[0-9]*" ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -467,11 +466,13 @@ jobs:
   release:
     name: Publish GitHub Release (tag + latest)
     needs: [ build-windows, bundles-linux, bundles-macos ]
+    # Releases are published by release.yml on v* tags. Keep this job for
+    # explicit manual uploads to an existing tag only.
     if: |
       always() &&
       needs.build-windows.result == 'success' &&
       needs.bundles-linux.result == 'success' &&
-      (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      inputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write

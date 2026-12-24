@@ -4,12 +4,14 @@
 #include "crash_handler.h"
 #include "creative.h"
 #include "events.h"
+#include "fncs.h"
 #include "gameserver_net.h"
 #include "hardware_scaler.h"
 #include "gameplay_modern.h"
 #include "metaverse.h"
 #include "npcs.h"
 #include "playlist_registry.h"
+#include "replays.h"
 #include "rewards.h"
 #include "sandbox.h"
 #include "stw.h"
@@ -29,6 +31,12 @@
 namespace ProjectR::Server {
 
 namespace {
+CompetitiveRuleSet CompetitiveRulesForPlaylist(const std::string& build_version,
+                                               const PlaylistRules& rules);
+void ApplyCompetitiveRulesToRuntime(const std::string& build_version, const PlaylistRules& rules);
+} // namespace
+
+namespace {
 
 std::atomic<bool> g_running{false};
 std::atomic<uint32_t> g_tick_rate{60};
@@ -40,10 +48,32 @@ std::atomic<bool> g_playlist_explicit{false};
 PlaylistRules g_rules;
 MatchRuntime g_runtime;
 std::thread g_tick_thread;
+std::atomic<bool> g_replay_started{false};
 
 std::string Lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+bool IsLateGamePlaylist(const std::string& playlist_id) {
+    const std::string id = Lower(playlist_id);
+    return id.find("lategame") != std::string::npos ||
+           id.find("late_game") != std::string::npos ||
+           id.find("bluecheese") != std::string::npos ||
+           id.find("late game") != std::string::npos;
+}
+
+void StartReplayForMatch(const std::string& playlist, const std::string& build_version,
+                         const PlaylistRules& rules, int human_players, int starting_phase,
+                         bool late_game_drop) {
+    if (g_replay_started.exchange(true)) return;
+    const auto bots = BotManager::Instance().Snapshot();
+    const int bot_count = static_cast<int>(bots.size());
+    const int max_players = rules.MaxPlayers > 0 ? rules.MaxPlayers : 100;
+    int player_count = std::clamp(std::max(0, human_players) + bot_count, 0, max_players);
+    if (late_game_drop) player_count = std::max(player_count, max_players);
+    ReplayRecorder::Instance().OnMatchStarted(playlist, build_version, player_count, bot_count,
+                                              starting_phase, late_game_drop);
 }
 
 std::vector<std::string> DefaultDowngradeChain() {
@@ -212,6 +242,12 @@ PlaylistRules BuildRulesForPlaylist(const std::string& playlist_id) {
         case PlaylistFamily::Ranked:
             r.RankedPoints = true;
             r.RankedHypePerElim = 20;
+            r.WoodMaterialCap = 500;
+            r.StoneMaterialCap = 500;
+            r.MetalMaterialCap = 500;
+            r.ElimSiphonPercent = 25.0;
+            r.StormSurgeEnabled = true;
+            r.StormSurgeThreshold = 150.0;
             r.Notes.push_back("Ranked / Arena Hype points persist in redb.");
             break;
         case PlaylistFamily::OG:
@@ -745,6 +781,35 @@ PlaylistRules BuildRulesForPlaylist(const std::string& playlist_id) {
             r.ShieldDrops = 0;
         }
     }
+    // Late Game (including 100-player / 99-bot drops) starts in-progress at a
+    // mid-match storm phase with no lobby countdown.
+    if (IsLateGamePlaylist(playlist_id)) {
+        r.MaxPlayers = 100;
+        r.AllowBots = true;
+        r.BotFillCap = 99;
+        r.LobbyCountdownSeconds = 0.0;
+        if (r.TeamSize <= 0) r.TeamSize = 1;
+        r.TeamSize = std::min(r.TeamSize, 100);
+        r.MaxTeams = std::max(1, r.MaxPlayers / r.TeamSize);
+        r.Notes.push_back("Late Game: 100-player / 99-bot immediate Phase 4/5 drop.");
+    }
+    // FNCS / Arena / Ranked competitive rules. These are applied identically
+    // to every chapter and future build; runtime reflection mirrors them onto
+    // AFortGameModeAthena / AFortPlayerStateAthena / UFortPlaylistAthena.
+    const bool competitive_mode = r.Family == PlaylistFamily::Ranked || has("fncs") ||
+                                  has("arena") || has("ranked") || has("tournament") ||
+                                  has("champion");
+    if (competitive_mode) {
+        r.RankedPoints = true;
+        if (r.RankedHypePerElim <= 0) r.RankedHypePerElim = 20;
+        r.ElimSiphonPercent = r.ElimSiphonPercent > 0.0 ? r.ElimSiphonPercent : 25.0;
+        r.WoodMaterialCap = 500;
+        r.StoneMaterialCap = 500;
+        r.MetalMaterialCap = 500;
+        r.StormSurgeEnabled = true;
+        if (r.StormSurgeThreshold <= 0.0) r.StormSurgeThreshold = 150.0;
+        r.Notes.push_back("FNCS/Arena rules: 25% siphon, 500/500/500 mat caps, Storm Surge enabled.");
+    }
     return r;
 }
 
@@ -826,6 +891,8 @@ bool GameModeManager::Start(uint16_t udp_port, uint32_t tick_rate_hz) {
     if (g_running.exchange(true)) return true;
     g_tick_rate.store(tick_rate_hz > 0 ? tick_rate_hz : 60);
     g_tick_count.store(0);
+    g_replay_started.store(false);
+    ReplayRecorder::Instance().ReloadConfiguration();
 
     // 0. Hardware profile, crash handler and live event state.
     HardwareScaler::Instance().ConfigureFromEnvironment();
@@ -861,6 +928,8 @@ bool GameModeManager::Start(uint16_t udp_port, uint32_t tick_rate_hz) {
         g_runtime.StormMaxPhases = g_rules.StormPhases;
     }
 
+    ApplyCompetitiveRulesToRuntime(CurrentBuildVersion(), CurrentRules());
+
     // 3. Subsystems. Bot backfill is armed by StartMatch after the lobby countdown.
     BotManager::Instance().ScanBotDefinitions();
     BotManager::Instance().ResetForMatch();
@@ -878,6 +947,10 @@ bool GameModeManager::Start(uint16_t udp_port, uint32_t tick_rate_hz) {
 void GameModeManager::Stop() {
     if (!g_running.exchange(false)) return;
     if (g_tick_thread.joinable()) g_tick_thread.join();
+    // Flush and finalize any active replay before tearing down networking so
+    // graceful shutdowns never leave a truncated .replay upload behind.
+    ReplayRecorder::Instance().OnServerShutdown();
+    g_replay_started.store(false);
     EventsManager::Instance().Reset();
     UninstallCrashHandler();
     GameServerNet::Instance().Stop();
@@ -886,6 +959,30 @@ void GameModeManager::Stop() {
 bool GameModeManager::IsRunning() const {
     return g_running.load();
 }
+
+namespace {
+
+CompetitiveRuleSet CompetitiveRulesForPlaylist(const std::string& build_version,
+                                               const PlaylistRules& rules) {
+    CompetitiveRuleSet set;
+    set.BuildVersion = build_version;
+    set.PlaylistId = rules.PlaylistId;
+    set.ElimSiphonPercent = rules.ElimSiphonPercent > 0.0 ? rules.ElimSiphonPercent : 25.0;
+    set.WoodMaterialCap = rules.WoodMaterialCap > 0 ? rules.WoodMaterialCap : 500;
+    set.StoneMaterialCap = rules.StoneMaterialCap > 0 ? rules.StoneMaterialCap : 500;
+    set.MetalMaterialCap = rules.MetalMaterialCap > 0 ? rules.MetalMaterialCap : 500;
+    set.bStormSurgeEnabled = rules.StormSurgeEnabled;
+    set.StormSurgeThreshold = rules.StormSurgeThreshold > 0.0 ? rules.StormSurgeThreshold : 150.0;
+    return set;
+}
+
+void ApplyCompetitiveRulesToRuntime(const std::string& build_version, const PlaylistRules& rules) {
+    auto& reflection = CompetitiveReflection::Instance();
+    reflection.ResolveForBuild(build_version);
+    reflection.ApplyRules(CompetitiveRulesForPlaylist(build_version, rules));
+}
+
+} // namespace
 
 void GameModeManager::SetPlaylist(const std::string& playlist_id) {
     if (playlist_id.empty()) return;
@@ -897,6 +994,7 @@ void GameModeManager::SetPlaylist(const std::string& playlist_id) {
         g_rules = rules;
         g_runtime.StormMaxPhases = g_rules.StormPhases;
     }
+    ApplyCompetitiveRulesToRuntime(CurrentBuildVersion(), rules);
     ApplyPlaylistRuntime(playlist_id, rules);
 }
 
@@ -909,6 +1007,7 @@ void GameModeManager::SetBuildVersion(const std::string& version) {
     if (pack.Loaded) {
         PlaylistRegistry::Instance().ApplyVersionPack(pack);
     }
+    ApplyCompetitiveRulesToRuntime(version, CurrentRules());
     if (g_playlist_explicit.load()) return;
     // A build without a pack falls back to the default playlist so the
     // previous pack's default and rules never leak into later matches.
@@ -928,6 +1027,13 @@ void GameModeManager::SetBuildVersion(const std::string& version) {
         applied_rules = g_rules;
     }
     ApplyPlaylistRuntime(applied_playlist, applied_rules);
+    ApplyCompetitiveRulesToRuntime(version, applied_rules);
+}
+
+bool GameModeManager::ApplyCompetitiveReflectionNow() {
+    const std::string build = CurrentBuildVersion();
+    const PlaylistRules rules = CurrentRules();
+    return ApplyCompetitiveRulesToGame(build, CompetitiveRulesForPlaylist(build, rules));
 }
 
 std::string GameModeManager::CurrentBuildVersion() const {
@@ -983,12 +1089,31 @@ uint64_t GameModeManager::TickCount() const {
 void GameModeManager::StartMatch() {
     const int human_players = static_cast<int>(GameServerNet::Instance().PlayerCount());
     bool waiting_for_countdown = false;
+    std::string replay_playlist;
+    std::string replay_build;
+    PlaylistRules replay_rules;
+    bool late_game_drop = false;
+    int starting_phase = 0;
+    g_replay_started.store(false);
     {
         std::lock_guard<std::mutex> lock(g_playlist_mtx);
         const int phases = g_rules.StormPhases;
+        replay_playlist = g_playlist_id;
+        replay_build = g_build_version;
+        late_game_drop = IsLateGamePlaylist(g_playlist_id);
+        if (late_game_drop) {
+            g_rules.MaxPlayers = 100;
+            g_rules.AllowBots = true;
+            g_rules.BotFillCap = std::max(g_rules.BotFillCap, 99);
+            g_rules.LobbyCountdownSeconds = 0.0;
+            if (g_rules.TeamSize <= 0) g_rules.TeamSize = 1;
+            g_rules.MaxTeams = std::max(1, g_rules.MaxPlayers / g_rules.TeamSize);
+        }
+        replay_rules = g_rules;
+        const int effective_phases = late_game_drop ? std::max(phases, 5) : phases;
         g_runtime = MatchRuntime{};
         g_runtime.Running = true;
-        g_runtime.StormMaxPhases = phases;
+        g_runtime.StormMaxPhases = effective_phases;
         g_runtime.StormPhase = 0;
         g_runtime.StormRadius = 250000.0;
         g_runtime.StormTargetRadius = 250000.0;
@@ -999,6 +1124,17 @@ void GameModeManager::StartMatch() {
         g_runtime.MascotsAlive = g_rules.MascotCount;
         g_runtime.InventoryGoldBars = g_rules.StartingGoldBars;
         g_runtime.HumanPlayersAtStart = human_players;
+        if (late_game_drop) {
+            // Immediate Phase 4/5 drop: skip the lobby and start mid-storm.
+            const int drop_phase = std::min(4, std::max(0, effective_phases));
+            g_runtime.StormPhase = drop_phase;
+            g_runtime.StormNextMoveIn = 45.0;
+            g_runtime.StormTargetRadius =
+                std::max(15000.0, 250000.0 * std::pow(0.72, static_cast<double>(drop_phase)));
+            g_runtime.StormRadius = g_runtime.StormTargetRadius;
+            g_runtime.LateCircle = drop_phase >= std::max(1, g_runtime.StormMaxPhases - 2);
+            starting_phase = drop_phase;
+        }
         g_runtime.LobbyCountdownRemaining = std::max(0.0, g_rules.LobbyCountdownSeconds);
         g_runtime.LobbyCountdownActive = g_rules.LobbyCountdownSeconds > 0.0 &&
                                          g_rules.AllowBots && g_rules.BotFillCap > 0;
@@ -1009,6 +1145,7 @@ void GameModeManager::StartMatch() {
             if (LootPoolAllowsWeapon(g_rules, weapon)) g_runtime.GrantedWeapons.push_back(weapon);
         }
     }
+    ApplyCompetitiveRulesToRuntime(replay_build, replay_rules);
     Sandbox::Instance().ResetForMatch();
     BotManager::Instance().ResetForMatch();
     if (!waiting_for_countdown) {
@@ -1028,6 +1165,10 @@ void GameModeManager::StartMatch() {
     if (rules.Creative) {
         CreativeManager::Instance().Initialize();
     }
+    if (!waiting_for_countdown) {
+        StartReplayForMatch(replay_playlist, replay_build, replay_rules, human_players,
+                            starting_phase, late_game_drop);
+    }
 }
 
 void GameModeManager::ApplyPendingBotBackfill() {
@@ -1043,12 +1184,21 @@ void GameModeManager::ApplyPendingBotBackfill() {
         humans = std::max(g_runtime.HumanPlayersAtStart, live_humans);
         g_runtime.HumanPlayersAtStart = humans;
     }
-    if (!rules.AllowBots || rules.BotFillCap <= 0) return;
+    const bool late_game_drop = IsLateGamePlaylist(rules.PlaylistId);
+    const int starting_phase = Runtime().StormPhase;
+    const std::string build_version = CurrentBuildVersion();
+    if (!rules.AllowBots || rules.BotFillCap <= 0) {
+        StartReplayForMatch(rules.PlaylistId, build_version, rules, humans, starting_phase,
+                            late_game_drop);
+        return;
+    }
     const int cap = std::clamp(rules.BotFillCap, 0, 99);
     const int open_slots = std::max(0, rules.MaxPlayers - humans);
     const int desired = std::min(cap, open_slots);
     BotManager::Instance().ConfigureBotFill(static_cast<uint32_t>(desired));
     BotManager::Instance().SpawnBotsForMatch();
+    StartReplayForMatch(rules.PlaylistId, build_version, rules, humans, starting_phase,
+                        late_game_drop);
 }
 
 namespace {
@@ -1068,36 +1218,49 @@ std::string PrimaryPlayerAccount() {
 
 void GameModeManager::EndMatch() {
     MatchRewardPayload payload;
+    bool was_running = false;
+    std::string winner;
     {
         std::lock_guard<std::mutex> lock(g_playlist_mtx);
-        if (!g_runtime.Running) return;
-        g_runtime.Running = false;
-        payload.mode = g_rules.Creative ? "creative"
-                       : g_rules.Mode == GamePlaylistMode::PartyRoyale ? "party_royale"
-                       : g_rules.Stw ? "save_the_world"
-                                     : "battle_royale";
-        payload.eliminations = static_cast<uint32_t>(std::max(0, g_runtime.EliminationsTotal));
-        payload.victory_royale = !g_runtime.Winner.empty();
-        payload.stw_mission_completed = g_rules.Stw && StwManager::Instance().Snapshot().MissionComplete;
-        if (g_rules.Creative) payload.creative_minutes = static_cast<uint32_t>(g_runtime.Elapsed / 60.0);
-        payload.reward_source = "match_end";
-        if (payload.mode == "save_the_world") {
-            payload.account_id = ProjectR::STW::StwCampaignManager::Get().PlayerAccount();
-            payload.reward_source = "stw_match_end";
+        if (g_runtime.Running) {
+            was_running = true;
+            g_runtime.Running = false;
+            payload.mode = g_rules.Creative ? "creative"
+                           : g_rules.Mode == GamePlaylistMode::PartyRoyale ? "party_royale"
+                           : g_rules.Stw ? "save_the_world"
+                                         : "battle_royale";
+            payload.eliminations = static_cast<uint32_t>(std::max(0, g_runtime.EliminationsTotal));
+            payload.victory_royale = !g_runtime.Winner.empty();
+            payload.stw_mission_completed = g_rules.Stw && StwManager::Instance().Snapshot().MissionComplete;
+            if (g_rules.Creative) payload.creative_minutes = static_cast<uint32_t>(g_runtime.Elapsed / 60.0);
+            payload.reward_source = "match_end";
+            if (payload.mode == "save_the_world") {
+                payload.account_id = ProjectR::STW::StwCampaignManager::Get().PlayerAccount();
+                payload.reward_source = "stw_match_end";
+            }
+            if (payload.account_id.empty() || payload.account_id == "ProjectR_OfflineUser") {
+                const std::string stw_account = ProjectR::STW::StwCampaignManager::Get().PlayerAccount();
+                payload.account_id = (!stw_account.empty() && stw_account != "ProjectR_OfflineUser")
+                                         ? stw_account
+                                         : PrimaryPlayerAccount();
+            }
         }
-        if (payload.account_id.empty() || payload.account_id == "ProjectR_OfflineUser") {
-            const std::string stw_account = ProjectR::STW::StwCampaignManager::Get().PlayerAccount();
-            payload.account_id = (!stw_account.empty() && stw_account != "ProjectR_OfflineUser")
-                                     ? stw_account
-                                     : PrimaryPlayerAccount();
-        }
+        winner = g_runtime.Winner;
     }
+    // Finalize the replay outside g_playlist_mtx so the recorder cannot deadlock
+    // with match ticking and so a repeated EndMatch call stays idempotent.
+    ReplayRecorder::Instance().OnMatchEnded(winner.empty() ? "match_end" : "victory_royale");
+    g_replay_started.store(false);
+    if (!was_running) return;
     RewardReporter::Instance().PostMatchReward(payload);
 }
 
 bool GameModeManager::ApplyHostCommand(const std::string& command, const std::string& argument) {
     std::string cmd = Lower(command);
     if (!cmd.empty() && cmd[0] == '!') cmd.erase(0, 1);
+    // Replay CVars and StartRecordingReplay/StopRecordingReplay are always
+    // accepted in Offline and Online progression; never gated by MCP flags.
+    if (ReplayRecorder::Instance().ApplyConsoleCommand(cmd, argument)) return true;
     // Sandbox commands (giveweapon/listassets/modweapon/spawnbot/spawnboss/
     // hirenpc/spawnsidekick/givewingsuit/toggleglide/spawnrebootvan/spawnvehicle/
     // giveselfrevive/god/infammo/instantreload/setgravity/timescale/skiptostorm/
@@ -1271,6 +1434,15 @@ void GameModeManager::TickOnce(double delta_seconds) {
     Sandbox::Instance().Tick(sim_dt);
     TickRules(sim_dt);
     ApplyPendingBotBackfill();
+    {
+        const MatchRuntime after_rules = Runtime();
+        if (after_rules.Running && !after_rules.Winner.empty()) {
+            ReplayRecorder::Instance().OnVictoryRoyale(after_rules.Winner);
+        }
+        if (after_rules.Running) {
+            ReplayRecorder::Instance().OnTick(sim_dt);
+        }
+    }
 
     // Bot, NPC and reward cadence follow the hardware scaler profile so
     // Steam Deck / PS4 / Xbox One sessions stay above 60 FPS budgets.

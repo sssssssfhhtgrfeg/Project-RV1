@@ -105,6 +105,9 @@ struct PlaylistRules {
     bool SimpleBuilding = true;
     bool BuildsResetOnRound = false;
     int MaterialsStart = 500;
+    int WoodMaterialCap = 500;
+    int StoneMaterialCap = 500;
+    int MetalMaterialCap = 500;
 
     // Health, shields, DBNO
     bool OvershieldEnabled = false;
@@ -129,6 +132,8 @@ struct PlaylistRules {
     int StormPhases = 9;
     bool BattleBus = true;
     double ElimSiphonPercent = 0.0;
+    bool StormSurgeEnabled = false;
+    double StormSurgeThreshold = 150.0;
 
     // Loot
     bool ClassicLoot = false;
@@ -271,6 +276,9 @@ public:
     void ApplyEventModifier(const std::string& modifier, const std::string& event_id);
     void StartMatch();
     void EndMatch();
+    // Re-applies Siphon, 500/500/500 mat caps and Storm Surge through runtime
+    // UObject/FProperty reflection (safe fallback when UE is not attached).
+    bool ApplyCompetitiveReflectionNow();
     // Spawns the automatic AI backfill once the lobby countdown reaches zero.
     void ApplyPendingBotBackfill();
 

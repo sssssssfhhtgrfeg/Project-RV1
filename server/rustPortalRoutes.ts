@@ -46,6 +46,28 @@ router.get('/api/vault', async (_req, res) => {
   }
 });
 
+// Read-only replay library summary for the portal/admin UI. The Rust backend
+// owns the SQLite rows and disk chunks; this proxy never mutates them.
+router.get('/api/projectr/replays/summary', async (req, res) => {
+  const params = new URLSearchParams();
+  for (const key of ['accountId', 'account_id', 'replayId', 'replay_id', 'limit', 'includeCorrupted']) {
+    const value = req.query[key];
+    if (typeof value === 'string' && value.trim() !== '') params.set(key, value.trim());
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  try {
+    const rust = await rustJson(`/api/projectr/replays/summary${suffix}`);
+    if (!rust.ok) {
+      sendRustError(res, rust.status, rust.data);
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(rust.data);
+  } catch (err) {
+    sendRustUnavailable(res, err);
+  }
+});
+
 router.get('/api/vault/shop/status', async (_req, res) => {
   try {
     const vault = await fetchRustVaultState();

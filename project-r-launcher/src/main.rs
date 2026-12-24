@@ -73,7 +73,9 @@ struct ProjectRLauncherApp {
     logged_in_token: Option<String>,
     account_status: String,
     update_manifest_url: String,
+    update_local_manifest_url: String,
     update_status: String,
+    update_rx: mpsc::Receiver<Result<UpdateInfo, String>>,
     pending_update: Option<UpdateInfo>,
     staged_update: Option<PathBuf>,
     console_command_input: String,
@@ -91,6 +93,25 @@ struct ProjectRLauncherApp {
 impl ProjectRLauncherApp {
     fn new(ctx: egui::Context) -> Self {
         let config = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
+        let update_port = config.network.http_eos_port;
+        let update_manifest_url = updater::manifest_url_for_port(update_port);
+        let update_local_manifest_url = updater::local_manifest_url_for_port(update_port);
+        let update_ctx = ctx.clone();
+        let (update_tx, update_rx) = mpsc::channel();
+        let update_sources =
+            updater::manifest_sources(&update_manifest_url, &update_local_manifest_url);
+        let disable_update_check = env::var("PROJECTR_DISABLE_UPDATE_CHECK")
+            .ok()
+            .map(|v| v.trim() == "1")
+            .unwrap_or(false);
+        if !disable_update_check {
+            std::thread::spawn(move || {
+                let result =
+                    updater::check_for_update_sources(&update_sources, env!("CARGO_PKG_VERSION"));
+                let _ = update_tx.send(result);
+                update_ctx.request_repaint();
+            });
+        }
         let (remote_tx, remote_rx) = mpsc::channel();
         let poll_addr = config.admin_addr();
         std::thread::spawn(move || loop {
@@ -128,8 +149,10 @@ impl ProjectRLauncherApp {
             logged_in_account: env::var("PROJECTR_ACCOUNT_ID").ok().filter(|s| !s.trim().is_empty()),
             logged_in_token: None,
             account_status: "Register with a custom display name or log in. Sessions launched after login inherit PROJECTR_ACCOUNT_ID.".to_string(),
-            update_manifest_url: updater::manifest_url_for_port(config.network.http_eos_port),
-            update_status: format!("Current launcher version: {}. Set PROJECTR_UPDATE_MANIFEST_URL or edit the manifest URL to check for updates.", env!("CARGO_PKG_VERSION")),
+            update_manifest_url,
+            update_local_manifest_url,
+            update_status: format!("Current launcher version: {}. Auto-update checks the published GitHub release first, then the local backend. Set PROJECTR_UPDATE_MANIFEST_URL to override the manifest URL.", env!("CARGO_PKG_VERSION")),
+            update_rx,
             pending_update: None,
             staged_update: None,
             console_command_input: "listassets weapons".to_string(),
@@ -421,6 +444,25 @@ impl ProjectRLauncherApp {
 impl eframe::App for ProjectRLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_remote_discord_command();
+        if let Ok(result) = self.update_rx.try_recv() {
+            match result {
+                Ok(info) => {
+                    self.update_status = if info.available {
+                        format!(
+                            "Update available: {} for {} (current {}). {}",
+                            info.latest_version, info.platform, info.current_version, info.notes
+                        )
+                    } else {
+                        format!("Launcher is up to date (latest {}).", info.latest_version)
+                    };
+                    self.pending_update = Some(info);
+                }
+                Err(e) => {
+                    self.update_status = format!("Automatic update check skipped: {e}");
+                }
+            }
+            self.status_log = self.update_status.clone();
+        }
         egui::TopBottomPanel::top("projectr_header").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Project R");
@@ -809,16 +851,24 @@ impl eframe::App for ProjectRLauncherApp {
                 });
                 ui.horizontal(|ui| {
                     ui.label("Manifest URL:");
-                    ui.add(egui::TextEdit::singleline(&mut self.update_manifest_url).desired_width(380.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.update_manifest_url).desired_width(420.0));
                 });
+                ui.label(format!(
+                    "Published manifest is tried first; local fallback: {}",
+                    self.update_local_manifest_url
+                ));
                 ui.horizontal(|ui| {
                     if ui.button("Check for Update").clicked() {
-                        match updater::check_for_update(&self.update_manifest_url, env!("CARGO_PKG_VERSION")) {
+                        let sources = updater::manifest_sources(
+                            &self.update_manifest_url,
+                            &self.update_local_manifest_url,
+                        );
+                        match updater::check_for_update_sources(&sources, env!("CARGO_PKG_VERSION")) {
                             Ok(info) => {
                                 self.update_status = if info.available {
                                     format!(
-                                        "Update available: {} (current {}). {}",
-                                        info.latest_version, info.current_version, info.notes
+                                        "Update available: {} for {} (current {}). {}",
+                                        info.latest_version, info.platform, info.current_version, info.notes
                                     )
                                 } else {
                                     format!("Launcher is up to date (latest {}).", info.latest_version)
@@ -843,7 +893,7 @@ impl eframe::App for ProjectRLauncherApp {
                                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
                                 .unwrap_or_else(|| PathBuf::from("."));
                             match updater::download_update(&info, &dest) {
-                                Ok(path) => match updater::apply_update_windows(&path) {
+                                Ok(path) => match updater::apply_update(&path) {
                                     Ok(msg) => {
                                         self.update_status = msg;
                                         self.staged_update = Some(path);
@@ -859,6 +909,15 @@ impl eframe::App for ProjectRLauncherApp {
                             }
                         }
                         self.status_log = self.update_status.clone();
+                    }
+                    if let Some(path) = self.staged_update.clone() {
+                        if ui.button("Apply Staged Update").clicked() {
+                            match updater::apply_update(&path) {
+                                Ok(msg) => self.update_status = msg,
+                                Err(e) => self.update_status = format!("Apply staged update failed: {e}"),
+                            }
+                            self.status_log = self.update_status.clone();
+                        }
                     }
                 });
                 ui.label(&self.update_status);
@@ -1525,15 +1584,23 @@ fn run_auto_update_cli(args: &[String]) -> i32 {
     let skip_packs = args.iter().any(|a| a == "--no-packs");
     let skip_auto_scan = args.iter().any(|a| a == "--no-auto-scan");
     let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
-    let manifest_url = updater::manifest_url_for_port(cfg.network.http_eos_port);
+    let manifest_sources = updater::manifest_sources_for_port(cfg.network.http_eos_port);
+    let manifest_url = manifest_sources
+        .first()
+        .cloned()
+        .unwrap_or_else(|| updater::DEFAULT_REMOTE_MANIFEST_URL.to_string());
     let mut launcher_ok = true;
     println!("Project R auto-update");
     println!("  Launcher manifest: {manifest_url}");
+    if manifest_sources.len() > 1 {
+        println!("  Local fallback: {}", manifest_sources[1]);
+    }
     let dest = env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
-    match updater::auto_update_launcher(&manifest_url, env!("CARGO_PKG_VERSION"), &dest) {
+    match updater::auto_update_launcher_sources(&manifest_sources, env!("CARGO_PKG_VERSION"), &dest)
+    {
         Ok(report) => {
             println!("  Launcher: {}", report.message);
             if report.update_available {
@@ -1553,7 +1620,7 @@ fn run_auto_update_cli(args: &[String]) -> i32 {
                 .unwrap_or(true)
             {
                 println!(
-                    "  Hint: start ProjectR-Backend first, or set {} to a manifest URL.",
+                    "  Hint: check your internet connection, publish a GitHub release with latest.json, start ProjectR-Backend for the local fallback, or set {} to a manifest URL.",
                     updater::MANIFEST_URL_ENV
                 );
             }
