@@ -604,7 +604,7 @@ mod tests {
             "discord_200",
             "dev",
             true,
-            "[EPIC] carmiela",
+            "Carmiela Custom",
             600,
         )
         .unwrap();
@@ -613,7 +613,7 @@ mod tests {
         let claims = verify_session_jwt_with_secret(&dev, secret).unwrap();
         assert_eq!(claims.role, "dev");
         assert!(claims.is_bot_owner);
-        assert_eq!(claims.display_name, "[EPIC] carmiela");
+        assert_eq!(claims.display_name, "Carmiela Custom");
 
         // /api/admin/packs and /api/admin/packs/grant reject players (403).
         assert_eq!(

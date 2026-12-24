@@ -354,7 +354,7 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
        << welcome.TeamIndex << "\n" << welcome.SquadId;
     SendMessage(welcome, NetMessageType::Welcome, os.str());
     // Party/lobby roster and any already-spawned controller receive the exact
-    // verified name (for example "[EPIC] carmiela").
+    // verified custom name (for example "Carmiela Custom").
     HydrateControllersForAccount(account, welcome.DisplayName);
     BroadcastPartyRoster();
     return id;

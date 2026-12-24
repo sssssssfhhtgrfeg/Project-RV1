@@ -304,6 +304,104 @@ pub async fn post_login(State(state): State<Arc<AppState>>, body: Bytes) -> Resp
     }
 }
 
+/// Keep the local login record's display name aligned with the SQLite vault.
+pub(crate) fn sync_stored_display_name(
+    state: &AppState,
+    account_id: &str,
+    display_name: &str,
+) -> Result<(), String> {
+    let Some(mut stored) = load_account(state, account_id)? else {
+        return Ok(());
+    };
+    if stored.display_name == display_name {
+        return Ok(());
+    }
+    stored.display_name = display_name.to_string();
+    save_account(state, &stored)
+}
+
+/// `POST /api/projectr/accounts/display-name` — update the caller's custom
+/// display name. Authenticate with `Authorization: Bearer <session token>` or
+/// with the account id and password in the JSON body.
+pub async fn post_update_display_name(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let payload = parse_body(&body);
+    let raw_display = field(&payload, &["displayName", "display_name"]);
+    let display_name = match validate_display_name(raw_display, false) {
+        Ok(name) => name,
+        Err(msg) => {
+            let status = if raw_display.contains('[') || raw_display.contains(']') {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return api_error(status, msg).into_response();
+        }
+    };
+    let requested_account = field(&payload, &["accountId", "account_id"]).trim();
+    let token_account =
+        crate::bearer_token(&headers).and_then(|token| crate::token_owner(&state, token));
+    let account_id = if let Some(token_account) = token_account {
+        if !requested_account.is_empty() && !requested_account.eq_ignore_ascii_case(&token_account)
+        {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "Session token does not match the account.",
+            )
+            .into_response();
+        }
+        token_account
+    } else {
+        let account_id = match validate_account_id(requested_account) {
+            Ok(id) => id,
+            Err(msg) => return api_error(StatusCode::BAD_REQUEST, msg).into_response(),
+        };
+        let password = field(&payload, &["password"]);
+        let stored = match load_account(&state, &account_id) {
+            Ok(Some(account)) => account,
+            Ok(None) => {
+                return api_error(StatusCode::UNAUTHORIZED, "Account not found.").into_response()
+            }
+            Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        };
+        let candidate = hash_password(&stored.password_salt, password);
+        if !constant_time_eq(&candidate, &stored.password_hash) {
+            return api_error(StatusCode::UNAUTHORIZED, "Invalid password.").into_response();
+        }
+        account_id
+    };
+    let vault = match state
+        .store
+        .update_account_display_name(&account_id, &display_name)
+    {
+        Ok(vault) => vault,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    if let Err(e) = sync_stored_display_name(&state, &account_id, &vault.display_name) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    let _ = state
+        .xmpp_tx
+        .send(crate::xmpp::build_profile_refresh_stanza_named(
+            &account_id,
+            "DisplayName_Updated",
+            Some(&vault.display_name),
+        ));
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "accountId": vault.account_id,
+            "displayName": vault.display_name,
+            "display_name": vault.display_name,
+        })),
+    )
+        .into_response()
+}
+
 /// `GET /api/projectr/accounts` — admin-only account listing.
 pub async fn list_accounts(
     State(state): State<Arc<AppState>>,
@@ -578,7 +676,7 @@ mod tests {
         for blocked in ["[EPIC] carmiela", "Player[Dev]", "name]"] {
             let (status, msg) = registration_display_name("acct_1", blocked).unwrap_err();
             assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}: {msg}");
-            assert!(msg.contains("reserved"));
+            assert!(msg.contains("brackets"));
         }
         for invalid in ["ab", "bad name!", "Player\u{00e9}", "a".repeat(33).as_str()] {
             let (status, _) = registration_display_name("acct_1", invalid).unwrap_err();

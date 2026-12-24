@@ -55,7 +55,7 @@
       </div>
       <div class="holiday-strip">
         <div class="wrap holiday-strip-row" data-holiday-strip>
-          <span><strong>🎄 Holiday Update:</strong> 12.41 Multiplayer arrives <strong>Late January 2027</strong>.</span>
+          <span><strong>🎄 Holiday Update:</strong> Online/LAN multiplayer alpha is available to test now. 12.41 target: <strong>Late January 2027</strong>.</span>
           <a href="#holiday">Read the teaser →</a>
           <span class="holiday-credit">Built with <a href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">FortForge</a></span>
         </div>
@@ -118,7 +118,7 @@
       <section class="section" id="readiness">
         <div class="wrap">
           <div class="callout">
-            <p><strong>Readiness:</strong> Project R is <strong>not 100% ready</strong> for a friend to test both editions as a live co-op game. Solo offline sessions and the local APIs are ready to try. Live Fortnite launch, DLL injection, cosmetics rendering, friends-list icons, two-client friend play, and real installs on each platform are still unverified. Check the <a href="#limits">limits</a> and the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/docs/LIVE-ERA-TEST-CHECKLIST.md" target="_blank" rel="noopener noreferrer">live test checklist</a>.</p>
+            <p><strong>Readiness:</strong> Project R is <strong>not 100% ready</strong> for a friend to test both editions as a live co-op game. Solo offline sessions and the local APIs are ready to try, and <strong>alpha/beta online/LAN multiplayer is available to test now</strong> through the separate Multiplayer edition; treat it as an early test build. Live Fortnite launch, DLL injection, cosmetics rendering, friends-list icons, two-client friend play, and real installs on each platform are still unverified. Check the <a href="#limits">limits</a> and the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/docs/LIVE-ERA-TEST-CHECKLIST.md" target="_blank" rel="noopener noreferrer">live test checklist</a>.</p>
           </div>
         </div>
       </section>
@@ -148,8 +148,9 @@
                 No live multiplayer session has been verified yet, so treat this as a roadmap date, not a promise.
               </p>
               <ul class="holiday-list">
+                <li>🧪 <strong>Alpha/beta test now</strong> — the separate Multiplayer edition is available to try on LAN/Virtual LAN today; v12.41 remains the roadmap target.</li>
                 <li>🎁 <strong>v12.41 multiplayer</strong> — two or more local or LAN clients with separate accounts and vaults.</li>
-                <li>🔐 <strong>Account system</strong> — launcher registration/login. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, so separate logins keep separate vaults. No login still uses the default offline account.</li>
+                <li>🔐 <strong>Account system</strong> — launcher registration/login with a custom display name without brackets or <code>[EPIC]</code> tags. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, so separate logins keep separate vaults. No login still uses the default offline account.</li>
                 <li>🗜️ <strong>Safe archive pipeline</strong> — bounded <code>.pak</code> / <code>.utoc</code> / <code>.ucas</code> readers, Zen/FName headers, pure-Rust Oodle decode, and v10/v11+ stripped <code>PathHashIndex</code> lookup seeded from cosmetic prefixes, catalogs, manifests, and sibling <code>.utoc/.ucas</code> containers. Unmatched hashes are counted in <code>unmapped_hashed_entries</code>. Synthetic archive tests pass; real encrypted Fortnite archives are not verified.</li>
                 <li>🧥 <strong>Era-aware cosmetics</strong> — legacy builds never receive modern slots. Native categories plus verified backports only.</li>
                 <li>⚙️ <strong>Auto-tuning hardware layer</strong> — detects CPU/NUMA, GPU/VRAM, RAM, and storage, then picks safe budgets (8 GB laptops to multi-GPU workstations).</li>
@@ -869,7 +870,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
               <h3>Current limits (important)</h3>
               <ul>
                 <li><strong>Accounts:</strong> register and log in on each launcher's Account tab. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, so separate logins get separate vaults. With no login, both clients share the default offline account.</li>
-                <li><strong>Names:</strong> regular accounts get 3–32 ASCII letters, digits, spaces, <code>_ - .</code> after cleaning. Brackets such as <code>[EPIC]</code> are dev/bot-owner only. Local registration and the admin route reject brackets for regular players with HTTP 403.</li>
+                <li><strong>Names:</strong> every player chooses a custom name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code> after cleaning. Brackets such as <code>[EPIC]</code> are rejected for all accounts, including dev and bot-owner accounts. Legacy tags are removed. Use the launcher Account tab, <code>POST /api/projectr/accounts/display-name</code>, or Discord <code>/devname</code> in both offline and online editions.</li>
                 <li><strong>Friends and icons:</strong> the friends API returns display name, online flag, and presence only. It has no equipped-cosmetic icon or custom banner-icon field, so cosmetic icons in the friends view are not implemented.</li>
                 <li><strong>Cosmetics:</strong> equipping writes favorite loadout fields to the Athena profile and queues an XMPP refresh. Real lobby, in-game, and friends-list rendering were not verified.</li>
                 <li>Separate backends do not share parties, friends, or matchmaking tickets.</li>

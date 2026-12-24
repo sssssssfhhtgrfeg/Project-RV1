@@ -547,12 +547,12 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "devname",
-            "description": "Set your linked account display name (bracketed names for devs/bot owner)",
+            "description": "Set your linked account custom display name",
             "type": 1,
             "options": [
                 {
                     "name": "name",
-                    "description": "New display name (3-32 chars; [EPIC] tags require dev role)",
+                    "description": "New custom display name (3-32 chars; letters, digits, spaces, _ - .)",
                     "type": 3,
                     "required": true
                 }

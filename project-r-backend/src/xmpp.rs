@@ -30,25 +30,29 @@ pub fn build_profile_refresh_stanza(account_id: &str, reason: &str) -> String {
 }
 
 /// Profile refresh with an optional verified display name. The display name is
-/// included in both a `<display-name>` child and the JSON body so lobby,
-/// party chat, voice and scoreboard surfaces can read `[EPIC] carmiela`.
+/// cleaned of legacy bracket tags and included in both a `<display-name>` child
+/// and the JSON body so lobby, party chat, voice and scoreboard surfaces read
+/// the player's custom name.
 pub fn build_profile_refresh_stanza_named(
     account_id: &str,
     reason: &str,
     display_name: Option<&str>,
 ) -> String {
+    let clean_name =
+        display_name.map(|name| crate::discord_auth::sanitize_display_name(name, account_id));
     let body = serde_json::json!({
         "type": "com.epicgames.mcp.profile_updated",
         "profileId": "athena",
         "reason": reason,
         "refreshProfile": true,
-        "displayName": display_name,
-        "display_name": display_name,
+        "displayName": clean_name,
+        "display_name": clean_name,
         "accountId": account_id,
         "timestamp": chrono::Utc::now().to_rfc3339(),
     })
     .to_string();
-    let display_tag = display_name
+    let display_tag = clean_name
+        .as_deref()
         .map(|name| format!("<display-name>{}</display-name>", xml_escape_text(name)))
         .unwrap_or_default();
     format!(

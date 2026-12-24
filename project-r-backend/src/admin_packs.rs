@@ -520,7 +520,7 @@ mod tests {
         cfg.storage.database_dir = dir.display().to_string();
         let store = VaultStore::open(&cfg).expect("open store");
         let seeded = store
-            .update_account_display_name("discord_dev", "[EPIC] carmiela")
+            .update_account_display_name("discord_dev", "Carmiela Custom")
             .expect("seed dev account");
         let baseline_vbucks = seeded.vbucks;
         let link = DiscordLinkRecord {
@@ -530,7 +530,7 @@ mod tests {
             global_name: None,
             role: "dev".to_string(),
             is_bot_owner: true,
-            display_name: "[EPIC] carmiela".to_string(),
+            display_name: "Carmiela Custom".to_string(),
             linked_at: 1,
             updated_at: 1,
         };
@@ -549,7 +549,7 @@ mod tests {
             baseline_vbucks - pack.vbucks_price + pack.vbucks_bonus
         );
         assert!(grant_stanza.contains("AdminSpecialPack_Granted"));
-        assert!(grant_stanza.contains("<display-name>[EPIC] carmiela</display-name>"));
+        assert!(grant_stanza.contains("<display-name>Carmiela Custom</display-name>"));
         assert!(grant_stanza.contains("to=\"discord_dev@projectr.local\""));
         let grant_gift = vault.profiles["athena"].items[GIFT_BOX_TEMPLATE].clone();
         assert_eq!(
@@ -570,7 +570,7 @@ mod tests {
             .contains_key(GIFT_BOX_TEMPLATE));
         assert_eq!(revoked.vbucks, baseline_vbucks - pack.vbucks_price);
         assert!(revoke_stanza.contains("AdminSpecialPack_Revoked"));
-        assert!(revoke_stanza.contains("<display-name>[EPIC] carmiela</display-name>"));
+        assert!(revoke_stanza.contains("<display-name>Carmiela Custom</display-name>"));
 
         let second = perform_revoke(&store, "discord_dev", Some(&link), &pack, "test-admin");
         assert_eq!(second.unwrap_err().0, StatusCode::CONFLICT);

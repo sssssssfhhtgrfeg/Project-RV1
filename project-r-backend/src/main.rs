@@ -177,7 +177,7 @@ pub(crate) fn token_owner(state: &AppState, token: &str) -> Option<String> {
 }
 
 fn token_display_name(state: &AppState, account_id: &str) -> String {
-    state
+    let raw = state
         .store
         .discord_get_by_account_id(account_id)
         .ok()
@@ -193,7 +193,8 @@ fn token_display_name(state: &AppState, account_id: &str) -> String {
                 .map(|vault| vault.display_name)
         })
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "ProjectRUser".to_string())
+        .unwrap_or_else(|| "ProjectRUser".to_string());
+    crate::discord_auth::sanitize_display_name(&raw, "ProjectRUser")
 }
 
 fn api_error(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<serde_json::Value>) {
@@ -3960,6 +3961,10 @@ fn extra_routes() -> Router<Arc<AppState>> {
             post(accounts::post_register),
         )
         .route("/api/projectr/accounts/login", post(accounts::post_login))
+        .route(
+            "/api/projectr/accounts/display-name",
+            post(accounts::post_update_display_name),
+        )
         .route(
             "/api/projectr/updates/manifest",
             get(accounts::get_update_manifest),

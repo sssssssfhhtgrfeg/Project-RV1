@@ -97,20 +97,19 @@ pub struct DiscordLinkRecord {
     pub updated_at: i64,
 }
 
-impl DiscordLinkRecord {
-    pub fn is_dev(&self) -> bool {
-        self.role == "dev" || self.role == "admin" || self.is_bot_owner
-    }
-}
-
 pub struct VaultStore {
     pool: DbPool,
     config: ProjectRConfig,
 }
 
 fn parse_vault(account_id: &str, raw: &str) -> Result<AccountVault, String> {
-    serde_json::from_str::<AccountVault>(raw)
-        .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))
+    let mut vault = serde_json::from_str::<AccountVault>(raw)
+        .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))?;
+    let clean = crate::discord_auth::sanitize_display_name(&vault.display_name, account_id);
+    if vault.display_name != clean {
+        vault.display_name = clean;
+    }
+    Ok(vault)
 }
 
 fn load_account_row(
@@ -174,9 +173,10 @@ impl VaultStore {
         } else {
             self.config.project.progression_mode
         };
+        let clean_name = crate::discord_auth::sanitize_display_name(display_name, account_id);
         let mut vault = crate::catalog::build_default_vault(
             account_id,
-            display_name,
+            &clean_name,
             start_mode,
             self.config.economy.starting_vbucks,
             self.config.economy.starting_return_tickets,
@@ -726,7 +726,7 @@ impl VaultStore {
     // ---------- Discord account links ----------
 
     fn discord_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscordLinkRecord> {
-        Ok(DiscordLinkRecord {
+        let mut link = DiscordLinkRecord {
             discord_id: row.get(0)?,
             account_id: row.get(1)?,
             username: row.get(2)?,
@@ -736,12 +736,17 @@ impl VaultStore {
             display_name: row.get(6)?,
             linked_at: row.get(7)?,
             updated_at: row.get(8)?,
-        })
+        };
+        link.display_name =
+            crate::discord_auth::sanitize_display_name(&link.display_name, &link.account_id);
+        Ok(link)
     }
 
     const DISCORD_COLS: &'static str = "discord_id, account_id, username, global_name, role, is_bot_owner, display_name, linked_at, updated_at";
 
     pub fn discord_upsert(&self, link: &DiscordLinkRecord) -> Result<(), String> {
+        let clean_name =
+            crate::discord_auth::sanitize_display_name(&link.display_name, &link.account_id);
         self.pool.with_tx(|tx| {
             // An account can only be linked to one Discord user.
             tx.execute(
@@ -762,7 +767,7 @@ impl VaultStore {
                     link.global_name,
                     link.role,
                     if link.is_bot_owner { 1_i64 } else { 0_i64 },
-                    link.display_name,
+                    clean_name,
                     link.linked_at,
                     link.updated_at
                 ],
@@ -834,9 +839,10 @@ impl VaultStore {
         account_id: &str,
         display_name: &str,
     ) -> Result<AccountVault, String> {
+        let clean_name = crate::discord_auth::sanitize_display_name(display_name, account_id);
         let updated = self.pool.with_tx(|tx| {
-            let mut vault = self.load_or_create_in_tx(tx, account_id, display_name)?;
-            vault.display_name = display_name.to_string();
+            let mut vault = self.load_or_create_in_tx(tx, account_id, &clean_name)?;
+            vault.display_name = clean_name.clone();
             let now = Utc::now();
             for profile_id in ["athena", "common_core"] {
                 if let Some(profile) = vault.profiles.get_mut(profile_id) {
@@ -849,7 +855,7 @@ impl VaultStore {
             write_account_row(tx, &vault)?;
             tx.execute(
                 "UPDATE discord_links SET display_name = ?1, updated_at = ?2 WHERE account_id = ?3",
-                params![display_name, now.timestamp(), account_id],
+                params![clean_name.as_str(), now.timestamp(), account_id],
             )
             .map_err(|e| format!("SQLite discord display_name update failed: {e}"))?;
             Ok(vault)

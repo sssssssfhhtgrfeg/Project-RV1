@@ -70,6 +70,7 @@ struct ProjectRLauncherApp {
     account_display_name_input: String,
     account_password_input: String,
     logged_in_account: Option<String>,
+    logged_in_token: Option<String>,
     account_status: String,
     update_manifest_url: String,
     update_status: String,
@@ -125,7 +126,8 @@ impl ProjectRLauncherApp {
             account_display_name_input: "ProjectRUser".to_string(),
             account_password_input: String::new(),
             logged_in_account: env::var("PROJECTR_ACCOUNT_ID").ok().filter(|s| !s.trim().is_empty()),
-            account_status: "Register a local account or log in. Sessions launched after login inherit PROJECTR_ACCOUNT_ID.".to_string(),
+            logged_in_token: None,
+            account_status: "Register with a custom display name or log in. Sessions launched after login inherit PROJECTR_ACCOUNT_ID.".to_string(),
             update_manifest_url: updater::manifest_url_for_port(config.network.http_eos_port),
             update_status: format!("Current launcher version: {}. Set PROJECTR_UPDATE_MANIFEST_URL or edit the manifest URL to check for updates.", env!("CARGO_PKG_VERSION")),
             pending_update: None,
@@ -1055,6 +1057,7 @@ impl eframe::App for ProjectRLauncherApp {
             LauncherTab::Account => {
                 ui.heading("Account Login & Registration");
                 ui.label("Local accounts are stored by the Rust backend (SQLite WAL). Logged-in sessions pass this account as -AUTH_LOGIN.");
+                ui.label("Use a custom display name (3-32 ASCII letters, digits, spaces, _ - .). Brackets such as [EPIC] are not allowed. The same name works in offline and online multiplayer.");
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Backend URL:");
@@ -1098,6 +1101,8 @@ impl eframe::App for ProjectRLauncherApp {
                                         Ok(v) => {
                                             let acc = v["accountId"].as_str().unwrap_or(&account_id).to_string();
                                             let name = v["displayName"].as_str().unwrap_or(&display_name).to_string();
+                                            self.logged_in_token = v["sessionToken"].as_str().map(str::to_string);
+                                            self.account_display_name_input = name.clone();
                                             self.account_status = format!("Registered account {acc} ({name}).");
                                         }
                                         Err(e) => self.account_status = format!("Register returned invalid JSON: {e}"),
@@ -1127,6 +1132,8 @@ impl eframe::App for ProjectRLauncherApp {
                                             let vbucks = v["vbucks"].as_i64().map(|n| n.to_string()).unwrap_or_else(|| "?".to_string());
                                             let has_token = v["sessionToken"].as_str().map(|t| !t.is_empty()).unwrap_or(false);
                                             self.logged_in_account = Some(acc.clone());
+                                            self.logged_in_token = v["sessionToken"].as_str().map(str::to_string);
+                                            self.account_display_name_input = name.clone();
                                             env::set_var("PROJECTR_ACCOUNT_ID", &acc);
                                             self.account_status = format!(
                                                 "Logged in as {acc} ({name}) · V-Bucks: {vbucks} · session token: {}",
@@ -1145,8 +1152,67 @@ impl eframe::App for ProjectRLauncherApp {
                     }
                     if ui.button("Log Out").clicked() {
                         self.logged_in_account = None;
+                        self.logged_in_token = None;
                         env::remove_var("PROJECTR_ACCOUNT_ID");
                         self.account_status = "Logged out. Offline sessions use ProjectR_OfflineUser.".to_string();
+                        self.status_log = self.account_status.clone();
+                    }
+                    if ui.button("Update Display Name").clicked() {
+                        match backend_addr_from_url(&self.account_backend_url) {
+                            Ok(addr) => {
+                                let display_name = self.account_display_name_input.trim().to_string();
+                                let account_id = self.account_id_input.trim().to_string();
+                                let reply = if !self.account_password_input.is_empty() {
+                                    let body = serde_json::json!({
+                                        "accountId": &account_id,
+                                        "password": &self.account_password_input,
+                                        "displayName": &display_name,
+                                    })
+                                    .to_string();
+                                    Some(http_request(
+                                        &addr,
+                                        "POST",
+                                        "/api/projectr/accounts/display-name",
+                                        Some(&body),
+                                    ))
+                                } else if let Some(token) = self.logged_in_token.clone() {
+                                    let body = serde_json::json!({ "displayName": &display_name }).to_string();
+                                    let header = format!("Bearer {token}");
+                                    Some(http_request_with_headers(
+                                        &addr,
+                                        "POST",
+                                        "/api/projectr/accounts/display-name",
+                                        Some(&body),
+                                        &[("Authorization", header.as_str())],
+                                        std::time::Duration::from_secs(2),
+                                        std::time::Duration::from_secs(8),
+                                    ))
+                                } else {
+                                    None
+                                };
+                                match reply {
+                                    Some(Ok(r)) if r.status == 200 => {
+                                        match serde_json::from_str::<serde_json::Value>(&r.body) {
+                                            Ok(v) => {
+                                                let name = v["displayName"]
+                                                    .as_str()
+                                                    .unwrap_or(&display_name)
+                                                    .to_string();
+                                                self.account_display_name_input = name.clone();
+                                                self.account_status = format!(
+                                                    "Display name updated to {name}. Restart a running game session to see it there."
+                                                );
+                                            }
+                                            Err(e) => self.account_status = format!("Display name update returned invalid JSON: {e}"),
+                                        }
+                                    }
+                                    Some(Ok(r)) => self.account_status = format!("Display name update failed (HTTP {}): {}", r.status, r.body),
+                                    Some(Err(e)) => self.account_status = format!("Display name update failed: {e}"),
+                                    None => self.account_status = "Log in or type your password to update the display name.".to_string(),
+                                }
+                            }
+                            Err(e) => self.account_status = e,
+                        }
                         self.status_log = self.account_status.clone();
                     }
                 });

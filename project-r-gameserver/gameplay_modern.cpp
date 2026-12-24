@@ -274,7 +274,7 @@ void GameplayModern::OnElimination(const std::string& account, bool was_win) {
         }
     }
     // Refresh the PlayerState display name before the elimination feed and
-    // scoreboard callbacks run so bracketed dev names never fall back to IDs.
+    // scoreboard callbacks run so custom names never fall back to IDs.
     {
         ProjectR::UE::UObject* controller = nullptr;
         std::string display_name;

@@ -115,8 +115,8 @@ struct PlayerModernState {
     bool HiddenInStealth = false;
     ProjectR::UE::UObject* Controller = nullptr;
     ProjectR::UE::UObject* Pawn = nullptr;
-    // Verified backend display name (for example "[EPIC] carmiela"), applied
-    // to PlayerState on spawn and refreshed before elimination/scoreboard events.
+    // Verified backend custom display name (for example "Carmiela Custom"),
+    // applied to PlayerState on spawn and refreshed before elimination/scoreboard events.
     std::string DisplayName;
     FVector LastLocation{};
     SidekickCompanion Sidekick;
