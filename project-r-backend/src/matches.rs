@@ -10,8 +10,8 @@ use crate::social::{broadcast_notification, build_xmpp_notification};
 use crate::{api_error, effective_advertised_host, AppState};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
 use project_r_shared::universe::PlaylistRules;
@@ -454,9 +454,13 @@ pub fn apply_host_command(
         "start" => {
             m.started = true;
             m.ended = false;
-            state
-                .orchestrator
-                .spawn_for_match(&m.key, &m.match_id, &m.playlist_id, m.udp_port);
+            let _ = crate::gs_manager::spawn_active_for_match(
+                state,
+                &m.key,
+                &m.match_id,
+                &m.playlist_id,
+                m.udp_port,
+            );
         }
         "end" => {
             m.ended = true;
@@ -520,9 +524,75 @@ fn parse_body(body: &Bytes) -> Value {
     serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
 }
 
+/// Extract an explicitly advertised client build from headers and/or query
+/// parameters. Returns `None` when the caller did not advertise a build.
+fn explicit_requested_build(
+    headers: &HeaderMap,
+    params: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    if let Some(params) = params {
+        if let Some(build) = params
+            .get("build")
+            .or_else(|| params.get("buildVersion"))
+            .or_else(|| params.get("build_version"))
+            .or_else(|| params.get("version"))
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+        {
+            return Some(build.to_string());
+        }
+    }
+    if let Some(build) = headers
+        .get("x-projectr-build")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(build.to_string());
+    }
+    headers
+        .get("user-agent")
+        .and_then(|value| value.to_str().ok())
+        .and_then(project_r_shared::era::parse_build_version)
+        .map(|parsed| parsed.version_string())
+}
+
+/// Gate login/matchmaking traffic against the single live chapter finale.
+fn gate_matchmaking_build(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    params: Option<&HashMap<String, String>>,
+) -> Result<(), Response> {
+    let requested = explicit_requested_build(headers, params);
+    match crate::season_timeline::gate_client_build(state.store.db(), requested.as_deref()) {
+        Ok(_) => Ok(()),
+        Err(gate) => Err((gate.status, Json(gate.json())).into_response()),
+    }
+}
+
 /// `POST /api/projectr/matches` — create or join a custom match by key.
-pub async fn create_match(State(state): State<Arc<AppState>>, body: Bytes) -> impl IntoResponse {
+pub async fn create_match(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
     let payload = parse_body(&body);
+    if let Err(resp) = gate_matchmaking_build(&state, &headers, None) {
+        return resp;
+    }
+    let body_build = payload
+        .get("buildVersion")
+        .or_else(|| payload.get("build_version"))
+        .or_else(|| payload.get("build"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    if let Some(build) = body_build {
+        if let Err(gate) = crate::season_timeline::gate_client_build(state.store.db(), Some(&build)) {
+            return (gate.status, Json(gate.json())).into_response();
+        }
+    }
     let raw_key = payload
         .get("customKey")
         .or_else(|| payload.get("key"))
@@ -532,7 +602,8 @@ pub async fn create_match(State(state): State<Arc<AppState>>, body: Bytes) -> im
         return api_error(
             StatusCode::BAD_REQUEST,
             "Provide a customKey (for example SCRIMS1).",
-        );
+        )
+        .into_response();
     }
     let host = payload
         .get("hostAccountId")
@@ -554,12 +625,18 @@ pub async fn create_match(State(state): State<Arc<AppState>>, body: Bytes) -> im
             let managed = if m.ended {
                 None
             } else {
-                Some(state.orchestrator.spawn_for_match(
+                match crate::gs_manager::spawn_active_for_match(
+                    &state,
                     &m.key,
                     &m.match_id,
                     &m.playlist_id,
                     m.udp_port,
-                ))
+                ) {
+                    Ok(view) => Some(view),
+                    Err(err) => {
+                        return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response()
+                    }
+                }
             };
             broadcast_notification(
                 &state,
@@ -576,8 +653,9 @@ pub async fn create_match(State(state): State<Arc<AppState>>, body: Bytes) -> im
                     "hostCommands": ["!start", "!kick <player>", "!storm <phase>", "!gravity <scale>", "!give <WID>", "!bots <count>", "!event <name>", "!end"],
                 })),
             )
+                .into_response()
         }
-        Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+        Err(e) => api_error(StatusCode::BAD_REQUEST, e).into_response(),
     }
 }
 
@@ -800,7 +878,11 @@ fn offline_session_id(account_id: &str) -> String {
 pub async fn matchmaking_find_player(
     Path(account_id): Path<String>,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = gate_matchmaking_build(&state, &headers, None) {
+        return resp;
+    }
     let host = effective_advertised_host(&state);
     let port = state.config.network.gameserver_udp_port;
     let playlist_id = state
@@ -832,6 +914,7 @@ pub async fn matchmaking_find_player(
             "SERVERPORT_s": port.to_string()
         }
     }))
+    .into_response()
 }
 
 // Matchmaking ticket and session (replaces the old static stubs)
@@ -878,7 +961,11 @@ pub async fn matchmaking_ticket(
     Path(account_id): Path<String>,
     Query(params): Query<HashMap<String, String>>,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = gate_matchmaking_build(&state, &headers, Some(&params)) {
+        return resp;
+    }
     let host = effective_advertised_host(&state);
     let region = params.get("region").cloned().unwrap_or_else(default_region);
     let bucket = params
@@ -931,16 +1018,19 @@ pub async fn matchmaking_ticket(
                     }
                 }
                 if !m.ended {
-                    let _ = state.orchestrator.spawn_for_match(
+                    if let Err(err) = crate::gs_manager::spawn_active_for_match(
+                        &state,
                         &m.key,
                         &m.match_id,
                         &m.playlist_id,
                         m.udp_port,
-                    );
+                    ) {
+                        return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
+                    }
                 }
                 match_info = Some(m);
             }
-            Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+            Err(e) => return api_error(StatusCode::BAD_REQUEST, e).into_response(),
         }
     }
 
@@ -1008,13 +1098,18 @@ pub async fn matchmaking_ticket(
             "expiresInSeconds": 300,
         })),
     )
+    .into_response()
 }
 
 /// `GET /fortnite/api/matchmaking/session/:session_id`
 pub async fn matchmaking_session_info(
     Path(session_id): Path<String>,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = gate_matchmaking_build(&state, &headers, None) {
+        return resp;
+    }
     let host = effective_advertised_host(&state);
     let matched = find_match(&state, &session_id);
     let default_playlist = state
@@ -1124,15 +1219,32 @@ pub async fn matchmaking_session_info(
         "totalPlayers": players.len(),
         "started": matched.as_ref().map(|m| m.started).unwrap_or(false),
     }))
+    .into_response()
 }
 
 /// `POST /fortnite/api/matchmaking/session/:session_id/join`
 pub async fn matchmaking_session_join(
     Path(session_id): Path<String>,
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: Bytes,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(resp) = gate_matchmaking_build(&state, &headers, None) {
+        return resp;
+    }
     let payload = parse_body(&body);
+    if let Some(build) = payload
+        .get("buildVersion")
+        .or_else(|| payload.get("build_version"))
+        .or_else(|| payload.get("build"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        if let Err(gate) = crate::season_timeline::gate_client_build(state.store.db(), Some(build)) {
+            return (gate.status, Json(gate.json())).into_response();
+        }
+    }
     let account = payload
         .get("accountId")
         .and_then(|v| v.as_str())
@@ -1152,9 +1264,285 @@ pub async fn matchmaking_session_join(
             "customKey": m.key,
             "playlistId": m.playlist_id,
             "players": m.players,
-        }));
+        }))
+        .into_response();
     }
-    Json(json!({ "joined": true, "sessionId": session_id }))
+    Json(json!({ "joined": true, "sessionId": session_id })).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Rust commit_match: single human-only competitive commit endpoint
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitMatchRequest {
+    #[serde(default, alias = "account_id")]
+    pub account_id: String,
+    #[serde(default, alias = "display_name")]
+    pub display_name: Option<String>,
+    #[serde(default, alias = "match_id")]
+    pub match_id: Option<String>,
+    #[serde(default, alias = "event_id")]
+    pub event_id: Option<String>,
+    #[serde(default)]
+    pub placement: Option<u32>,
+    #[serde(default)]
+    pub eliminations: u32,
+    #[serde(default, alias = "victoryRoyale")]
+    pub victory_royale: bool,
+    /// Strict bot exclusion flag (`bIsBot` / `isBot` / `is_bot`).
+    #[serde(default, alias = "is_bot", alias = "isBot", alias = "bIsBot", alias = "b_is_bot")]
+    pub is_bot: bool,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default, alias = "playlist_id")]
+    pub playlist_id: Option<String>,
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default, alias = "game_index")]
+    pub game_index: Option<u32>,
+    #[serde(default)]
+    pub chapter: Option<u32>,
+    /// Optional explicit target: `arena`, `ranked`, `cup`, `fncs`.
+    #[serde(default)]
+    pub target: Option<String>,
+}
+
+fn bot_forbidden_response() -> (StatusCode, Value) {
+    (
+        StatusCode::FORBIDDEN,
+        json!({
+            "error": "Bots are blocked from leaderboards and rewards (human-only).",
+            "code": "BOT_NOT_ELIGIBLE",
+            "humanOnly": true,
+            "accepted": false,
+            "rewards": null,
+        }),
+    )
+}
+
+fn validate_commit_account(account_id: &str) -> Result<String, String> {
+    let trimmed = account_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return Err("Invalid accountId.".to_string());
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | '+'))
+    {
+        return Err("Invalid accountId characters.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn infer_commit_target(req: &CommitMatchRequest) -> &'static str {
+    if let Some(target) = req.target.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        let lower = target.to_ascii_lowercase();
+        if lower.contains("fncs") {
+            return "fncs";
+        }
+        if lower.contains("cup") || lower.contains("tournament") {
+            return "cup";
+        }
+        if lower.contains("ranked") || lower.contains("habanero") {
+            return "ranked";
+        }
+        if lower.contains("arena") {
+            return "arena";
+        }
+    }
+    let event = req.event_id.as_deref().unwrap_or("").to_ascii_lowercase();
+    if event.starts_with("fncs") {
+        return "fncs";
+    }
+    if event.starts_with("cup") || event.contains("monthly_cup") || event.contains("tournament") {
+        return "cup";
+    }
+    let playlist = req.playlist_id.as_deref().unwrap_or("").to_ascii_lowercase();
+    if playlist.contains("ranked") || playlist.contains("habanero") {
+        return "ranked";
+    }
+    if playlist.contains("showdown") || playlist.contains("arena") {
+        return "arena";
+    }
+    "arena"
+}
+
+/// Commit one completed match result to the human-only competitive pipeline.
+/// Bots are ALWAYS rejected with `403 Forbidden` before any write or reward.
+pub fn commit_match(
+    state: &AppState,
+    req: &CommitMatchRequest,
+) -> Result<Value, (StatusCode, Value)> {
+    if req.is_bot {
+        return Err(bot_forbidden_response());
+    }
+    let account_id = validate_commit_account(&req.account_id).map_err(|err| {
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": err, "code": "INVALID_ACCOUNT" }),
+        )
+    })?;
+    let now = Utc::now();
+    let placement = req.placement.unwrap_or(if req.victory_royale { 1 } else { 100 });
+    if !(1..=100).contains(&placement) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Placement must be between 1 and 100." }),
+        ));
+    }
+    let target = infer_commit_target(req);
+    match target {
+        "fncs" => {
+            let event_id = req
+                .event_id
+                .clone()
+                .filter(|e| !e.trim().is_empty())
+                .ok_or_else(|| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        json!({ "error": "eventId is required for FNCS commits." }),
+                    )
+                })?;
+            let submission = crate::fncs::ScoreSubmission {
+                event_id: event_id.clone(),
+                stage: req.stage.clone().unwrap_or_default(),
+                game_index: req.game_index,
+                account_id: account_id.clone(),
+                display_name: req.display_name.clone(),
+                placement,
+                eliminations: req.eliminations,
+                is_bot: false,
+                chapter: req.chapter,
+            };
+            match crate::fncs::submit_score(state.store.db(), &event_id, &submission, now) {
+                Ok(score) => Ok(json!({
+                    "ok": true,
+                    "accepted": true,
+                    "humanOnly": true,
+                    "target": "fncs",
+                    "accountId": account_id,
+                    "eventId": event_id,
+                    "score": score,
+                })),
+                Err(err) => Err((StatusCode::BAD_REQUEST, json!({ "error": err }))),
+            }
+        }
+        "cup" => {
+            let db = state.store.db();
+            let cup_id = if let Some(event) = req.event_id.as_deref() {
+                let trimmed = event.trim();
+                if trimmed.to_ascii_lowercase().starts_with("cup_") {
+                    trimmed.to_string()
+                } else {
+                    crate::tournaments::ensure_current_cup(db, now)
+                        .map(|c| c.cup_id)
+                        .unwrap_or_else(|_| trimmed.to_string())
+                }
+            } else {
+                match crate::tournaments::ensure_current_cup(db, now) {
+                    Ok(cup) => cup.cup_id,
+                    Err(err) => return Err((StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": err }))),
+                }
+            };
+            let submission = crate::tournaments::CupMatchSubmission {
+                account_id: account_id.clone(),
+                display_name: req.display_name.clone(),
+                placement,
+                eliminations: req.eliminations,
+                is_bot: false,
+            };
+            match crate::tournaments::submit_cup_match(db, &cup_id, &submission, now) {
+                Ok(outcome) if outcome.blocked => Err(bot_forbidden_response()),
+                Ok(outcome) => Ok(json!({
+                    "ok": true,
+                    "accepted": true,
+                    "humanOnly": true,
+                    "target": "cup",
+                    "accountId": account_id,
+                    "cupId": cup_id,
+                    "match": outcome,
+                })),
+                Err(err) => Err((StatusCode::BAD_REQUEST, json!({ "error": err }))),
+            }
+        }
+        _ => {
+            let mode = if target == "ranked" {
+                Some("Ranked".to_string())
+            } else {
+                Some(req.mode.clone().unwrap_or_else(|| "Arena".to_string()))
+            };
+            let mut submission = crate::arena::ArenaMatchSubmission {
+                account_id: account_id.clone(),
+                display_name: req.display_name.clone(),
+                chapter: req.chapter,
+                mode: mode.clone(),
+                placement,
+                eliminations: req.eliminations,
+                is_bot: false,
+            };
+            if submission.chapter.is_none() {
+                submission.chapter = crate::season_timeline::load_server_state(state.store.db())
+                    .ok()
+                    .map(|s| s.active_chapter.max(1));
+            }
+            match crate::arena::record_arena_match(state.store.db(), &submission, now) {
+                Ok(outcome) => {
+                    let rewards = crate::arena_rewards::apply_arena_match_rewards(
+                        &state.store,
+                        &account_id,
+                        &outcome,
+                        &mode,
+                        now,
+                    )
+                    .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": err })))?;
+                    Ok(json!({
+                        "ok": true,
+                        "accepted": true,
+                        "humanOnly": true,
+                        "target": target,
+                        "accountId": account_id,
+                        "chapter": submission.chapter,
+                        "mode": outcome.mode,
+                        "match": outcome,
+                        "rewards": rewards,
+                    }))
+                }
+                Err(err) => Err((StatusCode::BAD_REQUEST, json!({ "error": err }))),
+            }
+        }
+    }
+}
+
+/// `POST /api/projectr/matches/commit` (aliases `/match/commit`, `/commit_match`).
+pub async fn http_commit_match(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let payload = parse_body(&body);
+    let mut req: CommitMatchRequest = match serde_json::from_value(payload) {
+        Ok(req) => req,
+        Err(err) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid commit_match payload: {err}"),
+            )
+            .into_response()
+        }
+    };
+    if req.account_id.trim().is_empty() {
+        if let Some(token) = crate::bearer_token(&headers) {
+            if let Some(owner) = crate::token_owner(&state, token) {
+                req.account_id = owner;
+            }
+        }
+    }
+    match commit_match(&state, &req) {
+        Ok(body) => (StatusCode::OK, Json(body)).into_response(),
+        Err((status, body)) => (status, Json(body)).into_response(),
+    }
 }
 
 #[cfg(test)]
@@ -1204,5 +1592,106 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_encode(b"foo"), "Zm9v");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+}
+
+#[cfg(test)]
+mod commit_match_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::{Arc, RwLock};
+
+    fn test_state(root: &std::path::Path) -> Arc<AppState> {
+        let db_dir = root.join("db");
+        let db_file = db_dir.join("projectr.db");
+        let mut config = project_r_shared::ProjectRConfig::default();
+        config.storage.database_dir = db_dir.to_string_lossy().to_string();
+        config.storage.database_file = db_file.to_string_lossy().to_string();
+        let store = crate::db::VaultStore::open(&config).expect("open test vault");
+        let registry = crate::registry::RegistryStore::open(&config.storage.database_dir)
+            .expect("open test registry");
+        let social = crate::social::SocialService::new();
+        let shield = crate::shield::ShieldRuntime::new(registry.clone());
+        let orchestrator = crate::orchestrator::Orchestrator::new(&config);
+        let (xmpp_tx, _) = tokio::sync::broadcast::channel::<String>(16);
+        let target_device = config.platform.target_device;
+        Arc::new(AppState {
+            config,
+            store,
+            xmpp_tx,
+            xmpp_hub: crate::xmpp::presence::XmppHub::new(),
+            xmpp_access_tokens: Arc::new(RwLock::new(HashMap::new())),
+            token_owners: Arc::new(RwLock::new(HashMap::new())),
+            active_build_version: Arc::new(RwLock::new("44.10".to_string())),
+            remote_launcher: Arc::new(RwLock::new(crate::LauncherRemoteState {
+                pending_action: None,
+                build_version: "44.10".to_string(),
+                playlist_id: "Playlist_DefaultSolo".to_string(),
+                bot_count: 99,
+                inject_gameserver: true,
+                session_active: false,
+                last_requested_by: None,
+                updated_at: Utc::now(),
+            })),
+            target_device: Arc::new(RwLock::new(target_device)),
+            lan_host_ip: Arc::new(RwLock::new("127.0.0.1".to_string())),
+            registry,
+            social,
+            shield,
+            orchestrator,
+            bridge_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            companion: crate::companion::CompanionRuntime::new(),
+            auto_update: Arc::new(RwLock::new(Arc::new(
+                project_r_shared::auto_update::AutoUpdateManifest::default(),
+            ))),
+            catalog_cache: Arc::new(RwLock::new(None)),
+            console_bridge: Arc::new(crate::console_bridge::ConsoleBridge::new()),
+            storefront_lock: Arc::new(tokio::sync::Mutex::new(())),
+        })
+    }
+
+    #[test]
+    fn commit_match_blocks_bots_with_403_before_any_side_effects() {
+        let dir = std::env::temp_dir().join(format!(
+            "projectr_commit_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = test_state(&dir);
+        let bot = CommitMatchRequest {
+            account_id: "Bot_Commit_Test".to_string(),
+            is_bot: true,
+            placement: Some(1),
+            victory_royale: true,
+            eliminations: 12,
+            target: Some("arena".to_string()),
+            ..Default::default()
+        };
+        let err = commit_match(&state, &bot).expect_err("bot commit must fail");
+        assert_eq!(err.0, StatusCode::FORBIDDEN);
+        assert_eq!(err.1["code"], "BOT_NOT_ELIGIBLE");
+        assert_eq!(err.1["humanOnly"], true);
+        assert_eq!(err.1["accepted"], false);
+        assert!(state
+            .store
+            .get_account("Bot_Commit_Test")
+            .unwrap()
+            .is_none());
+
+        let human = CommitMatchRequest {
+            account_id: "Human_Commit_Test".to_string(),
+            display_name: Some("Human".to_string()),
+            placement: Some(1),
+            victory_royale: true,
+            eliminations: 7,
+            chapter: Some(1),
+            target: Some("arena".to_string()),
+            ..Default::default()
+        };
+        let ok = commit_match(&state, &human).expect("human commit must succeed");
+        assert_eq!(ok["accepted"], true);
+        assert_eq!(ok["humanOnly"], true);
+        assert!(ok["rewards"].is_object());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

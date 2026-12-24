@@ -696,7 +696,8 @@ bool DispatchIncomingProcessEventRpc(const std::string& function_name,
         stw.GrantMskMythicCache();
         return true;
     }
-    if (IsName(function_name, {"ServerCraftSchematic", "CraftSchematic"})) {
+    if (IsName(function_name, {"ServerCraftSchematic", "CraftSchematic", "CraftWorldItem", "ServerCraftWorldItem"})) {
+        const bool world_item = IsName(function_name, {"CraftWorldItem", "ServerCraftWorldItem"});
         std::string schematic_id;
         int32_t tier = 1;
         if (args.Resolved()) {
@@ -723,7 +724,8 @@ bool DispatchIncomingProcessEventRpc(const std::string& function_name,
             tier = legacy_tier > 0 ? static_cast<int32_t>(legacy_tier) : 1;
             if (schematic_id.empty()) return false;
         }
-        return stw.CraftSchematic(object, schematic_id, tier);
+        return world_item ? stw.CraftWorldItem(object, schematic_id, tier)
+                          : stw.CraftSchematic(object, schematic_id, tier);
     }
     if (IsName(function_name, {"ServerApplyHeroLoadout", "ApplyHeroLoadout"})) {
         ProjectR::STW::HeroLoadout loadout;

@@ -293,7 +293,11 @@ bool RewardReporter::PostJson(const std::string& path, const std::string& body) 
     return SendJsonPost(path, body, L"");
 }
 
-bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
+bool IsBotRewardBlocked(const MatchRewardPayload& payload) {
+    return payload.is_bot;
+}
+
+std::string BuildMatchRewardJson(const MatchRewardPayload& payload) {
     std::ostringstream json;
     json << "{";
     json << "\"mode\":\"" << JsonEscape(payload.mode) << "\"";
@@ -304,6 +308,7 @@ bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
     json << ",\"victory_royale\":" << (payload.victory_royale ? "true" : "false");
     json << ",\"creative_minutes\":" << payload.creative_minutes;
     json << ",\"stw_mission_completed\":" << (payload.stw_mission_completed ? "true" : "false");
+    json << ",\"is_bot\":" << (payload.is_bot ? "true" : "false");
     if (payload.xp_earned > 0) {
         json << ",\"xp_earned\":" << payload.xp_earned;
     }
@@ -331,14 +336,87 @@ bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
         json << ",\"msk_mythic_cache\":true";
     }
     json << "}";
+    return json.str();
+}
 
-    const std::string body = json.str();
+std::string BuildCommitMatchJson(const MatchRewardPayload& payload) {
+    std::ostringstream json;
+    const std::string account =
+        payload.account_id.empty() ? std::string("ProjectR_OfflineUser") : payload.account_id;
+    const uint32_t placement =
+        payload.placement > 0 ? payload.placement : (payload.victory_royale ? 1u : 100u);
+    json << "{";
+    json << "\"accountId\":\"" << JsonEscape(account) << "\"";
+    json << ",\"placement\":" << placement;
+    json << ",\"eliminations\":" << payload.eliminations;
+    json << ",\"victoryRoyale\":" << (payload.victory_royale ? "true" : "false");
+    json << ",\"is_bot\":" << (payload.is_bot ? "true" : "false");
+    json << ",\"mode\":\"" << JsonEscape(payload.mode) << "\"";
+    if (!payload.playlist_id.empty()) {
+        json << ",\"playlistId\":\"" << JsonEscape(payload.playlist_id) << "\"";
+    }
+    if (!payload.event_id.empty()) {
+        json << ",\"eventId\":\"" << JsonEscape(payload.event_id) << "\"";
+    }
+    if (!payload.stage.empty()) {
+        json << ",\"stage\":\"" << JsonEscape(payload.stage) << "\"";
+    }
+    if (payload.game_index > 0) {
+        json << ",\"gameIndex\":" << payload.game_index;
+    }
+    if (!payload.target.empty()) {
+        json << ",\"target\":\"" << JsonEscape(payload.target) << "\"";
+    }
+    if (!payload.reward_source.empty()) {
+        json << ",\"rewardSource\":\"" << JsonEscape(payload.reward_source) << "\"";
+    }
+    if (payload.xp_earned > 0) json << ",\"xpEarned\":" << payload.xp_earned;
+    json << "}";
+    return json.str();
+}
+
+CommitMatchResult EvaluateCommitMatch(const MatchRewardPayload& payload) {
+    CommitMatchResult result;
+    result.body = BuildCommitMatchJson(payload);
+    if (IsBotRewardBlocked(payload)) {
+        result.status_code = 403;
+        result.accepted = false;
+        result.bot_blocked = true;
+        result.code = "BOT_NOT_ELIGIBLE";
+        return result;
+    }
+    result.status_code = 200;
+    result.accepted = true;
+    result.bot_blocked = false;
+    result.code = "OK";
+    return result;
+}
+
+bool RewardReporter::PostMatchReward(const MatchRewardPayload& payload) {
+    // C++ strict bot exclusion: bots never earn rewards or enter leaderboards.
+    if (IsBotRewardBlocked(payload)) return false;
+    const std::string body = BuildMatchRewardJson(payload);
     const std::string nonce = MakeNonce();
     const std::string signature = HmacSha256Hex(RewardHmacSecret(), nonce + "." + body);
     const std::wstring signed_headers =
         L"X-ProjectR-Nonce: " + AsciiToWide(nonce) + L"\r\nX-ProjectR-Signature: " +
         AsciiToWide(signature) + L"\r\nX-ProjectR-Source: ProjectR-GameServer\r\n";
     return SendJsonPost("/api/projectr/match/reward", body, signed_headers);
+}
+
+bool RewardReporter::CommitMatch(const MatchRewardPayload& payload) {
+    const CommitMatchResult gate = EvaluateCommitMatch(payload);
+    if (gate.bot_blocked || !gate.accepted || gate.status_code == 403) return false;
+    const std::string nonce = MakeNonce();
+    const std::string signature = HmacSha256Hex(RewardHmacSecret(), nonce + "." + gate.body);
+    const std::wstring signed_headers =
+        L"X-ProjectR-Nonce: " + AsciiToWide(nonce) + L"\r\nX-ProjectR-Signature: " +
+        AsciiToWide(signature) + L"\r\nX-ProjectR-Source: ProjectR-GameServer\r\n";
+    return SendJsonPost("/api/projectr/matches/commit", gate.body, signed_headers);
+}
+
+bool RewardReporter::PostCommitMatch(const MatchRewardPayload& payload) {
+    return CommitMatch(payload);
 }
 
 } // namespace ProjectR::Server

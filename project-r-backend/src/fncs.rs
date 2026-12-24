@@ -39,17 +39,84 @@ pub const EVENT_KIND_MONTHLY_CUP: &str = "monthly_cup";
 pub const STAGE_OPEN_QUALIFIERS: &str = "open_qualifiers";
 pub const STAGE_SEMIFINALS: &str = "semifinals";
 pub const STAGE_GRAND_FINALS: &str = "grand_finals";
+pub const FNCS_OPEN_QUALIFIERS_MAX_GAMES: u32 = 10;
+pub const FNCS_SEMIFINALS_MAX_GAMES: u32 = 8;
 pub const FNCS_GRAND_FINALS_MAX_GAMES: u32 = 6;
 pub const FNCS_GRAND_FINALS_PRIZE_VBUCKS: i64 = 50_000;
 pub const MONTHLY_CUP_PRIZE_VBUCKS: i64 = 10_000;
 /// Exactly seven days (seconds) of shop exclusivity after a tournament ends.
 pub const FNCS_EXCLUSIVITY_SECONDS: i64 = 604_800;
 
-/// Official Top-15-only placement table: 1st = 65 ... 13th-15th = 22.
+/// Official Top-15-only placement table:
+/// 1st=65, 2nd=56, 3rd=52, 4th=48, 5th=44, 6th-8th=38, 9th-12th=30,
+/// 13th-15th=22, 16th-100th=0.
 pub const FNCS_PLACEMENT_POINTS: [i64; 15] = [
-    65, 58, 52, 47, 43, 39, 36, 33, 30, 28, 26, 24, 22, 22, 22,
+    65, 56, 52, 48, 44, 38, 38, 38, 30, 30, 30, 30, 22, 22, 22,
 ];
 pub const FNCS_ELIMINATION_POINTS: i64 = 2;
+
+/// Game cap for a stage: Open Qualifiers 10, Semifinals 8, Grand Finals 6.
+pub fn stage_max_games(stage: &str) -> u32 {
+    match normalize_stage(stage).unwrap_or(STAGE_OPEN_QUALIFIERS) {
+        STAGE_OPEN_QUALIFIERS => FNCS_OPEN_QUALIFIERS_MAX_GAMES,
+        STAGE_SEMIFINALS => FNCS_SEMIFINALS_MAX_GAMES,
+        STAGE_GRAND_FINALS => FNCS_GRAND_FINALS_MAX_GAMES,
+        _ => FNCS_OPEN_QUALIFIERS_MAX_GAMES,
+    }
+}
+
+/// Grand Finals V-Bucks payouts: 1st 50k, 2nd 25k, 3rd 15k, 4th-5th 10k,
+/// 6th-10th 7.5k, 11th-25th 5k, 26th+ 0.
+pub fn grand_finals_placement_vbucks(placement: u32) -> i64 {
+    match placement {
+        1 => 50_000,
+        2 => 25_000,
+        3 => 15_000,
+        4 | 5 => 10_000,
+        6..=10 => 7_500,
+        11..=25 => 5_000,
+        _ => 0,
+    }
+}
+
+/// Open Qualifier milestone V-Bucks (`500`..`5,000`).
+pub fn open_qualifier_milestone_vbucks(placement: u32) -> i64 {
+    match placement {
+        1 => 1_000,
+        2 => 750,
+        3..=10 => 500,
+        _ => 0,
+    }
+}
+
+/// Semifinal milestone V-Bucks (`500`..`5,000`).
+pub fn semifinal_milestone_vbucks(placement: u32) -> i64 {
+    match placement {
+        1 => 5_000,
+        2 => 3_500,
+        3 => 2_500,
+        4 | 5 => 2_000,
+        6..=10 => 1_500,
+        11..=25 => 1_000,
+        _ => 0,
+    }
+}
+
+/// Milestone V-Bucks for Qualifier/Semifinal standings; Grand Finals use the
+/// full placement table.
+pub fn stage_milestone_vbucks(stage: &str, placement: u32) -> i64 {
+    match normalize_stage(stage) {
+        Some(STAGE_OPEN_QUALIFIERS) => open_qualifier_milestone_vbucks(placement),
+        Some(STAGE_SEMIFINALS) => semifinal_milestone_vbucks(placement),
+        Some(STAGE_GRAND_FINALS) => grand_finals_placement_vbucks(placement),
+        _ => 0,
+    }
+}
+
+/// Alias used by clients/reward screens.
+pub fn grand_finals_prize_vbucks(placement: u32) -> i64 {
+    grand_finals_placement_vbucks(placement)
+}
 
 // ---------------------------------------------------------------------------
 // Scoring
@@ -732,9 +799,11 @@ pub fn submit_score(
         return Err("Placement must be between 1 and 100.".to_string());
     }
     let game_index = submission.game_index.unwrap_or(1).max(1);
-    if stage == STAGE_GRAND_FINALS && game_index > FNCS_GRAND_FINALS_MAX_GAMES {
+    let max_games = stage_max_games(stage);
+    if game_index > max_games {
         return Err(format!(
-            "Grand Finals are limited to {FNCS_GRAND_FINALS_MAX_GAMES} games."
+            "{} are limited to {max_games} games.",
+            stage_display_name(stage)
         ));
     }
     if game_index > 100 {
@@ -767,7 +836,7 @@ pub fn submit_score(
                 event_id,
                 stage,
                 game_index as i64,
-                FNCS_GRAND_FINALS_MAX_GAMES as i64,
+                max_games as i64,
                 account_id,
                 display_name,
                 submission.placement as i64,
@@ -788,7 +857,7 @@ pub fn submit_score(
         stage: stage.to_string(),
         stage_display_name: stage_display_name(stage).to_string(),
         game_index,
-        max_games: FNCS_GRAND_FINALS_MAX_GAMES,
+        max_games,
         placement: submission.placement,
         eliminations,
         placement_points: placement_pts,
@@ -1091,9 +1160,144 @@ pub struct FinalizeOutcome {
     pub granted_template_ids: Vec<String>,
     pub exclusive_template_ids: Vec<String>,
     pub already_finalized: bool,
+    #[serde(default)]
+    pub prize_payouts: Vec<PlacementPrizePayout>,
     pub concluded_at: DateTime<Utc>,
     pub shop_unlock_at: DateTime<Utc>,
     pub exclusivity_seconds: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlacementPrizePayout {
+    pub account_id: String,
+    pub display_name: String,
+    pub stage: String,
+    pub placement: u32,
+    pub grant_kind: String,
+    pub prize_key: String,
+    pub vbucks: i64,
+}
+
+/// Grant V-Bucks-only placement/milestone prize idempotently.
+fn grant_placement_prize(
+    store: &VaultStore,
+    account_id: &str,
+    event_id: &str,
+    prize_key: &str,
+    grant_kind: &str,
+    vbucks: i64,
+    now: DateTime<Utc>,
+) -> Result<bool, String> {
+    if vbucks <= 0 {
+        return Ok(false);
+    }
+    let db = store.db();
+    if has_grant(db, account_id, event_id, prize_key, grant_kind)? {
+        return Ok(false);
+    }
+    let _ = store.get_or_create_account(account_id, account_id);
+    store.mutate_account(account_id, move |vault| {
+        vault.vbucks = vault.vbucks.saturating_add(vbucks);
+        if let Some(cc) = vault.profiles.get_mut("common_core") {
+            if let Some(mtx) = cc.items.get_mut("Currency:MtxPurchased") {
+                mtx.quantity = vault.vbucks;
+            }
+            cc.rvn += 1;
+            cc.command_revision += 1;
+            cc.updated = now;
+        }
+        vault.updated_at = now;
+        Ok(())
+    })?;
+    record_grant(
+        db,
+        account_id,
+        event_id,
+        prize_key,
+        grant_kind,
+        &[],
+        vbucks,
+        now,
+    )?;
+    Ok(true)
+}
+
+/// Pay Grand Finals placements 2nd-25th and Qualifier/Semifinal milestone
+/// prizes to human players only. Returns the list of newly paid payouts.
+fn pay_placement_prizes(
+    store: &VaultStore,
+    event: &FncsEvent,
+    now: DateTime<Utc>,
+) -> Result<Vec<PlacementPrizePayout>, String> {
+    let db = store.db();
+    let mut payouts = Vec::new();
+    // Grand Finals: 1st is paid through the champion bundle grant; pay 2..25.
+    let gf_board = grand_finals_leaderboard(db, &event.event_id, 25)?;
+    for (idx, entry) in gf_board.iter().enumerate() {
+        let placement = (idx + 1) as u32;
+        if placement == 1 {
+            continue;
+        }
+        let vbucks = grand_finals_placement_vbucks(placement);
+        if vbucks <= 0 {
+            continue;
+        }
+        let prize_key = format!("gf_place_{placement}");
+        if grant_placement_prize(
+            store,
+            &entry.account_id,
+            &event.event_id,
+            &prize_key,
+            "placement_prize",
+            vbucks,
+            now,
+        )? {
+            payouts.push(PlacementPrizePayout {
+                account_id: entry.account_id.clone(),
+                display_name: entry.display_name.clone(),
+                stage: STAGE_GRAND_FINALS.to_string(),
+                placement,
+                grant_kind: "placement_prize".to_string(),
+                prize_key,
+                vbucks,
+            });
+        }
+    }
+    for (stage, prefix) in [
+        (STAGE_OPEN_QUALIFIERS, "oq"),
+        (STAGE_SEMIFINALS, "sf"),
+    ] {
+        let board = leaderboard(db, &event.event_id, stage, 25)?;
+        for (idx, entry) in board.iter().enumerate() {
+            let placement = (idx + 1) as u32;
+            let vbucks = stage_milestone_vbucks(stage, placement);
+            if vbucks <= 0 {
+                continue;
+            }
+            let prize_key = format!("{prefix}_place_{placement}");
+            if grant_placement_prize(
+                store,
+                &entry.account_id,
+                &event.event_id,
+                &prize_key,
+                "stage_milestone",
+                vbucks,
+                now,
+            )? {
+                payouts.push(PlacementPrizePayout {
+                    account_id: entry.account_id.clone(),
+                    display_name: entry.display_name.clone(),
+                    stage: stage.to_string(),
+                    placement,
+                    grant_kind: "stage_milestone".to_string(),
+                    prize_key,
+                    vbucks,
+                });
+            }
+        }
+    }
+    Ok(payouts)
 }
 
 type ExistingGrantOutcome = (Option<String>, Vec<String>, i64);
@@ -1163,7 +1367,7 @@ pub fn finalize_event(
     let was_previously_finalized = event.status == "finalized"
         && event.concluded_at.is_some()
         && event.shop_unlock_at.is_some();
-    let (champion_account, champion_display, granted_templates, prize_paid) =
+    let (champion_account, champion_display, granted_templates, prize_paid, mut prize_payouts) =
         if was_previously_finalized {
             let existing = existing_grant_outcome(db, &event)?;
             match existing {
@@ -1182,9 +1386,9 @@ pub fn finalize_event(
                         .ok()
                         .flatten()
                     });
-                    (account, display, templates, vb)
+                    (account, display, templates, vb, Vec::new())
                 }
-                None => (None, None, Vec::new(), 0),
+                None => (None, None, Vec::new(), 0, Vec::new()),
             }
         } else {
             let board = grand_finals_leaderboard(db, event_id, 1)?;
@@ -1233,11 +1437,15 @@ pub fn finalize_event(
             event.shop_unlock_at = Some(timestamp_plus_7d(now));
             event.bundle_id = bundle.bundle_id.clone();
             save_event(db, &event)?;
+            // Pay 2nd-25th Grand Finals prizes and Qualifier/Semifinal
+            // milestone V-Bucks to human players only (idempotent).
+            let payouts = pay_placement_prizes(store, &event, now)?;
             (
                 champion.as_ref().map(|c| c.account_id.clone()),
                 champion.as_ref().map(|c| c.display_name.clone()),
                 granted,
                 paid,
+                payouts,
             )
         };
 
@@ -1277,6 +1485,22 @@ pub fn finalize_event(
         Vec::new()
     };
     let already_finalized = was_previously_finalized;
+    if let (Some(account), Some(display)) = (&champion_account, &champion_display) {
+        if prize_paid > 0 {
+            prize_payouts.insert(
+                0,
+                PlacementPrizePayout {
+                    account_id: account.clone(),
+                    display_name: display.clone(),
+                    stage: STAGE_GRAND_FINALS.to_string(),
+                    placement: 1,
+                    grant_kind: "champion".to_string(),
+                    prize_key: "champion".to_string(),
+                    vbucks: prize_paid,
+                },
+            );
+        }
+    }
     let champion_display_name = champion_display.or_else(|| champion_account.clone());
     Ok(FinalizeOutcome {
         event_id: event.event_id.clone(),
@@ -1290,6 +1514,7 @@ pub fn finalize_event(
         granted_template_ids: granted_templates,
         exclusive_template_ids: exclusive_templates,
         already_finalized,
+        prize_payouts,
         concluded_at: event.concluded_at.unwrap_or(now),
         shop_unlock_at: event.shop_unlock_at.unwrap_or_else(|| timestamp_plus_7d(now)),
         exclusivity_seconds: FNCS_EXCLUSIVITY_SECONDS,
@@ -2208,11 +2433,42 @@ mod tests {
     #[test]
     fn placement_scoring_is_top_fifteen_only() {
         assert_eq!(placement_points(1), 65);
-        assert_eq!(placement_points(2), 58);
+        assert_eq!(placement_points(2), 56);
         assert_eq!(placement_points(3), 52);
+        assert_eq!(placement_points(4), 48);
+        assert_eq!(placement_points(5), 44);
+        for placement in 6..=8 {
+            assert_eq!(placement_points(placement), 38);
+        }
+        for placement in 9..=12 {
+            assert_eq!(placement_points(placement), 30);
+        }
         assert_eq!(placement_points(13), 22);
         assert_eq!(placement_points(14), 22);
         assert_eq!(placement_points(15), 22);
+        assert_eq!(grand_finals_placement_vbucks(1), 50_000);
+        assert_eq!(grand_finals_placement_vbucks(2), 25_000);
+        assert_eq!(grand_finals_placement_vbucks(3), 15_000);
+        assert_eq!(grand_finals_placement_vbucks(4), 10_000);
+        assert_eq!(grand_finals_placement_vbucks(5), 10_000);
+        assert_eq!(grand_finals_placement_vbucks(6), 7_500);
+        assert_eq!(grand_finals_placement_vbucks(10), 7_500);
+        assert_eq!(grand_finals_placement_vbucks(11), 5_000);
+        assert_eq!(grand_finals_placement_vbucks(25), 5_000);
+        assert_eq!(grand_finals_placement_vbucks(26), 0);
+        for stage in [STAGE_OPEN_QUALIFIERS, STAGE_SEMIFINALS] {
+            for placement in 1..=25 {
+                let prize = stage_milestone_vbucks(stage, placement);
+                assert!(
+                    prize == 0 || (500..=5_000).contains(&prize),
+                    "{stage} {placement} -> {prize}"
+                );
+            }
+            assert!(stage_milestone_vbucks(stage, 1) >= 500);
+        }
+        assert_eq!(stage_max_games(STAGE_OPEN_QUALIFIERS), 10);
+        assert_eq!(stage_max_games(STAGE_SEMIFINALS), 8);
+        assert_eq!(stage_max_games(STAGE_GRAND_FINALS), 6);
         for placement in 16..=100 {
             assert_eq!(placement_points(placement), 0, "placement {placement}");
         }
@@ -2345,6 +2601,133 @@ mod tests {
         assert_eq!(board[1].total_points, 8); // 16th: 0 placement + 4 elims * 2
         assert_eq!(board[1].placement_points, 0);
         assert_eq!(board[1].eliminations, 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_game_caps_are_ten_eight_and_six() {
+        let (store, dir) = temp_store();
+        let db = store.db();
+        let event_id = "fncs_major_2026_12";
+        let base = Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap();
+        for (stage, cap) in [
+            (STAGE_OPEN_QUALIFIERS, 10u32),
+            (STAGE_SEMIFINALS, 8u32),
+            (STAGE_GRAND_FINALS, 6u32),
+        ] {
+            for game in 1..=cap {
+                let submission = ScoreSubmission {
+                    stage: stage.to_string(),
+                    game_index: Some(game),
+                    account_id: format!("player_{stage}"),
+                    placement: 1,
+                    eliminations: 1,
+                    ..Default::default()
+                };
+                let res = submit_score(db, event_id, &submission, base).unwrap();
+                assert_eq!(res.max_games, cap);
+                assert_eq!(res.total_points, 67);
+            }
+            let over = ScoreSubmission {
+                stage: stage.to_string(),
+                game_index: Some(cap + 1),
+                account_id: format!("player_{stage}"),
+                placement: 1,
+                ..Default::default()
+            };
+            assert!(
+                submit_score(db, event_id, &over, base).is_err(),
+                "{stage} game {} must be rejected",
+                cap + 1
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finalize_pays_stacked_grand_finals_and_milestone_vbucks() {
+        let (store, dir) = temp_store();
+        let db = store.db();
+        let event_id = "fncs_major_2026_12";
+        let base = Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap();
+        let base_first = store.get_or_create_account("gf_first", "gf_first").unwrap().vbucks;
+        let base_second = store.get_or_create_account("gf_second", "gf_second").unwrap().vbucks;
+        let base_semi = store.get_or_create_account("semi_winner", "semi_winner").unwrap().vbucks;
+        // Two humans in Grand Finals: 1st gets 50k, 2nd gets 25k.
+        for (account, placement) in [("gf_first", 1u32), ("gf_second", 2u32)] {
+            let submission = ScoreSubmission {
+                stage: STAGE_GRAND_FINALS.to_string(),
+                game_index: Some(1),
+                account_id: account.to_string(),
+                placement,
+                ..Default::default()
+            };
+            submit_score(db, event_id, &submission, base).unwrap();
+        }
+        // Semifinal winner earns the 5,000 V-Bucks milestone.
+        let semi = ScoreSubmission {
+            stage: STAGE_SEMIFINALS.to_string(),
+            game_index: Some(1),
+            account_id: "semi_winner".to_string(),
+            placement: 1,
+            ..Default::default()
+        };
+        submit_score(db, event_id, &semi, base).unwrap();
+        // Bot placement in Grand Finals must never be paid.
+        let bot = ScoreSubmission {
+            stage: STAGE_GRAND_FINALS.to_string(),
+            game_index: Some(1),
+            account_id: "bot_gf".to_string(),
+            placement: 1,
+            eliminations: 99,
+            is_bot: true,
+            ..Default::default()
+        };
+        submit_score(db, event_id, &bot, base).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap();
+        let outcome = finalize_event(&store, event_id, now, Some(6)).unwrap();
+        assert_eq!(outcome.champion_account_id.as_deref(), Some("gf_first"));
+        assert_eq!(outcome.prize_vbucks, 50_000);
+        assert!(outcome
+            .prize_payouts
+            .iter()
+            .any(|p| p.account_id == "gf_second" && p.vbucks == 25_000));
+        assert!(outcome
+            .prize_payouts
+            .iter()
+            .any(|p| p.account_id == "semi_winner" && p.vbucks == 5_000 && p.grant_kind == "stage_milestone"));
+        assert_eq!(
+            store.get_account("gf_first").unwrap().unwrap().vbucks,
+            base_first + 50_000
+        );
+        assert_eq!(
+            store.get_account("gf_second").unwrap().unwrap().vbucks,
+            base_second + 25_000
+        );
+        assert_eq!(
+            store.get_account("semi_winner").unwrap().unwrap().vbucks,
+            base_semi + 5_000
+        );
+        assert!(store.get_account("bot_gf").unwrap().is_none());
+        // Champion exclusives stay exclusive to the 1st-place human.
+        assert!(store
+            .get_account("gf_first")
+            .unwrap()
+            .unwrap()
+            .profiles
+            .get("athena")
+            .unwrap()
+            .items
+            .contains_key("AthenaPickaxe:Pickaxe_FNCSChampion"));
+        assert!(!store
+            .get_account("gf_second")
+            .unwrap()
+            .unwrap()
+            .profiles
+            .get("athena")
+            .unwrap()
+            .items
+            .contains_key("AthenaPickaxe:Pickaxe_FNCSChampion"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

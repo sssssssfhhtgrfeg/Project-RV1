@@ -9,6 +9,7 @@
 #include "fncs.h"
 #include "gamemodes.h"
 #include "hardware_scaler.h"
+#include "mcp_loadout_applier.h"
 #include "replays.h"
 #include "version_pack.h"
 #include "src/rpc/ProcessEventRpcBindings.h"
@@ -17,6 +18,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -39,6 +41,7 @@ void ConfigureFromEnvironment() {
     length = GetEnvironmentVariableA("PROJECTR_BUILD_VERSION", value, static_cast<DWORD>(sizeof(value)));
     if (length > 0 && length < static_cast<DWORD>(sizeof(value))) {
         ProjectR::Server::GameModeManager::Instance().SetBuildVersion(value);
+        ProjectR::Server::McpLoadoutApplier::Instance().SetActiveBuild(value);
     }
     length = GetEnvironmentVariableA("PROJECTR_BOT_FILL", value, static_cast<DWORD>(sizeof(value)));
     if (length > 0 && length < static_cast<DWORD>(sizeof(value))) {
@@ -155,6 +158,7 @@ __declspec(dllexport) void ProjectR_GS_SetPlaylist(const char* playlist_id) {
 __declspec(dllexport) void ProjectR_GS_SetBuildVersion(const char* version) {
     if (version) {
         ProjectR::Server::GameModeManager::Instance().SetBuildVersion(version);
+        ProjectR::Server::McpLoadoutApplier::Instance().SetActiveBuild(version);
     }
 }
 
@@ -314,6 +318,85 @@ __declspec(dllexport) int ProjectR_GS_RunE2ETest(int offline_mode) {
     options.Offline = offline_mode != 0;
     const ProjectR::Server::E2EResult result = ProjectR::Server::RunE2ETest(options);
     return result.Passed ? 0 : 1;
+}
+
+// ----- McpLoadoutApplier / verified backport exports -----
+
+__declspec(dllexport) bool ProjectR_GS_RegisterVerifiedBackport(const char* build_version,
+                                                                 const char* template_id) {
+    if (!template_id || !*template_id) return false;
+    auto& applier = ProjectR::Server::McpLoadoutApplier::Instance();
+    applier.RegisterBackportTemplateForBuild(build_version ? build_version : "", template_id);
+    return true;
+}
+
+__declspec(dllexport) bool ProjectR_GS_ApplyMcpLoadoutSlot(const char* account_id, const char* slot,
+                                                            const char* template_id) {
+    if (!slot || !template_id || !*template_id) return false;
+    ProjectR::Server::McpLoadout loadout;
+    loadout.AccountId = account_id ? account_id : "";
+    loadout.Source = "mcp";
+    std::string slot_lower(slot);
+    for (char& c : slot_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (slot_lower == "character" || slot_lower == "outfit" || slot_lower == "skin") {
+        loadout.CharacterId = template_id;
+    } else if (slot_lower == "backpack" || slot_lower == "backbling") {
+        loadout.BackpackId = template_id;
+    } else if (slot_lower == "pickaxe") {
+        loadout.PickaxeId = template_id;
+    } else if (slot_lower == "glider") {
+        loadout.GliderId = template_id;
+    } else if (slot_lower == "contrail") {
+        loadout.ContrailId = template_id;
+    } else if (slot_lower == "wrap" || slot_lower == "itemwrap") {
+        loadout.WrapId = template_id;
+    } else if (slot_lower == "music" || slot_lower == "musicpack" || slot_lower == "music_pack") {
+        loadout.MusicPackId = template_id;
+    } else if (slot_lower == "loading" || slot_lower == "loadingscreen") {
+        loadout.LoadingScreenId = template_id;
+    } else if (slot_lower == "banner_icon" || slot_lower == "bannericon") {
+        loadout.BannerIconId = template_id;
+    } else if (slot_lower == "banner_color" || slot_lower == "bannercolor") {
+        loadout.BannerColorId = template_id;
+    } else {
+        return false;
+    }
+    loadout.TemplateIds.push_back(template_id);
+    ProjectR::Server::McpLoadoutReport report;
+    auto& applier = ProjectR::Server::McpLoadoutApplier::Instance();
+    const bool accepted = applier.ApplyLoadoutToPlayer(nullptr, loadout, &report);
+    if (!accepted) return false;
+    applier.ReplicateLoadoutToConnected(loadout);
+    return true;
+}
+
+__declspec(dllexport) const char* ProjectR_GS_McpLoadoutStatusJson() {
+    static thread_local std::string cached;
+    cached = ProjectR::Server::McpLoadoutApplier::Instance().StatusJson();
+    return cached.c_str();
+}
+
+__declspec(dllexport) const char* ProjectR_GS_EvaluateCommitMatchJson(const char* account_id, int is_bot,
+                                                                      unsigned int placement,
+                                                                      unsigned int eliminations,
+                                                                      int victory_royale) {
+    static thread_local std::string cached;
+    ProjectR::Server::MatchRewardPayload payload;
+    payload.mode = "battle_royale";
+    payload.account_id = account_id ? account_id : "ProjectR_OfflineUser";
+    payload.is_bot = is_bot != 0;
+    payload.placement = placement;
+    payload.eliminations = eliminations;
+    payload.victory_royale = victory_royale != 0;
+    const ProjectR::Server::CommitMatchResult gate =
+        ProjectR::Server::EvaluateCommitMatch(payload);
+    std::ostringstream out;
+    out << "{\"statusCode\":" << gate.status_code
+        << ",\"accepted\":" << (gate.accepted ? "true" : "false")
+        << ",\"botBlocked\":" << (gate.bot_blocked ? "true" : "false")
+        << ",\"code\":\"" << gate.code << "\",\"payload\":" << gate.body << "}";
+    cached = out.str();
+    return cached.c_str();
 }
 
 } // extern "C"

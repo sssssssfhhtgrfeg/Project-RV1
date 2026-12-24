@@ -78,6 +78,15 @@ struct MatchRewardPayload {
     std::string stw_mission_id;
     std::string reward_source;
     bool msk_mythic_cache = false;
+    // Human-only competitive commit metadata. AI/bot payloads are blocked at
+    // C++ before any HTTP request and again by Rust `commit_match` (403).
+    bool is_bot = false;
+    uint32_t placement = 0;
+    std::string event_id;
+    std::string playlist_id;
+    std::string stage;
+    uint32_t game_index = 0;
+    std::string target; // arena, ranked, cup, fncs
 };
 
 // Complete rule set for one playlist. Built from the family classifier plus

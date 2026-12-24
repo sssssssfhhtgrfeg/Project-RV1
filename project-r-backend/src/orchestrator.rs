@@ -54,6 +54,8 @@ struct ManagedServer {
     log_file: String,
     error: Option<String>,
     command: String,
+    extra_args: Vec<String>,
+    extra_env: Vec<(String, String)>,
     released: bool,
 }
 
@@ -216,16 +218,25 @@ impl Orchestrator {
         None
     }
 
-    fn build_command(&self, key: &str, match_id: &str, playlist: &str, port: u16) -> Vec<String> {
+    fn build_command(
+        &self,
+        key: &str,
+        match_id: &str,
+        playlist: &str,
+        port: u16,
+        extra_args: &[String],
+    ) -> Vec<String> {
         let mut args: Vec<String> = self.config.headless_args.clone();
         args.push("-ProjectRServer".to_string());
         args.push(format!("-Port={port}"));
         args.push(format!("-CustomKey={key}"));
         args.push(format!("-MatchId={match_id}"));
         args.push(format!("-Playlist={playlist}"));
+        args.extend(extra_args.iter().cloned());
         args
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_child(
         &self,
         key: &str,
@@ -233,8 +244,10 @@ impl Orchestrator {
         playlist: &str,
         port: u16,
         log_path: &std::path::Path,
+        extra_args: &[String],
+        extra_env: &[(String, String)],
     ) -> Result<Child, String> {
-        let args = self.build_command(key, match_id, playlist, port);
+        let args = self.build_command(key, match_id, playlist, port, extra_args);
         let stdout = OpenOptions::new()
             .create(true)
             .append(true)
@@ -268,6 +281,9 @@ impl Orchestrator {
         if let Ok(token) = std::env::var("PROJECTR_ADMIN_TOKEN") {
             cmd.env("PROJECTR_ADMIN_TOKEN", token);
         }
+        for (key, value) in extra_env {
+            cmd.env(key, value);
+        }
         cmd.spawn()
             .map_err(|e| format!("spawn {}: {e}", self.config.headless_executable))
     }
@@ -279,6 +295,20 @@ impl Orchestrator {
         match_id: &str,
         playlist: &str,
         preferred_port: u16,
+    ) -> ServerView {
+        self.spawn_for_match_with_plan(key, match_id, playlist, preferred_port, &[], &[])
+    }
+
+    /// Spawn (or return the existing) headless server for one match key with
+    /// active-chapter build/DLL arguments and environment.
+    pub fn spawn_for_match_with_plan(
+        &self,
+        key: &str,
+        match_id: &str,
+        playlist: &str,
+        preferred_port: u16,
+        extra_args: &[String],
+        extra_env: &[(String, String)],
     ) -> ServerView {
         let normalized = key.trim().to_ascii_uppercase();
         if !self.config.enabled {
@@ -300,11 +330,15 @@ impl Orchestrator {
         }
         if let Some(existing) = self.servers.lock().unwrap().get(&normalized) {
             if existing.status == "running" || existing.status == "starting" {
-                let mut view = existing.view();
-                if view.udp_port == 0 {
-                    view.udp_port = preferred_port;
+                if existing.extra_args == extra_args && existing.extra_env == extra_env {
+                    let mut view = existing.view();
+                    if view.udp_port == 0 {
+                        view.udp_port = preferred_port;
+                    }
+                    return view;
                 }
-                return view;
+                // Active chapter/build changed: replace the old-chapter server.
+                self.release(&normalized);
             }
         }
         let active = self
@@ -364,7 +398,7 @@ impl Orchestrator {
         let cmd_display = format!(
             "{} {}",
             self.config.headless_executable,
-            self.build_command(&normalized, match_id, playlist, port)
+            self.build_command(&normalized, match_id, playlist, port, extra_args)
                 .join(" ")
         );
         let now = Utc::now().to_rfc3339();
@@ -374,6 +408,8 @@ impl Orchestrator {
             playlist,
             port,
             std::path::Path::new(&log_file),
+            extra_args,
+            extra_env,
         ) {
             Ok(child) => (Some(child), "running".to_string(), None),
             Err(err) => {
@@ -399,6 +435,8 @@ impl Orchestrator {
             log_file,
             error,
             command: cmd_display,
+            extra_args: extra_args.to_vec(),
+            extra_env: extra_env.to_vec(),
             released: false,
         };
         let view = server.view();
@@ -463,6 +501,8 @@ impl Orchestrator {
                         &server.playlist,
                         server.udp_port,
                         std::path::Path::new(&server.log_file),
+                        &server.extra_args,
+                        &server.extra_env,
                     ) {
                         Ok(child) => {
                             server.child = Some(child);

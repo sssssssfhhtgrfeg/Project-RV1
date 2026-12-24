@@ -64,6 +64,7 @@ public:
     void OnMskCrystalDestroyed();
     void OnMskHornBroken();
     bool CraftSchematic(void* player_controller, const std::string& schematic_id, int tier);
+    bool CraftWorldItem(void* player_controller, const std::string& schematic_id, int tier);
     void ApplyHeroLoadout(void* player_controller, const HeroLoadout& loadout);
     void SetPlayerAccount(const std::string& account_id);
     const std::string& PlayerAccount() const { return player_account_; }

@@ -429,6 +429,7 @@ pub fn rotate_shop(
         &mut catalog,
         crate::fncs::db_delayed_shop_entries(state.store.db(), now, &build),
     );
+    crate::tournaments::inject_cup_shop_entries(&mut catalog, state.store.db(), now, &build);
     state.store.save_shop_catalog(&catalog)?;
 
     let mut seeded = 0usize;

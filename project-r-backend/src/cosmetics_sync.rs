@@ -1259,6 +1259,18 @@ pub fn dynamic_bundle_price(template_ids: &[String]) -> i64 {
     ((sum * (100 - discount as i64)) / 100).max(100)
 }
 
+/// Filter permanent champion exclusives out of an arbitrary template list and
+/// deduplicate it. Used by Cup shop releases and partial-ownership pricing.
+pub fn sellable_template_ids_list(template_ids: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    template_ids
+        .iter()
+        .filter(|t| !is_permanent_exclusive_template(t))
+        .filter(|t| seen.insert((*t).to_ascii_lowercase()))
+        .cloned()
+        .collect()
+}
+
 pub fn sellable_template_ids(bundle: &FncsBundle) -> Vec<String> {
     bundle
         .template_ids
