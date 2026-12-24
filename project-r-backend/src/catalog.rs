@@ -748,6 +748,15 @@ pub fn build_default_vault(
                     }
                 })
             }
+            McpProfileId::Metadata => {
+                json!({
+                    "attributes": {
+                        "schema_version": 1,
+                        "preservation_edition": "Project Rv1",
+                        "outpost_saves": {}
+                    }
+                })
+            }
         };
 
         profiles.insert(

@@ -50,14 +50,12 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
-      <WarningLevel>Level4</WarningLevel>
-      <TreatWarningAsError>true</TreatWarningAsError>
-      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_DEBUG;PROJECTR_GS_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -67,16 +65,14 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <WarningLevel>Level4</WarningLevel>
-      <TreatWarningAsError>true</TreatWarningAsError>
+      <WarningLevel>Level3</WarningLevel>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;NDEBUG;PROJECTR_GS_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -87,70 +83,14 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="ue_reflection.h" />
-    <ClInclude Include="anticheat.h" />
-    <ClInclude Include="version_pack.h" />
-    <ClInclude Include="ue_helpers.h" />
-    <ClInclude Include="display_name_roster.h" />
     <ClInclude Include="ue5_reflection.hpp" />
-    <ClInclude Include="gamemodes.h" />
-    <ClInclude Include="fncs.h" />
-    <ClInclude Include="mcp_loadout_applier.h" />
-    <ClInclude Include="playlist_registry.h" />
-    <ClInclude Include="rewards.h" />
-    <ClInclude Include="bots.h" />
-    <ClInclude Include="npcs.h" />
-    <ClInclude Include="stw.h" />
-    <ClInclude Include="creative.h" />
-    <ClInclude Include="metaverse.h" />
-    <ClInclude Include="gameplay_modern.h" />
-    <ClInclude Include="gameserver_net.h" />
-    <ClInclude Include="replays.h" />
-    <ClInclude Include="hardware_scaler.h" />
-    <ClInclude Include="events.h" />
-    <ClInclude Include="crash_handler.h" />
-    <ClInclude Include="e2e_test.h" />
-    <ClInclude Include="auto_update_manifest.h" />
-    <ClInclude Include="sandbox.h" />
-    <ClInclude Include="src\stw\StwCampaignManager.h" />
-    <ClInclude Include="src\gameplay\ModernMechanics.h" />
-    <ClInclude Include="src\rpc\ProcessEventRpcBindings.h" />
-    <ClInclude Include="src\sprites\SpriteSystem.hpp" />
-    <ClInclude Include="src\cosmetics\CosmeticLockPolicy.hpp" />
-    <ClInclude Include="src\security\RpcGuard.hpp" />
-    <ClInclude Include="src\security\SafetyHooks.hpp" />
-    <ClInclude Include="src\reflection\SafeProcessEvent.hpp" />
-    <ClInclude Include="include\ProjectRShield.hpp" />
-    <ClInclude Include="src\eras\era_versions.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />
-    <ClCompile Include="anticheat.cpp" />
-    <ClCompile Include="ue_reflection.cpp" />
-    <ClCompile Include="version_pack.cpp" />
-    <ClCompile Include="playlist_registry.cpp" />
-    <ClCompile Include="gamemodes.cpp" />
-    <ClCompile Include="fncs.cpp" />
-    <ClCompile Include="rewards.cpp" />
-    <ClCompile Include="mcp_loadout_applier.cpp" />
+    <ClCompile Include="gamemode.cpp" />
     <ClCompile Include="bots.cpp" />
-    <ClCompile Include="npcs.cpp" />
-    <ClCompile Include="stw.cpp" />
-    <ClCompile Include="creative.cpp" />
-    <ClCompile Include="metaverse.cpp" />
-    <ClCompile Include="gameplay_modern.cpp" />
-    <ClCompile Include="gameserver_net.cpp" />
-    <ClCompile Include="replays.cpp" />
-    <ClCompile Include="hardware_scaler.cpp" />
-    <ClCompile Include="events.cpp" />
-    <ClCompile Include="crash_handler.cpp" />
-    <ClCompile Include="e2e_test.cpp" />
-    <ClCompile Include="auto_update_manifest.cpp" />
-    <ClCompile Include="sandbox.cpp" />
-    <ClCompile Include="src\stw\StwCampaignManager.cpp" />
-    <ClCompile Include="src\gameplay\ModernMechanics.cpp" />
-    <ClCompile Include="src\rpc\ProcessEventRpcBindings.cpp" />
-    <ClCompile Include="src\sprites\SpriteSystem.cpp" />
+    <ClCompile Include="anticheat.cpp" />
+    <ClCompile Include="rewards.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

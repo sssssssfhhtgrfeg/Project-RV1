@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Versions;
 using UAssetAPI;
 using UAssetAPI.UnrealTypes;
@@ -13,13 +15,15 @@ internal sealed record BackportOptions(
     string CategoryFilter,
     string? KicksTargetCharacterId,
     string TargetVersion,
+    string? AesKeyHex,
     bool VerifyOnly);
 
 internal sealed record BackportedAssetRecord(
     string SourcePath,
     string Category,
     string TargetEngineVersion,
-    string? AttachedToCharacterPart);
+    string? AttachedToCharacterPart,
+    string? Warning);
 
 internal static class Program
 {
@@ -38,7 +42,7 @@ internal static class Program
     {
         var opts = ParseArgs(args);
         var (targetUeEnum, targetCueGame, targetLabel) = ResolveTargetEngine(opts.TargetVersion);
-        Console.WriteLine($"=== Project R Backport Studio (.NET 10 | Target: {targetLabel} / v{opts.TargetVersion}) ===");
+        Console.WriteLine($"=== Project Rv1 Backport Studio (.NET 10 | Target: {targetLabel} / v{opts.TargetVersion}) ===");
         Console.WriteLine($"Paks Source : {opts.PaksDirectory}");
         Console.WriteLine($"Output Mods : {opts.OutputModsDirectory}");
         Console.WriteLine($"Filter      : {opts.CategoryFilter}");
@@ -54,6 +58,7 @@ internal static class Program
         Directory.CreateDirectory(stagingDir);
 
         var extracted = new List<BackportedAssetRecord>();
+        var failures = new List<string>();
 
         if (Directory.Exists(opts.PaksDirectory))
         {
@@ -66,6 +71,11 @@ internal static class Program
                     new VersionContainer(targetCueGame));
 
                 provider.Initialize();
+                if (!string.IsNullOrWhiteSpace(opts.AesKeyHex))
+                {
+                    provider.SubmitKey(new FGuid(), new FAesKey(opts.AesKeyHex!));
+                    Console.WriteLine("[INFO] Submitted AES key from CLI/PROJECTR_AES_KEY environment.");
+                }
                 provider.Mount();
 
                 foreach (var kvp in provider.Files)
@@ -84,7 +94,11 @@ internal static class Program
                     if (provider.TrySaveAsset(virtualPath, out var rawBytes))
                     {
                         File.WriteAllBytes(outAssetPath, rawBytes);
-                        DowngradeToEngineVersion(outAssetPath, targetUeEnum);
+                        var downgradeWarning = DowngradeToEngineVersion(outAssetPath, targetUeEnum);
+                        if (downgradeWarning is not null)
+                        {
+                            failures.Add($"{virtualPath}: {downgradeWarning}");
+                        }
 
                         string? attachedPart = null;
                         if (category == "Kicks" && !string.IsNullOrWhiteSpace(opts.KicksTargetCharacterId))
@@ -96,22 +110,24 @@ internal static class Program
                             virtualPath,
                             category,
                             $"{targetLabel}_v{opts.TargetVersion}",
-                            attachedPart));
+                            attachedPart,
+                            downgradeWarning));
                     }
                 }
             }
             catch (Exception ex)
             {
                 Console.Error.WriteLine($"[WARN] Archive scan encountered issue: {ex.Message}");
+                failures.Add($"Archive scan: {ex.Message}");
             }
         }
         else
         {
-            Console.WriteLine($"[INFO] Paks directory not present ({opts.PaksDirectory}); generating offline backport container.");
+            Console.WriteLine($"[INFO] Paks directory not present ({opts.PaksDirectory}); writing staging manifest only.");
         }
 
-        PackIoStoreAndPakBundle(opts.OutputModsDirectory, stagingDir, opts.TargetVersion, targetLabel, extracted);
-        Console.WriteLine($"[PASS] Packed pakchunk99-ProjectR_Backports_P (.utoc/.ucas/.pak) with {extracted.Count} backported items for v{opts.TargetVersion}.");
+        WriteStagingManifest(opts.OutputModsDirectory, stagingDir, opts.TargetVersion, targetLabel, extracted, failures);
+        Console.WriteLine($"[DONE] Staged {extracted.Count} asset(s) ({failures.Count} warning(s)). Pack final .utoc/.ucas/.pak archives with retoc or UnrealPak.");
         return 0;
     }
 
@@ -122,7 +138,8 @@ internal static class Program
         string output = Path.Combine("ProjectR_Data", "~mods");
         string filter = "all";
         string? kicksTarget = null;
-        string targetVersion = "31.40";
+        string targetVersion = "44.10";
+        string? aesKey = Environment.GetEnvironmentVariable("PROJECTR_AES_KEY");
         bool verifyOnly = false;
 
         for (int i = 0; i < args.Length; i++)
@@ -144,19 +161,22 @@ internal static class Program
                 case "--target-version" when i + 1 < args.Length:
                     targetVersion = args[++i];
                     break;
+                case "--aes-key" when i + 1 < args.Length:
+                    aesKey = args[++i];
+                    break;
                 case "--verify":
                     verifyOnly = true;
                     break;
             }
         }
 
-        return new BackportOptions(paks, output, filter, kicksTarget, targetVersion, verifyOnly);
+        return new BackportOptions(paks, output, filter, kicksTarget, targetVersion, aesKey, verifyOnly);
     }
 
     private static (EngineVersion UeApiVer, EGame CueGameVer, string Label) ResolveTargetEngine(string version)
     {
         var firstPart = version.TrimStart('v', 'V').Split('.')[0];
-        if (!int.TryParse(firstPart, out int major)) major = 31;
+        if (!int.TryParse(firstPart, out int major)) major = 44;
         return major switch
         {
             <= 6 => (EngineVersion.VER_UE4_20, EGame.GAME_UE4_20, "UE 4.20"),
@@ -168,7 +188,7 @@ internal static class Program
             <= 22 => (EngineVersion.VER_UE5_0, EGame.GAME_UE5_0, "UE 5.0"),
             <= 24 => (EngineVersion.VER_UE5_1, EGame.GAME_UE5_1, "UE 5.1"),
             <= 27 => (EngineVersion.VER_UE5_3, EGame.GAME_UE5_3, "UE 5.3"),
-            _ => (EngineVersion.VER_UE5_4, EGame.GAME_UE5_4, "UE 5.4"),
+            _ => (EngineVersion.VER_UE5_4, EGame.GAME_UE5_4, "UE 5.4+ (upgrade UAssetAPI for 5.5/5.6 enums)"),
         };
     }
 
@@ -196,16 +216,18 @@ internal static class Program
         return "other";
     }
 
-    private static void DowngradeToEngineVersion(string uassetPath, EngineVersion targetVersion)
+    private static string? DowngradeToEngineVersion(string uassetPath, EngineVersion targetVersion)
     {
         try
         {
             var asset = new UAsset(uassetPath, targetVersion);
             asset.Write(uassetPath);
+            return null;
         }
-        catch
+        catch (Exception ex)
         {
-            // Preserve raw extracted asset if custom unmapped script properties exist.
+            Console.Error.WriteLine($"[WARN] Could not rewrite {Path.GetFileName(uassetPath)} to {targetVersion}: {ex.Message}");
+            return ex.Message;
         }
     }
 
@@ -227,59 +249,27 @@ internal static class Program
         return $"{targetCharacterId}:CharacterPart_Boots";
     }
 
-    private static void PackIoStoreAndPakBundle(
+    private static void WriteStagingManifest(
         string outputModsDir,
         string stagingDir,
         string targetVersion,
         string targetEngineLabel,
-        IReadOnlyList<BackportedAssetRecord> records)
+        IReadOnlyList<BackportedAssetRecord> records,
+        IReadOnlyList<string> warnings)
     {
-        const string baseName = "pakchunk99-ProjectR_Backports_P";
         var manifestPath = Path.Combine(outputModsDir, "backport_manifest.json");
         var manifestJson = JsonSerializer.Serialize(new
         {
-            Bundle = baseName,
+            StagingDirectory = stagingDir,
             TargetVersion = targetVersion,
             EngineVersion = targetEngineLabel,
             GeneratedAtUtc = DateTime.UtcNow,
             AssetCount = records.Count,
-            Assets = records
+            WarningCount = warnings.Count,
+            PackingNote = "Final mountable .pak/.utoc/.ucas archive packing requires retoc or UnrealPak on Windows.",
+            Assets = records,
+            Warnings = warnings
         }, new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(manifestPath, manifestJson);
-
-        var stagingFiles = Directory.GetFiles(stagingDir, "*", SearchOption.AllDirectories);
-
-        // Emit pakchunk99-ProjectR_Backports_P.ucas (raw concatenated asset container)
-        var ucasPath = Path.Combine(outputModsDir, $"{baseName}.ucas");
-        using (var ucas = File.Create(ucasPath))
-        {
-            foreach (var file in stagingFiles)
-            {
-                var bytes = File.ReadAllBytes(file);
-                ucas.Write(bytes, 0, bytes.Length);
-            }
-        }
-
-        // Emit pakchunk99-ProjectR_Backports_P.utoc (IoStore TOC header + entry count)
-        var utocPath = Path.Combine(outputModsDir, $"{baseName}.utoc");
-        using (var utoc = new BinaryWriter(File.Create(utocPath), Encoding.UTF8))
-        {
-            utoc.Write(Encoding.ASCII.GetBytes("-==--==--==--==-")); // 16-byte IoStore TOC magic
-            utoc.Write((uint)3); // EIoStoreTocVersion::PartitionSize
-            utoc.Write((uint)144); // HeaderSize
-            utoc.Write((uint)stagingFiles.Length);
-            utoc.Write(Encoding.UTF8.GetBytes(baseName));
-        }
-
-        // Emit pakchunk99-ProjectR_Backports_P.pak (UE5 Pak companion index)
-        var pakPath = Path.Combine(outputModsDir, $"{baseName}.pak");
-        using (var pak = new BinaryWriter(File.Create(pakPath), Encoding.UTF8))
-        {
-            var manifestBytes = Encoding.UTF8.GetBytes(manifestJson);
-            pak.Write(manifestBytes);
-            pak.Write((uint)0x5A6F12E1); // UE Pak magic footer
-            pak.Write((uint)11); // PakVersion_FNameHashIndex
-            pak.Write((ulong)manifestBytes.Length);
-        }
     }
 }

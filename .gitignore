@@ -16,9 +16,6 @@ desktop.ini
 .vscode/
 .idea/
 
-# Private admin site (deployed separately; never commit it)
-admin-site/
-
 # Environment variables, secrets & private keys
 .env
 .env.*
@@ -71,6 +68,7 @@ id_ed25519*
 
 # Rust build artifacts
 target/
+Cargo.lock
 
 # .NET build artifacts
 bin/
@@ -94,37 +92,15 @@ Release/
 # Local runtime state, vaults, OAuth state & downloaded cosmetic caches
 cache/
 ProjectR_Data/
-__pycache__/
 *.redb
-data/auto_update_manifest.json
-data/auto_update_index.sqlite*
 *.sqlite
 *.sqlite3
-*.db
-*.db-wal
-*.db-shm
-*.db.bak
-*.bak
-*.dmp
-crashes/
-
-# Live local config is generated on first start; keep only the sanitized template.
+*.db*
 ProjectR.toml
-projectr.toml
-!ProjectR.example.toml
-
-# Proprietary engine binaries/runtimes
-FortniteClient*.exe
-oo2core*.dll
 athena.json
 portal_vault.json
 oauth_states.json
 discord_sync_state.json
-
-# iOS OTA hosting folder (user-supplied .ipa, Root CA and mobileconfig)
-ios-dist/
-*.ipa
-*.mobileprovision
 
 # Packaging outputs & temporary reference clones
 refs/

@@ -244,7 +244,21 @@ bool SendJsonPost(const std::string& path, const std::string& body, const std::w
                                     0);
     if (!session) return false;
 
-    HINTERNET connect = WinHttpConnect(session, L"127.0.0.1", 3551, 0);
+    wchar_t host_buf[128] = L"127.0.0.1";
+    const DWORD host_len = GetEnvironmentVariableW(L"PROJECTR_HOST", host_buf, 128);
+    const wchar_t* target_host = (host_len > 0 && host_len < 128) ? host_buf : L"127.0.0.1";
+
+    INTERNET_PORT target_port = 3551;
+    char port_buf[16]{};
+    const DWORD port_len = GetEnvironmentVariableA("PROJECTR_HTTP_PORT", port_buf, 16);
+    if (port_len > 0 && port_len < 16) {
+        const int parsed = std::atoi(port_buf);
+        if (parsed > 0 && parsed <= 65535) {
+            target_port = static_cast<INTERNET_PORT>(parsed);
+        }
+    }
+
+    HINTERNET connect = WinHttpConnect(session, target_host, target_port, 0);
     if (!connect) {
         WinHttpCloseHandle(session);
         return false;
@@ -271,15 +285,23 @@ bool SendJsonPost(const std::string& path, const std::string& body, const std::w
                                    static_cast<DWORD>(body.size()),
                                    static_cast<DWORD>(body.size()),
                                    0);
+    DWORD status_code = 0;
+    DWORD status_size = sizeof(status_code);
     BOOL ok = FALSE;
-    if (sent) {
-        ok = WinHttpReceiveResponse(request, nullptr);
+    if (sent && WinHttpReceiveResponse(request, nullptr)) {
+        ok = WinHttpQueryHeaders(
+            request,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX,
+            &status_code,
+            &status_size,
+            WINHTTP_NO_HEADER_INDEX);
     }
 
     WinHttpCloseHandle(request);
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
-    return ok == TRUE;
+    return ok == TRUE && status_code >= 200 && status_code < 300;
 }
 
 } // namespace

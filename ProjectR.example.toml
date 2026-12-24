@@ -1,10 +1,11 @@
 [project]
-name = "Project R"
+name = "Project Rv1"
 edition = "OT1 (Alpha) - Current Season (v44.10)"
 build_version = "44.10"
 supported_version_range = "OT1 - 44.10"
 auto_detect_client_version = true
 engine_version = "UE 4.10 - UE 5.6"
+# Use "offline_single_player" or "online_multiplayer" to isolate database files automatically.
 mode = "offline_single_player"
 progression_mode = "unlock_all"
 
@@ -18,7 +19,8 @@ net_tick_rate = 60
 
 [storage]
 database_dir = "./ProjectR_Data"
-database_file = "./ProjectR_Data/projectr_vault.redb"
+# Automatically isolated into offline_vault.redb vs online_vault.redb based on [project].mode
+database_file = "./ProjectR_Data/offline_vault.redb"
 pak_data_dir = "./ProjectR_Data"
 
 [launcher]
@@ -38,105 +40,30 @@ reward_per_creative_15m = 75
 
 [shop_ai]
 rotation_hours = 24
-# Local hour (0-23) when the automatic shop rotates. 20 = 8 PM.
-rotation_hour = 20
 daily_slots = 12
 featured_slots = 8
 curated_bundle_slots = 4
 
 [shield]
-# Loopback isolation and backend integrity status.
 enabled = true
 enforce_loopback_only = true
 verify_dll_signatures = true
 telemetry_interval_secs = 15
 
-[anticheat]
-# Cross-platform anti-cheat for every OS, handheld and virtual machine.
-# It never blocks a platform or hardware; only cheat signals flag an account.
-# Set enabled = false (or PROJECTR_ANTICHEAT_ENABLED=0) to turn automatic
-# detection off. Manual moderation bans still apply.
-enabled = true
-config_file = "projectr_anticheat.toml"
-token_secret_env = "PROJECTR_SHIELD_SECRET"
-admin_token_env = "PROJECTR_ADMIN_TOKEN"
-
 [discord]
-# Optional: set your own Discord application client ID (public identifier, not a secret).
-enabled = false
-client_id = ""
+enabled = true
+client_id = "YOUR_APPLICATION_CLIENT_ID"
 guild_id = ""
 bot_token_env = "DISCORD_BOT_TOKEN"
 ipc_port = 3554
 presence_update_secs = 15
 
 [platform]
-# Supported: windows_desktop, gaming_laptop, workstation_desktop, workstation_laptop,
-# virtual_machine, handheld_windows, linux_desktop, handheld_linux, chromebook, mac_apple,
-# xbox_dev_mode, ps4_jailbroken, ps5_jailbroken, switch_jailbroken, ios_ch1_s3, android
+# Supported: windows_desktop, gaming_laptop, handheld_windows, linux_desktop,
+# handheld_linux, chromebook, mac_apple, xbox_dev_mode, ps5_jailbroken
 target_device = "windows_desktop"
-# Set lan_bridge_enabled = true and your host Mac/PC private LAN IP (e.g. 192.0.2.50)
-# when connecting Xbox Dev Mode, Jailbroken PS5, or iOS (Chapter 1; last released version v10.40, guide example v3.5) over Wi-Fi/LAN.
+# Set lan_bridge_enabled = true and your host Mac/PC private LAN IP (e.g. 192.168.1.50)
+# when connecting Xbox Dev Mode or Jailbroken PS5 over Wi-Fi/LAN.
 lan_bridge_enabled = false
 lan_host_ip = "127.0.0.1"
 display_preset = "auto"
-
-[performance]
-# Hardware-adaptive scaling (hardware_scaler.cpp reads these via env from the orchestrator).
-# Supported profiles: auto, vm, low_end_handheld, legacy_console, current_console, desktop, high_end
-profile = "auto"
-min_tick_rate = 20
-max_tick_rate = 60
-handheld_tick_rate = 30
-legacy_console_tick_rate = 30
-current_console_tick_rate = 45
-desktop_tick_rate = 60
-high_end_tick_rate = 60
-cull_distance_handheld = 120000.0
-cull_distance_legacy_console = 150000.0
-cull_distance_current_console = 200000.0
-cull_distance_desktop = 300000.0
-cull_distance_high_end = 400000.0
-ai_hz_handheld = 10.0
-ai_hz_legacy_console = 10.0
-ai_hz_current_console = 15.0
-ai_hz_desktop = 20.0
-ai_hz_high_end = 30.0
-max_replicated_actors_low = 64
-max_replicated_actors_desktop = 200
-max_replicated_actors_high = 256
-crowd_step_percent = 50
-
-[orchestrator]
-# One headless match server per active match / customKey on dynamic UDP ports (7777+).
-enabled = true
-headless_executable = "FortniteClient-Win64-Shipping.exe"
-headless_args = ["-nullrhi", "-nosound"]
-base_udp_port = 7777
-max_instances = 8
-health_interval_secs = 5
-startup_grace_secs = 20
-log_dir = "./ProjectR_Data/orchestrator_logs"
-
-[replays]
-# Fortnite .replay recording, HTTP Network Replay Streamer upload and Career -> Replays playback.
-# `record_replays = false` (or PROJECTR_RECORD_REPLAYS=0) disables client recording/routing.
-enabled = true
-record_replays = true
-max_per_account = 25
-max_bytes_per_account = 2147483648
-directory = "data/replays"
-rate_limit_per_minute = 240
-max_file_bytes = 67108864
-max_replay_bytes = 2147483648
-
-[bridge]
-# LAN DNS + HTTPS bridge for Xbox Dev Mode and PS4/PS5. Keep disabled for loopback-only PCs.
-enabled = false
-bind_address = "0.0.0.0"
-lan_ip = "127.0.0.1"
-dns_port = 53
-http_port = 80
-https_port = 443
-upstream_dns = "1.1.1.1:53"
-cert_dir = "./ProjectR_Data/bridge"

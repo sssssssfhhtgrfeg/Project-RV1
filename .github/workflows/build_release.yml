@@ -1,0 +1,167 @@
+name: Build Project R (OT1 – v44.10 Release)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Project R
+        uses: actions/checkout@v4
+
+      - name: Setup Rust & Fast Linker
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup MSVC C++ Build Tools
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build Rust Workspace
+        run: cargo build --release --workspace
+
+      - name: Build Backport Studio (.NET)
+        run: dotnet publish project-r-backporter/project-r-backporter.csproj -c Release -r win-x64 --self-contained false -o dist/backporter
+
+      - name: Build Game Server DLL (ProjectR_GS.dll)
+        run: msbuild project-r-gameserver/project-r-gameserver.sln /p:Configuration=Release /p:Platform=x64
+
+      - name: Run Standalone Verification
+        run: .\target\release\ProjectR-Launcher.exe --e2e-test --mock-verify
+
+      - name: Package ProjectR-Windows-x64.zip & Setup EXE
+        run: |
+          New-Item -ItemType Directory -Path "release_pkg\ProjectR_Data" -Force
+          Copy-Item "target\release\ProjectR-Launcher.exe" "release_pkg\"
+          Copy-Item "target\release\ProjectR-Backend.exe" "release_pkg\"
+          Copy-Item "target\release\ProjectR_Hook.dll" "release_pkg\"
+          Copy-Item "target\release\ProjectR-Bot.exe" "release_pkg\"
+          Copy-Item "project-r-gameserver\x64\Release\ProjectR_GS.dll" "release_pkg\"
+          Copy-Item -Recurse "dist\backporter\*" "release_pkg\"
+          Copy-Item "ProjectR.example.toml" "release_pkg\ProjectR.toml"
+          Copy-Item "installers\Install-ProjectR.bat" "release_pkg\"
+          Copy-Item "TROUBLESHOOTING.md" "release_pkg\"
+          Compress-Archive -Path "release_pkg\*" -DestinationPath "ProjectR-Windows-x64.zip" -Force
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installers\ProjectR-Setup.iss"
+
+      - name: Upload Windows Setup EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-Setup-Windows-x64
+          path: ProjectR-Setup-Windows-x64.exe
+
+      - name: Upload Windows Portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-Windows-x64
+          path: ProjectR-Windows-x64.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Project R
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (Apple Silicon + Intel macOS)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build macOS Universal Workspace Binaries
+        run: |
+          cargo build --release --workspace --target aarch64-apple-darwin
+          cargo build --release --workspace --target x86_64-apple-darwin
+          mkdir -p release_mac/ProjectR_Data
+          for bin in ProjectR-Launcher ProjectR-Backend ProjectR-Bot libProjectR_Hook.dylib; do
+            lipo -create \
+              "target/aarch64-apple-darwin/release/$bin" \
+              "target/x86_64-apple-darwin/release/$bin" \
+              -output "release_mac/$bin"
+          done
+          cp ProjectR.example.toml release_mac/ProjectR.toml
+          cp TROUBLESHOOTING.md release_mac/
+          cp installers/Install-ProjectR.command release_mac/
+          chmod +x release_mac/Install-ProjectR.command
+          tar -czf ProjectR-macOS-Universal.tar.gz -C release_mac .
+
+      - name: Upload macOS Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-macOS-Universal
+          path: ProjectR-macOS-Universal.tar.gz
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Project R
+        uses: actions/checkout@v4
+
+      - name: Install Linux GUI System Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev pkg-config
+
+      - name: Setup Rust (x86_64 Linux Desktop & SteamOS)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build Linux Desktop & Steam Deck Binaries
+        run: |
+          cargo build --release --workspace
+          mkdir -p release_linux/ProjectR_Data
+          cp target/release/ProjectR-Launcher target/release/ProjectR-Backend target/release/ProjectR-Bot target/release/libProjectR_Hook.so release_linux/
+          cp ProjectR.example.toml release_linux/ProjectR.toml
+          cp TROUBLESHOOTING.md release_linux/
+          cp installers/install-projectr.sh release_linux/
+          chmod +x release_linux/install-projectr.sh
+          tar -czf ProjectR-Linux-x64.tar.gz -C release_linux .
+
+      - name: Upload Linux Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectR-Linux-x64
+          path: ProjectR-Linux-x64.tar.gz
+
+  publish-release:
+    needs: [ build-windows, build-macos, build-linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish One-Click GitHub Release (V.01.20)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: V.01.20
+          name: Project Rv1 — V.01.20 (Offline & Online Multiplayer)
+          make_latest: true
+          body: |
+            ## Project Rv1 — Release `V.01.20` (Build `2026.01.20`)
+            Play solo in **Offline Single-Player** (`offline_vault.redb`) or squad up in **Online Multiplayer / LAN Bridge** (`online_vault.redb`)!
+
+            ### Easy Install (Download & Run)
+            - **Windows (PC, Laptop, ROG Ally / Legion Go / Claw):** Download `ProjectR-Setup-Windows-x64.exe` or portable `ProjectR-Windows-x64.zip`.
+            - **Mac (Apple Silicon M1–M6+ & Intel):** Download `ProjectR-macOS-Universal.tar.gz`, extract, and double-click `Install-ProjectR.command`.
+            - **Linux, Steam Deck & Chromebook (Crostini):** Download `ProjectR-Linux-x64.tar.gz`, extract, and run `./install-projectr.sh`.
+            - **Need help?** Read `TROUBLESHOOTING.md` inside the archive (includes Windows Defender exclusion steps & SHA-256 verification).
+          files: |
+            artifacts/ProjectR-Setup-Windows-x64.exe
+            artifacts/ProjectR-Windows-x64.zip
+            artifacts/ProjectR-macOS-Universal.tar.gz
+            artifacts/ProjectR-Linux-x64.tar.gz

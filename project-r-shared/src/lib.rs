@@ -1796,6 +1796,7 @@ pub enum McpProfileId {
     Theater2,
     Outpost,
     Creative,
+    Metadata,
 }
 
 impl McpProfileId {
@@ -1809,6 +1810,7 @@ impl McpProfileId {
             Self::Theater2 => "theater2",
             Self::Outpost => "outpost",
             Self::Creative => "creative",
+            Self::Metadata => "metadata",
         }
     }
 
@@ -1822,11 +1824,12 @@ impl McpProfileId {
             "theater2" => Some(Self::Theater2),
             "outpost" => Some(Self::Outpost),
             "creative" => Some(Self::Creative),
+            "metadata" => Some(Self::Metadata),
             _ => None,
         }
     }
 
-    pub fn all() -> [Self; 8] {
+    pub fn all() -> [Self; 9] {
         [
             Self::Athena,
             Self::CommonCore,
@@ -1836,6 +1839,7 @@ impl McpProfileId {
             Self::Theater2,
             Self::Outpost,
             Self::Creative,
+            Self::Metadata,
         ]
     }
 }

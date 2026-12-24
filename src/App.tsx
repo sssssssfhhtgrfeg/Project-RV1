@@ -1,29 +1,80 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import Island1v1Creator from './components/Island1v1Creator.tsx';
-import SpecialPacksManager from './components/SpecialPacksManager.tsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   Check,
+  Coins,
   Copy,
   Download,
   ExternalLink,
-  ListChecks,
+  Gamepad2,
+  Link2,
   LogOut,
+  Plus,
   RefreshCw,
-  Send,
   Search,
+  Server,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Terminal,
+  Trash2,
+  Trophy,
 } from 'lucide-react';
+import { isTrustedOAuthOrigin } from './lib/oauthOrigin';
+import { LockerCheckerPanel } from './components/LockerCheckerPanel';
 
-type TabId = 'overview' | 'locker' | 'shop' | 'packs' | 'creative1v1' | 'console' | 'bot' | 'updates' | 'downloads';
+interface DiscordUser {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+interface DiscordGuild {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+  owner: boolean;
+  canManage: boolean;
+}
+
+interface LinkedBinding {
+  guildId: string;
+  guildName: string;
+  botClientId: string;
+  permissionsMask: string;
+  linkedAt: string;
+}
+
+interface AuthStatusResponse {
+  connected: boolean;
+  oauthConfigured: boolean;
+  hasBotToken?: boolean;
+  configuredClientId: string;
+  redirectUri: string;
+  user: DiscordUser | null;
+  guilds: DiscordGuild[];
+  linkedBinding: LinkedBinding | null;
+}
+
+interface SlashCommandOption {
+  name: string;
+  description: string;
+  required?: boolean;
+}
+
+interface SlashCommandSpec {
+  name: string;
+  description: string;
+  category: 'Launcher' | 'Game & Locker' | 'Shop & STW' | 'Diagnostics';
+  example: string;
+  options?: SlashCommandOption[];
+}
 
 interface LockerItem {
   templateId: string;
   name: string;
-  category: string;
-  rarity: string;
+  category: 'Outfit' | 'Back Bling' | 'Pickaxe' | 'Glider' | 'Emote' | 'Wrap' | 'Kicks' | 'Vehicle' | 'Instrument' | 'Other';
+  rarity: 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary' | 'Icon' | 'Marvel' | 'Gaming';
   seasonAdded: string;
   grantedAt: string;
 }
@@ -39,50 +90,14 @@ interface EquippedLoadout {
   vehicle: string;
 }
 
-interface ShopOffer {
+interface ShopCatalogOffer {
   offerId: string;
   title: string;
   description: string;
-  section: string;
+  section: 'Featured' | 'Daily' | 'Curated Bundles';
   templateId: string;
-  category: string;
-  rarity: string;
-  priceVbucks: number;
-  imageUrl?: string;
-  poolId?: string;
-}
-
-interface ShopPoolOffer {
-  slug: string;
-  title: string;
-  description: string;
-  section: string;
-  templateId: string;
-  category: string;
-  rarity: string;
-  priceVbucks: number;
-  imageUrl: string;
-}
-
-interface ShopSchedule {
-  mode: 'auto' | 'custom';
-  rotationId: string;
-  customName: string | null;
-  rotationHourLocal: number;
-  slotKey: string;
-  opensAt: string;
-  nextRotationAt: string;
-  nextRotationLabel?: string;
-  secondsUntilRotation: number;
-  offerCount: number;
-  poolSize: number;
-}
-
-interface CustomShopDraft {
-  templateId: string;
-  title?: string;
-  description?: string;
-  section: string;
+  category: LockerItem['category'];
+  rarity: LockerItem['rarity'];
   priceVbucks: number;
 }
 
@@ -93,7 +108,7 @@ interface StwMission {
   vbucksReward: number;
 }
 
-interface VaultState {
+interface PortalVaultState {
   accountId: string;
   displayName: string;
   buildVersion: string;
@@ -102,10 +117,17 @@ interface VaultState {
   returnTickets: number;
   battlePassLevel: number;
   xp: number;
+  solidGoldPeelyPercent: number;
+  scratched8BallPercent: number;
   stwPowerLevel: number;
+  stwTwinePeaksUnlocked: boolean;
   targetDevice: string;
   lanHostIp: string;
+  playlistId: string;
+  botCount: number;
+  launcherPendingAction: string | null;
   sessionActive: boolean;
+  lastModifiedBy: string;
   updatedAt: string;
   stats: {
     wins: number;
@@ -116,2245 +138,2645 @@ interface VaultState {
   };
   equipped: EquippedLoadout;
   grantedItems: LockerItem[];
-  itemStyles?: Record<string, { active?: Record<string, string>; owned?: Record<string, string[]>; hiddenChannels?: string[] }>;
   shopRotationId: string;
   shopRotatedAt: string;
-  shopMode?: 'auto' | 'custom';
-  shopSlotKey?: string;
-  shopCustomName?: string | null;
-  shopManualCounter?: number;
-  shopOffers: ShopOffer[];
+  shopOffers: ShopCatalogOffer[];
 }
 
-interface StyleOption {
-  tag: string;
-  name: string;
-  image: string | null;
-  owned: boolean;
-  active: boolean;
-}
-
-interface StyleChannel {
-  channel: string;
-  hidden: boolean;
-  options: StyleOption[];
-}
-
-interface Cosmetic {
-  id: string;
-  templateId: string;
-  name: string;
-  kind: string;
-  category: string;
-  source: string;
-  owned: boolean;
-  path?: string;
-  rarity?: string;
-  iconUrl?: string | null;
-  isReleased?: boolean;
-  styleChannels?: StyleChannel[];
-}
-
-interface CosmeticCatalog {
-  total: number;
-  allTotal: number;
-  counts: Record<string, number>;
-  items: Cosmetic[];
-}
-
-interface AuthStatus {
+interface BotGatewayStatus {
+  enabled: boolean;
   connected: boolean;
-  oauthConfigured: boolean;
-  hasBotToken?: boolean;
-  configuredClientId: string;
-  redirectUri: string;
-  user: { id: string; username: string; displayName: string } | null;
-  guilds: Array<{ id: string; name: string; canManage: boolean }>;
-  linkedBinding: { guildId: string; guildName: string; botClientId: string } | null;
+  botTag: string | null;
+  lastError: string | null;
+  connectedAt: string | null;
+  handledInteractions: number;
 }
 
-interface BotConfig {
-  oauthConfigured: boolean;
-  hasBotToken: boolean;
-  configuredClientId: string;
-  redirectUri: string;
-  commandCount: number;
-  lastCommandSync: { ok: boolean; count: number; syncedAt: string; error?: string } | null;
-  gatewayStatus: { enabled: boolean; connected: boolean; botTag: string | null; lastError: string | null };
-}
-
-interface SlashCommand {
-  name: string;
-  description: string;
-  category: string;
-  example: string;
-}
-
-interface AutoAsset {
+interface PermissionOption {
   id: string;
-  name: string;
-  kind: string;
-  templateId?: string;
-  path: string;
-  source: string;
+  label: string;
+  bit: bigint;
+  defaultEnabled: boolean;
 }
 
-interface AutoManifest {
-  schema: number;
-  updatedAt: string;
-  buildVersion: string;
-  aesKeyCount: number;
-  aesKeyFiles: string[];
-  sourceDirs: string[];
-  files: {
-    pak: number;
-    utoc: number;
-    ucas: number;
-    total: number;
-    scanned: number;
-    decryptedPak?: number;
-    decryptedUtoc?: number;
-  };
-  cosmetics: AutoAsset[];
-  passes: AutoAsset[];
-  storefront: AutoAsset[];
-  gameplay: {
-    weapons: AutoAsset[];
-    bots: AutoAsset[];
-    bosses: AutoAsset[];
-    vehicles: AutoAsset[];
-    sidekicks: AutoAsset[];
-    abilities: AutoAsset[];
-  };
-  counts: Record<string, number>;
-}
+const BOT_PERMISSIONS: PermissionOption[] = [
+  { id: 'view_channels', label: 'View Channels', bit: 1n << 10n, defaultEnabled: true },
+  { id: 'send_messages', label: 'Send Messages', bit: 1n << 11n, defaultEnabled: true },
+  { id: 'embed_links', label: 'Embed Links', bit: 1n << 14n, defaultEnabled: true },
+  { id: 'read_history', label: 'Read Message History', bit: 1n << 16n, defaultEnabled: true },
+  { id: 'use_slash', label: 'Use Application Commands', bit: 1n << 31n, defaultEnabled: true },
+  { id: 'manage_threads', label: 'Manage Threads', bit: 1n << 34n, defaultEnabled: false },
+];
 
-interface AutoStatus {
-  backendReachable: boolean;
-  source: string;
-  manifestPath: string | null;
-  manifest: AutoManifest | null;
-}
+const SUITE_MODULES = [
+  {
+    name: 'project-r-shared',
+    output: 'Rust Crate',
+    endpoint: 'Shared schemas',
+    scope: 'OT1 – v44.10 presets, AccountVault, MCP profiles, Locker V4, ShopAI, safety checks',
+  },
+  {
+    name: 'project-r-backend',
+    output: 'ProjectR-Backend.exe',
+    endpoint: '127.0.0.1:3551 / 3552',
+    scope: 'HTTP/EOS, XMPP WebSocket, Party V2, redb offline/online isolation, Unlock All & Progression',
+  },
+  {
+    name: 'project-r-hook',
+    output: 'ProjectR_Hook.dll',
+    endpoint: 'In-process Win32 hook',
+    scope: 'URL/SSL redirect, Saved_ProjectR_* isolation, opt-in IoStore fallback, env-based secret guard',
+  },
+  {
+    name: 'project-r-launcher',
+    output: 'ProjectR-Launcher.exe',
+    endpoint: 'GUI + CI --e2e-test',
+    scope: 'Build version detection, Offline/Online setup, Chromebook/Linux/Mac/Console bridges, Backport Studio',
+  },
+  {
+    name: 'project-r-discord',
+    output: 'ProjectR-Bot (.exe / macOS / Linux)',
+    endpoint: '127.0.0.1:3554 + Discord Gateway',
+    scope: 'Discord Gateway v10 bot, slash commands (/stats, /launcher, /platform, /season, /locker, etc.) & Rich Presence',
+  },
+  {
+    name: 'project-r-gameserver',
+    output: 'ProjectR_GS.dll',
+    endpoint: '127.0.0.1:7777 (60 Hz UDP)',
+    scope: 'C++20 UE reflection foundation, MatchPhase loop, storm-steering AI bots, Match Rewards (/MT static)',
+  },
+  {
+    name: 'project-r-backporter',
+    output: 'project-r-backporter.exe',
+    endpoint: '.NET 10 CLI (~mods/)',
+    scope: 'UE4/UE5 cosmetic/Kicks staging & manifest exporter (retoc / UnrealPak compatible)',
+  },
+];
 
-interface ConsoleRecord {
+interface DevicePlatformSpec {
   id: string;
-  seq: number;
-  command: string;
-  source: string;
-  status: string;
-  createdAt: string;
-  dispatchedAt?: string;
-  completedAt?: string;
-  ok?: boolean;
-  message?: string;
+  label: string;
+  family: 'Windows & Laptops' | 'Linux & Handhelds' | 'Apple (Mac)' | 'Consoles (LAN Bridge)';
+  requiresLanBridge: boolean;
+  artifact: string;
+  notes: string[];
+  tutorialSteps: string[];
+  terminalSnippet?: string;
 }
 
-interface ConsoleHistory {
-  ok?: boolean;
-  pending?: number;
-  hookConnected?: boolean;
-  lastPollAt?: string | null;
-  records?: ConsoleRecord[];
-  allowed?: string[];
-  error?: string;
-}
-
-const CONSOLE_EXAMPLES = [
-  'listassets weapons',
-  'spawnbot 10',
-  'spawnboss Boss_Titan',
-  'giveweapon WID_Assault_Auto_Athena_SR 1',
-  'god',
-  'infammo',
-  'cheatscript god; infammo; timescale 1.5',
+const DEVICE_PLATFORMS: DevicePlatformSpec[] = [
+  {
+    id: 'windows_desktop',
+    label: 'Windows Desktop (x64)',
+    family: 'Windows & Laptops',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Windows-x64.zip',
+    notes: [
+      'Direct local DX12 / Nanite / Lumen (UE5) or DX11/DX12 (UE4) playback on 127.0.0.1.',
+      'Injects ProjectR_Hook.dll + ProjectR_GS.dll side-by-side with isolated Saved_ProjectR_* saves.',
+    ],
+    tutorialSteps: [
+      'Download ProjectR-Windows-x64.zip from GitHub Actions and extract everything into C:\\ProjectR\\.',
+      'Keep any archived Fortnite build (OT1 – v44.10) containing FortniteClient-Win64-Shipping.exe.',
+      'Right-click ProjectR-Launcher.exe -> Run as Administrator, browse to your Fortnite folder, and click Auto-Detect Version.',
+      'Click Prepare & Clone Client once, pick your Playlist + AI Bots (0–99), and click Play Offline Session.',
+    ],
+    terminalSnippet:
+      '.\\ProjectR-Launcher.exe --e2e-test --mock-verify\n# Or launch ProjectR-Bot alongside:\n$env:DISCORD_BOT_TOKEN = "YOUR_BOT_TOKEN"; .\\ProjectR-Bot.exe',
+  },
+  {
+    id: 'gaming_laptop',
+    label: 'Gaming Laptop (144Hz–240Hz DX12)',
+    family: 'Windows & Laptops',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Windows-x64.zip',
+    notes: [
+      'Pre-tuned 1080p Borderless 144Hz+ DX12 profile with VSync disabled for low-latency laptop panels.',
+      'Supports full Locker V4, ShopAI, STW PL 145, and 0–99 AI Bot Fill.',
+    ],
+    tutorialSteps: [
+      'Plug in AC power, switch your laptop to Performance/Turbo mode, and enable Discrete GPU / MUX if supported.',
+      'Extract ProjectR-Windows-x64.zip to C:\\ProjectR\\ and run ProjectR-Launcher.exe as Administrator.',
+      'Select Gaming Laptop (144Hz–240Hz DX12) in Play & Setup and click Prepare & Clone Client.',
+      'Optional: under Windows Settings -> Display -> Graphics, set ProjectRClient-Win64-Shipping.exe to High Performance GPU.',
+    ],
+  },
+  {
+    id: 'handheld_windows',
+    label: 'Windows Handheld (ROG Ally / Legion Go / MSI Claw)',
+    family: 'Linux & Handhelds',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Windows-x64.zip',
+    notes: [
+      'Auto-generates 720p DX11 ES3.1 Performance Mode GameUserSettings.ini tailored for Z1 Extreme / Intel Arc handheld APUs.',
+      'Built-in gamepad compatibility with VRR uncapped pacing.',
+    ],
+    tutorialSteps: [
+      'Set your handheld TDP to 15W–25W and switch Control Mode to Gamepad.',
+      'Extract ProjectR-Windows-x64.zip, open ProjectR-Launcher.exe, and choose Windows Handheld.',
+      'Click Prepare & Clone Client to apply the 720p DX11 ES3.1 preset + VRR uncapped sync.',
+      'Click Play Offline Session and play anywhere offline on 127.0.0.1.',
+    ],
+  },
+  {
+    id: 'linux_desktop',
+    label: 'Linux Desktop (Ubuntu / Fedora / Arch / Proton)',
+    family: 'Linux & Handhelds',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Linux-x64.tar.gz',
+    notes: [
+      'Native Linux x64 binaries (ProjectR-Backend, ProjectR-Launcher, ProjectR-Bot) run directly on Ubuntu, Fedora, Arch, Mint, Pop!_OS, and Bazzite.',
+      'Launches your Win64 Fortnite folder through Proton Experimental / GE-Proton or Lutris/Heroic on 127.0.0.1:3551.',
+    ],
+    tutorialSteps: [
+      'Download ProjectR-Linux-x64.tar.gz from GitHub Actions, extract into ~/Applications/ProjectR/, and run chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot.',
+      'Start ./ProjectR-Backend (or ./ProjectR-Launcher -> Play Offline Session) so HTTP :3551 and XMPP :3552 listen on 127.0.0.1.',
+      'Copy the generated DefaultEngine.ini into your Fortnite build at FortniteGame/Config/DefaultEngine.ini.',
+      'Add FortniteClient-Win64-Shipping.exe in Steam (Proton Experimental / GE-Proton) or Lutris with the offline launch flags below and press Play.',
+    ],
+    terminalSnippet:
+      'chmod +x ProjectR-Launcher ProjectR-Backend ProjectR-Bot\n./ProjectR-Backend &\n# Steam / Lutris Launch Options for FortniteClient-Win64-Shipping.exe:\n-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_PASSWORD=projectr_offline -AUTH_TYPE=epic -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING',
+  },
+  {
+    id: 'handheld_linux',
+    label: 'Steam Deck / Linux Handheld (SteamOS / Bazzite)',
+    family: 'Linux & Handhelds',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Linux-x64.tar.gz',
+    notes: [
+      'Native x86_64 Linux binaries (ProjectR-Backend, ProjectR-Launcher, ProjectR-Bot) on 127.0.0.1.',
+      'Pre-tuned 1280x720 60 FPS DX11 ES3.1 preset + native SteamOS controller support via Proton.',
+    ],
+    tutorialSteps: [
+      'Switch Steam Deck to Desktop Mode, extract ProjectR-Linux-x64.tar.gz to ~/ProjectR/, and run chmod +x on the binaries.',
+      'Open ./ProjectR-Launcher, pick Steam Deck / Linux Handheld, and click Export Device Config (creates 720p GameUserSettings.ini + DefaultEngine.ini).',
+      'Copy DefaultEngine.ini into FortniteGame/Config/DefaultEngine.ini inside your Fortnite build folder.',
+      'Add FortniteClient-Win64-Shipping.exe as a Non-Steam Game with Proton Experimental + offline launch flags, start ./ProjectR-Backend, and launch from Gaming Mode.',
+    ],
+    terminalSnippet:
+      'chmod +x ~/ProjectR/ProjectR-*\n~/ProjectR/ProjectR-Backend &\n# Non-Steam Game Launch Options:\n-AUTH_LOGIN=ProjectRUser@projectr.local -AUTH_PASSWORD=projectr_offline -AUTH_TYPE=epic -epicapp=Fortnite -epicenv=Prod -epicportal -skippatchcheck -nossl -NOSSLPINNING',
+  },
+  {
+    id: 'chromebook',
+    label: 'Chromebook (ChromeOS Linux / Crostini / Android)',
+    family: 'Linux & Handhelds',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-Linux-x64.tar.gz',
+    notes: [
+      'Runs ProjectR-Backend and ProjectR-Launcher natively inside ChromeOS Linux (Crostini Debian container) on 127.0.0.1:3551.',
+      'Hardware GPU acceleration supported via chrome://flags/#crostini-gpu-support.',
+      'Supports x86_64 and ARM64 Chromebooks running local Fortnite builds via Wine/Box64 or Android APK with local loopback redirection.',
+    ],
+    tutorialSteps: [
+      'In ChromeOS Settings -> Advanced -> Developers, turn on "Linux development environment" (Crostini).',
+      'Download ProjectR-Linux-x64.tar.gz from GitHub Actions, move it to "Linux files", and extract with tar -xvf ProjectR-Linux-x64.tar.gz.',
+      'Enable GPU acceleration by navigating to chrome://flags/#crostini-gpu-support, setting to Enabled, and restarting your Chromebook.',
+      'In the Terminal, run chmod +x ProjectR-* and start ./ProjectR-Backend & so the local loopback server runs on 127.0.0.1:3551.',
+      'Launch your local Fortnite build through Wine/Proton or side-by-side Android build pointing to local loopback.',
+    ],
+    terminalSnippet:
+      'sudo apt update && sudo apt install -y libssl-dev wine\nchmod +x ~/ProjectR/ProjectR-*\n~/ProjectR/ProjectR-Backend &\n~/ProjectR/ProjectR-Launcher',
+  },
+  {
+    id: 'mac_apple',
+    label: 'Mac (Apple Silicon M1–M6+ & Intel macOS)',
+    family: 'Apple (Mac)',
+    requiresLanBridge: false,
+    artifact: 'ProjectR-macOS-Universal.tar.gz',
+    notes: [
+      'Native Universal macOS binary (arm64 Apple M1–M6+ & x86_64 Intel) packaged via lipo.',
+      'Launch Fortnite macOS builds natively or Win64 builds via Metal / CrossOver / Whisky / Game Porting Toolkit.',
+    ],
+    tutorialSteps: [
+      'Extract ProjectR-macOS-Universal.tar.gz to ~/Applications/ProjectR/ and run xattr -cr ~/Applications/ProjectR to clear macOS Gatekeeper quarantine.',
+      'Run ./ProjectR-Launcher, select Mac (Apple M1–M6+ & Intel macOS), click Export Device Config, and click Play Offline Session.',
+      'Copy DefaultEngine.ini into your Fortnite build at FortniteGame/Config/DefaultEngine.ini.',
+      'Run a macOS native Fortnite build directly, OR open FortniteClient-Win64-Shipping.exe in CrossOver / Whisky / GPTK (D3DMetal + MSync enabled) with the offline launch flags.',
+    ],
+    terminalSnippet:
+      'xattr -cr ~/Applications/ProjectR\nchmod +x ~/Applications/ProjectR/ProjectR-*\n~/Applications/ProjectR/ProjectR-Launcher',
+  },
+  {
+    id: 'xbox_dev_mode',
+    label: 'Xbox Dev Mode (Series X|S / Xbox One UWP)',
+    family: 'Consoles (LAN Bridge)',
+    requiresLanBridge: true,
+    artifact: 'LAN Bridge + DefaultEngine.ini',
+    notes: [
+      'Upload UWP/GDK build + DefaultEngine.ini through Xbox Device Portal (https://<xbox-ip>:11443).',
+      'Enable lan_bridge_enabled = true in ProjectR.toml so your Xbox reaches ProjectR-Backend on your private LAN IP.',
+    ],
+    tutorialSteps: [
+      'Switch your Xbox to Developer Mode and open its Remote Access portal in a browser (https://<XBOX_IP>:11443).',
+      'On your host PC/Mac/Linux machine, enter your Host LAN IP above, select Xbox Dev Mode in ProjectR-Launcher, and click Export Device Config.',
+      'Place the generated DefaultEngine.ini into your UWP/GDK build FortniteGame/Config/ and install it via Xbox Device Portal.',
+      'Start Play Offline Session on your host machine so the LAN Bridge listens on :3551/:3552, then launch Fortnite on Xbox.',
+    ],
+  },
+  {
+    id: 'ps5_jailbroken',
+    label: 'Jailbroken PS5 (etaHEN / kstuff + Itemzflow)',
+    family: 'Consoles (LAN Bridge)',
+    requiresLanBridge: true,
+    artifact: 'Loose Folder + Itemzflow (No .pkg)',
+    notes: [
+      'Skip .pkg building on native PS5 dumps (repacked .pkg fails with CE-100028-1 / license errors).',
+      'Use etaHEN + kstuff + Itemzflow with your unpacked game folder over FTP (/data/games/ProjectR/) or exFAT USB (/mnt/usb0/ProjectR/).',
+    ],
+    tutorialSteps: [
+      'On your PS5, verify both etaHEN and kstuff are enabled in etaHEN Toolbox so decrypted eboot.bin runs cleanly.',
+      'On your host PC/Mac/Linux machine, select Jailbroken PS5, enter your Host LAN IP, click Export Device Config, and start Play Offline Session.',
+      'Copy the unpacked decrypted game folder (no .pkg) over FTP (:1337/:2121) to /data/games/ProjectR/ or exFAT USB /mnt/usb0/ProjectR/.',
+      'Copy DefaultEngine.ini into FortniteGame/Saved/Config/PS5/ (and FortniteGame/Config/), then open Itemzflow -> Scan Path -> Change App Type (PS5 App) -> Launch.',
+    ],
+  },
 ];
 
-function consoleStatusClass(status: string): string {
-  if (status === 'done') return 'is-good';
-  if (status === 'error') return 'is-error';
-  return 'is-warn';
-}
-
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'locker', label: 'Locker' },
-  { id: 'shop', label: 'Shop' },
-  { id: 'packs', label: 'Special Packs Manager' },
-  { id: 'creative1v1', label: '1v1 Creator' },
-  { id: 'console', label: 'Console' },
-  { id: 'bot', label: 'Discord bot' },
-  { id: 'updates', label: 'Auto-update' },
-  { id: 'downloads', label: 'Downloads' },
+const SEASON_OPTIONS = [
+  { version: '44.10', label: 'v44.10 — Current Season (Fortnite Infinite S1 / Winterfest)' },
+  { version: '44.00', label: 'v44.00 — Fortnite Infinite Season 1 Launch (Chapter 8)' },
+  { version: '40.00', label: 'v40.00 — Chapter 7 Era' },
+  { version: '35.00', label: 'v35.00 — Chapter 6 Season 2' },
+  { version: '33.00', label: 'v33.00 — Chapter 6 Season 1' },
+  { version: '32.00', label: 'v32.00 — Chapter 2 Remix' },
+  { version: '31.40', label: 'v31.40 — Chapter 5 Season 4 (Absolute Doom)' },
+  { version: '29.40', label: 'v29.40 — Chapter 5 Season 2 (Myths & Mortals)' },
+  { version: '27.00', label: 'v27.00 — Fortnite OG (Chapter 4 Season OG)' },
+  { version: '24.40', label: 'v24.40 — Chapter 4 Season 2 (MEGA)' },
+  { version: '20.40', label: 'v20.40 — Chapter 3 Season 2' },
+  { version: '17.50', label: 'v17.50 — Chapter 2 Season 7 (Invasion)' },
+  { version: '14.60', label: 'v14.60 — Chapter 2 Season 4 (Marvel)' },
+  { version: '12.61', label: 'v12.61 — Chapter 2 Season 2 (Golden Peely)' },
+  { version: '10.40', label: 'v10.40 — Season X' },
+  { version: '8.51', label: 'v8.51 — Chapter 1 Season 8' },
+  { version: '7.40', label: 'v7.40 — Chapter 1 Season 7' },
+  { version: '5.41', label: 'v5.41 — Chapter 1 Season 5' },
+  { version: '3.50', label: 'v3.50 — Chapter 1 Season 3' },
+  { version: '1.8.0', label: 'v1.8.0 — Chapter 1 Season 1' },
+  { version: 'OT11', label: 'OT11 — Online Test 11 (Pre-Release Alpha)' },
+  { version: 'OT10', label: 'OT10 — Online Test 10 (Alpha)' },
+  { version: 'OT6.5', label: 'OT6.5 — Online Test 6.5 (Alpha)' },
+  { version: 'OT1', label: 'OT1 — Online Test 1 (Earliest Alpha)' },
 ];
 
-const DOWNLOADS = [
-  { file: 'ProjectR.toml', label: 'ProjectR.toml', note: 'Default local config.' },
-  { file: 'Install-ProjectR.bat', label: 'Install-ProjectR.bat', note: 'Windows installer script.' },
-  { file: 'Install-ProjectR-Cert.bat', label: 'Install-ProjectR-Cert.bat', note: 'Optional Windows Root CA installer for the LAN HTTPS bridge. No admin prompt.' },
-  { file: 'install-root-ca.ps1', label: 'install-root-ca.ps1', note: 'PowerShell Root CA install script (current user by default).' },
-  { file: 'ProjectR-Setup.iss', label: 'ProjectR-Setup.iss', note: 'Inno Setup installer source for Windows.' },
-  { file: 'install-projectr.sh', label: 'install-projectr.sh', note: 'Linux install script.' },
-  { file: 'Install-ProjectR.command', label: 'Install-ProjectR.command', note: 'macOS install script.' },
-  { file: 'patch_ios_ipa.py', label: 'patch_ios_ipa.py', note: 'iOS IPA patch helper.' },
-  { file: 'patch_android_apk.py', label: 'patch_android_apk.py', note: 'Android APK patch helper.' },
+const QUICK_GRANT_PRESETS = [
+  { label: 'Renegade Raider', templateId: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider' },
+  { label: 'Black Knight', templateId: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval' },
+  { label: 'Travis Scott', templateId: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone' },
+  { label: 'Star Wand', templateId: 'AthenaPickaxe:Pickaxe_ID_178_StarWand' },
+  { label: 'Griddy', templateId: 'AthenaDance:EID_Griddy' },
+  { label: 'Air Jordan 1 Kicks', templateId: 'CosmeticShoes:Shoes_AirJordan1_Chicago' },
 ];
 
-const SLOT_BY_CATEGORY: Record<string, keyof EquippedLoadout> = {
+const CATEGORY_TO_SLOT: Partial<Record<LockerItem['category'], keyof EquippedLoadout>> = {
   Outfit: 'character',
-  Outfits: 'character',
   'Back Bling': 'backpack',
-  'Back Blings': 'backpack',
   Pickaxe: 'pickaxe',
-  Pickaxes: 'pickaxe',
   Glider: 'glider',
-  Gliders: 'glider',
   Emote: 'emote',
-  Emotes: 'emote',
   Wrap: 'wrap',
-  Wraps: 'wrap',
   Kicks: 'shoes',
   Vehicle: 'vehicle',
-  Vehicles: 'vehicle',
 };
 
-function errorText(value: unknown, fallback: string): string {
-  if (value && typeof value === 'object' && 'error' in value) {
-    const raw = (value as { error?: unknown }).error;
-    if (typeof raw === 'string' && raw.trim()) return raw;
-  }
-  return fallback;
-}
-
-function formatRotationHour(hour: number): string {
-  const normalized = ((Math.trunc(hour) % 24) + 24) % 24;
-  const suffix = normalized >= 12 ? 'PM' : 'AM';
-  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
-  return `${hour12}:00 ${suffix}`;
-}
-
-function formatShopMoment(iso?: string): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
-
-function backendSyncNote(data: Record<string, unknown>): string {
-  if (data['backendSynced'] !== false) return '';
-  return ' Saved in the portal only. The game backend did not respond, so the in-game shop was not updated.';
-}
-
-async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(area);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
+type ActiveView = 'download' | 'locker-stats' | 'bot-linking' | 'slash-commands' | 'devices' | 'suite-map';
+type CommandCategoryFilter = 'All' | SlashCommandSpec['category'];
+type LockerCategoryFilter = 'All' | LockerItem['category'];
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>('overview');
-  const [vault, setVault] = useState<VaultState | null>(null);
-  const [isMultiplayerEdition, setIsMultiplayerEdition] = useState(false);
-  const [stwMissions, setStwMissions] = useState<StwMission[]>([]);
-  const [cosmetics, setCosmetics] = useState<CosmeticCatalog | null>(null);
-  const [cosmeticSearch, setCosmeticSearch] = useState('');
-  const [cosmeticCategory, setCosmeticCategory] = useState('All');
-  const [styleEditorFor, setStyleEditorFor] = useState<string | null>(null);
-  const [styleChannelInput, setStyleChannelInput] = useState('');
-  const [styleOptionInput, setStyleOptionInput] = useState('');
-  const [autoStatus, setAutoStatus] = useState<AutoStatus | null>(null);
-  const [autoLoading, setAutoLoading] = useState(false);
-  const [auth, setAuth] = useState<AuthStatus | null>(null);
-  const [botConfig, setBotConfig] = useState<BotConfig | null>(null);
-  const [commands, setCommands] = useState<SlashCommand[]>([]);
-  const [commandFilter, setCommandFilter] = useState('');
-  const [assetCategory, setAssetCategory] = useState('All');
-  const [assetFilter, setAssetFilter] = useState('');
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<ActiveView>('download');
+  const [githubRepo, setGithubRepo] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('projectr_github_repo') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [status, setStatus] = useState<AuthStatusResponse | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(true);
+  const [connecting, setConnecting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  const [botClientId, setBotClientId] = useState('');
+  const [selectedGuildId, setSelectedGuildId] = useState('');
+  const [guildSearch, setGuildSearch] = useState('');
+  const [selectedPermIds, setSelectedPermIds] = useState<string[]>(() =>
+    BOT_PERMISSIONS.filter((p) => p.defaultEnabled).map((p) => p.id),
+  );
+  const [linkingGuild, setLinkingGuild] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandSpec[]>([]);
+  const [commandCategory, setCommandCategory] = useState<CommandCategoryFilter>('All');
+  const [syncingCommands, setSyncingCommands] = useState(false);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('mac_apple');
+  const [lanHostIp, setLanHostIp] = useState<string>('192.168.1.50');
 
-  const [vbucksInput, setVbucksInput] = useState('');
-  const [seasonInput, setSeasonInput] = useState('');
-  const [grantInput, setGrantInput] = useState('');
-  const [winsInput, setWinsInput] = useState('');
-  const [elimsInput, setElimsInput] = useState('');
-  const [bpInput, setBpInput] = useState('');
-  const [scanFolder, setScanFolder] = useState('');
-  const [scanVersion, setScanVersion] = useState('');
-  const [scanExtra, setScanExtra] = useState('');
-  const [consoleHistory, setConsoleHistory] = useState<ConsoleHistory | null>(null);
-  const [consoleCommand, setConsoleCommand] = useState('listassets weapons');
-  const [consoleLoading, setConsoleLoading] = useState(false);
-  const [consoleSending, setConsoleSending] = useState(false);
-  const [shopPool, setShopPool] = useState<ShopPoolOffer[]>([]);
-  const [shopSchedule, setShopSchedule] = useState<ShopSchedule | null>(null);
-  const [showShopBuilder, setShowShopBuilder] = useState(false);
-  const [shopPoolFilter, setShopPoolFilter] = useState('All');
-  const [customShopName, setCustomShopName] = useState('');
-  const [selectedPool, setSelectedPool] = useState<string[]>([]);
-  const [customTemplateId, setCustomTemplateId] = useState('');
-  const [customTitle, setCustomTitle] = useState('');
-  const [customSection, setCustomSection] = useState('Featured');
-  const [customPrice, setCustomPrice] = useState('0');
-  const [customItems, setCustomItems] = useState<CustomShopDraft[]>([]);
+  const [vault, setVault] = useState<PortalVaultState | null>(null);
+  const [vaultCacheStats, setVaultCacheStats] = useState<{
+    releasedCount?: number;
+    unreleasedExcluded?: number;
+  } | null>(null);
+  const [stwMissions, setStwMissions] = useState<StwMission[]>([]);
+  const [gatewayStatus, setGatewayStatus] = useState<BotGatewayStatus | null>(null);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vbucksInput, setVbucksInput] = useState('13500');
+  const [winsInput, setWinsInput] = useState('42');
+  const [elimsInput, setElimsInput] = useState('618');
+  const [matchesInput, setMatchesInput] = useState('114');
+  const [bpLevelInput, setBpLevelInput] = useState('200');
+  const [stwPlInput, setStwPlInput] = useState('145');
+  const [grantTemplateInput, setGrantTemplateInput] = useState('');
+  const [lockerCategory, setLockerCategory] = useState<LockerCategoryFilter>('All');
+  const [lockerSearch, setLockerSearch] = useState('');
 
-  const report = useCallback((kind: 'ok' | 'error', text: string) => {
-    setNotice({ kind, text });
+  const popupRef = useRef<Window | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
   }, []);
 
-  const syncVaultFields = useCallback((next: VaultState) => {
-    setVault(next);
+  const syncVaultForm = useCallback((next: PortalVaultState) => {
     setVbucksInput(String(next.vbucks));
-    setSeasonInput(next.buildVersion);
     setWinsInput(String(next.stats.wins));
     setElimsInput(String(next.stats.eliminations));
-    setBpInput(String(next.battlePassLevel));
+    setMatchesInput(String(next.stats.matchesPlayed));
+    setBpLevelInput(String(next.battlePassLevel));
+    setStwPlInput(String(next.stwPowerLevel));
   }, []);
 
   const loadVault = useCallback(async () => {
     try {
       const resp = await fetch('/api/vault');
+      if (!resp.ok) return;
       const data = (await resp.json()) as {
-        vault?: VaultState;
-        isMultiplayer?: boolean;
+        vault?: PortalVaultState;
         stwMissions?: StwMission[];
-        shopSchedule?: ShopSchedule;
-        shopPool?: ShopPoolOffer[];
-        error?: string;
+        gatewayStatus?: BotGatewayStatus;
+        cacheStats?: { releasedCount?: number; unreleasedExcluded?: number };
       };
-      if (!resp.ok || !data.vault) throw new Error(errorText(data, 'Could not load vault.'));
-      syncVaultFields(data.vault);
-      if (typeof data.isMultiplayer === 'boolean') setIsMultiplayerEdition(data.isMultiplayer);
-      setStwMissions(data.stwMissions || []);
-      if (data.shopSchedule) setShopSchedule(data.shopSchedule);
-      if (Array.isArray(data.shopPool)) setShopPool(data.shopPool);
-    } catch (err) {
-      report('error', err instanceof Error ? err.message : 'Could not load vault.');
-    }
-  }, [report, syncVaultFields]);
-
-  const loadAutoStatus = useCallback(async () => {
-    setAutoLoading(true);
-    try {
-      const resp = await fetch('/api/projectr/auto-update/status');
-      const data = (await resp.json()) as AutoStatus & { error?: string };
-      if (!resp.ok) throw new Error(errorText(data, 'Could not load auto-update status.'));
-      setAutoStatus(data);
-      if (data.manifest?.buildVersion) {
-        setScanVersion((prev) => prev || data.manifest?.buildVersion || '');
+      if (data.vault) {
+        setVault(data.vault);
+        syncVaultForm(data.vault);
       }
-    } catch (err) {
-      report('error', err instanceof Error ? err.message : 'Could not load auto-update status.');
-    } finally {
-      setAutoLoading(false);
-    }
-  }, [report]);
-
-  const loadAuth = useCallback(async () => {
-    try {
-      const [authResp, cfgResp, cmdResp] = await Promise.all([
-        fetch('/api/auth/status'),
-        fetch('/api/bot/config'),
-        fetch('/api/bot/commands'),
-      ]);
-      if (authResp.ok) setAuth((await authResp.json()) as AuthStatus);
-      if (cfgResp.ok) setBotConfig((await cfgResp.json()) as BotConfig);
-      if (cmdResp.ok) {
-        const data = (await cmdResp.json()) as { commands?: SlashCommand[] };
-        setCommands(data.commands || []);
+      if (data.cacheStats) {
+        setVaultCacheStats(data.cacheStats);
+      }
+      if (Array.isArray(data.stwMissions)) {
+        setStwMissions(data.stwMissions);
+      }
+      if (data.gatewayStatus) {
+        setGatewayStatus(data.gatewayStatus);
       }
     } catch {
-      // Bot panels still work with defaults if the portal API is restarting.
+      // Non-blocking initial vault fetch
     }
-  }, []);
+  }, [syncVaultForm]);
 
-  const loadConsoleHistory = useCallback(async () => {
-    setConsoleLoading(true);
+  const loadStatus = useCallback(async () => {
+    setLoadingStatus(true);
     try {
-      const resp = await fetch('/api/projectr/console/history?limit=30');
-      const data = (await resp.json()) as ConsoleHistory;
-      setConsoleHistory({
-        ...data,
-        records: Array.isArray(data.records) ? data.records : [],
-        error: resp.ok ? undefined : data.error || 'Could not load console history.',
-      });
+      const resp = await fetch('/api/auth/status', { credentials: 'include' });
+      if (!resp.ok) {
+        throw new Error('Could not query Discord link status');
+      }
+      const data = (await resp.json()) as AuthStatusResponse;
+      setStatus(data);
+      if (data.configuredClientId) {
+        setBotClientId((prev) => prev || data.configuredClientId);
+      }
+      if (data.linkedBinding) {
+        setSelectedGuildId(data.linkedBinding.guildId);
+        if (data.linkedBinding.botClientId) {
+          setBotClientId(data.linkedBinding.botClientId);
+        }
+      } else if (data.guilds.length > 0) {
+        const firstManageable = data.guilds.find((g) => g.canManage) || data.guilds[0];
+        setSelectedGuildId((prev) => prev || firstManageable.id);
+      }
     } catch (err) {
-      setConsoleHistory({
-        records: [],
-        pending: 0,
-        hookConnected: false,
-        error: err instanceof Error ? err.message : 'Could not load console history.',
-      });
+      setErrorMsg(err instanceof Error ? err.message : 'Status check failed');
     } finally {
-      setConsoleLoading(false);
+      setLoadingStatus(false);
     }
   }, []);
 
-  const loadCosmetics = useCallback(async (search: string, category: string) => {
-    try {
-      const params = new URLSearchParams({ limit: '300' });
-      if (search.trim()) params.set('search', search.trim());
-      if (category && category !== 'All') params.set('category', category);
-      const resp = await fetch(`/api/cosmetics?${params.toString()}`);
-      const data = (await resp.json()) as CosmeticCatalog & { error?: string };
-      if (!resp.ok) throw new Error(errorText(data, 'Could not load cosmetics.'));
-      setCosmetics(data);
-    } catch (err) {
-      report('error', err instanceof Error ? err.message : 'Could not load cosmetics.');
-    }
-  }, [report]);
-
   useEffect(() => {
+    void loadStatus();
     void loadVault();
-    void loadAutoStatus();
-    void loadAuth();
-    void loadConsoleHistory();
-  }, [loadAuth, loadAutoStatus, loadConsoleHistory, loadVault]);
+    void (async () => {
+      try {
+        const resp = await fetch('/api/bot/commands');
+        if (resp.ok) {
+          const data = (await resp.json()) as { commands?: SlashCommandSpec[] };
+          if (Array.isArray(data.commands)) {
+            setSlashCommands(data.commands);
+          }
+        }
+      } catch {
+        // Non-blocking metadata load
+      }
+    })();
+  }, [loadStatus, loadVault]);
 
   useEffect(() => {
-    if (tab !== 'console') return;
-    const timer = window.setInterval(() => {
-      void loadConsoleHistory();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [tab, loadConsoleHistory]);
+    if (activeView !== 'locker-stats') return;
+    const id = window.setInterval(() => {
+      void loadVault();
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [activeView, loadVault]);
 
   useEffect(() => {
-    if (tab !== 'locker') return;
-    const timer = window.setTimeout(() => {
-      void loadCosmetics(cosmeticSearch, cosmeticCategory);
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [tab, cosmeticSearch, cosmeticCategory, loadCosmetics]);
+    const handleMessage = (event: MessageEvent) => {
+      if (!isTrustedOAuthOrigin(event.origin)) return;
+      if (!popupRef.current || event.source !== popupRef.current) return;
 
-  const postJson = useCallback(
-    async (url: string, body: unknown, fallback: string): Promise<Record<string, unknown>> => {
-      const resp = await fetch(url, {
+      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        stopPolling();
+        popupRef.current = null;
+        setConnecting(false);
+        setErrorMsg(null);
+        setNoticeMsg('Discord account connected. Select a server below to link and invite your bot.');
+        void loadStatus();
+      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+        stopPolling();
+        popupRef.current = null;
+        setConnecting(false);
+        setErrorMsg(event.data.error || 'Discord authentication failed.');
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      stopPolling();
+    };
+  }, [loadStatus, stopPolling]);
+
+  const handleConnectDiscord = async (withBotInvite = false) => {
+    if (connecting) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setConnecting(true);
+    try {
+      const endpoint = withBotInvite
+        ? `/api/bot/invite-url?${new URLSearchParams({
+            permissions: permissionsMask,
+            ...(selectedGuildId ? { guild_id: selectedGuildId } : {}),
+          }).toString()}`
+        : '/api/auth/url';
+
+      const resp = await fetch(endpoint, { credentials: 'include' });
+      const data = (await resp.json()) as { url?: string; error?: string };
+      if (!resp.ok || !data.url) {
+        throw new Error(data.error || 'Discord OAuth is not configured yet.');
+      }
+
+      const popup = window.open(data.url, 'oauth_popup', 'width=620,height=760');
+      if (!popup) {
+        setConnecting(false);
+        setErrorMsg('Popup was blocked by your browser. Allow popups to link your Discord account.');
+        return;
+      }
+
+      popupRef.current = popup;
+      stopPolling();
+      pollTimerRef.current = window.setInterval(async () => {
+        if (!popup.closed) return;
+        stopPolling();
+        popupRef.current = null;
+        setConnecting(false);
+        try {
+          const check = await fetch('/api/auth/status', { credentials: 'include' });
+          if (check.ok) {
+            const payload = (await check.json()) as AuthStatusResponse;
+            if (payload.connected) {
+              setStatus(payload);
+              void loadStatus();
+            }
+          }
+        } catch {
+          // Ignore transient polling error when popup closes manually
+        }
+      }, 500);
+    } catch (err) {
+      setConnecting(false);
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to start Discord OAuth');
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+      setSelectedGuildId('');
+      await loadStatus();
+      setNoticeMsg('Discord session disconnected.');
+    } catch {
+      setErrorMsg('Failed to disconnect Discord session.');
+    }
+  };
+
+  const permissionsMask = useMemo(() => {
+    let mask = 0n;
+    for (const perm of BOT_PERMISSIONS) {
+      if (selectedPermIds.includes(perm.id)) {
+        mask |= perm.bit;
+      }
+    }
+    return mask.toString();
+  }, [selectedPermIds]);
+
+  const validClientId = /^\d{17,22}$/.test(botClientId.trim());
+
+  const inviteUrl = useMemo(() => {
+    if (!validClientId) return '';
+    const params = new URLSearchParams({
+      client_id: botClientId.trim(),
+      permissions: permissionsMask,
+      integration_type: '0',
+      scope: 'bot applications.commands',
+    });
+    if (selectedGuildId && /^\d{17,22}$/.test(selectedGuildId)) {
+      params.set('guild_id', selectedGuildId);
+      params.set('disable_guild_select', 'false');
+    }
+    return `https://discord.com/oauth2/authorize?${params.toString()}`;
+  }, [botClientId, permissionsMask, selectedGuildId, validClientId]);
+
+  const filteredGuilds = useMemo(() => {
+    if (!status?.guilds) return [];
+    const q = guildSearch.trim().toLowerCase();
+    if (!q) return status.guilds;
+    return status.guilds.filter(
+      (g) => g.name.toLowerCase().includes(q) || g.id.includes(q),
+    );
+  }, [guildSearch, status?.guilds]);
+
+  const selectedGuild = useMemo(
+    () => status?.guilds.find((g) => g.id === selectedGuildId) ?? null,
+    [selectedGuildId, status?.guilds],
+  );
+
+  const handleBindServer = async (guild: DiscordGuild) => {
+    setSelectedGuildId(guild.id);
+    if (!validClientId) {
+      setErrorMsg('Enter your numeric Discord Application Client ID before binding a server.');
+      return;
+    }
+    setErrorMsg(null);
+    setLinkingGuild(true);
+    try {
+      const resp = await fetch('/api/discord/link', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guildId: guild.id,
+          guildName: guild.name,
+          botClientId: botClientId.trim(),
+          permissionsMask,
+        }),
+      });
+      const data = (await resp.json()) as { ok?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Failed to save server link');
+      }
+      setNoticeMsg(`Linked "${guild.name}" to Application ID ${botClientId.trim()}.`);
+      await loadStatus();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to link server');
+    } finally {
+      setLinkingGuild(false);
+    }
+  };
+
+  const togglePermission = (id: string) => {
+    setSelectedPermIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      setErrorMsg('Clipboard write was denied by the browser.');
+    }
+  };
+
+  const handleRegisterCommands = async (syncAll = true) => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setSyncingCommands(true);
+    try {
+      const resp = await fetch('/api/bot/register-commands', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          syncAll
+            ? { syncAll: true, guildId: 'all' }
+            : { guildId: /^\d{17,22}$/.test(selectedGuildId) ? selectedGuildId : '' },
+        ),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        count?: number;
+        scope?: string;
+        syncedGuilds?: Array<{ id: string; name: string; ok: boolean }>;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Failed registering Discord slash commands.');
+      }
+      const guildCount = data.syncedGuilds?.filter((g) => g.ok).length ?? 0;
+      setNoticeMsg(
+        data.scope === 'all'
+          ? `Synced ${data.count ?? 12} unique global slash commands and cleared duplicate server overrides across ${guildCount} server(s).`
+          : `Synced ${data.count ?? 12} slash commands to Discord (${
+              data.scope === 'guild' && selectedGuild ? selectedGuild.name : 'Global Application Scope'
+            }).`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to register Discord commands');
+    } finally {
+      setSyncingCommands(false);
+    }
+  };
+
+  const mutateVault = async (
+    endpoint: string,
+    payload: Record<string, unknown>,
+    successText?: string,
+  ) => {
+    setErrorMsg(null);
+    setVaultBusy(true);
+    try {
+      const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
       });
-      let data: Record<string, unknown> = {};
-      try {
-        data = (await resp.json()) as Record<string, unknown>;
-      } catch {
-        // Keep the HTTP status message below.
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        vault?: PortalVaultState;
+        boughtTitle?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Vault update failed');
       }
-      if (!resp.ok) throw new Error(errorText(data, fallback));
-      return data;
-    },
+      if (data.vault) {
+        setVault(data.vault);
+        syncVaultForm(data.vault);
+      }
+      if (successText) {
+        setNoticeMsg(successText);
+      } else if (data.boughtTitle) {
+        setNoticeMsg(`Purchased ${data.boughtTitle} and added it to your Locker.`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update Locker & Stats');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const filteredLockerItems = useMemo(() => {
+    if (!vault) return [];
+    const q = lockerSearch.trim().toLowerCase();
+    const rawItems =
+      vault.progressionMode === 'unlock_all' && vault.grantedItems.length < 50
+        ? [
+            ...vault.grantedItems,
+            { templateId: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider', name: 'Renegade Raider', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_030_Athena_Commando_M_Halloween', name: 'Skull Trooper (Purple)', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_029_Athena_Commando_F_Halloween', name: 'Ghoul Trooper (Pink)', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval', name: 'Black Knight', category: 'Outfit' as const, rarity: 'Legendary' as const, seasonAdded: '2.00', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_175_Athena_Commando_M_Celestial', name: 'Galaxy', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '5.00', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_313_Athena_Commando_M_KpopFashion', name: 'IKONIK', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '8.00', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_434_Athena_Commando_F_Stealth', name: 'Wonder', category: 'Outfit' as const, rarity: 'Epic' as const, seasonAdded: '8.20', grantedAt: '' },
+            { templateId: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone', name: 'Travis Scott', category: 'Outfit' as const, rarity: 'Icon' as const, seasonAdded: '12.40', grantedAt: '' },
+            { templateId: 'AthenaPickaxe:Pickaxe_Lockjaw', name: "Raider's Revenge", category: 'Pickaxe' as const, rarity: 'Epic' as const, seasonAdded: '1.8.0', grantedAt: '' },
+            { templateId: 'AthenaGlider:Glider_ID_001_Shark', name: 'Mako', category: 'Glider' as const, rarity: 'Rare' as const, seasonAdded: '1.8.0', grantedAt: '' },
+          ]
+        : vault.grantedItems;
+
+    const seen = new Set<string>();
+    const baseItems = rawItems.filter((item) => {
+      const key = (item.templateId || '').toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    return baseItems.filter((item) => {
+      if (lockerCategory !== 'All' && item.category !== lockerCategory) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.templateId.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q)
+      );
+    });
+  }, [lockerCategory, lockerSearch, vault]);
+
+  const equippedSlotSummary = useMemo(() => {
+    if (!vault) return [];
+    const labelMap: Array<{ slot: keyof EquippedLoadout; label: string }> = [
+      { slot: 'character', label: 'Outfit' },
+      { slot: 'backpack', label: 'Back Bling' },
+      { slot: 'pickaxe', label: 'Pickaxe' },
+      { slot: 'glider', label: 'Glider' },
+      { slot: 'emote', label: 'Emote' },
+      { slot: 'wrap', label: 'Wrap' },
+      { slot: 'shoes', label: 'Kicks' },
+      { slot: 'vehicle', label: 'Vehicle' },
+    ];
+    return labelMap.map(({ slot, label }) => {
+      const tid = vault.equipped[slot];
+      const match = vault.grantedItems.find((i) => i.templateId.toLowerCase() === tid.toLowerCase());
+      return {
+        slot,
+        label,
+        templateId: tid,
+        displayName: match ? match.name : tid.split(':')[1] || tid,
+      };
+    });
+  }, [vault]);
+
+  const filteredCommands = useMemo(() => {
+    if (commandCategory === 'All') return slashCommands;
+    return slashCommands.filter((cmd) => cmd.category === commandCategory);
+  }, [commandCategory, slashCommands]);
+
+  const activeDevice = useMemo(
+    () => DEVICE_PLATFORMS.find((d) => d.id === selectedDeviceId) ?? DEVICE_PLATFORMS[0],
+    [selectedDeviceId],
+  );
+
+  const effectiveLanIp = useMemo(() => {
+    const clean = lanHostIp.trim();
+    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1)/.test(clean)
+      ? clean
+      : '127.0.0.1';
+  }, [lanHostIp]);
+
+  const deviceEngineIni = useMemo(() => {
+    const host = activeDevice.requiresLanBridge ? effectiveLanIp : '127.0.0.1';
+    return `[OnlineSubsystemMcp]\nMcpUrl="http://${host}:3551"\nXmppServerUrl="ws://${host}:3552"\n\n[OnlineSubsystemMcp.OnlineIdentityMcp]\nDomain="projectr.local"\n\n[/Script/Engine.NetworkSettings]\nn.VerifyPeer=False`;
+  }, [activeDevice.requiresLanBridge, effectiveLanIp]);
+
+  const devicePlatformToml = useMemo(() => {
+    const lanEnabled = activeDevice.requiresLanBridge;
+    const host = lanEnabled ? effectiveLanIp : '127.0.0.1';
+    return `[platform]\ntarget_device = "${activeDevice.id}"\nlan_bridge_enabled = ${lanEnabled}\nlan_host_ip = "${host}"\ndisplay_preset = "auto"`;
+  }, [activeDevice, effectiveLanIp]);
+
+  const tomlSnippet = useMemo(() => {
+    const idVal = validClientId ? botClientId.trim() : 'YOUR_DISCORD_APPLICATION_CLIENT_ID';
+    const guildVal = /^\d{17,22}$/.test(selectedGuildId) ? selectedGuildId : '';
+    return `[discord]\nenabled = true\nclient_id = "${idVal}"\nguild_id = "${guildVal}"\nbot_token_env = "DISCORD_BOT_TOKEN"\nipc_port = 3554\npresence_update_secs = 15`;
+  }, [botClientId, selectedGuildId, validClientId]);
+
+  const powershellRunSnippet = useMemo(
+    () =>
+      `# Windows PowerShell:\n$env:DISCORD_BOT_TOKEN = "PASTE_BOT_TOKEN_HERE"\n.\\ProjectR-Bot.exe\n\n# macOS (M1–M6+ / Intel) & SteamOS Linux:\nexport DISCORD_BOT_TOKEN="PASTE_BOT_TOKEN_HERE"\n./ProjectR-Bot`,
     [],
   );
 
-  const sendConsoleCommand = useCallback(
-    async (raw?: string) => {
-      const command = (raw ?? consoleCommand).trim();
-      if (!command) {
-        report('error', 'Enter a console command.');
-        return;
-      }
-      setConsoleSending(true);
-      try {
-        const data = await postJson(
-          '/api/projectr/console/command',
-          { command, source: 'portal' },
-          'Could not queue the console command.',
-        );
-        const record = data['record'] as ConsoleRecord | undefined;
-        const hookConnected = Boolean(data['hookConnected']);
-        const queued = record?.command || command;
-        report(
-          'ok',
-          hookConnected
-            ? `Queued command: ${queued}. The game hook is polling.`
-            : `Queued command: ${queued}. Start a Play session with the hook to run it.`,
-        );
-        setConsoleCommand('');
-        await loadConsoleHistory();
-      } catch (err) {
-        report('error', err instanceof Error ? err.message : 'Could not queue the console command.');
-      } finally {
-        setConsoleSending(false);
-      }
-    },
-    [consoleCommand, loadConsoleHistory, postJson, report],
-  );
-
-  const runAction = useCallback(
-    async (key: string, action: () => Promise<string | void>) => {
-      if (busy) return;
-      setBusy(key);
-      try {
-        const message = await action();
-        if (message) report('ok', message);
-      } catch (err) {
-        report('error', err instanceof Error ? err.message : 'Action failed.');
-      } finally {
-        setBusy(null);
-      }
-    },
-    [busy, report],
-  );
-
-  const applyVaultResponse = useCallback(
-    (data: Record<string, unknown>, fallback: string) => {
-      const next = data['vault'] as VaultState | undefined;
-      if (next) syncVaultFields(next);
-      else void loadVault();
-      const schedule = data['shopSchedule'] as ShopSchedule | undefined;
-      if (schedule) setShopSchedule(schedule);
-      return fallback;
-    },
-    [loadVault, syncVaultFields],
-  );
-
-  const handleCopy = useCallback(async (key: string, text: string) => {
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 1400);
-    } else {
-      setNotice({ kind: 'error', text: 'Copy failed. Select the text and copy it manually.' });
-    }
-  }, []);
-
-  const handleScan = (event: FormEvent) => {
-    event.preventDefault();
-    void runAction('scan', async () => {
-      if (!scanFolder.trim() && !scanExtra.trim()) {
-        throw new Error('Enter a Fortnite build folder or extra scan folder.');
-      }
-      const extraDirs = scanExtra
-        .split(/\r?\n|;/)
-        .map((value) => value.trim())
-        .filter((value) => value.length > 0 && value !== scanFolder.trim());
-      const data = await postJson(
-        '/api/projectr/auto-update/scan',
-        {
-          ...(scanFolder.trim() ? { build_folder: scanFolder.trim() } : {}),
-          ...(scanVersion.trim() ? { build_version: scanVersion.trim() } : {}),
-          ...(extraDirs.length ? { extra_dirs: extraDirs } : {}),
-        },
-        'Scan failed.',
-      );
-      await loadAutoStatus();
-      await loadVault();
-      const manifest = (data['manifest'] as AutoManifest | undefined) ?? autoStatus?.manifest;
-      return `Scan complete for build ${manifest?.buildVersion || scanVersion || 'current'}.`;
-    });
-  };
-
-  const categories = useMemo(() => {
-    const counts = cosmetics?.counts || {};
-    return ['All', ...Object.keys(counts).filter((key) => key !== 'All')];
-  }, [cosmetics]);
-
-  const filteredCommands = useMemo(() => {
-    const needle = commandFilter.trim().toLowerCase();
-    if (!needle) return commands;
-    return commands.filter((cmd) =>
-      `${cmd.name} ${cmd.description} ${cmd.category}`.toLowerCase().includes(needle),
-    );
-  }, [commands, commandFilter]);
-
-  const manifestAssets = useMemo(() => {
-    const manifest = autoStatus?.manifest;
-    if (!manifest) return [];
-    const groups: Array<[string, AutoAsset[]]> = [
-      ['cosmetics', manifest.cosmetics || []],
-      ['passes', manifest.passes || []],
-      ['storefront', manifest.storefront || []],
-      ['weapons', manifest.gameplay?.weapons || []],
-      ['bots', manifest.gameplay?.bots || []],
-      ['bosses', manifest.gameplay?.bosses || []],
-      ['vehicles', manifest.gameplay?.vehicles || []],
-      ['sidekicks', manifest.gameplay?.sidekicks || []],
-      ['abilities', manifest.gameplay?.abilities || []],
-    ];
-    const needle = assetFilter.trim().toLowerCase();
-    const rows: Array<AutoAsset & { group: string }> = [];
-    for (const [group, assets] of groups) {
-      if (assetCategory !== 'All' && assetCategory !== group) continue;
-      for (const asset of assets) {
-        if (
-          needle &&
-          !`${asset.id} ${asset.name} ${asset.kind} ${asset.path || ''} ${asset.source || ''}`
-            .toLowerCase()
-            .includes(needle)
-        ) {
-          continue;
-        }
-        rows.push({ ...asset, group });
-        if (rows.length >= 120) return rows;
-      }
-    }
-    return rows;
-  }, [assetCategory, assetFilter, autoStatus]);
-
-  const manifestCategoryNames = useMemo(() => {
-    const manifest = autoStatus?.manifest;
-    if (!manifest) return ['All'];
-    return [
-      'All',
-      'cosmetics',
-      'passes',
-      'storefront',
-      'weapons',
-      'bots',
-      'bosses',
-      'vehicles',
-      'sidekicks',
-      'abilities',
-    ].filter((name) => name === 'All' || (manifest.counts?.[name] || 0) > 0);
-  }, [autoStatus]);
-
-  const botConnectedLabel = auth?.connected
-    ? `Connected as ${auth.user?.displayName || auth.user?.username || 'Discord user'}`
-    : auth?.oauthConfigured
-      ? 'Not connected'
-      : 'OAuth is not configured on the portal';
-
-  const MAX_CUSTOM_SHOP_OFFERS = 12;
-  const shopPoolFilterOptions = useMemo(() => {
-    const sections = shopPool.map((offer) => offer.section).filter((value, index, list) => list.indexOf(value) === index);
-    return ['All', ...sections];
-  }, [shopPool]);
-  const filteredShopPool = useMemo(
-    () => shopPool.filter((offer) => shopPoolFilter === 'All' || offer.section === shopPoolFilter),
-    [shopPool, shopPoolFilter],
-  );
-  const shopBuilderCount = selectedPool.length + customItems.length;
-  const shopRotationHour = shopSchedule?.rotationHourLocal ?? 20;
-  const shopInCustomMode = shopSchedule?.mode === 'custom' || vault?.shopMode === 'custom';
-
-  const togglePoolOffer = (slug: string) => {
-    if (selectedPool.includes(slug)) {
-      setSelectedPool(selectedPool.filter((item) => item !== slug));
-      return;
-    }
-    if (shopBuilderCount >= MAX_CUSTOM_SHOP_OFFERS) {
-      report('error', `A custom shop can have up to ${MAX_CUSTOM_SHOP_OFFERS} offers.`);
-      return;
-    }
-    setSelectedPool([...selectedPool, slug]);
-  };
-
-  const addCustomShopItem = () => {
-    const templateId = customTemplateId.trim();
-    if (!templateId) {
-      report('error', 'Enter an item template ID, for example AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider.');
-      return;
-    }
-    if (!/^[A-Za-z0-9_]+:[A-Za-z0-9_.-]+$/.test(templateId)) {
-      report('error', 'Template ID must use the format Prefix:ItemId with no spaces.');
-      return;
-    }
-    if (shopBuilderCount >= MAX_CUSTOM_SHOP_OFFERS) {
-      report('error', `A custom shop can have up to ${MAX_CUSTOM_SHOP_OFFERS} offers.`);
-      return;
-    }
-    const duplicatePool = selectedPool.some(
-      (slug) => shopPool.find((offer) => offer.slug === slug)?.templateId.toLowerCase() === templateId.toLowerCase(),
-    );
-    if (duplicatePool || customItems.some((item) => item.templateId.toLowerCase() === templateId.toLowerCase())) {
-      report('error', 'That item is already in this custom shop.');
-      return;
-    }
-    const parsedPrice = Number(customPrice);
-    const priceVbucks = Number.isFinite(parsedPrice) ? Math.max(0, Math.min(1_000_000, Math.trunc(parsedPrice))) : 0;
-    setCustomItems([
-      ...customItems,
-      {
-        templateId,
-        ...(customTitle.trim() ? { title: customTitle.trim().slice(0, 60) } : {}),
-        section: customSection,
-        priceVbucks,
-      },
-    ]);
-    setCustomTemplateId('');
-    setCustomTitle('');
-    setCustomPrice('0');
-    report('ok', 'Custom item added to the draft.');
-  };
-
-  const loadCurrentShopIntoBuilder = () => {
-    const offers = vault?.shopOffers || [];
-    if (offers.length === 0) {
-      report('error', 'There are no current shop offers to load.');
-      return;
-    }
-    const slugs: string[] = [];
-    const drafts: CustomShopDraft[] = [];
-    const seen = new Set<string>();
-    for (const offer of offers.slice(0, MAX_CUSTOM_SHOP_OFFERS)) {
-      const key = offer.templateId.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const pool = shopPool.find((item) => item.templateId.toLowerCase() === key);
-      const exactPoolOffer = pool &&
-        pool.title === offer.title &&
-        pool.description === offer.description &&
-        pool.section === offer.section &&
-        pool.priceVbucks === offer.priceVbucks;
-      if (exactPoolOffer && pool) {
-        slugs.push(pool.slug);
-      } else {
-        drafts.push({
-          templateId: offer.templateId,
-          title: offer.title,
-          description: offer.description,
-          section: offer.section,
-          priceVbucks: offer.priceVbucks,
-        });
-      }
-    }
-    setSelectedPool(slugs);
-    setCustomItems(drafts);
-    setCustomShopName(vault?.shopCustomName || '');
-    setShowShopBuilder(true);
-  };
-
-  const clearShopBuilder = () => {
-    setCustomShopName('');
-    setSelectedPool([]);
-    setCustomItems([]);
-    setCustomTemplateId('');
-    setCustomTitle('');
-    setCustomPrice('0');
-  };
-
-  const saveCustomShop = () => {
-    void runAction('save-custom', async () => {
-      const templateIds = selectedPool
-        .map((slug) => shopPool.find((offer) => offer.slug === slug)?.templateId)
-        .filter((value): value is string => Boolean(value));
-      const total = templateIds.length + customItems.length;
-      if (total === 0) throw new Error('Pick at least one pool offer or add a custom item.');
-      if (total > MAX_CUSTOM_SHOP_OFFERS) throw new Error(`A custom shop can have up to ${MAX_CUSTOM_SHOP_OFFERS} offers.`);
-      const payload: Record<string, unknown> = { name: customShopName.trim() || 'Custom Shop' };
-      if (templateIds.length > 0) payload['templateIds'] = templateIds;
-      if (customItems.length > 0) {
-        payload['customItems'] = customItems.map((item) => ({
-          templateId: item.templateId,
-          ...(item.title ? { title: item.title } : {}),
-          ...(item.description ? { description: item.description } : {}),
-          section: item.section,
-          priceVbucks: item.priceVbucks,
-        }));
-      }
-      const data = await postJson('/api/vault/shop/custom', payload, 'Could not save custom shop.');
-      const message = applyVaultResponse(data, `Custom shop "${customShopName.trim() || 'Custom Shop'}" is now live.${backendSyncNote(data)}`);
-      setShowShopBuilder(false);
-      return message;
-    });
-  };
-
   return (
-    <div className="pr-app">
-      <header className="pr-header">
-        <div className="pr-header-inner">
-          <button className="pr-brand" type="button" onClick={() => setTab('overview')}>
-            <span className="pr-brand-mark">R</span>
-            <span>
-              Project R
-              <small>Local control panel</small>
-            </span>
-          </button>
-          <nav className="pr-nav" aria-label="Main">
-            {TABS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={tab === item.id ? 'is-active' : ''}
-                aria-current={tab === item.id ? 'page' : undefined}
-                onClick={() => setTab(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-          <div className="pr-header-actions">
+    <div className="min-h-screen bg-black text-white flex flex-col md:flex-row">
+      {/* Left Navigation Sidebar */}
+      <aside className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-zinc-800 bg-black flex flex-col justify-between">
+        <div>
+          <div className="px-5 py-4 border-b border-zinc-800">
+            <div className="text-sm font-semibold tracking-tight text-white">Project R</div>
+            <div className="text-xs font-mono text-zinc-400 mt-0.5">OT1 – v44.10 Suite</div>
+          </div>
+
+          <nav className="p-3 space-y-1">
             <button
               type="button"
-              className="pr-btn pr-btn-ghost"
-              onClick={() => {
-                void loadVault();
-                void loadAutoStatus();
-                void loadAuth();
-                void loadConsoleHistory();
-                if (tab === 'locker') void loadCosmetics(cosmeticSearch, cosmeticCategory);
-                report('ok', 'Refreshed local data.');
-              }}
+              onClick={() => setActiveView('download')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'download'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
+              }`}
             >
-              <RefreshCw size={15} /> Refresh
+              <Download className="w-4 h-4 shrink-0 text-white" />
+              <span className="truncate">Download &amp; Install</span>
             </button>
-            <a
-              className="pr-btn pr-btn-ghost pr-hide-sm"
-              href="https://github.com/sssssssfhhtgrfeg/Project-RV1"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => setActiveView('locker-stats')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'locker-stats'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
+              }`}
             >
-              GitHub <ExternalLink size={14} />
-            </a>
+              <Trophy className="w-4 h-4 shrink-0 text-white" />
+              <span className="truncate">Locker &amp; Stats</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('bot-linking')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'bot-linking'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
+              }`}
+            >
+              <Link2 className="w-4 h-4 shrink-0 text-white" />
+              <span className="truncate">Discord Bot &amp; Servers</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('slash-commands')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'slash-commands'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
+              }`}
+            >
+              <Terminal className="w-4 h-4 shrink-0 text-white" />
+              <span className="truncate">Slash Commands</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('devices')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'devices'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
+              }`}
+            >
+              <Gamepad2 className="w-4 h-4 shrink-0 text-white" />
+              <span className="truncate">Hardware &amp; Tutorials</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('suite-map')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                activeView === 'suite-map'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0 text-white" />
+              <span className="truncate">Suite Architecture</span>
+            </button>
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-zinc-800 text-xs space-y-2.5 bg-black/80">
+          <div className="flex items-center justify-between pb-1.5 border-b border-zinc-800">
+            <div className="flex items-center gap-1.5 text-white font-medium">
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+              <span>Local Safeguards On</span>
+            </div>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-white font-mono">V.01.20</span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Discord Bot</span>
+            <span className={gatewayStatus?.connected ? 'text-white font-medium' : 'text-zinc-400'}>
+              {gatewayStatus?.connected ? `Online (${gatewayStatus.botTag || 'Bot'})` : 'Standby'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Account Link</span>
+            <span className={status?.connected ? 'text-white font-medium' : 'text-zinc-400'}>
+              {loadingStatus ? 'Checking' : status?.connected ? 'Connected' : 'Not Linked'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Slash Commands</span>
+            <span className="font-mono tabular-nums text-zinc-300">{slashCommands.length || 12} / 12 Ready</span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Active Season</span>
+            <span className="font-mono tabular-nums text-zinc-200">
+              {(vault?.buildVersion || '44.10').toUpperCase().startsWith('OT')
+                ? vault?.buildVersion
+                : `v${vault?.buildVersion || '44.10'}`}
+            </span>
           </div>
         </div>
-      </header>
+      </aside>
 
-      <main className="pr-main">
-        {notice ? (
-          <div className={`pr-notice ${notice.kind === 'ok' ? 'is-ok' : 'is-error'}`} role="status">
-            <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message">
-              Close
-            </button>
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar Contract */}
+        <header className="h-14 px-6 border-b border-zinc-800 bg-black/70 flex items-center justify-between gap-4">
+          <div className="text-sm text-zinc-300 truncate">
+            <span className="text-zinc-500">Project R /</span>{' '}
+            <span className="font-medium text-white">
+              {activeView === 'download'
+                ? 'One-Click Download & Install'
+                : activeView === 'locker-stats'
+                  ? 'Locker, Career Stats & Item Shop (Syncs Without Game Open)'
+                  : activeView === 'bot-linking'
+                    ? 'Discord Bot Linking & Server Invite'
+                    : activeView === 'slash-commands'
+                      ? 'Launcher & Fortnite Slash Commands (12)'
+                      : activeView === 'devices'
+                        ? 'Hardware Tutorials: Windows, Linux, Mac (M1–M6+), Handhelds, Xbox & PS5'
+                        : 'Suite Binaries & Loopback Ports'}
+            </span>
           </div>
-        ) : null}
 
-        {tab === 'overview' ? (
-          <section className="pr-section">
-            <div className="pr-section-head">
-              <div>
-                <h1>Offline session overview</h1>
-                <p>Local vault, auto-update index, and server state. Data stays on this machine.</p>
-              </div>
-              <div className="pr-inline-actions">
-                <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('console')}>
-                  <Terminal size={15} /> Console
-                </button>
-                <button type="button" className="pr-btn pr-btn-primary" onClick={() => setTab('updates')}>
-                  Auto-update <ArrowRight size={15} />
-                </button>
-              </div>
-            </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {status?.connected && status.user ? (
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Disconnect {status.user.displayName}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleConnectDiscord(false)}
+                disabled={connecting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black whitespace-nowrap shrink-0"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                {connecting ? 'Connecting...' : 'Connect Discord Account'}
+              </button>
+            )}
 
-            <div className="pr-grid pr-grid-4">
-              <article className="pr-card">
-                <span className="pr-label">Build version</span>
-                <strong className="pr-stat">{vault?.buildVersion || '—'}</strong>
-                <span className="pr-muted">Saved offline profile</span>
-              </article>
-              <article className="pr-card">
-                <span className="pr-label">V-Bucks</span>
-                <strong className="pr-stat">{vault ? vault.vbucks.toLocaleString() : '—'}</strong>
-                <span className="pr-muted">Offline balance</span>
-              </article>
-              <article className="pr-card">
-                <span className="pr-label">Battle Pass level</span>
-                <strong className="pr-stat">{vault?.battlePassLevel ?? '—'}</strong>
-                <span className="pr-muted">{vault?.progressionMode === 'unlock_all' ? 'Unlock all mode' : 'Progression mode'}{isMultiplayerEdition ? ' · Multiplayer edition (progression only)' : ''}</span>
-              </article>
-              <article className="pr-card">
-                <span className="pr-label">Auto-update index</span>
-                <strong className="pr-stat">{autoStatus?.manifest?.counts?.['total'] ?? 0}</strong>
-                <span className="pr-muted">
-                  {autoStatus?.manifest?.buildVersion
-                    ? `Build ${autoStatus.manifest.buildVersion}`
-                    : 'No manifest yet'}
-                </span>
-              </article>
-            </div>
-
-            <div className="pr-grid pr-grid-2">
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Things to do</h2>
-                  <span className="pr-badge"><ListChecks size={12} /> Start here</span>
-                </div>
-                <p className="pr-muted">New here? Follow this list. The launcher shows the same steps on its Start Here tab.</p>
-                <div className="pr-action-list" style={{ marginTop: 10 }}>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('updates')}>
-                    <span><strong>1. Pick a build folder and scan new files</strong><small>Builds the auto-update manifest and SQLite index.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('locker')}>
-                    <span><strong>2. Edit your locker and loadout</strong><small>Grant, equip, and search offline cosmetics.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('shop')}>
-                    <span><strong>3. Check the local item shop</strong><small>Permanent Mega-Shop, new PNG shop every day at 8 PM, manual rotates, and custom shops.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('console')}>
-                    <span><strong>4. Queue a console or sandbox command</strong><small>Send commands to the running game through the hook.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <a className="pr-row-btn" href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">
-                    <span><strong>5. Read the website guide</strong><small>Purple platform tutorials, launcher, sandbox, console bridge, friends, and setup.</small></span>
-                    <ExternalLink size={16} />
-                  </a>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('downloads')}>
-                    <span><strong>6. Get config and setup files</strong><small>Downloads, install scripts, and release links.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                </div>
-              </article>
-
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>What is new</h2>
-                  <span className="pr-badge is-good">Launch v1.1</span>
-                </div>
-                <ul className="pr-steps" style={{ marginBottom: 0 }}>
-                  <li><strong>Permanent Mega-Shop:</strong> 26 sections and 260 released offers stay live through 2099, with real PNG tiles, legacy-safe display assets, and a real fallback image.</li>
-                  <li><strong>Item shop:</strong> PNG tiles for every offer, a new automatic shop every day at 8 PM local time, manual rotates, and custom shops from the pool or any item template ID.</li>
-                  <li><strong>Season calendar:</strong> 365-day chapter timer, Winterfest Dec 24 to Jan 7, monthly Cups from Jan 2027, quarterly FNCS/Arena splits, and <code>/season advance</code> or <code>/season extend &lt;days&gt;</code>.</li>
-                  <li><strong>Locks and sprites:</strong> cosmetic locks are enforced online and bypassed offline. <code>POST /api/sprites/extract</code> is the only collection write path, with duplicate L5 Dust rewards and mastery cosmetics.</li>
-                  <li><strong>C++ safety hooks:</strong> RpcGuard pointer/buffer/rate-limit checks, SEH-safe ProcessEvent, and ProjectRShield server validation are wired into the game server.</li>
-                  <li><strong>New launcher:</strong> Start Here checklist, Console tab, pre-launch auto-update scan, one-click session, and the Locker, ShopAI, Backport, Shield, and Account tools.</li>
-                  <li><strong>Console command bridge:</strong> queue a command here or in the launcher. The game hook polls the backend and calls the game server inside the running game.</li>
-                  <li><strong>Purple website:</strong> platform tutorials for Windows, handhelds, Linux/Steam Deck, Apple Silicon, VMs, Xbox, PS4/PS5, iOS, and Android/Chromebook, plus in-game, friends, and anti-cheat guides.</li>
-                  <li><strong>Anti-cheat is back:</strong> enabled by default in <code>ProjectR.toml</code> <code>[anticheat]</code> + <code>projectr_anticheat.toml</code>. It only flags cheat signals and injected cheat modules; it never blocks your OS, hardware, Linux/Wine, macOS, or a VM. Disable with <code>enabled = false</code> or <code>PROJECTR_ANTICHEAT_ENABLED=0</code>.</li>
-                  <li><strong>Profile hot reload:</strong> locker and shop saves send an XMPP <code>com.epicgames.mcp.profile_updated</code> refresh to the open lobby.</li>
-                  <li><strong>Friends (experimental):</strong> solo offline play works now. Two-client Fortnite sessions are not verified yet; see the website friends section for LAN setup and limits.</li>
-                  <li><strong>Auto-update index:</strong> cosmetics, passes, storefront, weapons, bots, bosses, vehicles, sidekicks, and abilities.</li>
-                </ul>
-                <div className="pr-inline-actions" style={{ marginTop: 12 }}>
-                  <a className="pr-btn pr-btn-ghost" href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">
-                    Project website <ExternalLink size={14} />
-                  </a>
-                  <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('console')}>
-                    <Terminal size={15} /> Open console
-                  </button>
-                </div>
-              </article>
-            </div>
-
-            <div className="pr-grid pr-grid-2">
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Quick actions</h2>
-                </div>
-                <div className="pr-action-list">
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('locker')}>
-                    <span><strong>Open locker</strong><small>Grant, equip, and search cosmetics.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('shop')}>
-                    <span><strong>Open item shop</strong><small>PNG offers, 8 PM rotation, and custom shops.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('console')}>
-                    <span><strong>Open console bridge</strong><small>Send sandbox or host commands to the running game.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('updates')}>
-                    <span><strong>Scan new build files</strong><small>Index new paks, AES keys, and assets.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                  <button type="button" className="pr-row-btn" onClick={() => setTab('downloads')}>
-                    <span><strong>Downloads</strong><small>Config, install scripts, and release links.</small></span>
-                    <ArrowRight size={16} />
-                  </button>
-                </div>
-              </article>
-
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Local services</h2>
-                  <span className={`pr-badge ${autoStatus?.backendReachable ? 'is-good' : 'is-warn'}`}>
-                    {autoStatus?.backendReachable ? 'Backend online' : 'Backend offline'}
-                  </span>
-                </div>
-                <dl className="pr-kv">
-                  <div><dt>Saved profile</dt><dd>{vault?.accountId || '—'}</dd></div>
-                  <div><dt>Progression</dt><dd>{vault?.progressionMode === 'unlock_all' ? 'Unlock all' : 'Progression'}</dd></div>
-                  <div><dt>Target device</dt><dd>{vault?.targetDevice || '—'}</dd></div>
-                  <div><dt>Session</dt><dd>{vault?.sessionActive ? 'Active' : 'Stopped'}</dd></div>
-                  <div><dt>Manifest source</dt><dd>{autoStatus?.source || '—'}</dd></div>
-                  <div><dt>Discord bot</dt><dd>{botConnectedLabel}</dd></div>
-                  <div><dt>Console hook</dt><dd>{consoleHistory?.hookConnected ? 'Polling' : 'Waiting'}</dd></div>
-                  <div><dt>Console queue</dt><dd>{consoleHistory?.pending ? `${consoleHistory.pending} pending` : 'Empty'}</dd></div>
-                </dl>
-              </article>
-            </div>
-
-            <article className="pr-card">
-              <div className="pr-card-head">
-                <h2>When you load into Fortnite</h2>
-                <span className="pr-badge">In-game tutorial</span>
-              </div>
-              <ol className="pr-steps">
-                <li><strong>Wait for the lobby.</strong> The launcher starts the backend and injects ProjectR_Hook.dll and ProjectR_GS.dll.</li>
-                <li><strong>Open Console.</strong> Use the Console tab here or in the launcher. "Hook polling" means the hook is connected. "Hook waiting" means start a Play session with both DLLs.</li>
-                <li><strong>Test the bridge.</strong> Send <code>listassets weapons</code>. A done row with "Applied in ProjectR_GS" means the command reached the game server.</li>
-                <li><strong>Start or join a match</strong>, then send <code>god</code>, <code>infammo</code>, <code>spawnbot 10</code>, or <code>spawnboss Boss_Titan</code>.</li>
-                <li><strong>Check Recent commands.</strong> Errors usually mean a bad argument or a missing DLL in the game process.</li>
-                <li><strong>Profile changes:</strong> locker and shop saves send an XMPP <code>com.epicgames.mcp.profile_updated</code> refresh, so the open lobby should update without a restart. If your build does not refresh, restart the session.</li>
-              </ol>
-              <div className="pr-inline-actions" style={{ marginTop: 12 }}>
-                <button type="button" className="pr-btn pr-btn-primary" onClick={() => setTab('console')}>
-                  <Terminal size={15} /> Open Console
-                </button>
-                <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('locker')}>
-                  Open locker
-                </button>
-                <button type="button" className="pr-btn pr-btn-ghost" onClick={() => setTab('shop')}>
-                  Open shop
-                </button>
-              </div>
-              <p className="pr-hint">The live in-game call path needs a real Fortnite client with both DLLs. It was not tested in this build environment.</p>
-            </article>
-          </section>
-        ) : null}
-
-        {tab === 'locker' ? (
-          <section className="pr-section">
-            <div className="pr-section-head">
-              <div>
-                <h1>Locker and profile</h1>
-                <p>Search indexed cosmetics, grant items, equip slots, and edit offline stats.</p>
-              </div>
-              <a className="pr-btn pr-btn-ghost" href="/api/vault/athena?download=1" download>
-                <Download size={15} /> Export athena.json
+            {validClientId && (
+              <a
+                href={inviteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Add Bot to Server
               </a>
-            </div>
+            )}
+          </div>
+        </header>
 
-            <div className="pr-grid pr-grid-2">
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Profile controls</h2>
-                  <div className="pr-segmented" role="group" aria-label="Progression mode">
-                    {!isMultiplayerEdition ? (
-                    <button
-                      type="button"
-                      className={vault?.progressionMode === 'unlock_all' ? 'is-active' : ''}
-                      disabled={Boolean(busy)}
-                      onClick={() =>
-                        void runAction('mode-all', async () => {
-                          const data = await postJson('/api/vault/mode', { progressionMode: 'unlock_all' }, 'Could not change mode.');
-                          return applyVaultResponse(data, 'Unlock all mode enabled.');
-                        })
-                      }
-                    >
-                      Unlock all
-                    </button>
+        <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-6">
+          {errorMsg && (
+            <div
+              role="alert"
+              className="border border-red-900/80 bg-red-950/40 text-red-200 px-4 py-3 rounded-md text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <span>{errorMsg}</span>
+              {/cookie|oauth|iframe|state/i.test(errorMsg) && (
+                <a
+                  href={window.location.origin}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open in New Tab to Connect
+                </a>
+              )}
+            </div>
+          )}
+          {noticeMsg && (
+            <div className="border border-zinc-700 bg-zinc-900 text-zinc-200 px-4 py-3 rounded-md text-sm">
+              {noticeMsg}
+            </div>
+          )}
+
+          {activeView === 'download' ? (
+            <section className="space-y-6">
+              {/* Simple 3-Step Hero */}
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-6 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <h1 className="text-xl font-semibold text-white">
+                      Install Project R in 3 Simple Steps
+                    </h1>
+                    <p className="text-sm text-zinc-400 max-w-2xl">
+                      No terminal commands, no editing config files, and no complicated setup. Just download the installer for your device, run it, and click Play.
+                    </p>
+                  </div>
+                  <div className="w-full lg:w-72 space-y-1 shrink-0">
+                    <label htmlFor="gh-repo-slug" className="block text-[11px] font-medium text-zinc-400">
+                      GitHub Repo for EXE Releases (Optional)
+                    </label>
+                    <input
+                      id="gh-repo-slug"
+                      type="text"
+                      value={githubRepo}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        setGithubRepo(val);
+                        try {
+                          window.localStorage.setItem('projectr_github_repo', val);
+                        } catch {
+                          // Ignore storage restrictions
+                        }
+                      }}
+                      placeholder="username/project-r"
+                      className="w-full px-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-white">STEP 1</div>
+                    <div className="text-sm font-semibold text-white">Download your file</div>
+                    <div className="text-xs text-zinc-400">Pick Windows, Mac, or Linux below.</div>
+                  </div>
+                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-white">STEP 2</div>
+                    <div className="text-sm font-semibold text-white">Double-click to install</div>
+                    <div className="text-xs text-zinc-400">Sets up shortcuts, settings, and bot ID automatically.</div>
+                  </div>
+                  <div className="border border-zinc-800 bg-black/60 rounded-md p-4 space-y-1">
+                    <div className="text-xs font-mono text-white">STEP 3</div>
+                    <div className="text-sm font-semibold text-white">Pick Fortnite folder &amp; Play</div>
+                    <div className="text-xs text-zinc-400">Select any build (OT1 – v44.10) and press Play.</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Platform Download Cards */}
+              {(() => {
+                const cleanSlug = githubRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+                const validSlug = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanSlug);
+                const releaseUrl = (file: string) =>
+                  validSlug ? `https://github.com/${cleanSlug}/releases/latest/download/${file}` : '';
+
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                    {/* Windows EXE Card */}
+                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-200">
+                          Recommended • Windows
+                        </div>
+                        <h2 className="text-lg font-semibold text-white">Windows Installer (.exe)</h2>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          For Windows Desktop, Gaming Laptops, ROG Ally, Legion Go, and MSI Claw. Installs like any normal app with a Desktop shortcut.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        {validSlug ? (
+                          <a
+                            href={releaseUrl('ProjectR-Setup-Windows-x64.exe')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                          >
+                            <Download className="w-4 h-4" />
+                            Download ProjectR-Setup.exe
+                          </a>
+                        ) : (
+                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                            Sync to GitHub once to auto-build <span className="font-mono text-zinc-200">ProjectR-Setup-Windows-x64.exe</span> on your Releases tab, then enter <span className="font-mono text-white">username/repo</span> above.
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <a
+                            href="/api/downloads/Install-ProjectR.bat"
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            1-Click Installer (.bat)
+                          </a>
+                          <a
+                            href="/api/downloads/ProjectR.toml"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                          >
+                            Config
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Mac Card */}
+                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-400">
+                          Apple M1–M6+ &amp; Intel
+                        </div>
+                        <h2 className="text-lg font-semibold text-white">macOS Universal</h2>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          Extract the download and double-click <span className="font-mono text-zinc-200">Install-ProjectR.command</span>. It unlocks the app automatically and puts Project R in Applications.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        {validSlug ? (
+                          <a
+                            href={releaseUrl('ProjectR-macOS-Universal.tar.gz')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                          >
+                            <Download className="w-4 h-4" />
+                            Download for Mac
+                          </a>
+                        ) : (
+                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-macOS-Universal.tar.gz</span> on GitHub Releases.
+                          </div>
+                        )}
+                        <a
+                          href="/api/downloads/Install-ProjectR.command"
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          1-Click Mac Installer (.command)
+                        </a>
+                      </div>
+                    </div>
+
+                    {/* Linux & Steam Deck Card */}
+                    <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs font-mono uppercase tracking-wider text-zinc-400">
+                          Linux &amp; SteamOS
+                        </div>
+                        <h2 className="text-lg font-semibold text-white">Linux &amp; Steam Deck</h2>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          For Ubuntu, Fedora, Arch, Bazzite, and Steam Deck. Run <span className="font-mono text-zinc-200">install-projectr.sh</span> once to add Project R to your app menu and launch it.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        {validSlug ? (
+                          <a
+                            href={releaseUrl('ProjectR-Linux-x64.tar.gz')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                          >
+                            <Download className="w-4 h-4" />
+                            Download for Linux / Steam Deck
+                          </a>
+                        ) : (
+                          <div className="px-3 py-2 rounded-md border border-zinc-800 bg-black text-[11px] text-zinc-300">
+                            Auto-built as <span className="font-mono text-zinc-200">ProjectR-Linux-x64.tar.gz</span> on GitHub Releases.
+                          </div>
+                        )}
+                        <a
+                          href="/api/downloads/install-projectr.sh"
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          1-Click Linux Installer (.sh)
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Quick Info Strip for Consoles & No-Launch Locker */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-white">Xbox Dev Mode &amp; Jailbroken PS5</h3>
+                    <p className="text-xs text-zinc-400">
+                      Install Project R on your PC/Mac/Linux first, then open Hardware &amp; Tutorials for the copy-paste config and PS5 Itemzflow loose-folder fix (no <span className="font-mono text-zinc-200">.pkg</span> needed).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('devices')}
+                    className="shrink-0 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200 whitespace-nowrap"
+                  >
+                    Open Guide
+                  </button>
+                </div>
+
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-white">Edit Locker &amp; Stats Without Installing</h3>
+                    <p className="text-xs text-zinc-400">
+                      Customize skins, V-Bucks, career stats, seasons, and the Item Shop right inside this site or using Discord commands while the game is closed.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('locker-stats')}
+                    className="shrink-0 px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black whitespace-nowrap"
+                  >
+                    Open Locker
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : activeView === 'locker-stats' ? (
+            <section className="space-y-5">
+              {/* Account Header & Mode Bar */}
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-base font-semibold text-white">
+                      {vault?.displayName || 'ProjectRPlayer'} — Offline Locker &amp; Career Stats
+                    </h2>
+                    <span className="text-xs font-mono text-white">
+                      {gatewayStatus?.connected
+                        ? `Bot Online (@${gatewayStatus.botTag || 'ProjectR-Bot'})`
+                        : 'Portal Vault Ready'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    Modify Cosmetics, V-Bucks, Career Stats, Seasons, and Item Shop directly here or with Discord slash commands without launching Fortnite.
+                    {vault?.lastModifiedBy ? (
+                      <span className="text-zinc-300"> Last synced by {vault.lastModifiedBy}.</span>
                     ) : null}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <select
+                    aria-label="Active Season Version"
+                    value={vault?.buildVersion || '44.10'}
+                    disabled={vaultBusy}
+                    onChange={(e) =>
+                      void mutateVault(
+                        '/api/vault/season',
+                        { buildVersion: e.target.value },
+                        `Switched active season to ${e.target.value.toUpperCase().startsWith('OT') ? e.target.value : `v${e.target.value}`}.`,
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white focus:outline-none focus:border-white"
+                  >
+                    {SEASON_OPTIONS.map((s) => (
+                      <option key={s.version} value={s.version}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="inline-flex rounded-md border border-zinc-800 overflow-hidden text-xs">
                     <button
                       type="button"
-                      className={vault?.progressionMode === 'progression' ? 'is-active' : ''}
-                      disabled={Boolean(busy)}
+                      disabled={vaultBusy}
                       onClick={() =>
-                        void runAction('mode-prog', async () => {
-                          const data = await postJson('/api/vault/mode', { progressionMode: 'progression' }, 'Could not change mode.');
-                          return applyVaultResponse(data, 'Progression mode enabled.');
-                        })
+                        void mutateVault(
+                          '/api/vault/mode',
+                          { progressionMode: 'unlock_all' },
+                          'Unlock All active: maxed V-Bucks (1M), BP Level 1000, STW PL 145, and all released OT1–v44.10 cosmetics (unreleased excluded).',
+                        )
                       }
+                      className={`px-3 py-1.5 font-medium ${
+                        vault?.progressionMode !== 'progression'
+                          ? 'bg-white text-black font-semibold'
+                          : 'bg-black text-zinc-300 hover:bg-zinc-950'
+                      }`}
+                    >
+                      Unlock All
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault(
+                          '/api/vault/mode',
+                          { progressionMode: 'progression' },
+                          'Locker mode set to Progression.',
+                        )
+                      }
+                      className={`px-3 py-1.5 font-medium ${
+                        vault?.progressionMode === 'progression'
+                          ? 'bg-white text-black font-semibold'
+                          : 'bg-black text-zinc-300 hover:bg-zinc-950'
+                      }`}
                     >
                       Progression
                     </button>
                   </div>
-                </div>
 
-                <form
-                  className="pr-form-row"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void runAction('vbucks', async () => {
-                      const amount = Number(vbucksInput);
-                      if (!Number.isFinite(amount)) throw new Error('Enter a numeric V-Bucks amount.');
-                      const data = await postJson('/api/vault/vbucks', { amount }, 'Could not set V-Bucks.');
-                      return applyVaultResponse(data, `V-Bucks set to ${Math.max(0, Math.min(1_000_000, Math.trunc(amount))).toLocaleString()}.`);
-                    });
-                  }}
-                >
-                  <label>
-                    V-Bucks
-                    <input inputMode="numeric" value={vbucksInput} onChange={(e) => setVbucksInput(e.target.value)} />
-                  </label>
-                  <button type="submit" className="pr-btn pr-btn-primary" disabled={busy === 'vbucks'}>Save V-Bucks</button>
-                </form>
-
-                <form
-                  className="pr-form-row"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void runAction('season', async () => {
-                      if (!seasonInput.trim()) throw new Error('Enter a build version.');
-                      const data = await postJson('/api/vault/season', { buildVersion: seasonInput.trim() }, 'Could not set build version.');
-                      return applyVaultResponse(data, `Build version set to ${seasonInput.trim()}.`);
-                    });
-                  }}
-                >
-                  <label>
-                    Build version
-                    <input value={seasonInput} onChange={(e) => setSeasonInput(e.target.value)} placeholder="44.10" />
-                  </label>
-                  <button type="submit" className="pr-btn pr-btn-primary" disabled={busy === 'season'}>Set version</button>
-                </form>
-
-                <form
-                  className="pr-form-row pr-form-row-3"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void runAction('stats', async () => {
-                      const body: Record<string, number> = {};
-                      const wins = Number(winsInput);
-                      const eliminations = Number(elimsInput);
-                      const battlePassLevel = Number(bpInput);
-                      if (Number.isFinite(wins)) body.wins = wins;
-                      if (Number.isFinite(eliminations)) body.eliminations = eliminations;
-                      if (Number.isFinite(battlePassLevel)) body.battlePassLevel = battlePassLevel;
-                      if (Object.keys(body).length === 0) throw new Error('Enter at least one number.');
-                      const data = await postJson('/api/vault/stats', body, 'Could not save stats.');
-                      return applyVaultResponse(data, 'Stats saved to the Rust vault.');
-                    });
-                  }}
-                >
-                  <label>
-                    Wins
-                    <input inputMode="numeric" value={winsInput} onChange={(e) => setWinsInput(e.target.value)} />
-                  </label>
-                  <label>
-                    Eliminations
-                    <input inputMode="numeric" value={elimsInput} onChange={(e) => setElimsInput(e.target.value)} />
-                  </label>
-                  <label>
-                    Pass level
-                    <input inputMode="numeric" value={bpInput} onChange={(e) => setBpInput(e.target.value)} />
-                  </label>
-                  <button type="submit" className="pr-btn pr-btn-primary" disabled={busy === 'stats'}>Save stats</button>
-                </form>
-
-                <form
-                  className="pr-form-row"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void runAction('grant', async () => {
-                      const templateId = grantInput.trim();
-                      if (!templateId) throw new Error('Enter a template ID.');
-                      const data = await postJson('/api/vault/grant', { templateId }, 'Could not grant item.');
-                      await loadCosmetics(cosmeticSearch, cosmeticCategory);
-                      return applyVaultResponse(data, `Granted ${templateId}.`);
-                    });
-                  }}
-                >
-                  <label>
-                    Grant by template ID
-                    <input
-                      value={grantInput}
-                      onChange={(e) => setGrantInput(e.target.value)}
-                      placeholder="AthenaCharacter:CID_..."
-                    />
-                  </label>
-                  <button type="submit" className="pr-btn pr-btn-primary" disabled={busy === 'grant'}>Grant item</button>
-                </form>
-              </article>
-
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Equipped loadout</h2>
-                  <span className="pr-muted">{vault?.grantedItems.length ?? 0} granted items</span>
-                </div>
-                <dl className="pr-kv">
-                  {(Object.entries(vault?.equipped || {}) as Array<[string, string]>).map(([slot, value]) => (
-                    <div key={slot}>
-                      <dt>{slot}</dt>
-                      <dd title={value}>{value || 'Empty'}</dd>
-                    </div>
-                  ))}
-                </dl>
-                {vault?.grantedItems.length ? (
-                  <>
-                    <h3 className="pr-subhead">Granted items</h3>
-                    <div className="pr-list pr-list-scroll">
-                      {vault.grantedItems.map((item) => (
-                        <div className="pr-list-row" key={item.templateId}>
-                          <span>
-                            <strong>{item.name}</strong>
-                            <small>{item.templateId}</small>
-                          </span>
-                          <button
-                            type="button"
-                            className="pr-btn pr-btn-ghost pr-btn-sm"
-                            disabled={busy === `revoke-${item.templateId}`}
-                            onClick={() =>
-                              void runAction(`revoke-${item.templateId}`, async () => {
-                                const data = await postJson('/api/vault/revoke', { templateId: item.templateId }, 'Could not revoke item.');
-                                await loadCosmetics(cosmeticSearch, cosmeticCategory);
-                                return applyVaultResponse(data, `Revoked ${item.name}.`);
-                              })
-                            }
-                          >
-                            Revoke
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
-              </article>
-            </div>
-
-            <article className="pr-card">
-              <div className="pr-card-head pr-card-head-wrap">
-                <div>
-                  <h2>Cosmetics catalog</h2>
-                  <span className="pr-muted">
-                    {cosmetics ? `${cosmetics.total} shown of ${cosmetics.allTotal} indexed items` : 'Loading catalog...'}
-                  </span>
-                </div>
-                <div className="pr-search">
-                  <Search size={15} />
-                  <input
-                    value={cosmeticSearch}
-                    onChange={(e) => setCosmeticSearch(e.target.value)}
-                    placeholder="Search name, ID, template, or source"
-                    aria-label="Search cosmetics"
-                  />
-                </div>
-              </div>
-              <div className="pr-chips">
-                {categories.map((category) => (
                   <button
-                    key={category}
                     type="button"
-                    className={cosmeticCategory === category ? 'is-active' : ''}
-                    onClick={() => setCosmeticCategory(category)}
+                    onClick={() => void loadVault()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
                   >
-                    {category} {cosmetics?.counts?.[category] !== undefined ? `(${cosmetics.counts[category]})` : ''}
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Sync with Bot
                   </button>
-                ))}
+                </div>
               </div>
-              <div className="pr-table-wrap">
-                <table className="pr-table">
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      <th>Template</th>
-                      <th>Type</th>
-                      <th>Source</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(cosmetics?.items || []).map((item) => {
-                      const slot = SLOT_BY_CATEGORY[item.category];
-                      const granted = Boolean(vault?.grantedItems.some((g) => g.templateId === item.templateId));
-                      return (
-                        <Fragment key={item.templateId}>
-                        <tr>
-                          <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              {item.iconUrl ? (
-                                <img
-                                  src={item.iconUrl}
-                                  alt=""
-                                  width={28}
-                                  height={28}
-                                  loading="lazy"
-                                  style={{ borderRadius: 6, background: '#18181b', flexShrink: 0 }}
-                                />
-                              ) : null}
-                              <div>
-                                <strong>{item.name}</strong>
-                                {item.path ? <small className="pr-path">{item.path}</small> : null}
-                              </div>
-                            </div>
-                          </td>
-                          <td><code>{item.templateId}</code></td>
-                          <td>{item.category}</td>
-                          <td>{item.source}</td>
-                          <td>{item.owned ? 'Owned' : 'Not owned'}</td>
-                          <td>
-                            <div className="pr-row-actions">
-                              {slot ? (
-                                <button
-                                  type="button"
-                                  className="pr-btn pr-btn-sm pr-btn-primary"
-                                  disabled={busy === `equip-${item.templateId}`}
-                                  onClick={() =>
-                                    void runAction(`equip-${item.templateId}`, async () => {
-                                      const data = await postJson(
-                                        '/api/vault/equip',
-                                        { slot, templateId: item.templateId },
-                                        'Could not equip item.',
-                                      );
-                                      return applyVaultResponse(data, `Equipped ${item.name} in ${slot}.`);
-                                    })
-                                  }
-                                >
-                                  Equip
-                                </button>
-                              ) : null}
-                              {!granted ? (
-                                <button
-                                  type="button"
-                                  className="pr-btn pr-btn-sm pr-btn-ghost"
-                                  disabled={busy === `grant-${item.templateId}`}
-                                  onClick={() =>
-                                    void runAction(`grant-${item.templateId}`, async () => {
-                                      const data = await postJson(
-                                        '/api/vault/grant',
-                                        { templateId: item.templateId, name: item.name },
-                                        'Could not grant item.',
-                                      );
-                                      await loadCosmetics(cosmeticSearch, cosmeticCategory);
-                                      return applyVaultResponse(data, `Granted ${item.name}.`);
-                                    })
-                                  }
-                                >
-                                  Grant
-                                </button>
-                              ) : null}
-                              <button
-                                type="button"
-                                className="pr-btn pr-btn-sm pr-btn-ghost"
-                                aria-expanded={styleEditorFor === item.templateId}
-                                onClick={() => {
-                                  setStyleEditorFor((current) => (current === item.templateId ? null : item.templateId));
-                                  setStyleChannelInput('');
-                                  setStyleOptionInput('');
-                                }}
-                              >
-                                Styles{(item.styleChannels || []).length ? ` (${(item.styleChannels || []).reduce((n, ch) => n + ch.options.length, 0)})` : ''}
-                              </button>
-                              <button
-                                type="button"
-                                className="pr-btn pr-btn-sm pr-btn-ghost"
-                                onClick={() => void handleCopy(`cos-${item.templateId}`, item.templateId)}
-                              >
-                                {copiedKey === `cos-${item.templateId}` ? <Check size={13} /> : <Copy size={13} />}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                        {styleEditorFor === item.templateId ? (
-                          <tr>
-                            <td colSpan={6}>
-                              <div className="pr-card" style={{ padding: 12, margin: '4px 0' }}>
-                                <div className="pr-card-head-wrap" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-                                  <strong>Styles for {item.name}</strong>
-                                  <button
-                                    type="button"
-                                    className="pr-btn pr-btn-sm pr-btn-ghost"
-                                    disabled={Boolean(busy)}
-                                    onClick={() =>
-                                      void runAction(`style-reset-${item.templateId}`, async () => {
-                                        const data = await postJson(
-                                          '/api/vault/style',
-                                          { templateId: item.templateId, action: 'reset' },
-                                          'Could not reset styles.',
-                                        );
-                                        await loadCosmetics(cosmeticSearch, cosmeticCategory);
-                                        return applyVaultResponse(data, `Reset styles for ${item.name}.`);
-                                      })
-                                    }
-                                  >
-                                    Reset to default
-                                  </button>
-                                </div>
-                                <p className="pr-muted" style={{ fontSize: 12, margin: '0 0 8px' }}>
-                                  Use makes a style active. Add unlocks it. Remove takes it out. Changes save to the Rust vault (SQLite WAL) and sync to the active Athena profile.
-                                </p>
-                                {(item.styleChannels || []).map((ch) => (
-                                  <div key={ch.channel} style={{ marginBottom: 10 }}>
-                                    <div className="pr-muted" style={{ fontSize: 12, marginBottom: 4 }}>
-                                      <strong>{ch.channel}</strong> · {ch.options.filter((o) => o.owned).length}/{ch.options.length} owned{ch.hidden ? ' — hidden (no styles owned)' : ''}
-                                    </div>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                      {ch.options.map((opt) => {
-                                        const keyBase = `style-${item.templateId}-${ch.channel}-${opt.tag}`;
-                                        const styleAction = (action: 'set' | 'add' | 'remove') =>
-                                          void runAction(`${keyBase}-${action}`, async () => {
-                                            const data = await postJson(
-                                              '/api/vault/style',
-                                              { templateId: item.templateId, action, channel: ch.channel, option: opt.tag },
-                                              `Could not ${action} style.`,
-                                            );
-                                            await loadCosmetics(cosmeticSearch, cosmeticCategory);
-                                            return applyVaultResponse(data, `${action === 'set' ? 'Active' : action === 'add' ? 'Added' : 'Removed'} style ${opt.name}.`);
-                                          });
-                                        return (
-                                          <span key={opt.tag} className="pr-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                            {opt.image ? (
-                                              <img src={opt.image} alt="" width={22} height={22} loading="lazy" style={{ borderRadius: 4, background: '#18181b' }} />
-                                            ) : null}
-                                            <span title={opt.tag} style={{ fontWeight: opt.active ? 700 : 400 }}>
-                                              {opt.name}{opt.active ? ' · active' : opt.owned ? ' · owned' : ' · not owned'}
-                                            </span>
-                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy) || opt.active} onClick={() => styleAction('set')}>Use</button>
-                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy) || opt.owned} onClick={() => styleAction('add')}>Add</button>
-                                            <button type="button" className="pr-btn pr-btn-sm pr-btn-ghost" disabled={Boolean(busy) || !opt.owned} onClick={() => styleAction('remove')}>Remove</button>
-                                          </span>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                ))}
-                                {!(item.styleChannels || []).length ? (
-                                  <p className="pr-muted" style={{ fontSize: 12, margin: '0 0 8px' }}>No public style channels for this item. Add a custom channel and tag below.</p>
-                                ) : null}
-                                <form
-                                  className="pr-form-row"
-                                  onSubmit={(event) => {
-                                    event.preventDefault();
-                                    void runAction(`style-add-${item.templateId}`, async () => {
-                                      if (!styleChannelInput.trim() || !styleOptionInput.trim()) {
-                                        throw new Error('Enter a style channel and style tag.');
-                                      }
-                                      const data = await postJson(
-                                        '/api/vault/style',
-                                        { templateId: item.templateId, action: 'add', channel: styleChannelInput.trim(), option: styleOptionInput.trim() },
-                                        'Could not add style.',
-                                      );
-                                      await loadCosmetics(cosmeticSearch, cosmeticCategory);
-                                      return applyVaultResponse(data, `Added ${styleChannelInput.trim()} style ${styleOptionInput.trim()}.`);
-                                    });
-                                  }}
-                                >
-                                  <label>
-                                    Channel
-                                    <input value={styleChannelInput} onChange={(e) => setStyleChannelInput(e.target.value)} placeholder="e.g. Material" />
-                                  </label>
-                                  <label>
-                                    Style tag
-                                    <input value={styleOptionInput} onChange={(e) => setStyleOptionInput(e.target.value)} placeholder="e.g. Mat3" />
-                                  </label>
-                                  <button type="submit" className="pr-btn pr-btn-primary" disabled={Boolean(busy)}>Add custom style</button>
-                                </form>
-                              </div>
-                            </td>
-                          </tr>
-                        ) : null}
-                        </Fragment>
-                      );
-                    })}
-                    {cosmetics && cosmetics.items.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="pr-empty">No cosmetics match this filter.</td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-          </section>
-        ) : null}
 
-        {tab === 'shop' ? (
-          <section className="pr-section">
-            <div className="pr-section-head">
-              <div>
-                <h1>Offline item shop</h1>
-                <p>
-                  The automatic shop is different every day and changes at {formatRotationHour(shopRotationHour)} local time.
-                  The same time slot always gives the same shop. Manual rotates and custom shops override it.
-                </p>
-              </div>
-              <div className="pr-inline-actions">
-                <span className="pr-muted">Balance: {vault?.vbucks.toLocaleString() ?? '—'} V-Bucks</span>
-                <button
-                  type="button"
-                  className="pr-btn"
-                  onClick={() => setShowShopBuilder((open) => !open)}
-                >
-                  {showShopBuilder ? 'Close builder' : 'Custom shop'}
-                </button>
-                <button
-                  type="button"
-                  className="pr-btn pr-btn-primary"
-                  disabled={busy === 'rotate'}
-                  onClick={() =>
-                    void runAction('rotate', async () => {
-                      const data = await postJson('/api/vault/shop/rotate', {}, 'Could not rotate shop.');
-                      return applyVaultResponse(data, `Shop rotated. New automatic shop generated.${backendSyncNote(data)}`);
-                    })
-                  }
-                >
-                  <RefreshCw size={15} /> Rotate now
-                </button>
-              </div>
-            </div>
-
-            <article className="pr-card pr-shop-status">
-              <div className="pr-shop-status-main">
-                <span className={`pr-badge ${shopInCustomMode ? 'is-warn' : 'is-good'}`}>
-                  {shopInCustomMode ? 'Custom shop' : 'Automatic rotation'}
-                </span>
-                <div>
-                  <h2>
-                    {shopInCustomMode
-                      ? `Custom shop: ${shopSchedule?.customName || vault?.shopCustomName || 'Custom Shop'}`
-                      : `Changes every day at ${formatRotationHour(shopRotationHour)}`}
-                  </h2>
-                  <p className="pr-muted">
-                    {shopInCustomMode
-                      ? 'Automatic rotation is paused while your custom shop is active. It stays live until you return to automatic.'
-                      : `Shop slot ${shopSchedule?.slotKey || vault?.shopSlotKey || 'today'} · same slot = same shop · ${shopSchedule?.poolSize || shopPool.length} pool offers.`}
-                  </p>
-                </div>
-              </div>
-              <div className="pr-shop-status-meta">
-                <div className="pr-mini-stat">
-                  <span>Next automatic rotation</span>
-                  <strong>{shopSchedule?.nextRotationLabel || formatShopMoment(shopSchedule?.nextRotationAt)}</strong>
-                </div>
-                <div className="pr-mini-stat">
-                  <span>Rotation ID</span>
-                  <strong>{shopSchedule?.rotationId || vault?.shopRotationId || '—'}</strong>
-                </div>
-                <div className="pr-mini-stat">
-                  <span>Shop time</span>
-                  <strong>{formatRotationHour(shopRotationHour)} local</strong>
-                </div>
-              </div>
-            </article>
-
-            {showShopBuilder ? (
-              <article className="pr-card pr-shop-builder">
-                <div className="pr-card-head pr-card-head-wrap">
-                  <div>
-                    <h2>Custom shop builder</h2>
-                    <p className="pr-muted">Pick offers from the PNG pool or add any item template. Up to {MAX_CUSTOM_SHOP_OFFERS} offers.</p>
+              {/* V-Bucks, Career Stats & Progressive Skins */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                {/* V-Bucks & Economy */}
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Coins className="w-4 h-4 text-white" />
+                      V-Bucks &amp; Economy
+                    </h3>
+                    <span className="text-xs font-mono text-zinc-400">
+                      Refunds: {vault?.returnTickets ?? 3}/3
+                    </span>
                   </div>
-                  <span className="pr-badge">{shopBuilderCount} / {MAX_CUSTOM_SHOP_OFFERS} selected</span>
-                </div>
 
-                <div className="pr-form-row">
-                  <label>
-                    Shop name
-                    <input
-                      value={customShopName}
-                      onChange={(event) => setCustomShopName(event.target.value)}
-                      placeholder="My custom shop"
-                      maxLength={60}
-                    />
-                  </label>
-                  <button type="button" className="pr-btn" onClick={loadCurrentShopIntoBuilder}>
-                    Use current shop
-                  </button>
-                  <button type="button" className="pr-btn pr-btn-ghost" onClick={clearShopBuilder}>
-                    Clear
-                  </button>
-                </div>
-
-                <div className="pr-shop-builder-block">
-                  <div className="pr-card-head pr-card-head-wrap">
-                    <h3 className="pr-subhead">Pool offers (PNG tiles)</h3>
-                    <div className="pr-segmented">
-                      {shopPoolFilterOptions.map((section) => (
-                        <button
-                          type="button"
-                          key={section}
-                          className={shopPoolFilter === section ? 'is-active' : ''}
-                          onClick={() => setShopPoolFilter(section)}
-                        >
-                          {section}
-                        </button>
-                      ))}
+                  <div>
+                    <div className="text-2xl font-semibold font-mono tabular-nums text-zinc-200">
+                      {(vault?.vbucks ?? 1_000_000).toLocaleString()} V-Bucks
+                    </div>
+                    <div className="text-xs text-zinc-400 mt-1">
+                      Target Device: <span className="font-mono text-zinc-200">{vault?.targetDevice || 'windows_desktop'}</span>
                     </div>
                   </div>
-                  <div className="pr-shop-pool">
-                    {filteredShopPool.map((offer) => {
-                      const active = selectedPool.includes(offer.slug);
-                      return (
-                        <button
-                          type="button"
-                          key={offer.slug}
-                          className={`pr-shop-pool-item${active ? ' is-selected' : ''}`}
-                          aria-pressed={active}
-                          title={offer.title}
-                          onClick={() => togglePoolOffer(offer.slug)}
-                        >
-                          <img src={offer.imageUrl} alt="" width={640} height={360} loading="lazy" />
-                          <span className="pr-shop-pool-check">{active ? <Check size={13} /> : null}</span>
-                          <span className="pr-shop-pool-meta">
-                            <strong>{offer.title}</strong>
-                            <small>{offer.section} · {offer.priceVbucks.toLocaleString()} V-Bucks</small>
-                          </span>
-                        </button>
-                      );
-                    })}
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      value={vbucksInput}
+                      onChange={(e) => setVbucksInput(e.target.value)}
+                      aria-label="V-Bucks Amount"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono tabular-nums text-white focus:outline-none focus:border-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault(
+                          '/api/vault/vbucks',
+                          { amount: Number(vbucksInput) },
+                          `Set V-Bucks balance to ${Number(vbucksInput || 0).toLocaleString()}.`,
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                    >
+                      Set
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        const next = Math.min(1_000_000, (vault?.vbucks ?? 0) + 5000);
+                        void mutateVault('/api/vault/vbucks', { amount: next }, `Added 5,000 V-Bucks.`);
+                      }}
+                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      +5,000
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault('/api/vault/vbucks', { amount: 100000 }, 'Set V-Bucks balance to 100,000.')
+                      }
+                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      100,000
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault('/api/vault/vbucks', { amount: 13500 }, 'Reset V-Bucks balance to 13,500.')
+                      }
+                      className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      13,500
+                    </button>
                   </div>
                 </div>
 
-                <div className="pr-shop-builder-block">
-                  <h3 className="pr-subhead">Add any item template</h3>
-                  <div className="pr-form-row pr-shop-custom-row">
-                    <label>
-                      Template ID
+                {/* Career Stats & Battle Pass */}
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Trophy className="w-4 h-4 text-white" />
+                      Career Stats &amp; Battle Pass
+                    </h3>
+                    <span className="text-xs font-mono text-zinc-400">
+                      {(vault?.xp ?? 80_000_000).toLocaleString()} XP
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-zinc-400 block">Victory Royales</span>
                       <input
-                        value={customTemplateId}
-                        onChange={(event) => setCustomTemplateId(event.target.value)}
-                        placeholder="AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider"
-                        maxLength={180}
+                        type="number"
+                        min={0}
+                        max={100000}
+                        value={winsInput}
+                        onChange={(e) => setWinsInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
                       />
                     </label>
-                    <label>
-                      Title (optional)
-                      <input
-                        value={customTitle}
-                        onChange={(event) => setCustomTitle(event.target.value)}
-                        placeholder="Auto from template ID"
-                        maxLength={60}
-                      />
-                    </label>
-                    <label>
-                      Section
-                      <select value={customSection} onChange={(event) => setCustomSection(event.target.value)}>
-                        <option value="Featured">Featured</option>
-                        <option value="Daily">Daily</option>
-                        <option value="Curated Bundles">Curated Bundles</option>
-                      </select>
-                    </label>
-                    <label>
-                      Price (V-Bucks)
+                    <label className="space-y-1">
+                      <span className="text-zinc-400 block">Eliminations</span>
                       <input
                         type="number"
                         min={0}
                         max={1000000}
-                        value={customPrice}
-                        onChange={(event) => setCustomPrice(event.target.value)}
+                        value={elimsInput}
+                        onChange={(e) => setElimsInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
                       />
                     </label>
-                    <button type="button" className="pr-btn" onClick={addCustomShopItem}>
-                      Add item
+                    <label className="space-y-1">
+                      <span className="text-zinc-400 block">Matches Played</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        value={matchesInput}
+                        onChange={(e) => setMatchesInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-zinc-400 block">Battle Pass Level</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={bpLevelInput}
+                        onChange={(e) => setBpLevelInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-zinc-800 bg-black font-mono tabular-nums text-white"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-zinc-800">
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault(
+                          '/api/vault/stats',
+                          {
+                            wins: Number(winsInput),
+                            eliminations: Number(elimsInput),
+                            matchesPlayed: Number(matchesInput),
+                            battlePassLevel: Number(bpLevelInput),
+                            stwPowerLevel: Number(stwPlInput),
+                          },
+                          'Saved Career Stats & Battle Pass Level.',
+                        )
+                      }
+                      className="flex-1 px-3 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                    >
+                      Save Stats
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        const next = Math.min(1000, (vault?.battlePassLevel ?? 1) + 1);
+                        setBpLevelInput(String(next));
+                        void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Level +1 (Level ${next}).`);
+                      }}
+                      className="px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-semibold text-zinc-200"
+                    >
+                      +1 BP Lvl (950 V)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        const next = Math.min(1000, (vault?.battlePassLevel ?? 1) + 10);
+                        setBpLevelInput(String(next));
+                        void mutateVault('/api/vault/stats', { battlePassLevel: next }, `Purchased Battle Pass Bundles +10 (Level ${next}).`);
+                      }}
+                      className="px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-semibold text-zinc-200"
+                    >
+                      +10 Levels
+                    </button>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        setBpLevelInput('1000');
+                        void mutateVault('/api/vault/stats', { battlePassLevel: 1000 }, 'Maxed Battle Pass Level to 1000 (80M XP).');
+                      }}
+                      className="px-3 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                    >
+                      Max BP (1000)
                     </button>
                   </div>
-                  <p className="pr-hint">Custom items get a generated PNG tile with the title, section, rarity, category and price.</p>
-                  {customItems.length > 0 ? (
-                    <div className="pr-shop-custom-list">
-                      {customItems.map((item, index) => (
-                        <span className="pr-shop-chip" key={`${item.templateId}-${index}`}>
-                          <span>
-                            <strong>{item.title || item.templateId}</strong>
-                            <small>{item.section} · {item.priceVbucks.toLocaleString()} V-Bucks</small>
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${item.title || item.templateId}`}
-                            onClick={() => setCustomItems(customItems.filter((_, itemIndex) => itemIndex !== index))}
-                          >
-                            ×
-                          </button>
-                        </span>
+                </div>
+
+                {/* Progressive Styles */}
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white">Progressive Skin Levels</h3>
+                    <span className="text-xs font-mono text-zinc-400">
+                      {vault?.progressionMode === 'unlock_all' && (vaultCacheStats?.releasedCount ?? 0) > 100
+                        ? `${vaultCacheStats!.releasedCount!.toLocaleString()} Released Items`
+                        : `${vault?.grantedItems.length ?? 0} Featured Items`}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-200 font-medium">Solid Gold Peely</span>
+                      <span className="font-mono tabular-nums text-zinc-200">
+                        {vault?.solidGoldPeelyPercent ?? 100}% (Lvl{' '}
+                        {Math.trunc(((vault?.solidGoldPeelyPercent ?? 100) * 350) / 100)}/350)
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={vault?.solidGoldPeelyPercent ?? 100}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value);
+                        setVault((prev) => (prev ? { ...prev, solidGoldPeelyPercent: pct } : prev));
+                      }}
+                      onMouseUp={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      onTouchEnd={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      onKeyUp={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          solidGoldPeelyPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-200 font-medium">Scratched 8-Ball Corruption</span>
+                      <span className="font-mono tabular-nums text-zinc-200">
+                        {vault?.scratched8BallPercent ?? 100}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={vault?.scratched8BallPercent ?? 100}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value);
+                        setVault((prev) => (prev ? { ...prev, scratched8BallPercent: pct } : prev));
+                      }}
+                      onMouseUp={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          scratched8BallPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      onTouchEnd={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          scratched8BallPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      onKeyUp={(e) =>
+                        void mutateVault('/api/vault/progressive', {
+                          scratched8BallPercent: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+
+                  <div className="text-[11px] text-zinc-400 pt-1">
+                    Or run <span className="font-mono text-zinc-200">/peely</span> or{' '}
+                    <span className="font-mono text-zinc-200">/stats</span> in Discord to adjust live.
+                  </div>
+                </div>
+              </div>
+
+              {/* AK47 × Fortnite.gg Locker Image Generator */}
+              <LockerCheckerPanel />
+
+              {/* Active Equipped Loadout + Locker Inventory */}
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+                <div className="px-5 py-4 border-b border-zinc-800 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Active Loadout &amp; Locker Inventory</h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        {vault?.progressionMode === 'unlock_all' && (vaultCacheStats?.releasedCount ?? 0) > 100
+                          ? `Unlock All is active (${vaultCacheStats!.releasedCount!.toLocaleString()} released OT1–v44.10 items owned; ${vaultCacheStats!.unreleasedExcluded?.toLocaleString() ?? 0} unreleased excluded). Featured items below are pinned quick-equip shortcuts.`
+                          : 'Grant new cosmetics by Template ID, equip them into your active preset, or revoke items anytime.'}
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!grantTemplateInput.trim()) return;
+                        void mutateVault(
+                          '/api/vault/grant',
+                          { templateId: grantTemplateInput.trim() },
+                          `Granted ${grantTemplateInput.trim()} to Locker.`,
+                        );
+                        setGrantTemplateInput('');
+                      }}
+                      className="flex items-center gap-2 w-full md:w-auto"
+                    >
+                      <input
+                        type="text"
+                        value={grantTemplateInput}
+                        onChange={(e) => setGrantTemplateInput(e.target.value)}
+                        placeholder="AthenaCharacter:CID_028_..."
+                        className="flex-1 md:w-72 px-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={vaultBusy || !grantTemplateInput.trim()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-xs font-semibold text-slate-950 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Grant Item
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Equipped Loadout Slots */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+                    {equippedSlotSummary.map((slot) => (
+                      <div
+                        key={slot.slot}
+                        className="p-2.5 rounded border border-zinc-800 bg-black/70 space-y-0.5"
+                      >
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                          {slot.label}
+                        </div>
+                        <div className="text-xs font-medium text-white truncate" title={slot.templateId}>
+                          {slot.displayName}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Quick-Grant Presets + Exclusive Skins Presets + Filters */}
+                  <div className="space-y-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="text-zinc-400 mr-1">Exclusive Presets:</span>
+                      {[
+                        { label: 'Renegade Raider', tid: 'AthenaCharacter:CID_028_Athena_Commando_F_RenegadeRaider' },
+                        { label: 'Aerial Assault', tid: 'AthenaCharacter:CID_017_Athena_Commando_M' },
+                        { label: 'Purple Skull', tid: 'AthenaCharacter:CID_030_Athena_Commando_M_Halloween' },
+                        { label: 'Pink Ghoul', tid: 'AthenaCharacter:CID_029_Athena_Commando_F_Halloween' },
+                        { label: 'Black Knight', tid: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval' },
+                        { label: 'Galaxy', tid: 'AthenaCharacter:CID_175_Athena_Commando_M_Celestial' },
+                        { label: 'IKONIK', tid: 'AthenaCharacter:CID_313_Athena_Commando_M_KpopFashion' },
+                        { label: 'Wonder', tid: 'AthenaCharacter:CID_434_Athena_Commando_F_Stealth' },
+                        { label: 'Honor Guard', tid: 'AthenaCharacter:CID_342_Athena_Commando_M_StreetRacerMetallic' },
+                        { label: 'Wildcat', tid: 'AthenaCharacter:CID_909_Athena_Commando_M_Cat' },
+                        { label: 'Travis Scott', tid: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone' },
+                        { label: 'Raiders Revenge', tid: 'AthenaPickaxe:Pickaxe_Lockjaw' },
+                        { label: 'Mako Glider', tid: 'AthenaGlider:Glider_ID_001_Shark' },
+                        { label: 'Floss Emote', tid: 'AthenaDance:EID_Floss' },
+                      ].map((item) => (
+                        <button
+                          key={item.tid}
+                          type="button"
+                          disabled={vaultBusy}
+                          onClick={() =>
+                            void mutateVault(
+                              '/api/vault/grant',
+                              { templateId: item.tid, name: item.label },
+                              `Granted ${item.label} to Locker.`,
+                            )
+                          }
+                          className="px-2 py-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-[11px] text-white"
+                        >
+                          ★ {item.label}
+                        </button>
                       ))}
                     </div>
-                  ) : null}
-                </div>
 
-                <div className="pr-shop-builder-foot">
-                  <span className="pr-muted">
-                    {shopInCustomMode
-                      ? 'Saving replaces the current custom shop.'
-                      : 'Saving pauses the automatic rotation until you return to automatic.'}
-                  </span>
-                  <div className="pr-inline-actions">
-                    <button
-                      type="button"
-                      className="pr-btn"
-                      disabled={busy === 'auto'}
-                      onClick={() =>
-                        void runAction('auto', async () => {
-                          const data = await postJson('/api/vault/shop/auto', {}, 'Could not restore the automatic shop.');
-                          setShowShopBuilder(false);
-                          return applyVaultResponse(data, `Back to automatic rotation.${backendSyncNote(data)}`);
-                        })
-                      }
-                    >
-                      Return to automatic
-                    </button>
-                    <button
-                      type="button"
-                      className="pr-btn pr-btn-primary"
-                      disabled={busy === 'save-custom' || shopBuilderCount === 0}
-                      onClick={saveCustomShop}
-                    >
-                      Save custom shop
-                    </button>
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-zinc-400 mr-1">Quick Grant:</span>
+                        {QUICK_GRANT_PRESETS.map((preset) => (
+                          <button
+                            key={preset.templateId}
+                            type="button"
+                            disabled={vaultBusy}
+                            onClick={() =>
+                              void mutateVault(
+                                '/api/vault/grant',
+                                { templateId: preset.templateId, name: preset.label },
+                                `Granted ${preset.label} to Locker.`,
+                              )
+                            }
+                            className="px-2 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-[11px] text-zinc-200"
+                          >
+                            + {preset.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="relative w-full lg:w-64">
+                        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={lockerSearch}
+                          onChange={(e) => setLockerSearch(e.target.value)}
+                          placeholder="Search Locker items..."
+                          className="w-full pl-8 pr-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </article>
-            ) : null}
 
-            <div className="pr-grid pr-grid-3">
-              {(vault?.shopOffers || []).map((offer) => (
-                <article className="pr-card pr-shop-card" key={offer.offerId}>
-                  <img
-                    className="pr-shop-image"
-                    src={offer.imageUrl || `/api/shop/tile.png?title=${encodeURIComponent(offer.title)}&section=${encodeURIComponent(offer.section)}&rarity=${encodeURIComponent(offer.rarity)}&category=${encodeURIComponent(offer.category)}&price=${offer.priceVbucks}`}
-                    alt={offer.title}
-                    width={640}
-                    height={360}
-                    loading="lazy"
-                  />
-                  <div className="pr-card-head">
-                    <span className="pr-badge">{offer.section}</span>
-                    <span className="pr-price">{offer.priceVbucks.toLocaleString()} V-Bucks</span>
-                  </div>
-                  <h2>{offer.title}</h2>
-                  <p className="pr-muted">{offer.description}</p>
-                  <code className="pr-code-line">{offer.templateId}</code>
-                  <div className="pr-card-foot">
-                    <span className="pr-muted">{offer.category} · {offer.rarity}</span>
+                <div className="px-5 py-2.5 border-b border-zinc-800 flex flex-wrap items-center gap-4 bg-zinc-950/40">
+                  {(
+                    [
+                      'All',
+                      'Outfit',
+                      'Back Bling',
+                      'Pickaxe',
+                      'Glider',
+                      'Emote',
+                      'Wrap',
+                      'Kicks',
+                      'Vehicle',
+                      'Instrument',
+                    ] as LockerCategoryFilter[]
+                  ).map((cat) => (
                     <button
+                      key={cat}
                       type="button"
-                      className="pr-btn pr-btn-primary pr-btn-sm"
-                      disabled={busy === `buy-${offer.offerId}` || !vault || vault.vbucks < offer.priceVbucks}
-                      onClick={() =>
-                        void runAction(`buy-${offer.offerId}`, async () => {
-                          const data = await postJson('/api/vault/shop/buy', { offerId: offer.offerId }, 'Purchase failed.');
-                          return applyVaultResponse(data, `Bought ${offer.title}.`);
-                        })
-                      }
+                      onClick={() => setLockerCategory(cat)}
+                      className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
+                        lockerCategory === cat
+                          ? 'border-white text-white'
+                          : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                      }`}
                     >
-                      <ShoppingBag size={14} /> Buy
+                      {cat}
                     </button>
-                  </div>
-                </article>
-              ))}
-              {vault && vault.shopOffers.length === 0 ? (
-                <p className="pr-empty">No shop offers. Press Rotate now or save a custom shop.</p>
-              ) : null}
-            </div>
+                  ))}
+                </div>
 
-            <article className="pr-card">
-              <div className="pr-card-head">
-                <h2>Save the World missions</h2>
-                <span className="pr-muted">{stwMissions.length} missions</span>
-              </div>
-              {stwMissions.length ? (
-                <div className="pr-table-wrap">
-                  <table className="pr-table">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr><th>Zone</th><th>Mission</th><th>Power level</th><th>V-Bucks</th></tr>
+                      <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/30">
+                        <th className="py-2.5 px-5 font-medium">Cosmetic</th>
+                        <th className="py-2.5 px-4 font-medium">Category</th>
+                        <th className="py-2.5 px-4 font-medium">Rarity</th>
+                        <th className="py-2.5 px-4 font-medium">Template ID</th>
+                        <th className="py-2.5 px-5 font-medium text-right">Actions</th>
+                      </tr>
                     </thead>
-                    <tbody>
-                      {stwMissions.slice(0, 30).map((mission, index) => (
-                        <tr key={`${mission.zone}-${mission.missionName}-${index}`}>
-                          <td>{mission.zone}</td>
-                          <td>{mission.missionName}</td>
-                          <td>{mission.powerLevel}</td>
-                          <td>{mission.vbucksReward}</td>
+                    <tbody className="divide-y divide-zinc-800/70 text-xs">
+                      {filteredLockerItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-8 text-center text-zinc-400">
+                            No Locker items match your current filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredLockerItems.map((item, idx) => {
+                          const targetSlot = CATEGORY_TO_SLOT[item.category];
+                          const isEquipped =
+                            Boolean(targetSlot) &&
+                            vault?.equipped[targetSlot!]?.toLowerCase() === item.templateId.toLowerCase();
+                          return (
+                            <tr key={`${item.templateId}-${idx}`} className="hover:bg-zinc-900/30">
+                              <td className="py-2.5 px-5 font-medium text-white whitespace-nowrap">
+                                {item.name}
+                              </td>
+                              <td className="py-2.5 px-4 text-zinc-300 whitespace-nowrap">{item.category}</td>
+                              <td className="py-2.5 px-4 text-zinc-200 whitespace-nowrap">{item.rarity}</td>
+                              <td className="py-2.5 px-4 font-mono text-[11px] text-zinc-400 max-w-xs truncate">
+                                {item.templateId}
+                              </td>
+                              <td className="py-2.5 px-5 text-right whitespace-nowrap space-x-2">
+                                {targetSlot && (
+                                  <button
+                                    type="button"
+                                    disabled={vaultBusy || isEquipped}
+                                    onClick={() =>
+                                      void mutateVault(
+                                        '/api/vault/equip',
+                                        { slot: targetSlot, templateId: item.templateId },
+                                        `Equipped ${item.name}.`,
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded text-xs font-medium ${
+                                      isEquipped
+                                        ? 'bg-white/10 border border-white/30 text-white'
+                                        : 'border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-200'
+                                    }`}
+                                  >
+                                    {isEquipped ? 'Equipped' : 'Equip'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={vaultBusy}
+                                  onClick={() =>
+                                    void mutateVault(
+                                      '/api/vault/revoke',
+                                      { templateId: item.templateId },
+                                      `Removed ${item.name} from Locker.`,
+                                    )
+                                  }
+                                  title="Remove from Locker"
+                                  className="inline-flex items-center p-1.5 rounded border border-zinc-800 hover:border-red-900/70 hover:text-red-300 text-zinc-400"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 24h ProjectR-ShopAI + STW Missions */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                        <ShoppingBag className="w-4 h-4 text-white" />
+                        24h ProjectR-ShopAI Catalog
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Purchase items directly with your offline V-Bucks balance.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={vaultBusy}
+                      onClick={() =>
+                        void mutateVault('/api/vault/shop/rotate', {}, 'Rotated 24h AI Item Shop offers.')
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Rotate Shop
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(vault?.shopOffers || []).map((offer) => {
+                      const alreadyOwned = vault?.grantedItems.some(
+                        (i) => i.templateId.toLowerCase() === offer.templateId.toLowerCase(),
+                      );
+                      return (
+                        <div
+                          key={offer.offerId}
+                          className="p-3 rounded-md border border-zinc-800 bg-black/70 flex flex-col justify-between gap-2.5"
+                        >
+                          <div>
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                              {offer.section} • {offer.rarity}
+                            </div>
+                            <div className="text-sm font-semibold text-white mt-0.5">{offer.title}</div>
+                            <div className="text-xs text-zinc-400 mt-0.5">{offer.description}</div>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-xs font-mono tabular-nums text-zinc-200 font-semibold">
+                              {offer.priceVbucks.toLocaleString()} V-Bucks
+                            </span>
+                            <button
+                              type="button"
+                              disabled={vaultBusy || Boolean(alreadyOwned)}
+                              onClick={() => void mutateVault('/api/vault/shop/buy', { offerId: offer.offerId })}
+                              className={`px-2.5 py-1 rounded text-xs font-semibold ${
+                                alreadyOwned
+                                  ? 'border border-white/30 bg-white/10 text-white'
+                                  : 'bg-white hover:bg-zinc-200 text-black font-semibold'
+                              }`}
+                            >
+                              {alreadyOwned ? 'Owned' : 'Buy'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      Save the World Missions (PL {vault?.stwPowerLevel ?? 145} • Twine Peaks Unlocked)
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Stonewood through Twine Peaks PL 145 &amp; 144 Schematics ready for solo or LAN play.
+                    </p>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
+                          <th className="py-2 pr-3 font-medium">Zone</th>
+                          <th className="py-2 pr-3 font-medium">Mission</th>
+                          <th className="py-2 pr-3 font-medium">Power</th>
+                          <th className="py-2 font-medium text-right">Reward</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/70 text-xs">
+                        {stwMissions.map((m) => (
+                          <tr key={m.missionName}>
+                            <td className="py-2.5 pr-3 text-zinc-300 whitespace-nowrap">{m.zone}</td>
+                            <td className="py-2.5 pr-3 text-white font-medium">{m.missionName}</td>
+                            <td className="py-2.5 pr-3 font-mono tabular-nums text-zinc-400">PL {m.powerLevel}</td>
+                            <td className="py-2.5 text-right font-mono tabular-nums text-zinc-200 whitespace-nowrap">
+                              +{m.vbucksReward} V-Bucks
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : activeView === 'bot-linking' ? (
+            <>
+              {/* Step 1 + Step 2 Flat Grid */}
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Account & OAuth Card */}
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-white">1. Link Discord Account</h2>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        Sign in with Discord OAuth to fetch servers where you have Administrator or Manage Server permission.
+                      </p>
+                    </div>
+                  </div>
+
+                  {status?.connected && status.user ? (
+                    <div className="flex items-center justify-between gap-3 border border-zinc-800 bg-zinc-950/70 rounded-md p-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {status.user.avatarUrl ? (
+                          <img
+                            src={status.user.avatarUrl}
+                            alt={status.user.displayName}
+                            className="w-10 h-10 rounded-md object-cover border border-zinc-800 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-md bg-zinc-900 border border-zinc-700 flex items-center justify-center text-sm font-semibold text-white shrink-0">
+                            {status.user.displayName.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-white truncate">
+                            {status.user.displayName}
+                          </div>
+                          <div className="text-xs font-mono text-zinc-400 truncate">
+                            @{status.user.username} • ID {status.user.id}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-xs font-medium text-white shrink-0">Verified</span>
+                    </div>
+                  ) : (
+                    <div className="border border-zinc-800 bg-zinc-950/50 rounded-md p-4 space-y-3">
+                      <p className="text-xs text-zinc-300 leading-relaxed">
+                        {status && !status.oauthConfigured
+                          ? 'Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in the local environment and register the callback URL below in the Discord Developer Portal.'
+                          : 'Click Connect Discord Account to authorize read access to your Discord username and server list.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectDiscord(false)}
+                        disabled={connecting}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        {connecting ? 'Waiting for Discord...' : 'Connect Discord Account'}
+                      </button>
+                    </div>
+                  )}
+
+                  {status?.linkedBinding && (
+                    <div className="border border-zinc-700 bg-zinc-900/30 rounded-md p-3 text-xs space-y-1">
+                      <div className="font-semibold text-zinc-200">Active Server Binding</div>
+                      <div className="text-zinc-300">
+                        Server: <span className="font-medium text-white">{status.linkedBinding.guildName}</span>{' '}
+                        (<span className="font-mono">{status.linkedBinding.guildId}</span>)
+                      </div>
+                      <div className="text-zinc-400 font-mono tabular-nums">
+                        App ID {status.linkedBinding.botClientId} • Permissions {status.linkedBinding.permissionsMask}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Bot Invite & Permissions Builder */}
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-white">2. Bot Application &amp; Invite URL</h2>
+                    <p className="text-xs text-zinc-400 mt-1">
+                      Enter your Discord Application Client ID (Snowflake) and choose bot permissions to invite ProjectR-Bot to your server.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="bot-client-id" className="block text-xs font-medium text-zinc-300">
+                      Discord Application Client ID
+                    </label>
+                    <input
+                      id="bot-client-id"
+                      type="text"
+                      inputMode="numeric"
+                      value={botClientId}
+                      onChange={(e) => setBotClientId(e.target.value)}
+                      placeholder="1290000000000000000"
+                      className="w-full px-3 py-2 rounded-md border border-zinc-800 bg-black text-sm font-mono tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:border-white"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-300 flex items-center gap-1.5">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+                        Server Permissions
+                      </span>
+                      <span className="font-mono tabular-nums text-zinc-400">Mask: {permissionsMask}</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {BOT_PERMISSIONS.map((perm) => {
+                        const checked = selectedPermIds.includes(perm.id);
+                        return (
+                          <label
+                            key={perm.id}
+                            className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-zinc-800 bg-zinc-950/60 text-xs text-zinc-200 cursor-pointer hover:border-zinc-800"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => togglePermission(perm.id)}
+                              className="accent-white"
+                            />
+                            <span className="truncate">{perm.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="pt-1 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {status?.oauthConfigured && (
+                        <button
+                          type="button"
+                          onClick={() => void handleConnectDiscord(true)}
+                          disabled={connecting}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 text-xs font-semibold text-black"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          {selectedGuild ? `Authorize & Add Bot to ${selectedGuild.name}` : 'Add Bot via Code Grant'}
+                        </button>
+                      )}
+                      {validClientId && (
+                        <>
+                          <a
+                            href={inviteUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-white hover:bg-zinc-200 text-xs font-semibold text-black"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            {selectedGuild ? `Direct Invite (${selectedGuild.name})` : 'Direct Bot Invite'}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void copyText('invite', inviteUrl)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-200"
+                          >
+                            {copiedKey === 'invite' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
+                            {copiedKey === 'invite' ? 'Copied Invite URL' : 'Copy Invite Link'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      If Discord says <span className="text-zinc-200 font-medium">&quot;Integration requires code grant&quot;</span>: either use <span className="text-zinc-200 font-medium">Add Bot via Code Grant</span> above, or open the Discord Developer Portal &rarr; <span className="text-zinc-200">Bot &rarr; Authorization Flow</span> and turn <span className="text-zinc-200 font-medium">Requires OAuth2 Code Grant</span> OFF for Direct Invite links.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* Server Table */}
+              <section className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+                <div className="px-5 py-4 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-white">3. Choose a Discord Server</h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Pick which server you want pre-selected for bot installation and saved to your session binding.
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={guildSearch}
+                      onChange={(e) => setGuildSearch(e.target.value)}
+                      placeholder="Filter servers..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-md border border-zinc-800 bg-black text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
+                    />
+                  </div>
+                </div>
+
+                {!status?.connected ? (
+                  <div className="p-8 text-center space-y-2">
+                    <Server className="w-6 h-6 text-zinc-500 mx-auto" />
+                    <div className="text-sm font-medium text-zinc-200">No Discord account linked</div>
+                    <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                      Connect your Discord account above to load your servers here, or enter your Bot Client ID and click Add Bot to Discord Server to pick a server directly on Discord.
+                    </p>
+                  </div>
+                ) : filteredGuilds.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-zinc-400">
+                    No matching servers found for this Discord account.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/40">
+                          <th className="py-2.5 px-5 font-medium">Server</th>
+                          <th className="py-2.5 px-4 font-medium">Server ID</th>
+                          <th className="py-2.5 px-4 font-medium">Access</th>
+                          <th className="py-2.5 px-5 font-medium text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/70 text-xs">
+                        {filteredGuilds.map((guild) => {
+                          const isSelected = selectedGuildId === guild.id;
+                          return (
+                            <tr key={guild.id} className="hover:bg-zinc-900/30">
+                              <td className="py-2.5 px-5">
+                                <div className="flex items-center gap-2.5">
+                                  {guild.iconUrl ? (
+                                    <img
+                                      src={guild.iconUrl}
+                                      alt={guild.name}
+                                      className="w-7 h-7 rounded border border-zinc-800 object-cover shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 flex items-center justify-center text-[11px] font-semibold text-zinc-300 shrink-0">
+                                      {guild.name.slice(0, 2).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <span className="font-medium text-white truncate max-w-xs">{guild.name}</span>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-4 font-mono tabular-nums text-zinc-400">{guild.id}</td>
+                              <td className="py-2.5 px-4">
+                                <span
+                                  className={
+                                    guild.owner
+                                      ? 'text-zinc-200 font-medium'
+                                      : guild.canManage
+                                        ? 'text-white font-medium'
+                                        : 'text-zinc-500'
+                                  }
+                                >
+                                  {guild.owner ? 'Owner' : guild.canManage ? 'Can Add Bot' : 'Member Only'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-5 text-right">
+                                <button
+                                  type="button"
+                                  disabled={!guild.canManage || linkingGuild}
+                                  onClick={() => void handleBindServer(guild)}
+                                  className={`px-3 py-1 rounded text-xs font-medium whitespace-nowrap ${
+                                    isSelected
+                                      ? 'bg-white/10 border border-white/40 text-white'
+                                      : 'border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-200 disabled:opacity-40'
+                                  }`}
+                                >
+                                  {isSelected ? 'Selected & Linked' : 'Select & Link'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {/* ProjectR.toml Sync, Gateway Launch & OAuth Redirect Reference */}
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-white">Local ProjectR.toml [discord] Block</h3>
+                    <button
+                      type="button"
+                      onClick={() => void copyText('toml', tomlSnippet)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      {copiedKey === 'toml' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'toml' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    Paste this into <span className="font-mono text-zinc-200">ProjectR.toml</span> next to <span className="font-mono text-zinc-200">ProjectR-Bot.exe</span> so Gateway Slash Commands target your linked server immediately.
+                  </p>
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                    {tomlSnippet}
+                  </pre>
+                </div>
+
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-white">Bring Bot Online on Windows</h3>
+                    <button
+                      type="button"
+                      onClick={() => void copyText('ps', powershellRunSnippet)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      {copiedKey === 'ps' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'ps' ? 'Copied' : 'Copy PowerShell'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    Discord bots go online automatically on launch or from this portal. With <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> active, all 12 commands run live and update Locker &amp; Stats even without Fortnite launched.
+                  </p>
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                    {powershellRunSnippet}
+                  </pre>
+                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <span className="truncate font-mono text-zinc-200/90">
+                      Callback: {status?.redirectUri || `${window.location.origin}/auth/callback`}
+                    </span>
+                    {status?.redirectUri && (
+                      <button
+                        type="button"
+                        onClick={() => void copyText('redirect', status.redirectUri)}
+                        className="shrink-0 text-zinc-300 hover:text-white underline"
+                      >
+                        {copiedKey === 'redirect' ? 'Copied' : 'Copy Redirect'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            </>
+          ) : activeView === 'slash-commands' ? (
+            <section className="space-y-5">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-white">
+                    Launcher &amp; Game Slash Commands ({slashCommands.length || 12})
+                  </h2>
+                  <p className="text-xs text-zinc-400 max-w-2xl">
+                    All commands execute 24/7 against the Project R Locker &amp; Stats vault even when Fortnite is not launched, and automatically clear duplicate per-server command entries.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!status?.connected || !status?.hasBotToken || syncingCommands}
+                    onClick={() => void handleRegisterCommands(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-45 text-xs font-semibold text-black whitespace-nowrap"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingCommands ? 'animate-spin' : ''}`} />
+                    {syncingCommands ? 'Syncing Commands...' : 'Sync Commands & Remove Duplicates'}
+                  </button>
+                </div>
+              </div>
+
+              {!status?.hasBotToken && (
+                <div className="border border-zinc-800 bg-zinc-950/60 rounded-lg px-4 py-3 text-xs text-zinc-300 leading-relaxed">
+                  <span className="font-semibold text-white">Auto-sync on Launch:</span> Whenever you launch <span className="font-mono text-zinc-200">ProjectR-Bot</span> with <span className="font-mono text-zinc-200">DISCORD_BOT_TOKEN</span> set, it connects to Discord Gateway (marking the bot online) and registers all 12 commands globally without duplicates.
+                </div>
+              )}
+
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+                <div className="px-5 py-3 border-b border-zinc-800 flex flex-wrap items-center gap-4 bg-zinc-950/40">
+                  {(['All', 'Launcher', 'Game & Locker', 'Shop & STW', 'Diagnostics'] as CommandCategoryFilter[]).map(
+                    (cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCommandCategory(cat)}
+                        className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
+                          commandCategory === cat
+                            ? 'border-white text-white'
+                            : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ),
+                  )}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/30">
+                        <th className="py-2.5 px-5 font-medium">Command</th>
+                        <th className="py-2.5 px-4 font-medium">Area</th>
+                        <th className="py-2.5 px-4 font-medium">Action in Launcher / Fortnite</th>
+                        <th className="py-2.5 px-5 font-medium">Example Usage</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70 text-xs">
+                      {filteredCommands.map((cmd) => (
+                        <tr key={cmd.name} className="hover:bg-zinc-900/30 align-top">
+                          <td className="py-3 px-5 whitespace-nowrap">
+                            <span className="font-mono font-semibold text-zinc-200">/{cmd.name}</span>
+                            {cmd.options && cmd.options.length > 0 && (
+                              <div className="text-[11px] font-mono text-zinc-400 mt-1">
+                                {cmd.options.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(' ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-zinc-300 whitespace-nowrap">{cmd.category}</td>
+                          <td className="py-3 px-4 text-zinc-300">{cmd.description}</td>
+                          <td className="py-3 px-5 font-mono text-[11px] text-zinc-400">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate max-w-xs">{cmd.example}</span>
+                              <button
+                                type="button"
+                                onClick={() => void copyText(`cmd-${cmd.name}`, cmd.example)}
+                                className="shrink-0 p-1 rounded border border-zinc-800 hover:border-zinc-800 text-zinc-300"
+                                title="Copy command example"
+                              >
+                                {copiedKey === `cmd-${cmd.name}` ? (
+                                  <Check className="w-3 h-3 text-white" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              ) : (
-                <p className="pr-empty">No Save the World missions reported by the portal API.</p>
-              )}
-            </article>
-          </section>
-        ) : null}
-
-        {tab === 'bot' ? (
-          <section className="pr-section">
-            <div className="pr-section-head">
-              <div>
-                <h1>Discord bot</h1>
-                <p>Connect a Discord account, register slash commands, and browse the command list.</p>
               </div>
-              <div className="pr-inline-actions">
-                {auth?.connected ? (
-                  <>
+            </section>
+          ) : activeView === 'devices' ? (
+            <section className="space-y-5">
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-white">Supported Hardware &amp; Setup Tutorials</h2>
+                    <p className="text-xs text-zinc-400 mt-1">
+                      Select any device below for its complete step-by-step install tutorial, LAN Bridge settings, and generated <span className="font-mono text-zinc-200">DefaultEngine.ini</span>.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label htmlFor="lan-host-ip" className="text-xs text-zinc-400 whitespace-nowrap">
+                      Host LAN IP
+                    </label>
+                    <input
+                      id="lan-host-ip"
+                      type="text"
+                      value={lanHostIp}
+                      onChange={(e) => setLanHostIp(e.target.value)}
+                      placeholder="192.168.1.50"
+                      className="w-36 px-2.5 py-1.5 rounded-md border border-zinc-800 bg-black text-xs font-mono tabular-nums text-white focus:outline-none focus:border-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {DEVICE_PLATFORMS.map((dev) => {
+                    const active = dev.id === activeDevice.id;
+                    return (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        onClick={() => setSelectedDeviceId(dev.id)}
+                        className={`text-left p-3.5 rounded-md border transition-colors ${
+                          active
+                            ? 'border-white/70 bg-zinc-900/30'
+                            : 'border-zinc-800 bg-zinc-950/50 hover:border-zinc-800'
+                        }`}
+                      >
+                        <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+                          {dev.family}
+                        </div>
+                        <div className="text-sm font-semibold text-white mt-0.5">{dev.label}</div>
+                        <div className="text-[11px] text-zinc-200 font-mono mt-1">{dev.artifact}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Full Step-by-Step Tutorial Card for Selected Hardware */}
+              <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      Step-by-Step Tutorial: {activeDevice.label}
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Required release download: <span className="font-mono text-zinc-200">{activeDevice.artifact}</span>
+                    </p>
+                  </div>
+                  {activeDevice.terminalSnippet && (
                     <button
                       type="button"
-                      className="pr-btn pr-btn-primary"
-                      disabled={busy === 'register-cmds'}
-                      onClick={() =>
-                        void runAction('register-cmds', async () => {
-                          const data = await postJson('/api/bot/register-commands', { syncAll: true }, 'Could not register commands.');
-                          await loadAuth();
-                          return `Registered ${String(data['count'] ?? commands.length)} slash commands.`;
-                        })
-                      }
+                      onClick={() => void copyText('tutorial-cmd', activeDevice.terminalSnippet || '')}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200 self-start"
                     >
-                      Register commands
+                      {copiedKey === 'tutorial-cmd' ? (
+                        <Check className="w-3.5 h-3.5 text-white" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedKey === 'tutorial-cmd' ? 'Copied Commands' : 'Copy Commands / Flags'}
                     </button>
-                    <button
-                      type="button"
-                      className="pr-btn pr-btn-ghost"
-                      disabled={busy === 'logout'}
-                      onClick={() =>
-                        void runAction('logout', async () => {
-                          await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
-                          await loadAuth();
-                          return 'Disconnected Discord account.';
-                        })
-                      }
-                    >
-                      <LogOut size={15} /> Disconnect
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="pr-btn pr-btn-primary"
-                    disabled={busy === 'connect-discord'}
-                    onClick={() =>
-                      void runAction('connect-discord', async () => {
-                        const resp = await fetch('/api/auth/url');
-                        const data = (await resp.json()) as { url?: string; error?: string };
-                        if (!resp.ok || !data.url) throw new Error(data.error || 'Discord OAuth is not configured.');
-                        window.location.assign(data.url);
-                      })
-                    }
-                  >
-                    Connect Discord <ExternalLink size={14} />
-                  </button>
+                  )}
+                </div>
+
+                <ol className="space-y-2 text-xs text-zinc-200 list-decimal pl-5 leading-relaxed">
+                  {activeDevice.tutorialSteps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+
+                {activeDevice.terminalSnippet && (
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                    {activeDevice.terminalSnippet}
+                  </pre>
                 )}
               </div>
-            </div>
 
-            <div className="pr-grid pr-grid-2">
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Account</h2>
-                  <span className={`pr-badge ${auth?.connected ? 'is-good' : ''}`}>{botConnectedLabel}</span>
-                </div>
-                <dl className="pr-kv">
-                  <div><dt>OAuth configured</dt><dd>{auth?.oauthConfigured ? 'Yes' : 'No'}</dd></div>
-                  <div><dt>Bot token set</dt><dd>{auth?.hasBotToken ? 'Yes' : 'No'}</dd></div>
-                  <div><dt>Client ID</dt><dd>{auth?.configuredClientId || '—'}</dd></div>
-                  <div><dt>Redirect URI</dt><dd className="pr-break">{auth?.redirectUri || '—'}</dd></div>
-                  <div><dt>Linked server</dt><dd>{auth?.linkedBinding?.guildName || 'None'}</dd></div>
-                  <div><dt>Gateway</dt><dd>{botConfig?.gatewayStatus?.connected ? `Online (${botConfig.gatewayStatus.botTag || 'bot'})` : botConfig?.gatewayStatus?.enabled ? 'Starting or offline' : 'Disabled'}</dd></div>
-                  <div><dt>Last command sync</dt><dd>{botConfig?.lastCommandSync ? (botConfig.lastCommandSync.ok ? `${botConfig.lastCommandSync.count} commands` : botConfig.lastCommandSync.error || 'Failed') : 'Not run'}</dd></div>
-                </dl>
-                {auth?.guilds?.length ? (
-                  <>
-                    <h3 className="pr-subhead">Servers</h3>
-                    <div className="pr-chips">
-                      {auth.guilds.slice(0, 12).map((guild) => (
-                        <span className="pr-chip-static" key={guild.id}>{guild.name}</span>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
-              </article>
-
-              <article className="pr-card">
-                <div className="pr-card-head pr-card-head-wrap">
-                  <div>
-                    <h2>Slash commands</h2>
-                    <span className="pr-muted">{filteredCommands.length} of {commands.length} commands</span>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-white">
+                      {activeDevice.label} — Setup Notes
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => void copyText('platform-toml', devicePlatformToml)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      {copiedKey === 'platform-toml' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'platform-toml' ? 'Copied' : 'Copy [platform]'}
+                    </button>
                   </div>
-                  <div className="pr-search">
-                    <Search size={15} />
-                    <input
-                      value={commandFilter}
-                      onChange={(e) => setCommandFilter(e.target.value)}
-                      placeholder="Filter commands"
-                      aria-label="Filter commands"
-                    />
+                  <ul className="space-y-2 text-xs text-zinc-300 list-disc pl-4">
+                    {activeDevice.notes.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                    {devicePlatformToml}
+                  </pre>
+                </div>
+
+                <div className="border border-zinc-800 bg-zinc-950 rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-white">Generated DefaultEngine.ini Override</h3>
+                    <button
+                      type="button"
+                      onClick={() => void copyText('engine-ini', deviceEngineIni)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                    >
+                      {copiedKey === 'engine-ini' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'engine-ini' ? 'Copied INI' : 'Copy INI'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    {activeDevice.requiresLanBridge
+                      ? `Points ${activeDevice.label} directly at your host LAN bridge (${effectiveLanIp}:3551 HTTP & :3552 XMPP).`
+                      : `Runs locally on 127.0.0.1 loopback for ${activeDevice.label}. Or run /platform inside Discord to update live.`}
+                  </p>
+                  <pre className="p-3 rounded-md border border-zinc-800 bg-black text-xs font-mono text-zinc-200 overflow-x-auto">
+                    {deviceEngineIni}
+                  </pre>
+                </div>
+              </div>
+
+              {activeDevice.id === 'ps5_jailbroken' && (
+                <div className="border border-zinc-700 bg-zinc-950 rounded-lg p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-200">
+                        PS5 .pkg Error Fix — Run Unpacked via Itemzflow + etaHEN / kstuff
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Repacking native PS5 Fortnite builds into a retail <span className="font-mono text-zinc-200">.pkg</span> fails with <span className="font-mono text-red-300">CE-100028-1</span> / keystone / encryption errors. Skip <span className="font-mono text-zinc-200">.pkg</span> and launch the unpacked decrypted folder directly:
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <ol className="text-xs text-zinc-300 space-y-2 list-decimal pl-4">
+                      <li>
+                        Enable <span className="font-mono text-white">etaHEN</span> + <span className="font-mono text-white">kstuff</span> in PS5 <span className="font-mono text-zinc-200">etaHEN Toolbox</span> so decrypted <span className="font-mono text-zinc-200">eboot.bin</span> runs without a retail `.pkg`.
+                      </li>
+                      <li>
+                        Copy the unpacked folder (<span className="font-mono text-zinc-200">eboot.bin, sce_sys/, FortniteGame/, Engine/</span>) over FTP (port <span className="font-mono text-zinc-200">1337/2121</span>) to <span className="font-mono text-zinc-200">/data/games/ProjectR/</span> or exFAT USB <span className="font-mono text-zinc-200">/mnt/usb0/ProjectR/</span>.
+                      </li>
+                      <li>
+                        Place the generated <span className="font-mono text-zinc-200">DefaultEngine.ini</span> into <span className="font-mono text-zinc-200">FortniteGame/Saved/Config/PS5/</span> and <span className="font-mono text-zinc-200">FortniteGame/Config/</span>.
+                      </li>
+                      <li>
+                        Open <span className="font-mono text-white">Itemzflow</span> &rarr; <span className="font-mono text-zinc-200">Scan / Add Path</span> &rarr; <span className="font-mono text-zinc-200">Change App Type: PS5 App</span> (or <span className="font-mono text-zinc-200">PS4 App</span> for older PS4-compat dumps) &rarr; <span className="font-mono text-zinc-200">Launch</span>.
+                      </li>
+                    </ol>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-zinc-300">
+                          Optional <span className="font-mono">sce_sys/param.json</span> (for Itemzflow)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyText(
+                              'ps5-param',
+                              `{\n  "applicationCategoryType": 0,\n  "contentId": "UP1477-PPSA01922_00-PROJECTROFFLINE0",\n  "localizedParameters": {\n    "defaultLanguage": "en-US",\n    "en-US": { "titleName": "Project R Offline" }\n  },\n  "titleId": "PPSA01922",\n  "contentVersion": "01.000.000"\n}`,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs text-zinc-200"
+                        >
+                          {copiedKey === 'ps5-param' ? (
+                            <Check className="w-3.5 h-3.5 text-white" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedKey === 'ps5-param' ? 'Copied JSON' : 'Copy param.json'}
+                        </button>
+                      </div>
+                      <pre className="p-3 rounded-md border border-zinc-800 bg-black text-[11px] font-mono text-zinc-200 overflow-x-auto">
+{`{
+  "applicationCategoryType": 0,
+  "contentId": "UP1477-PPSA01922_00-PROJECTROFFLINE0",
+  "localizedParameters": {
+    "defaultLanguage": "en-US",
+    "en-US": { "titleName": "Project R Offline" }
+  },
+  "titleId": "PPSA01922",
+  "contentVersion": "01.000.000"
+}`}
+                      </pre>
+                    </div>
                   </div>
                 </div>
-                <div className="pr-list pr-list-scroll pr-list-tall">
-                  {filteredCommands.map((cmd) => (
-                    <div className="pr-list-row" key={cmd.name}>
-                      <span>
-                        <strong>/{cmd.name} <small className="pr-tag">{cmd.category}</small></strong>
-                        <small>{cmd.description}</small>
-                        <code>{cmd.example}</code>
-                      </span>
-                      <button
-                        type="button"
-                        className="pr-btn pr-btn-ghost pr-btn-sm"
-                        onClick={() => void handleCopy(`cmd-${cmd.name}`, cmd.example)}
-                      >
-                        {copiedKey === `cmd-${cmd.name}` ? <Check size={13} /> : <Copy size={13} />}
-                      </button>
-                    </div>
-                  ))}
-                  {filteredCommands.length === 0 ? <p className="pr-empty">No commands match that filter.</p> : null}
-                </div>
-              </article>
-            </div>
-          </section>
-        ) : null}
-
-        {tab === 'updates' ? (
-          <section className="pr-section">
-            <div className="pr-section-head">
-              <div>
-                <h1>Auto-update index</h1>
-                <p>Scan new Fortnite builds, pak files, and AES key files. Results feed the backend, launcher, and game server.</p>
+              )}
+            </section>
+          ) : (
+            <section className="border border-zinc-800 bg-zinc-950 rounded-lg overflow-hidden">
+              <div className="px-5 py-4 border-b border-zinc-800">
+                <h2 className="text-base font-semibold text-white">Project R Suite Architecture (OT1 – v44.10)</h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Strict loopback bindings across Rust, C++20 MSVC, and .NET 10 components supporting Online Test Alpha builds (OT1) through Current Season (v44.10).
+                </p>
               </div>
-              <button
-                type="button"
-                className="pr-btn pr-btn-ghost"
-                onClick={() => void loadAutoStatus()}
-                disabled={autoLoading}
-              >
-                <RefreshCw size={15} /> {autoLoading ? 'Checking...' : 'Refresh'}
-              </button>
-            </div>
-
-            <div className="pr-grid pr-grid-2">
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Indexed build</h2>
-                  <span className={`pr-badge ${autoStatus?.backendReachable ? 'is-good' : 'is-warn'}`}>
-                    {autoStatus?.backendReachable ? 'Backend online' : 'Backend offline'}
-                  </span>
-                </div>
-                <dl className="pr-kv">
-                  <div><dt>Build version</dt><dd>{autoStatus?.manifest?.buildVersion || '—'}</dd></div>
-                  <div><dt>Updated</dt><dd>{autoStatus?.manifest?.updatedAt || '—'}</dd></div>
-                  <div><dt>Source</dt><dd>{autoStatus?.source || '—'}</dd></div>
-                  <div><dt>Manifest file</dt><dd className="pr-break">{autoStatus?.manifestPath || 'Not written yet'}</dd></div>
-                  <div><dt>Files seen</dt><dd>{autoStatus?.manifest ? `${autoStatus.manifest.files.total} (${autoStatus.manifest.files.scanned} scanned)` : '—'}</dd></div>
-                  <div><dt>PAK / UTOC / UCAS</dt><dd>{autoStatus?.manifest ? `${autoStatus.manifest.files.pak} / ${autoStatus.manifest.files.utoc} / ${autoStatus.manifest.files.ucas}` : '—'}</dd></div>
-                  <div><dt>AES key files</dt><dd>{autoStatus?.manifest?.aesKeyCount ?? 0}</dd></div>
-                  <div><dt>Encrypted indexes opened</dt><dd>{autoStatus?.manifest ? `${autoStatus.manifest.files.decryptedPak ?? 0} PAK / ${autoStatus.manifest.files.decryptedUtoc ?? 0} UTOC` : '—'}</dd></div>
-                </dl>
-                {autoStatus?.manifest?.sourceDirs?.length ? (
-                  <>
-                    <h3 className="pr-subhead">Scanned folders</h3>
-                    <div className="pr-path-list">
-                      {autoStatus.manifest.sourceDirs.map((dir) => (
-                        <code key={dir}>{dir}</code>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
-              </article>
-
-              <article className="pr-card">
-                <div className="pr-card-head">
-                  <h2>Scan build files</h2>
-                </div>
-                <form className="pr-form-stack" onSubmit={handleScan}>
-                  <label>
-                    Fortnite build folder
-                    <input
-                      value={scanFolder}
-                      onChange={(e) => setScanFolder(e.target.value)}
-                      placeholder="C:\Fortnite\Builds\45.00 or /games/Fortnite"
-                    />
-                  </label>
-                  <label>
-                    Build version (optional)
-                    <input
-                      value={scanVersion}
-                      onChange={(e) => setScanVersion(e.target.value)}
-                      placeholder="44.10"
-                    />
-                  </label>
-                  <label>
-                    Extra folders (one per line)
-                    <textarea
-                      rows={3}
-                      value={scanExtra}
-                      onChange={(e) => setScanExtra(e.target.value)}
-                      placeholder="Extra pak or AES key folders"
-                    />
-                  </label>
-                  <button type="submit" className="pr-btn pr-btn-primary" disabled={busy === 'scan'}>
-                    <RefreshCw size={15} /> {busy === 'scan' ? 'Scanning...' : 'Scan and index'}
-                  </button>
-                </form>
-                {!autoStatus?.backendReachable ? (
-                  <p className="pr-hint">The scan button needs the local backend on port 3551. Start ProjectR-Backend or launch an offline session.</p>
-                ) : null}
-                <p className="pr-hint">The scanner opens encrypted PAK indexes with keys from <code>aes_keys.json</code> or <code>*.aes</code>. Encrypted UTOC indexes need the optional <code>retoc</code> tool on PATH or <code>PROJECTR_RETOC</code>. Keys stay in memory and are never saved to the manifest.</p>
-              </article>
-            </div>
-
-            <article className="pr-card">
-              <div className="pr-card-head pr-card-head-wrap">
-                <div>
-                  <h2>Asset index</h2>
-                  <span className="pr-muted">
-                    {autoStatus?.manifest ? `${autoStatus.manifest.counts?.['total'] ?? 0} assets across all categories` : 'No manifest loaded'}
-                  </span>
-                </div>
-                <div className="pr-search">
-                  <Search size={15} />
-                  <input
-                    value={assetFilter}
-                    onChange={(e) => setAssetFilter(e.target.value)}
-                    placeholder="Filter assets"
-                    aria-label="Filter assets"
-                  />
-                </div>
-              </div>
-              <div className="pr-grid pr-grid-5">
-                {['cosmetics', 'passes', 'storefront', 'weapons', 'bots', 'bosses', 'vehicles', 'sidekicks', 'abilities'].map((name) => (
-                  <div className="pr-mini-stat" key={name}>
-                    <span>{name}</span>
-                    <strong>{autoStatus?.manifest?.counts?.[name] ?? 0}</strong>
-                  </div>
-                ))}
-              </div>
-              <div className="pr-chips">
-                {manifestCategoryNames.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    className={assetCategory === name ? 'is-active' : ''}
-                    onClick={() => setAssetCategory(name)}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-              <div className="pr-table-wrap">
-                <table className="pr-table">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr><th>Category</th><th>Name</th><th>ID</th><th>Kind</th><th>Source</th></tr>
+                    <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/40">
+                      <th className="py-2.5 px-5 font-medium">Module</th>
+                      <th className="py-2.5 px-4 font-medium">Artifact</th>
+                      <th className="py-2.5 px-4 font-medium">Loopback / Host</th>
+                      <th className="py-2.5 px-5 font-medium">Capabilities</th>
+                    </tr>
                   </thead>
-                  <tbody>
-                    {manifestAssets.map((asset, index) => (
-                      <tr key={`${asset.group}-${asset.id}-${index}`}>
-                        <td>{asset.group}</td>
-                        <td><strong>{asset.name || asset.id}</strong></td>
-                        <td><code>{asset.id}</code></td>
-                        <td>{asset.kind || '—'}</td>
-                        <td>{asset.source || '—'}</td>
+                  <tbody className="divide-y divide-zinc-800/70 text-xs">
+                    {SUITE_MODULES.map((mod) => (
+                      <tr key={mod.name} className="hover:bg-zinc-900/30">
+                        <td className="py-3 px-5 font-mono font-medium text-white whitespace-nowrap">{mod.name}</td>
+                        <td className="py-3 px-4 font-mono text-zinc-200 whitespace-nowrap">{mod.output}</td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-zinc-300 whitespace-nowrap">{mod.endpoint}</td>
+                        <td className="py-3 px-5 text-zinc-400">{mod.scope}</td>
                       </tr>
                     ))}
-                    {autoStatus?.manifest && manifestAssets.length === 0 ? (
-                      <tr><td colSpan={5} className="pr-empty">No indexed assets match this filter.</td></tr>
-                    ) : null}
-                    {!autoStatus?.manifest ? (
-                      <tr><td colSpan={5} className="pr-empty">Run a scan to index Fortnite build files.</td></tr>
-                    ) : null}
                   </tbody>
                 </table>
               </div>
-            </article>
-          </section>
-        ) : null}
-
-        {tab === 'console' ? (
-          <section className="pr-section">
-            <div className="pr-section-head">
-              <div>
-                <h1>Console command bridge</h1>
-                <p>
-                  Queue a sandbox or host command. ProjectR_Hook.dll collects it and calls
-                  ProjectR_GS_ApplyHostCommand inside the running game.
-                </p>
-              </div>
-              <div className="pr-inline-actions">
-                <span className={`pr-badge ${consoleHistory?.hookConnected ? 'is-good' : 'is-warn'}`}>
-                  {consoleHistory?.hookConnected ? 'Hook polling' : 'Hook waiting'}
-                </span>
-                <button
-                  type="button"
-                  className="pr-btn pr-btn-ghost"
-                  onClick={() => void loadConsoleHistory()}
-                  disabled={consoleLoading}
-                >
-                  <RefreshCw size={15} /> Refresh
-                </button>
-              </div>
-            </div>
-
-            <article className="pr-card">
-              <div className="pr-card-head">
-                <h2>Send a command</h2>
-                <span className="pr-muted">{consoleHistory?.pending ?? 0} pending</span>
-              </div>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void sendConsoleCommand();
-                }}
-              >
-                <div className="pr-form-row">
-                  <label>
-                    Console command
-                    <input
-                      value={consoleCommand}
-                      onChange={(event) => setConsoleCommand(event.target.value)}
-                      placeholder="spawnboss Boss_Titan"
-                      maxLength={512}
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    className="pr-btn pr-btn-primary"
-                    disabled={consoleSending || !consoleCommand.trim()}
-                  >
-                    <Send size={15} /> {consoleSending ? 'Queuing…' : 'Queue command'}
-                  </button>
-                </div>
-              </form>
-              <p className="pr-hint">
-                Wait for the Fortnite lobby, then send <code>listassets weapons</code> to test the bridge. The hook polls every 250 ms
-                and needs ProjectR_Hook.dll and ProjectR_GS.dll in the game process. Allowed commands:{' '}
-                <code>
-                  {consoleHistory?.allowed?.length
-                    ? consoleHistory.allowed.join(', ')
-                    : 'giveweapon, listassets, spawnboss, spawnbot, god, cheatscript, …'}
-                </code>
-              </p>
-              <div className="pr-subhead">Quick commands</div>
-              <div className="pr-chips">
-                {CONSOLE_EXAMPLES.map((example) => (
-                  <button
-                    key={example}
-                    type="button"
-                    onClick={() => setConsoleCommand(example)}
-                    disabled={consoleSending}
-                  >
-                    {example}
-                  </button>
-                ))}
-              </div>
-            </article>
-
-            <article className="pr-card">
-              <div className="pr-card-head">
-                <h2>Recent commands</h2>
-                <span className="pr-muted">
-                  {consoleHistory?.lastPollAt
-                    ? `Last hook poll: ${new Date(consoleHistory.lastPollAt).toLocaleTimeString()}`
-                    : 'No hook poll yet'}
-                </span>
-              </div>
-              {consoleHistory?.error ? (
-                <p className="pr-hint" style={{ marginTop: 0 }}>{consoleHistory.error}</p>
-              ) : null}
-              <div className="pr-table-wrap">
-                <table className="pr-table">
-                  <thead>
-                    <tr><th>#</th><th>Status</th><th>Source</th><th>Command</th><th>Result</th></tr>
-                  </thead>
-                  <tbody>
-                    {(consoleHistory?.records || []).map((record) => (
-                      <tr key={record.id}>
-                        <td>{record.seq}</td>
-                        <td>
-                          <span className={`pr-badge ${consoleStatusClass(record.status)}`}>
-                            {record.status}
-                          </span>
-                        </td>
-                        <td>{record.source}</td>
-                        <td><code className="pr-console-command">{record.command}</code></td>
-                        <td>{record.message || '—'}</td>
-                      </tr>
-                    ))}
-                    {!(consoleHistory?.records || []).length ? (
-                      <tr><td colSpan={5} className="pr-empty">No commands yet. Queue one above.</td></tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
-              <p className="pr-hint">
-                One command is sent to the game per poll. A command stays queued until the hook reports a result.
-                If it fails, check that the game session is running and the command arguments are valid.
-              </p>
-            </article>
-          </section>
-        ) : null}
-
-        {tab === 'downloads' ? (
-          <section className="pr-section">
-            <div className="pr-section-head">
-              <div>
-                <h1>Downloads and setup</h1>
-                <p>One-click Windows bundle, install scripts, local config, and release files. Game files are not included.</p>
-              </div>
-              <div className="pr-inline-actions">
-                <a
-                  className="pr-btn pr-btn-primary"
-                  href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <Download size={15} /> Download Windows bundle
-                </a>
-                <a
-                  className="pr-btn pr-btn-ghost"
-                  href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  All releases
-                </a>
-              </div>
-            </div>
-
-            <div className="pr-grid pr-grid-3">
-              {DOWNLOADS.map((item) => (
-                <article className="pr-card" key={item.file}>
-                  <h2>{item.label}</h2>
-                  <p className="pr-muted">{item.note}</p>
-                  <a className="pr-btn pr-btn-ghost" href={`/api/downloads/${encodeURIComponent(item.file)}`} download>
-                    <Download size={15} /> Download
-                  </a>
-                </article>
-              ))}
-            </div>
-
-            <div className="pr-grid pr-grid-2">
-              <article className="pr-card">
-                <div className="pr-card-head"><h2>Start here</h2></div>
-                <ol className="pr-steps">
-                  <li>Download the Windows bundle above and extract it, or build from source. See <code>README.md</code> and <code>BUILD-WINDOWS.md</code>.</li>
-                  <li>Double-click <code>Install-ProjectR.bat</code> in the extracted bundle, or run <code>Launch-ProjectR.bat</code> in place.</li>
-                  <li>Set your Fortnite build folder in <code>ProjectR.toml</code> or the launcher, then start a session.</li>
-                  <li>Add or update build files. The launcher scans them before it starts the game.</li>
-                  <li>Use this portal to edit the offline profile, browse cosmetics, or rotate the local shop.</li>
-                </ol>
-                <div className="pr-inline-actions">
-                  <a className="pr-btn pr-btn-ghost" href="/api/downloads/ProjectR.toml" download>
-                    <Terminal size={15} /> Get ProjectR.toml
-                  </a>
-                  <a className="pr-btn pr-btn-ghost" href="/api/ios/status" target="_blank" rel="noopener noreferrer">
-                    <ShieldCheck size={15} /> iOS status
-                  </a>
-                </div>
-              </article>
-
-              <article className="pr-card">
-                <div className="pr-card-head"><h2>Local-only reminder</h2></div>
-                <p>
-                  The portal and backend bind to <code>127.0.0.1</code>. Do not expose these ports to the internet.
-                  Use a private LAN address only when you enable the console bridge for a local device.
-                </p>
-                <p className="pr-muted">
-                  Project R is an independent, non-commercial preservation project. It is not affiliated with Epic Games
-                  or any console vendor. Supply your own legally obtained build files.
-                </p>
-                <p className="pr-muted">
-                  Anti-cheat only flags cheat signals and injected cheat modules. It never blocks Windows, handhelds,
-                  Linux/Wine, macOS, virtual machines, consoles, or mobile. Rules live in <code>projectr_anticheat.toml</code>;
-                  set <code>PROJECTR_ANTICHEAT_ENABLED=0</code> or <code>enabled = false</code> to turn it off.
-                </p>
-                <p className="pr-muted">
-                  Solo offline play is ready now. Friend multiplayer is experimental and not verified with two live clients.
-                  The purple website has platform tutorials, friend LAN steps, and honest limits.
-                </p>
-              </article>
-            </div>
-          </section>
-        ) : null}
-
-        {tab === 'packs' ? <SpecialPacksManager /> : null}
-        {tab === 'creative1v1' ? <Island1v1Creator /> : null}
-      </main>
-
-      <footer className="pr-footer">
-        <span>Project R local control panel</span>
-        <span>Loopback only · 127.0.0.1</span>
-      </footer>
+            </section>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
