@@ -10,7 +10,15 @@ serde_json.workspace = true
 toml.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+tracing.workspace = true
 unpak = { version = "1.0.5", default-features = false, features = ["encryption", "compression"] }
+aes = "0.8"
+flate2 = "1"
+lz4_flex = "0.11"
+oozextract = { version = "0.5.8", default-features = false }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+libloading = "0.8"
 
 [dev-dependencies]
 aes = "0.8"
