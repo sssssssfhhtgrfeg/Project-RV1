@@ -547,12 +547,12 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "devname",
-            "description": "Set your linked account display name (bracketed names for devs/bot owner)",
+            "description": "Set your linked account custom display name",
             "type": 1,
             "options": [
                 {
                     "name": "name",
-                    "description": "New display name (3-32 chars; [EPIC] tags require dev role)",
+                    "description": "New custom display name (3-32 chars; letters, digits, spaces, _ - .)",
                     "type": 3,
                     "required": true
                 }
@@ -2712,7 +2712,7 @@ async fn register_discord_slash_commands(
     let resp = client
         .put(&global_url)
         .header("Authorization", &auth_header)
-        .header("User-Agent", "DiscordBot (ProjectR, 0.31.40)")
+        .header("User-Agent", "DiscordBot (ProjectR, 1.0.0)")
         .json(&commands)
         .send()
         .await
@@ -2732,7 +2732,7 @@ async fn register_discord_slash_commands(
     if let Ok(guilds_resp) = client
         .get(format!("{DISCORD_API_BASE}/users/@me/guilds"))
         .header("Authorization", &auth_header)
-        .header("User-Agent", "DiscordBot (ProjectR, 0.31.40)")
+        .header("User-Agent", "DiscordBot (ProjectR, 1.0.0)")
         .send()
         .await
     {
@@ -2754,7 +2754,7 @@ async fn register_discord_slash_commands(
                 "{DISCORD_API_BASE}/applications/{app_id}/guilds/{gid}/commands"
             ))
             .header("Authorization", &auth_header)
-            .header("User-Agent", "DiscordBot (ProjectR, 0.31.40)")
+            .header("User-Agent", "DiscordBot (ProjectR, 1.0.0)")
             .json(&json!([]))
             .send()
             .await;

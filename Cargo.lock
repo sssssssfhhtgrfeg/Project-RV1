@@ -3867,19 +3867,21 @@ dependencies = [
 
 [[package]]
 name = "project-r-backend"
-version = "0.31.40"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
  "dashmap",
  "futures-util",
+ "hex",
  "hmac",
  "project-r-shared",
  "project-r-shield",
  "qrcode",
  "quick-xml 0.36.2",
  "redb",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3895,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-discord"
-version = "0.31.40"
+version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "futures-util",
@@ -3912,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-hook"
-version = "0.31.40"
+version = "1.0.0"
 dependencies = [
  "project-r-shared",
  "retour",
@@ -3923,7 +3925,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-launcher"
-version = "0.31.40"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "eframe",
@@ -3937,7 +3939,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-shared"
-version = "0.31.40"
+version = "1.0.0"
 dependencies = [
  "aes",
  "chrono",
@@ -3947,6 +3949,7 @@ dependencies = [
  "oozextract",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
  "tracing",
  "unpak",
@@ -3955,7 +3958,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-shield"
-version = "0.31.40"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

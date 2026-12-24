@@ -130,11 +130,13 @@ impl IslandRecord {
 }
 
 fn valid_island_code(code: &str) -> bool {
-    !code.is_empty()
-        && code.len() <= 64
-        && code
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    let trimmed = code.trim();
+    let all_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    if trimmed.contains('-') {
+        let parts: Vec<&str> = trimmed.split('-').collect();
+        return parts.len() == 3 && parts.iter().all(|p| p.len() == 4 && all_digits(p));
+    }
+    trimmed.len() == 12 && all_digits(trimmed)
 }
 
 /// Curated showcase islands shown in Discovery before players save their own.
@@ -904,4 +906,20 @@ pub async fn mnemonic_related(
         "related": entries,
         "hasMore": false,
     }))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn island_codes_are_twelve_digits_with_optional_groups() {
+        assert!(valid_island_code("0001-0001-0001"));
+        assert!(valid_island_code("123456789012"));
+        assert!(!valid_island_code("abc"));
+        assert!(!valid_island_code("1234-5678-90ab"));
+        assert!(!valid_island_code("1234-5678"));
+        assert!(!valid_island_code("1234567890123"));
+        assert!(!valid_island_code(""));
+    }
 }

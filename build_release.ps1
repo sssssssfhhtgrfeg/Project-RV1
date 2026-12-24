@@ -1,6 +1,8 @@
 # Project R - cross-platform release bundle builder (Windows PowerShell).
 #
-# Produces the same seven connection bundles as build_release.sh into dist\:
+# Produces the v1.0 Windows release archive plus the seven connection bundles
+# into dist\:
+#   ProjectR-v1.0-win64.zip
 #   ProjectR-Windows-PC-Handheld.zip
 #   ProjectR-Linux-SteamDeck.tar.gz
 #   ProjectR-Mac-AppleSilicon.zip
@@ -71,6 +73,23 @@ function Find-Dll([string]$Name) {
         if (Test-Path -LiteralPath $c -PathType Leaf) { return (Resolve-Path -LiteralPath $c).Path }
     }
     return $null
+}
+
+function Assert-StaticCrt([string]$Path) {
+    $dumpbin = Get-Command dumpbin.exe -ErrorAction SilentlyContinue
+    if (-not $dumpbin) {
+        Write-Log "WARNING: dumpbin.exe not found; cannot verify /MT runtime imports for $Path."
+        return
+    }
+    $dumpbinPath = $dumpbin.Source
+    $deps = (& $dumpbinPath /dependents $Path 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: dumpbin failed for $Path." }
+    foreach ($bad in @("VCRUNTIME140D.dll", "MSVCP140D.dll", "ucrtbased.dll", "VCRUNTIME140.dll", "MSVCP140.dll")) {
+        if ($deps -match ([regex]::Escape($bad))) {
+            throw "[build_release] ERROR: $Path depends on $bad; rebuild with /MT (static CRT)."
+        }
+    }
+    Write-Log "Static CRT check passed: $Path"
 }
 
 function Write-Utf8NoBom([string]$Path, [string]$Text) {
@@ -173,6 +192,7 @@ if ($ShieldCmd.Count -gt 0) {
 if (Test-Path -LiteralPath $Staging) { Remove-Item -LiteralPath $Staging -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Staging "ca") | Out-Null
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
+Get-ChildItem -LiteralPath $Dist -Filter "ProjectR-Release-*.zip" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 
 $CaDir = Join-Path $Staging "ca"
 $RootCa = Join-Path $CaDir "ProjectR_RootCA.crt"
@@ -244,8 +264,25 @@ function Write-Hosts([string]$Path) {
 
 function Copy-Common([string]$Dir, [string]$Target) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-    Copy-Item -Force -LiteralPath (Join-Path $Root "ProjectR.toml") -Destination (Join-Path $Dir "ProjectR.toml")
+    # Never package the live local ProjectR.toml (it may contain local secrets).
+    # Ship the sanitized template as the bundle's ProjectR.toml.
+    $exampleToml = Join-Path $Root "ProjectR.example.toml"
+    $tomlSource = if (Test-Path -LiteralPath $exampleToml -PathType Leaf) { $exampleToml } else { Join-Path $Root "ProjectR.toml" }
+    Copy-Item -Force -LiteralPath $tomlSource -Destination (Join-Path $Dir "ProjectR.toml")
+    Copy-Item -Force -LiteralPath $tomlSource -Destination (Join-Path $Dir "ProjectR.example.toml")
+    $howToPlay = Join-Path $Root "HOW_TO_PLAY.txt"
+    if (Test-Path -LiteralPath $howToPlay -PathType Leaf) {
+        Copy-Item -Force -LiteralPath $howToPlay -Destination (Join-Path $Dir "HOW_TO_PLAY.txt")
+    }
+    $troubleshooting = Join-Path $Root "TROUBLESHOOTING.md"
+    if (Test-Path -LiteralPath $troubleshooting -PathType Leaf) {
+        Copy-Item -Force -LiteralPath $troubleshooting -Destination (Join-Path $Dir "TROUBLESHOOTING.md")
+    }
     Copy-Item -Force -LiteralPath (Join-Path $Root "projectr_anticheat.toml") -Destination (Join-Path $Dir "projectr_anticheat.toml")
+    $startHostScript = Join-Path $Root "scripts/start_host.ps1"
+    if (Test-Path -LiteralPath $startHostScript -PathType Leaf) {
+        Copy-Item -Force -LiteralPath $startHostScript -Destination (Join-Path $Dir "start_host.ps1")
+    }
     Copy-Item -Force -LiteralPath $RootCa -Destination (Join-Path $Dir "ProjectR_RootCA.crt")
     Write-Plan $Target (Join-Path $Dir "connection-plan.json")
     $packsSrc = Join-Path $Root "version-packs"
@@ -386,6 +423,71 @@ Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/windows/WINDOWS-NOTES.
 Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/cloud/CLOUD-GAMING-PCS.md") -Destination (Join-Path $Win "CLOUD-GAMING-PCS.md")
 Write-BundleReadme $Win "Windows PC & Handheld (x86_64)" "windows_pc_handheld" ($winBins -join "`r`n") "- Easiest setup: extract this zip, then double-click Install-ProjectR.bat (installs to %LOCALAPPDATA%\Programs\Project R and creates Desktop + Start Menu shortcuts) or Launch-ProjectR.bat (runs in place).`r`n- Launch-ProjectR.bat checks for ProjectR-Backend.exe, starts it in the background, waits, then starts ProjectR-Launcher.exe with PROJECTR_PERF_PROFILE=auto.`r`n- Install-ProjectR-Cert.bat (optional) trusts ProjectR_RootCA.crt for the LAN HTTPS bridge. Local loopback play does not need it.`r`n- Install-ProjectR-Prereqs.ps1 checks or installs the Microsoft VC++ runtime, .NET Desktop Runtime 10, and DirectX; project-r-backporter.exe already includes the .NET runtime.`r`n- Covers desktops, gaming laptops, ROG Ally, Legion Go, and MSI Claw (x86_64).`r`n- If an .exe or .dll is listed as NOT INCLUDED above, build it on Windows with build_release.ps1 (Rust + MSBuild) or copy it into release_bin\ and run the script again.`r`n- See WINDOWS-NOTES.md."
 New-ZipBundle "ProjectR-Windows-PC-Handheld" "ProjectR-Windows-PC-Handheld.zip"
+
+# ---------------------------------------------------------------------------
+# 3a. Project R v1.0 clean Windows release package (ProjectR-v1.0-win64.zip)
+# ---------------------------------------------------------------------------
+$V1Stage = Join-Path $Dist "ProjectR-v1.0-win64"
+$V1Zip = Join-Path $Dist "ProjectR-v1.0-win64.zip"
+if (Test-Path -LiteralPath $V1Stage) { Remove-Item -LiteralPath $V1Stage -Recurse -Force }
+if (Test-Path -LiteralPath $V1Zip) { Remove-Item -LiteralPath $V1Zip -Force }
+New-Item -ItemType Directory -Force -Path $V1Stage | Out-Null
+$v1Required = @(
+    @{ Src = (Find-Exe "ProjectR-Launcher"); Dest = "project-r-launcher.exe" },
+    @{ Src = (Find-Exe "ProjectR-Backend"); Dest = "project-r-backend.exe" },
+    @{ Src = (Find-Dll "ProjectR_GS.dll"); Dest = "ProjectR_GS.dll" },
+    @{ Src = (Find-Dll "ProjectR_Hook.dll"); Dest = "ProjectR_Hook.dll" }
+)
+foreach ($item in $v1Required) {
+    if (-not $item.Src) { throw "[build_release] ERROR: required v1.0 artifact missing: $($item.Dest)" }
+    Copy-Item -Force -LiteralPath $item.Src -Destination (Join-Path $V1Stage $item.Dest)
+    Assert-StaticCrt (Join-Path $V1Stage $item.Dest)
+}
+$botExe = Find-Exe "ProjectR-Bot"
+if ($botExe) {
+    Copy-Item -Force -LiteralPath $botExe -Destination (Join-Path $V1Stage "ProjectR-Bot.exe")
+    Assert-StaticCrt (Join-Path $V1Stage "ProjectR-Bot.exe")
+}
+foreach ($doc in @("README.md", "TROUBLESHOOTING.md", "LAUNCH_ANNOUNCEMENT.md", "HOW_TO_PLAY.txt", "ProjectR.example.toml")) {
+    $docPath = Join-Path $Root $doc
+    if (-not (Test-Path -LiteralPath $docPath -PathType Leaf)) { throw "[build_release] ERROR: required v1.0 document missing: $doc" }
+    Copy-Item -Force -LiteralPath $docPath -Destination (Join-Path $V1Stage $doc)
+}
+$erasSrc = Join-Path $Root "config/eras.toml"
+if (-not (Test-Path -LiteralPath $erasSrc -PathType Leaf)) { throw "[build_release] ERROR: required file missing: config/eras.toml" }
+Copy-Item -Force -LiteralPath $erasSrc -Destination (Join-Path $V1Stage "eras.toml")
+New-Item -ItemType Directory -Force -Path (Join-Path $V1Stage "config") | Out-Null
+Copy-Item -Force -LiteralPath $erasSrc -Destination (Join-Path $V1Stage "config/eras.toml")
+$startHostSrc = Join-Path $Root "scripts/start_host.ps1"
+if (-not (Test-Path -LiteralPath $startHostSrc -PathType Leaf)) { throw "[build_release] ERROR: required v1.0 host script missing: scripts/start_host.ps1" }
+New-Item -ItemType Directory -Force -Path (Join-Path $V1Stage "scripts") | Out-Null
+Copy-Item -Force -LiteralPath $startHostSrc -Destination (Join-Path $V1Stage "start_host.ps1")
+Copy-Item -Force -LiteralPath $startHostSrc -Destination (Join-Path $V1Stage "scripts/start_host.ps1")
+
+# Refuse to ship runtime state, logs, symbols, or live secrets.
+$forbidden = @(Get-ChildItem -LiteralPath $V1Stage -Recurse -File | Where-Object {
+    $_.Name -match '(?i)(\.db|\.db-wal|\.db-shm|\.log|\.pdb|\.env|\.dmp)$' -or $_.Name -eq '.env'
+})
+if ($forbidden.Count -gt 0) {
+    throw "[build_release] ERROR: forbidden files in v1.0 staging: $((($forbidden | ForEach-Object { $_.Name }) -join ', '))"
+}
+Compress-Archive -Path (Join-Path $V1Stage "*") -DestinationPath $V1Zip -CompressionLevel Optimal -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$v1Check = [System.IO.Compression.ZipFile]::OpenRead($V1Zip)
+try {
+    $entryNames = @($v1Check.Entries | ForEach-Object { $_.FullName })
+    foreach ($need in @("project-r-launcher.exe", "project-r-backend.exe", "ProjectR_GS.dll", "ProjectR_Hook.dll", "ProjectR.example.toml", "eras.toml", "start_host.ps1", "scripts/start_host.ps1", "HOW_TO_PLAY.txt", "README.md", "TROUBLESHOOTING.md", "LAUNCH_ANNOUNCEMENT.md")) {
+        if ($entryNames -notcontains $need) { throw "[build_release] ERROR: ProjectR-v1.0-win64.zip is missing $need" }
+    }
+    foreach ($entry in $entryNames) {
+        if ($entry -match '(?i)(\.db|\.db-wal|\.db-shm|\.log|\.pdb|\.env|\.dmp)$' -or $entry -match '(^|/)\.env$') {
+            throw "[build_release] ERROR: forbidden file in ProjectR-v1.0-win64.zip: $entry"
+        }
+    }
+} finally {
+    $v1Check.Dispose()
+}
+Write-Log "Built dist\ProjectR-v1.0-win64.zip (clean v1.0 Windows release, no live config/db/logs/symbols, /MT checked when dumpbin is available)"
 
 # 3b. Optional Inno Setup installer (ProjectR-Setup-Windows-x64.exe).
 function Find-Iscc {
@@ -785,6 +887,7 @@ New-ZipBundle "ProjectR-Android-APK" "ProjectR-Android-APK.zip"
 # ---------------------------------------------------------------------------
 
 $archives = @(
+    "ProjectR-v1.0-win64.zip",
     "ProjectR-Windows-PC-Handheld.zip",
     "ProjectR-Linux-SteamDeck.tar.gz",
     "ProjectR-Mac-AppleSilicon.zip",
@@ -799,6 +902,8 @@ foreach ($name in $archives) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "[build_release] ERROR: expected archive missing: $path" }
     $bytes = (Get-Item -LiteralPath $path).Length
     Write-Host ("  {0,-46} {1,10} bytes" -f $name, $bytes)
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Host ("    SHA256 {0}" -f $hash)
 }
 
 # Remove staging: it holds the Root CA private key and copies of binaries.

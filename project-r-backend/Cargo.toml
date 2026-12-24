@@ -27,6 +27,8 @@ tracing-subscriber.workspace = true
 tower-http.workspace = true
 sha2 = "0.10"
 hmac = "0.12"
+hex = "0.4"
+regex = "1"
 base64 = "0.22"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

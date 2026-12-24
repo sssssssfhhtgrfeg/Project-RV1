@@ -53,9 +53,17 @@
           <a class="nav-cta" href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         </nav>
       </div>
+      <div class="top-notice" role="note">
+        <div class="wrap">
+          <strong>Found a bug or need more?</strong>
+          <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/issues" target="_blank" rel="noopener noreferrer">Comment on GitHub</a>
+          or
+          <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">join the Discord</a>.
+        </div>
+      </div>
       <div class="holiday-strip">
         <div class="wrap holiday-strip-row" data-holiday-strip>
-          <span><strong>🎄 Holiday Update:</strong> 12.41 Multiplayer arrives <strong>Late January 2027</strong>.</span>
+          <span><strong>🎄 Holiday Update:</strong> Online/LAN multiplayer alpha is available to test now. 12.41 target: <strong>Late January 2027</strong>.</span>
           <a href="#holiday">Read the teaser →</a>
           <span class="holiday-credit">Built with <a href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">FortForge</a></span>
         </div>
@@ -100,6 +108,7 @@
           </div>
           <div class="summary-box" aria-label="Project facts">
             <div class="summary-row"><span>Build range</span><strong>OT1 – v44.10</strong></div>
+            <div class="summary-row"><span>Chapter 1 last version</span><strong>v10.40</strong></div>
             <div class="summary-row"><span>Backend</span><strong>Rust · Axum · loopback</strong></div>
             <div class="summary-row"><span>Game server</span><strong>C++ · runtime reflection</strong></div>
             <div class="summary-row"><span>Launcher</span><strong>Start Here · Play · Console</strong></div>
@@ -107,10 +116,18 @@
             <div class="summary-row"><span>Portal</span><strong>React · 7 tabs · local API</strong></div>
             <div class="summary-row"><span>Auto-update index</span><strong>JSON manifest + SQLite</strong></div>
             <div class="summary-row"><span>Item shop</span><strong>Daily 8 PM · PNG tiles · custom</strong></div>
-            <div class="summary-row"><span>Discord bot</span><strong>24 slash commands</strong></div>
+            <div class="summary-row"><span>Discord bot</span><strong>28 slash commands</strong></div>
             <div class="summary-row"><span>Platforms</span><strong>PC · handheld · Linux · macOS · VM · consoles · mobile</strong></div>
             <div class="summary-row"><span>Anti-cheat</span><strong>Cheat signals only · never platform or hardware</strong></div>
           </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="readiness">
+        <div class="wrap">
+          <div class="callout">
+            <p><strong>Readiness:</strong> Project R is <strong>not 100% ready</strong> for a friend to test both editions as a live co-op game. Solo offline sessions and the local APIs are ready to try, and <strong>alpha/beta online/LAN multiplayer is available to test now</strong> through the separate Multiplayer edition; treat it as an early test build. Live Fortnite launch, DLL injection, cosmetics rendering, friends-list icons, two-client friend play, and real installs on each platform are still unverified. Check the <a href="#limits">limits</a> and the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/docs/LIVE-ERA-TEST-CHECKLIST.md" target="_blank" rel="noopener noreferrer">live test checklist</a>.</p>
           </div>
         </div>
       </section>
@@ -140,8 +157,10 @@
                 No live multiplayer session has been verified yet, so treat this as a roadmap date, not a promise.
               </p>
               <ul class="holiday-list">
+                <li>🧪 <strong>Alpha/beta test now</strong> — the separate Multiplayer edition is available to try on LAN/Virtual LAN today; v12.41 remains the roadmap target.</li>
                 <li>🎁 <strong>v12.41 multiplayer</strong> — two or more local or LAN clients with separate accounts and vaults.</li>
-                <li>🔐 <strong>Account system</strong> — launcher registration/login, per-login OAuth mapping, admin tools, and profiles.</li>
+                <li>🔐 <strong>Account system</strong> — launcher registration/login with a custom display name without brackets or <code>[EPIC]</code> tags. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, so separate logins keep separate vaults. No login still uses the default offline account.</li>
+                <li>🗜️ <strong>Safe archive pipeline</strong> — bounded <code>.pak</code> / <code>.utoc</code> / <code>.ucas</code> readers, Zen/FName headers, pure-Rust Oodle decode, and v10/v11+ stripped <code>PathHashIndex</code> lookup seeded from cosmetic prefixes, catalogs, manifests, and sibling <code>.utoc/.ucas</code> containers. Unmatched hashes are counted in <code>unmapped_hashed_entries</code>. Synthetic archive tests pass; real encrypted Fortnite archives are not verified.</li>
                 <li>🧥 <strong>Era-aware cosmetics</strong> — legacy builds never receive modern slots. Native categories plus verified backports only.</li>
                 <li>⚙️ <strong>Auto-tuning hardware layer</strong> — detects CPU/NUMA, GPU/VRAM, RAM, and storage, then picks safe budgets (8 GB laptops to multi-GPU workstations).</li>
                 <li>🖼️ <strong>Real shop art</strong> — all 24 shop tiles now use fetched Fortnite cosmetic artwork, not generated placeholders.</li>
@@ -420,7 +439,7 @@ chmod +x *.sh ProjectR-* 2&gt;/dev/null || true
             </details>
 
             <details class="guide" id="platform-ios">
-              <summary><span>iOS (iPhone / iPad)<small>Chapter 1 Season 3 common · LAN bridge</small></span></summary>
+              <summary><span>iOS (iPhone / iPad)<small>Chapter 1 · last version v10.40 · LAN bridge</small></span></summary>
               <div class="guide-body">
                 <h4>Set up and play</h4>
                 <ol>
@@ -435,6 +454,7 @@ chmod +x *.sh ProjectR-* 2&gt;/dev/null || true
                 </ol>
                 <h4>Good to know</h4>
                 <ul>
+                  <li>The last released Chapter 1 season is <code>v10.40</code>. This guide uses <code>v3.5</code> as the example build.</li>
                   <li>No Apple-signed app or <code>.ipa</code> is included. Newer builds use stronger certificate pinning.</li>
                   <li>iOS clients use server-side heartbeat checks and signed tokens. No module scan is needed.</li>
                 </ul>
@@ -538,7 +558,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
               <ul>
                 <li>No build step needed to run the portal in dev</li>
                 <li>Cosmetics and auto-update API endpoints</li>
-                <li>24 slash commands with copy buttons</li>
+                <li>28 slash commands with copy buttons</li>
                 <li>Install scripts and config downloads</li>
               </ul>
             </article>
@@ -618,11 +638,11 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
           <ol class="steps">
             <li><strong>Pick your build folder and season.</strong> Open the launcher and set the folder for your legally obtained Fortnite build.</li>
             <li><strong>Prepare the client.</strong> Click Prepare &amp; Clone Client for your target device.</li>
-            <li><strong>Scan new build files.</strong> Click Scan in the launcher or portal. The scan writes the manifest and SQLite index. It also runs before every launch.</li>
-            <li><strong>Start the offline session.</strong> Click Play Offline Session. The launcher starts the backend, Discord bot, hook, game server, and client.</li>
+            <li><strong>Scan new build files.</strong> Click Scan in the launcher or portal. The scan writes the manifest and SQLite index under <code>data/</code> and <code>ProjectR_Data/</code>; archive files are not modified. It also runs before every launch.</li>
+            <li><strong>Start the offline session.</strong> Click Play Offline Session. The launcher starts the backend if needed, runs the scan, then starts the client; on Windows it injects the hook and game server DLLs.</li>
             <li><strong>Open the local portal.</strong> Go to <code>http://127.0.0.1:3000</code> to edit your locker, rotate the shop, check updates, and send console commands.</li>
             <li><strong>Try a console command.</strong> Open Console, pick a quick command such as <code>god</code> or <code>spawnbot 10</code>, and click Queue command.</li>
-            <li><strong>Explore more.</strong> Use the Locker, ShopAI, Backport, Shield, Account, and Discord bot tabs. The bot has 24 slash commands, including <code>/play</code>.</li>
+            <li><strong>Explore more.</strong> Use the Locker, ShopAI, Backport, Shield, Account, and Discord bot tabs. The bot has 28 slash commands, including <code>/play</code>.</li>
           </ol>
           <div class="grid-3">
             <article class="card">
@@ -842,8 +862,8 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
         <div class="wrap">
           <div class="section-head">
             <p class="kicker">Play with friends</p>
-            <h2>Local play works now. Friend sessions are experimental.</h2>
-            <p class="section-lead">You can start an offline session alone right away. Real two-client Fortnite play with friends is <strong>not verified yet</strong>. Read the limits before you invite anyone.</p>
+            <h2>Solo offline is ready to try. Friend sessions are not verified.</h2>
+            <p class="section-lead">You can start an offline session alone right away and use the local APIs. Real two-client Fortnite play, equipped cosmetics on screen, and friends-list icons are <strong>not verified yet</strong>. Read the limits before you invite anyone.</p>
           </div>
           <div class="grid-2">
             <article class="card">
@@ -859,16 +879,18 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
             <article class="card">
               <h3>Current limits (important)</h3>
               <ul>
-                <li>Offline OAuth always signs in as <code>ProjectR_OfflineUser</code>. Two clients on one backend share one account.</li>
+                <li><strong>Accounts:</strong> register and log in on each launcher's Account tab. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, so separate logins get separate vaults. With no login, both clients share the default offline account.</li>
+                <li><strong>Names:</strong> every player chooses a custom name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code> after cleaning. Brackets such as <code>[EPIC]</code> are rejected for all accounts, including dev and bot-owner accounts. Legacy tags are removed. Use the launcher Account tab, <code>POST /api/projectr/accounts/display-name</code>, or Discord <code>/devname</code> in both offline and online editions.</li>
+                <li><strong>Friends and icons:</strong> the friends API returns display name, online flag, and presence only. It has no equipped-cosmetic icon or custom banner-icon field, so cosmetic icons in the friends view are not implemented.</li>
+                <li><strong>Cosmetics:</strong> equipping writes favorite loadout fields to the Athena profile and queues an XMPP refresh. Real lobby, in-game, and friends-list rendering were not verified.</li>
                 <li>Separate backends do not share parties, friends, or matchmaking tickets.</li>
-                <li>The C++ LAN relay is not a substitute for Fortnite replication.</li>
-                <li>No live test has joined two Fortnite clients through the backend, EOS party, or matchmaking yet.</li>
-                <li>Real friend sessions still need per-client account mapping, shared session routing, and a live two-client test for each Fortnite era.</li>
+                <li>The C++ LAN relay is not a substitute for Fortnite replication. No live test has joined two Fortnite clients through the backend, EOS party, or matchmaking yet.</li>
+                <li>Real friend sessions still need a live two-client test for each Fortnite era; account mapping and party APIs are implemented but not live-verified.</li>
               </ul>
             </article>
           </div>
           <div class="callout">
-            <p><strong>Honest status:</strong> solo offline sessions and the local APIs are ready to try. Friend multiplayer is for local testing only right now. Do not expect a ready-made co-op experience.</p>
+            <p><strong>Honest status:</strong> Project R is not 100% ready for a friend to test both editions as a live co-op game. Solo offline sessions and the local APIs are ready to try. Friend multiplayer is for local testing only right now. Do not expect a ready-made co-op experience.</p>
           </div>
         </div>
       </section>
@@ -877,7 +899,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
         <div class="wrap">
           <div class="section-head">
             <p class="kicker">Discord bot</p>
-            <h2>24 slash commands</h2>
+            <h2>28 slash commands</h2>
             <p class="section-lead">Filter by group, then copy any example into your Discord client or terminal.</p>
           </div>
           <div class="command-tools">
@@ -963,6 +985,9 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
             <li><strong>Prepare and scan.</strong> Click Prepare and Clone Client. The launcher scans new build files and writes the auto-update manifest before the game starts.</li>
             <li><strong>Play offline and use the console.</strong> Click Play Offline Session. Open Console in the launcher or portal to queue a command. Stop the session when you finish.</li>
           </ol>
+          <div class="callout">
+            <p><strong>What launch reads and writes:</strong> Prepare &amp; Clone copies <code>ProjectRClient-Win64-Shipping.exe</code> into your build's <code>FortniteGame/Binaries/Win64</code> folder and writes <code>GameUserSettings.ini</code> under <code>%LOCALAPPDATA%\FortniteGame\Saved_ProjectR_&lt;version&gt;\Config\WindowsClient\</code>. Saves use the isolated <code>-saveddirsuffix=ProjectR</code> profile under <code>%LOCALAPPDATA%\FortniteGame</code>. Backend accounts and profiles stay in <code>ProjectR_Data/</code> (<code>project_r.sqlite</code>, SQLite WAL), and scans write <code>data/auto_update_manifest.json</code>, <code>data/auto_update_index.sqlite</code>, and mirrors in <code>ProjectR_Data/</code>. Your <code>.pak</code>, <code>.utoc</code>, and <code>.ucas</code> files are not modified.</p>
+          </div>
           <div class="actions">
             <a class="btn btn-primary" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Windows-PC-Handheld.zip" target="_blank" rel="noopener noreferrer">Download Windows bundle</a>
             <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">All releases</a>
@@ -983,15 +1008,16 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
             <article class="card">
               <h3>Real game checks</h3>
               <p>
-                The Rust crates, portal build, and C++ game-server targets are checked by local builds and tests.
-                Real Fortnite client behavior, DLL injection, reflection calls, signature patches, and live anti-cheat enforcement were not tested in a live game client.
+                <strong>Not 100% ready for a friend co-op test.</strong> The Rust crates, portal build, and C++ game-server targets are checked by local builds and tests, and CI builds the Windows bundle and E2E check. macOS CI runs cross-platform tests on Apple Silicon and Intel with per-target Rust caching, a 25-minute timeout, and non-blocking jobs.
+                Real Fortnite client launch, DLL injection, reflection calls, signature patches, live anti-cheat enforcement, equipped cosmetics in the lobby or in game, friends-list icons, and two-client play were not tested in a live game client.
                 Test them with the build you supply.
               </p>
             </article>
             <article class="card">
-              <h3>Pak scanning</h3>
+              <h3>Pak and archive scanning</h3>
               <p>
-                The auto-update scanner reads file names, bounded embedded asset strings, and encrypted <code>.pak</code> directory indexes with AES-256 keys from <code>aes_keys.json</code> or <code>*.aes</code>. Encrypted <code>.utoc</code> names need the optional trusted <code>retoc</code> sidecar (absolute <code>PROJECTR_RETOC</code> path or next to the backend). Because <code>retoc</code> only takes keys on its command line, encrypted <code>.utoc</code> key attempts stay off until you set <code>PROJECTR_RETOC_ALLOW_ARGV_KEY=1</code>; scans then run no-key only, with a 90 second default budget. Oodle-compressed chunk contents are not decoded.
+                The auto-update scanner reads file names, bounded embedded asset strings, and archive indexes. A safe built-in pipeline reads <code>.pak</code> (wire v1–v12) and <code>.utoc/.ucas</code> (TOC v1–v10) containers, parses Zen/FName headers, and decodes Oodle, Zlib, Gzip, and LZ4 blocks with a pure-Rust Oodle decoder (optional native Oodle acceleration when a valid desktop library sits next to the binary). Stripped UE4.25+ and UE5 <code>.pak</code> indexes (v10/v11+) are resolved through their 64-bit <code>PathHashIndex</code> using FNV-1a-64 path hashing (v10 legacy swap, v11+ fixed) over UTF-16LE mount-relative paths and UE CityHash64 <code>HashString</code> helpers. Candidate paths come from known cosmetic/content prefixes, <code>config/eras.toml</code>, catalog/manifest IDs, and sibling <code>.utoc/.ucas</code> containers; hashes that stay unresolved are reported as <code>unmapped_hashed_entries</code>. It uses bounded allocations and reads entry/chunk prefixes under strict caps; corrupt entries or blocks are skipped and logged. Synthetic legacy, stripped path-hash, full-directory, and paired IoStore tests pass; the real archive test hook scans files when <code>PROJECT_R_REAL_PAKS_DIR</code> is set and skips cleanly when it is unset.
+                Encrypted <code>.pak</code> indexes use AES-256 keys from <code>aes_keys.json</code> or <code>*.aes</code>. Encrypted <code>.utoc</code> names still need the optional trusted <code>retoc</code> sidecar (absolute <code>PROJECTR_RETOC</code> path or next to the backend). Because <code>retoc</code> only takes keys on its command line, encrypted <code>.utoc</code> key attempts stay off until you set <code>PROJECTR_RETOC_ALLOW_ARGV_KEY=1</code>; scans then run no-key only, with a 90 second default budget. Fixtures and synthetic archives pass tests; real encrypted Fortnite archives were not verified here.
               </p>
             </article>
             <article class="card">
@@ -1055,10 +1081,12 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
           <a href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">FortForge</a>
           ·
           <a href="https://discord.gg/EU5dTS8aTf" target="_blank" rel="noopener noreferrer">Discord</a>
+          ·
+          <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/issues" target="_blank" rel="noopener noreferrer">Report a bug / comment</a>
         </span>
       </div>
     </footer>
 
-    <script type="module" src="/app.js?v=20261224"></script>
+    <script type="module" src="/app.js?v=20261224c"></script>
   </body>
 </html>

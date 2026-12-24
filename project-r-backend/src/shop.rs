@@ -9,7 +9,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Utc};
-use project_r_shared::{AccountVault, ProjectRConfig, QuestCategory, QuestProgress};
+use project_r_shared::{
+    AccountVault, ProjectRConfig, QuestCategory, QuestProgress, ShopAiCatalog, ShopAiEntry,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -25,6 +27,35 @@ const STOREFRONT_CUSTOM_NAME_KEY: &str = "storefront_custom_name";
 /// Default local hour for automatic shop rotation: 20 = 8 PM.
 #[allow(dead_code)]
 pub const DEFAULT_ROTATION_HOUR: u32 = 20;
+
+/// Seven-day exclusivity for FNCS Champion / Monthly Cup bundles before they
+/// rotate into the Item Shop for V-Bucks.
+#[allow(dead_code)]
+pub const COMPETITIVE_SHOP_EXCLUSIVITY_SECONDS: i64 =
+    crate::fncs::FNCS_EXCLUSIVITY_SECONDS;
+
+/// Delayed competitive bundle offers unlocked for `now`/`build` after their
+/// 7-day exclusivity window. Axe/Blade of Champions templates are stripped and
+/// never enter the shop.
+pub fn delayed_competitive_offers(now: DateTime<Utc>, build: &str) -> Vec<ShopAiEntry> {
+    crate::fncs::delayed_shop_entries(now, build)
+}
+
+/// Inject eligible delayed FNCS Champion and Monthly Cup bundles into a shop
+/// catalog with dynamic bundle discounting.
+pub fn apply_delayed_competitive_drops(
+    catalog: &mut ShopAiCatalog,
+    now: DateTime<Utc>,
+    build: &str,
+) {
+    crate::fncs::inject_shop_entries(catalog, delayed_competitive_offers(now, build));
+}
+
+/// True only for permanently champion-exclusive items (Axe/Blade of Champions).
+#[allow(dead_code)]
+pub fn is_permanently_champion_exclusive(template_id: &str) -> bool {
+    crate::cosmetics_sync::is_permanent_exclusive_template(template_id)
+}
 
 /// (slug, title, target, xp reward, vbucks reward)
 const DAILY_QUESTS: &[(&str, &str, u32, u32, i64)] = &[
@@ -392,6 +423,12 @@ pub fn rotate_shop(
     catalog.rotation_id = format!("shopai_{}_r{}", slot.slot_key, count);
     catalog.generated_at = now;
     catalog.expires_at = slot.next_rotation_utc;
+    let build = state.config.project.build_version.clone();
+    apply_delayed_competitive_drops(&mut catalog, now, &build);
+    crate::fncs::inject_shop_entries(
+        &mut catalog,
+        crate::fncs::db_delayed_shop_entries(state.store.db(), now, &build),
+    );
     state.store.save_shop_catalog(&catalog)?;
 
     let mut seeded = 0usize;

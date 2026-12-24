@@ -66,10 +66,18 @@ enum class PlaylistFamily {
 
 struct MatchRewardPayload {
     std::string mode;
+    std::string account_id = "ProjectR_OfflineUser";
     uint32_t eliminations = 0;
     bool victory_royale = false;
     uint32_t creative_minutes = 0;
     bool stw_mission_completed = false;
+    uint64_t xp_earned = 0;
+    uint64_t hero_xp = 0;
+    uint64_t venture_xp = 0;
+    std::vector<std::string> schematics;
+    std::string stw_mission_id;
+    std::string reward_source;
+    bool msk_mythic_cache = false;
 };
 
 // Complete rule set for one playlist. Built from the family classifier plus
@@ -87,6 +95,8 @@ struct PlaylistRules {
     int MaxTeams = 100;
     int BotFillCap = 99;
     bool AllowBots = true;
+    double LobbyCountdownSeconds = 35.0;
+    bool AutoBotBackfill = true;
 
     // Building
     bool AllowBuilding = true;
@@ -95,6 +105,9 @@ struct PlaylistRules {
     bool SimpleBuilding = true;
     bool BuildsResetOnRound = false;
     int MaterialsStart = 500;
+    int WoodMaterialCap = 500;
+    int StoneMaterialCap = 500;
+    int MetalMaterialCap = 500;
 
     // Health, shields, DBNO
     bool OvershieldEnabled = false;
@@ -119,16 +132,23 @@ struct PlaylistRules {
     int StormPhases = 9;
     bool BattleBus = true;
     double ElimSiphonPercent = 0.0;
+    bool StormSurgeEnabled = false;
+    double StormSurgeThreshold = 150.0;
 
     // Loot
     bool ClassicLoot = false;
     std::string LootPool = "br_standard";
     std::vector<std::string> StartingWeapons;
     int StartingGoldBars = 0;
+    int MinWeaponTier = 1;
     int MaxWeaponTier = 6;
+    std::vector<std::string> AllowedWeaponCategories;
     bool AutoSwapOnElim = false;
     std::vector<std::string> DowngradeChain;
     int ShieldDrops = 0;
+    double HarvestMultiplier = 1.0;
+    double LootSpawnMultiplier = 1.0;
+    double WeaponDamageMultiplier = 1.0;
 
     // Traversal
     bool Wingsuit = false;
@@ -137,6 +157,9 @@ struct PlaylistRules {
     double VoiceRadiusUnits = 0.0;
     bool TruceBetrayal = false;
     bool InstantLoadoutRespawn = false;
+    bool InventoryRetentionOnRespawn = false;
+    bool GliderRedeploy = false;
+    double GravityScale = 1.0;
     bool SmallZone = false;
 
     // Scoring and rounds
@@ -164,6 +187,8 @@ struct PlaylistRules {
     bool FirstPersonOnly = false;
     bool BuyPhaseEnabled = false;
     int StartingCredits = 800;
+    bool BotGrenades = false;
+    bool CustomMatchSettings = false;
 
     // Creative / Save the World / Metaverse
     bool Creative = false;
@@ -185,6 +210,13 @@ struct MatchRuntime {
     double TimeScale = 1.0;
     double GravityScale = 1.0;
     uint64_t Tick = 0;
+
+    // Lobby countdown and automatic AI backfill.
+    bool LobbyCountdownActive = false;
+    double LobbyCountdownRemaining = 0.0;
+    bool BotBackfillPending = false;
+    bool BotBackfillDone = false;
+    int HumanPlayersAtStart = 0;
 
     // Storm
     int StormPhase = 0;
@@ -244,6 +276,11 @@ public:
     void ApplyEventModifier(const std::string& modifier, const std::string& event_id);
     void StartMatch();
     void EndMatch();
+    // Re-applies Siphon, 500/500/500 mat caps and Storm Surge through runtime
+    // UObject/FProperty reflection (safe fallback when UE is not attached).
+    bool ApplyCompetitiveReflectionNow();
+    // Spawns the automatic AI backfill once the lobby countdown reaches zero.
+    void ApplyPendingBotBackfill();
 
     // Runs one simulation step. Also exposed for offline tests.
     void TickOnce(double delta_seconds);
@@ -259,5 +296,10 @@ PlaylistFamily ClassifyPlaylistFamily(const std::string& raw_id);
 const char* FamilyName(PlaylistFamily family);
 GamePlaylistMode ModeForFamily(PlaylistFamily family);
 PlaylistRules BuildRulesForPlaylist(const std::string& playlist_id);
+// Applies playlist loot overrides (Solid Gold legendary-only, sniper-only, etc.).
+bool LootPoolAllowsWeapon(const PlaylistRules& rules, const std::string& weapon_id);
+std::string LootPoolDefaultWeapon(const PlaylistRules& rules);
+std::vector<std::string> FilterLootDrops(const PlaylistRules& rules,
+                                         const std::vector<std::string>& drops);
 
 } // namespace ProjectR::Server

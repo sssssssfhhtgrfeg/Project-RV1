@@ -193,6 +193,7 @@ ScanCache& GetScanCache() {
 void AddCachedAsset(std::array<std::vector<AutoAsset>, kAutoAssetCategoryCount>& categories,
                     AutoAssetCategory category, UObject* obj, const std::string& cls,
                     const std::string& display, const std::string& path, size_t limit) {
+    (void)obj;
     auto& list = categories[static_cast<size_t>(category)];
     if (list.size() >= limit) return;
     AutoAsset asset;

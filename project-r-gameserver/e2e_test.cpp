@@ -662,7 +662,7 @@ E2EResult RunE2ETest(const E2EOptions& options) {
     std::string connect_error;
     for (int i = 0; i < clients; ++i) {
         const std::string account = i == 0 ? "e2e_host" : ("e2e_guest_" + std::to_string(i));
-        const std::string display = i == 0 ? "[EPIC] carmiela" : ("E2E " + account);
+        const std::string display = i == 0 ? "Carmiela Custom" : ("E2E " + account);
         auto* client = new TestClient(options.Offline, udp_port, account, PlatformForClient(i), display);
         std::string err;
         if (!client->Connect(&err)) {
@@ -699,13 +699,13 @@ E2EResult RunE2ETest(const E2EOptions& options) {
         if (const NetPlayer* guest = GameServerNet::Instance().FindPlayerByAccount("e2e_guest_1")) {
             guest_name = guest->DisplayName;
         }
-        const bool names_ok = host_name == "[EPIC] carmiela" && guest_name == "E2E e2e_guest_1";
+        const bool names_ok = host_name == "Carmiela Custom" && guest_name == "E2E e2e_guest_1";
         if (names_ok) {
             pass("display-names", "host='" + host_name + "' guest='" + guest_name +
                                        "' across 2 connected clients");
         } else {
             fail("display-names", "host='" + host_name + "' guest='" + guest_name +
-                                       "' (expected host='[EPIC] carmiela' guest='E2E e2e_guest_1')");
+                                       "' (expected host='Carmiela Custom' guest='E2E e2e_guest_1')");
         }
     } else {
         skip("display-names", "clients not connected");

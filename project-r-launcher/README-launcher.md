@@ -7,7 +7,7 @@ Desktop launcher for Project R. Built with Rust and `eframe`/`egui`.
 | Tab | Purpose |
 | --- | --- |
 | Play & Setup | Pick a season preset (OT1 – v44.10), build folder, target device, playlist, bot fill, launch a session, and check for launcher updates. |
-| Account | Register or log in a local account on the Rust backend. |
+| Account | Register or log in a local account on the Rust backend, and update your custom display name. |
 | Admin Locker | Progression mode, Golden Peely / 8-Ball levels, V-Bucks, refund tickets and cosmetic grants (uses the admin API on `127.0.0.1:3553`). |
 | ProjectR-ShopAI | Load today's Item Shop catalog and force a rotation (automatic shop changes daily at 8 PM local time). |
 | Backport Studio | Runs `project-r-backporter` against a retail `Paks` folder. |
@@ -26,13 +26,14 @@ It checks the direct children of each root (one level). A folder is a build when
 
 `Play Offline Session` starts the backend (`ProjectR-Backend`), the Discord bot (`ProjectR-Bot`), and the client executable. Client launch arguments include:
 
+- `-AUTH_LOGIN=<account ID>` when an account is logged in (otherwise the default offline login)
 - `-saveddirsuffix=ProjectR` (isolated save profile)
 - `-projectr-playlist=<playlist>`, `-projectr-bots=<n>`, `-projectr-tickrate=<hz>`, `-projectr-version=<version>`
 - `-AUTH_TYPE=epic`, `-epicportal`, `-skippatchcheck`, `-nossl`, `-NOSSLPINNING`
 
 On Windows the launcher injects `ProjectR_Hook.dll` and, when enabled, `ProjectR_GS.dll` into the client process. The status bar reports each DLL as injected, missing, or failed. On other operating systems the injection step is skipped and the status says so.
 
-If an account is logged in, `PROJECTR_ACCOUNT_ID` is set for the launched session.
+If an account is logged in, the launcher passes its account ID as `-AUTH_LOGIN=<account ID>` so the backend maps that client to the matching account and vault. `PROJECTR_ACCOUNT_ID` is also set for compatibility. Without a login, the default offline login is used. Each account stores its own custom display name; the same 3–32 ASCII character rule applies in offline and online multiplayer, and brackets such as `[EPIC]` are rejected for every account.
 
 ## Account API contract
 
@@ -53,6 +54,14 @@ Response (200): JSON with `accountId` and `displayName`.
 ```
 
 Response (200): JSON with `accountId`, `displayName`, `sessionToken` and `vbucks`.
+
+`POST /api/projectr/accounts/display-name`
+
+```json
+{ "accountId": "PlayerOne", "password": "secret", "displayName": "Player One" }
+```
+
+The launcher can also send `Authorization: Bearer <sessionToken>` with `{ "displayName": "Player One" }`. Display names use 3–32 ASCII letters, digits, spaces, `_`, `-`, and `.`; brackets and `[EPIC]` tags are rejected for all accounts. Legacy tags are removed. The updated name is sent to the game server roster and XMPP profile refresh.
 
 The password field is masked in the UI. The password is sent only to the configured backend URL and is never stored by the launcher.
 

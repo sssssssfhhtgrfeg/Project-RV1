@@ -15,11 +15,21 @@ use redb::{Database, ReadableTable, TableDefinition};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SCHEMA_SQL: &str = include_str!("../migrations/20261224_sqlite_wal.sql");
+const CREW_SCHEMA_SQL: &str = include_str!("../migrations/20261225_crew_subscriptions.sql");
+const REPLAYS_SCHEMA_SQL: &str = include_str!("../migrations/20261226_game_replays.sql");
+const COMPETITIVE_SCHEMA_SQL: &str =
+    include_str!("../migrations/20261227_competitive_systems.sql");
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (1, "sqlite_wal_base", SCHEMA_SQL),
+    (2, "crew_subscriptions", CREW_SCHEMA_SQL),
+    (3, "game_replays", REPLAYS_SCHEMA_SQL),
+    (4, "competitive_systems", COMPETITIVE_SCHEMA_SQL),
+];
 
 const LEGACY_VAULT_MARKER: &str = "migration:legacy_vault_redb_imported";
 const LEGACY_ACCOUNTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("accounts");
@@ -40,7 +50,8 @@ impl DbPool {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
         }
-        let conn = Connection::open(path)
+        let existed = fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+        let mut conn = Connection::open(path)
             .map_err(|e| format!("Failed to open SQLite {}: {e}", path.display()))?;
         conn.busy_timeout(Duration::from_millis(5000))
             .map_err(|e| format!("SQLite busy_timeout failed: {e}"))?;
@@ -51,8 +62,84 @@ impl DbPool {
              PRAGMA foreign_keys = ON;",
         )
         .map_err(|e| format!("SQLite WAL setup failed: {e}"))?;
-        conn.execute_batch(SCHEMA_SQL)
-            .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
+
+        // Versioned migrations: discover applied versions without changing an
+        // existing database first, so the backup is taken before any DDL.
+        let mut applied: Vec<i64> = Vec::new();
+        let has_migrations_table: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+                [],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| format!("SQLite migration table probe failed: {e}"))?
+            .unwrap_or(false);
+        if has_migrations_table {
+            let mut stmt = conn
+                .prepare("SELECT version FROM schema_migrations ORDER BY version")
+                .map_err(|e| format!("SQLite migration query failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, i64>(0))
+                .map_err(|e| format!("SQLite migration read failed: {e}"))?;
+            for row in rows {
+                applied.push(row.map_err(|e| format!("SQLite migration row failed: {e}"))?);
+            }
+        }
+        let pending: Vec<&(i64, &str, &str)> = MIGRATIONS
+            .iter()
+            .filter(|(version, _, _)| !applied.contains(version))
+            .collect();
+        if !pending.is_empty() && existed {
+            let has_user_tables: bool = conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1",
+                    [],
+                    |_| Ok(true),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite table probe failed: {e}"))?
+                .unwrap_or(false);
+            if has_user_tables {
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+                let backup = PathBuf::from(format!("{}.bak", path.display()));
+                fs::copy(path, &backup).map_err(|e| {
+                    format!(
+                        "SQLite pre-migration backup failed ({}): {e}",
+                        backup.display()
+                    )
+                })?;
+                tracing::info!(
+                    "[ProjectR-Backend] SQLite pre-migration backup written to {}",
+                    backup.display()
+                );
+            }
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (\
+                 version INTEGER PRIMARY KEY,\
+                 name TEXT NOT NULL,\
+                 applied_at TEXT NOT NULL\
+             );",
+        )
+        .map_err(|e| format!("SQLite migration table create failed: {e}"))?;
+        for (version, name, sql) in pending {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| format!("SQLite migration {version} begin failed: {e}"))?;
+            tx.execute_batch(sql)
+                .map_err(|e| format!("SQLite migration {version} ({name}) failed: {e}"))?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+                params![version, name, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite migration {version} record failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("SQLite migration {version} commit failed: {e}"))?;
+        }
+        let latest = MIGRATIONS.iter().map(|(v, _, _)| *v).max().unwrap_or(0);
+        conn.pragma_update(None, "user_version", latest)
+            .map_err(|e| format!("SQLite user_version update failed: {e}"))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -97,20 +184,19 @@ pub struct DiscordLinkRecord {
     pub updated_at: i64,
 }
 
-impl DiscordLinkRecord {
-    pub fn is_dev(&self) -> bool {
-        self.role == "dev" || self.role == "admin" || self.is_bot_owner
-    }
-}
-
 pub struct VaultStore {
     pool: DbPool,
     config: ProjectRConfig,
 }
 
 fn parse_vault(account_id: &str, raw: &str) -> Result<AccountVault, String> {
-    serde_json::from_str::<AccountVault>(raw)
-        .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))
+    let mut vault = serde_json::from_str::<AccountVault>(raw)
+        .map_err(|e| format!("Corrupt vault JSON for {account_id}: {e}"))?;
+    let clean = crate::discord_auth::sanitize_display_name(&vault.display_name, account_id);
+    if vault.display_name != clean {
+        vault.display_name = clean;
+    }
+    Ok(vault)
 }
 
 fn load_account_row(
@@ -165,6 +251,9 @@ impl VaultStore {
         rebuilt.claimed_special_packs = existing.claimed_special_packs;
         rebuilt.xp = existing.xp;
         rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
+        rebuilt.stw_hero_xp = existing.stw_hero_xp;
+        rebuilt.stw_venture_xp = existing.stw_venture_xp;
+        rebuilt.stw_schematics = existing.stw_schematics;
         rebuilt
     }
 
@@ -174,9 +263,10 @@ impl VaultStore {
         } else {
             self.config.project.progression_mode
         };
+        let clean_name = crate::discord_auth::sanitize_display_name(display_name, account_id);
         let mut vault = crate::catalog::build_default_vault(
             account_id,
-            display_name,
+            &clean_name,
             start_mode,
             self.config.economy.starting_vbucks,
             self.config.economy.starting_return_tickets,
@@ -208,7 +298,38 @@ impl VaultStore {
         let db_dir = Path::new(&config.storage.database_dir);
         fs::create_dir_all(db_dir)
             .map_err(|e| format!("Failed to create {}: {e}", db_dir.display()))?;
-        let db_path = db_dir.join("project_r.sqlite");
+        let db_path = db_dir.join("projectr.db");
+        // Seamless upgrade from the older SQLite filename. WAL/SHM siblings
+        // are renamed with the main file so committed rows are preserved.
+        let legacy_sqlite = db_dir.join("project_r.sqlite");
+        if !db_path.exists() && legacy_sqlite.is_file() {
+            for (from, to) in [
+                (legacy_sqlite.clone(), db_path.clone()),
+                (
+                    PathBuf::from(format!("{}-wal", legacy_sqlite.display())),
+                    PathBuf::from(format!("{}-wal", db_path.display())),
+                ),
+                (
+                    PathBuf::from(format!("{}-shm", legacy_sqlite.display())),
+                    PathBuf::from(format!("{}-shm", db_path.display())),
+                ),
+            ] {
+                if from.exists() {
+                    fs::rename(&from, &to).map_err(|e| {
+                        format!(
+                            "Failed to migrate {} to {}: {e}",
+                            from.display(),
+                            to.display()
+                        )
+                    })?;
+                }
+            }
+            tracing::info!(
+                "[ProjectR-Backend] Migrated legacy SQLite filename {} to {}",
+                legacy_sqlite.display(),
+                db_path.display()
+            );
+        }
         let pool = DbPool::open(&db_path)?;
         let store = Arc::new(Self {
             pool,
@@ -380,7 +501,6 @@ impl VaultStore {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub fn db(&self) -> &DbPool {
         &self.pool
     }
@@ -726,7 +846,7 @@ impl VaultStore {
     // ---------- Discord account links ----------
 
     fn discord_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscordLinkRecord> {
-        Ok(DiscordLinkRecord {
+        let mut link = DiscordLinkRecord {
             discord_id: row.get(0)?,
             account_id: row.get(1)?,
             username: row.get(2)?,
@@ -736,12 +856,17 @@ impl VaultStore {
             display_name: row.get(6)?,
             linked_at: row.get(7)?,
             updated_at: row.get(8)?,
-        })
+        };
+        link.display_name =
+            crate::discord_auth::sanitize_display_name(&link.display_name, &link.account_id);
+        Ok(link)
     }
 
     const DISCORD_COLS: &'static str = "discord_id, account_id, username, global_name, role, is_bot_owner, display_name, linked_at, updated_at";
 
     pub fn discord_upsert(&self, link: &DiscordLinkRecord) -> Result<(), String> {
+        let clean_name =
+            crate::discord_auth::sanitize_display_name(&link.display_name, &link.account_id);
         self.pool.with_tx(|tx| {
             // An account can only be linked to one Discord user.
             tx.execute(
@@ -762,7 +887,7 @@ impl VaultStore {
                     link.global_name,
                     link.role,
                     if link.is_bot_owner { 1_i64 } else { 0_i64 },
-                    link.display_name,
+                    clean_name,
                     link.linked_at,
                     link.updated_at
                 ],
@@ -834,9 +959,10 @@ impl VaultStore {
         account_id: &str,
         display_name: &str,
     ) -> Result<AccountVault, String> {
+        let clean_name = crate::discord_auth::sanitize_display_name(display_name, account_id);
         let updated = self.pool.with_tx(|tx| {
-            let mut vault = self.load_or_create_in_tx(tx, account_id, display_name)?;
-            vault.display_name = display_name.to_string();
+            let mut vault = self.load_or_create_in_tx(tx, account_id, &clean_name)?;
+            vault.display_name = clean_name.clone();
             let now = Utc::now();
             for profile_id in ["athena", "common_core"] {
                 if let Some(profile) = vault.profiles.get_mut(profile_id) {
@@ -849,7 +975,7 @@ impl VaultStore {
             write_account_row(tx, &vault)?;
             tx.execute(
                 "UPDATE discord_links SET display_name = ?1, updated_at = ?2 WHERE account_id = ?3",
-                params![display_name, now.timestamp(), account_id],
+                params![clean_name.as_str(), now.timestamp(), account_id],
             )
             .map_err(|e| format!("SQLite discord display_name update failed: {e}"))?;
             Ok(vault)
@@ -1136,5 +1262,53 @@ mod multiplayer_enforcement_tests {
             .is_some());
         drop(reopened);
         let _ = fs::remove_dir_all(&cfg.storage.database_dir);
+    }
+
+    #[test]
+    fn versioned_migration_backs_up_existing_database_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "projectr_migration_backup_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("projectr.db");
+        {
+            let conn = Connection::open(&path).expect("create legacy db");
+            conn.execute_batch(
+                "CREATE TABLE accounts (account_id TEXT PRIMARY KEY, vault_json TEXT NOT NULL, updated_at TEXT NOT NULL);\
+                 INSERT INTO accounts VALUES ('old_user', '{}', '2026-01-01T00:00:00Z');",
+            )
+            .expect("seed legacy schema");
+        }
+        let pool = DbPool::open(&path).expect("open with migrations");
+        let backup = PathBuf::from(format!("{}.bak", path.display()));
+        assert!(backup.is_file(), "pre-migration backup must exist");
+        let (version, name): (i64, String) = pool
+            .with_read(|conn| {
+                conn.query_row(
+                    "SELECT version, name FROM schema_migrations ORDER BY version DESC LIMIT 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .expect("migration row");
+        assert_eq!(version, MIGRATIONS.last().map(|m| m.0).unwrap_or(0));
+        assert_eq!(name, "competitive_systems");
+        drop(pool);
+        // A second open has no pending migrations and keeps the same schema.
+        let reopened = DbPool::open(&path).expect("reopen");
+        let applied: i64 = reopened
+            .with_read(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                    row.get(0)
+                })
+                .map_err(|e| e.to_string())
+            })
+            .expect("count migrations");
+        assert_eq!(applied, MIGRATIONS.len() as i64);
+        drop(reopened);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -197,6 +197,9 @@ pub mod win {
         if command.is_empty() {
             return (false, "Empty console command.".to_string());
         }
+        // StartRecordingReplay / StopRecordingReplay / replay CVars are always
+        // forwarded; anti-cheat and MCP profile flags never filter them here.
+        let replay_command = crate::hooks_replays::is_allowed_replay_function(&command);
         let display = if argument.is_empty() {
             command.clone()
         } else {
@@ -225,6 +228,11 @@ pub mod win {
             let ok = apply(c_command.as_ptr(), c_argument.as_ptr());
             if ok {
                 (true, format!("Applied in ProjectR_GS: {display}"))
+            } else if replay_command {
+                (
+                    false,
+                    format!("ProjectR_GS rejected replay command '{display}'. Replay recording may be disabled or no match is running."),
+                )
             } else {
                 (
                     false,

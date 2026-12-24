@@ -247,6 +247,11 @@ bundle_common() { # dir target
     mkdir -p "$dir"
     cp -f "$ROOT/ProjectR.toml" "$dir/ProjectR.toml"
     cp -f "$ROOT/projectr_anticheat.toml" "$dir/projectr_anticheat.toml"
+    if [ -f "$ROOT/scripts/start_host.ps1" ]; then
+        mkdir -p "$dir/scripts"
+        cp -f "$ROOT/scripts/start_host.ps1" "$dir/start_host.ps1"
+        cp -f "$ROOT/scripts/start_host.ps1" "$dir/scripts/start_host.ps1"
+    fi
     cp -f "$ROOT_CA" "$dir/ProjectR_RootCA.crt"
     emit_plan "$target" "$dir/connection-plan.json"
     if [ -d "$ROOT/version-packs" ]; then

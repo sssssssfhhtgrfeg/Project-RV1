@@ -13,9 +13,11 @@
 #endif
 
 #include <windows.h>
+#include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <functional>
@@ -165,6 +167,19 @@ public:
     uintptr_t GObjectsAddress() const noexcept { return GObjectsAddr_; }
     uintptr_t GNamesAddress() const noexcept { return GNamesAddr_; }
     uintptr_t ProcessEventAddress() const noexcept { return ProcessEventAddr_; }
+
+    // Guarded ProcessEvent validation and adjacent-vtable fallback. Signature
+    // scanning stays primary; this validates the pointer with VirtualQuery +
+    // IsBadReadPtr and probes vtable slots (hint +-1..4, then 58..78) when the
+    // scanned pointer is missing or invalid.
+    bool ValidateAndResolveProcessEvent(int32_t hint_index = -1);
+    bool ValidateProcessEventPointer(uintptr_t addr) const;
+    bool IsProcessEventValidated() const;
+    // First 3 distinct UFunction names observed through ProcessEvent. Logs
+    // VERIFIED when the hook works and warns after the startup window if not.
+    void RecordObservedProcessEventFunction(const std::string& function_name) const;
+    void TickProcessEventVerification();
+    std::string ProcessEventHookState() const;
     EObjectArrayLayout ObjectLayout() const noexcept { return ObjectLayout_; }
     ENamePoolLayout NameLayout() const noexcept { return NameLayout_; }
     EUeVersionFamily VersionFamily() const noexcept { return VersionFamily_; }
@@ -257,6 +272,11 @@ public:
 #ifdef PROJECTR_PROBE_SELF_TEST
     // Host-only hooks for tests/windows_stub/reflection_probe_test.cpp.
     void TestResetProbeState(uintptr_t image_base, size_t image_size);
+    void TestSetProcessEventCandidate(uintptr_t addr) { ProcessEventAddr_ = addr; }
+    void TestExpireProcessEventVerificationWindow() {
+        std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+        ProcessEventResolveTime_ = std::chrono::steady_clock::now() - std::chrono::seconds(60);
+    }
     bool TestProbeObjectArray(uintptr_t addr);
     bool TestProbeNamePool(uintptr_t addr);
     bool TestProbeProcessEvent(uintptr_t addr);
@@ -274,6 +294,8 @@ private:
     bool ProbeObjectArray(uintptr_t addr);
     bool ProbeNamePool(uintptr_t addr);
     bool ProbeProcessEvent(uintptr_t addr);
+    bool LooksLikeProcessEvent(uintptr_t addr) const;
+    void LogProcessEvent(const std::string& message) const;
     bool ProbeVersionFamily();
     bool IsExecutable(const void* ptr, size_t size) const;
     std::string ReadLegacyNameEntry(uintptr_t entry, uint8_t len_offset_hint) const;
@@ -295,6 +317,13 @@ private:
     uintptr_t GObjectsAddr_ = 0;
     uintptr_t GNamesAddr_ = 0;
     uintptr_t ProcessEventAddr_ = 0;
+    int32_t ProcessEventVtableIndex_ = -1;
+    mutable bool ProcessEventValidated_ = false;
+    mutable bool ProcessEventVerified_ = false;
+    mutable bool ProcessEventWarningEmitted_ = false;
+    mutable std::mutex ProcessEventMutex_;
+    mutable std::vector<std::string> ObservedProcessEventFunctions_;
+    mutable std::chrono::steady_clock::time_point ProcessEventResolveTime_{};
     EObjectArrayLayout ObjectLayout_ = EObjectArrayLayout::Unknown;
     ENamePoolLayout NameLayout_ = ENamePoolLayout::Unknown;
     EUeVersionFamily VersionFamily_ = EUeVersionFamily::Unknown;

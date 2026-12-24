@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.20)
+project(ProjectRGameServer LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_compile_options(/utf-8 /W4 /WX)
+    add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX PROJECTR_GS_EXPORTS _WINDOWS _USRDLL)
+endif()
+
+add_library(ProjectR_GS SHARED
+    dllmain.cpp
+    anticheat.cpp
+    ue_reflection.cpp
+    version_pack.cpp
+    playlist_registry.cpp
+    gamemodes.cpp
+    fncs.cpp
+    rewards.cpp
+    bots.cpp
+    npcs.cpp
+    stw.cpp
+    creative.cpp
+    metaverse.cpp
+    gameplay_modern.cpp
+    gameserver_net.cpp
+    replays.cpp
+    hardware_scaler.cpp
+    events.cpp
+    crash_handler.cpp
+    e2e_test.cpp
+    auto_update_manifest.cpp
+    sandbox.cpp
+    src/stw/StwCampaignManager.cpp
+    src/gameplay/ModernMechanics.cpp
+    src/rpc/ProcessEventRpcBindings.cpp
+    src/stw/StwCampaignManager.h
+    src/gameplay/ModernMechanics.h
+    src/rpc/ProcessEventRpcBindings.h
+)
+
+target_include_directories(ProjectR_GS PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/stw
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/rpc
+)
+
+if(WIN32)
+    target_link_libraries(ProjectR_GS PRIVATE winhttp ws2_32)
+endif()

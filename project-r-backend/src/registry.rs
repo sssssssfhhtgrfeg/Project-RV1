@@ -5,7 +5,7 @@
 //!
 //! Storage note: the registry KV tables (`KvTable`), discovered snapshot,
 //! friends/parties/quests/campaign data, shield metadata and runtime admin
-//! token live in the `registry_kv` table of `project_r.sqlite` (SQLite WAL),
+//! token live in the `registry_kv` table of `projectr.db` (SQLite WAL),
 //! the same database as accounts and profiles. On first start after upgrade, an
 //! existing `project_r_universe.redb` is imported once (`INSERT OR IGNORE`) and
 //! renamed to `project_r_universe.redb.migrated`. There is no second live store.
@@ -113,7 +113,7 @@ impl RegistryStore {
     pub fn open(database_dir: &str) -> Result<Arc<Self>, String> {
         let dir = PathBuf::from(database_dir);
         fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
-        let sqlite_path = dir.join("project_r.sqlite");
+        let sqlite_path = dir.join("projectr.db");
         let pool = DbPool::open(&sqlite_path)?;
         let store = Arc::new(Self {
             pool,
@@ -132,7 +132,7 @@ impl RegistryStore {
     }
 
     /// One-time import of the old `project_r_universe.redb` KV tables into the
-    /// `registry_kv` table of `project_r.sqlite`. Existing SQLite rows win, so
+    /// `registry_kv` table of `projectr.db`. Existing SQLite rows win, so
     /// restarting after a partial import is safe. The redb file is renamed so
     /// no process reads or writes it again.
     fn import_legacy_redb(&self, dir: &StdPath) -> Result<(), String> {
@@ -604,7 +604,7 @@ mod tests {
         drop(store);
 
         // One database file holds both account vault and registry KV rows.
-        let conn = rusqlite::Connection::open(dir.join("project_r.sqlite")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("projectr.db")).unwrap();
         let kv_rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM registry_kv", [], |row| row.get(0))
             .unwrap();

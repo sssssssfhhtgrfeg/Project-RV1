@@ -4,6 +4,7 @@ pub mod hooks_bypass;
 pub mod hooks_console;
 pub mod hooks_isolation;
 pub mod hooks_network;
+pub mod hooks_replays;
 pub mod reflection_bridge;
 pub mod shield_guard;
 pub mod trainer;
@@ -21,6 +22,10 @@ thread_local! {
     /// the next call on the same thread replaces it.
     static TRAINER_JSON: std::cell::RefCell<CString> =
         std::cell::RefCell::new(CString::new("{}").expect("valid JSON"));
+    static REPLAY_CONFIG_JSON: std::cell::RefCell<CString> =
+        std::cell::RefCell::new(CString::new("{}").expect("valid JSON"));
+    static REPLAY_BASE_URL: std::cell::RefCell<CString> =
+        std::cell::RefCell::new(CString::new("").expect("empty CString"));
 }
 
 fn resolve_target_url() -> &'static CString {
@@ -30,13 +35,15 @@ fn resolve_target_url() -> &'static CString {
     })
 }
 
-#[no_mangle]
-pub extern "C" fn ProjectR_Hook_Init() -> bool {
+fn init_hook() -> bool {
     if INITIALIZED.swap(true, Ordering::SeqCst) {
         return true;
     }
     let _ = resolve_target_url();
     shield_guard::init_from_env();
+    // Replay policy is installed before the network hooks start redirecting
+    // so replay endpoints immediately use the local backend.
+    let _ = hooks_replays::install();
 
     #[cfg(windows)]
     unsafe {
@@ -53,10 +60,10 @@ pub extern "C" fn ProjectR_Hook_Init() -> bool {
     true
 }
 
-#[no_mangle]
-pub extern "C" fn ProjectR_Hook_Shutdown() {
+fn shutdown_hook() {
     INITIALIZED.store(false, Ordering::SeqCst);
     ACTIVE_HOOK_COUNT.store(0, Ordering::SeqCst);
+    hooks_replays::shutdown();
     shield_guard::revoke_admin_bypass();
     #[cfg(windows)]
     {
@@ -66,29 +73,43 @@ pub extern "C" fn ProjectR_Hook_Shutdown() {
 }
 
 #[no_mangle]
+pub extern "C" fn ProjectR_Hook_Init() -> bool {
+    std::panic::catch_unwind(init_hook).unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_Shutdown() {
+    let _ = std::panic::catch_unwind(shutdown_hook);
+}
+
+#[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetTargetUrl() -> *const c_char {
-    resolve_target_url().as_ptr()
+    std::panic::catch_unwind(|| resolve_target_url().as_ptr()).unwrap_or(std::ptr::null())
 }
 
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_VerifyExports() -> u32 {
-    10 // Number of ProjectR_Hook_* exported symbols
+    16 // Number of ProjectR_Hook_* exported symbols
 }
 
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetActiveCount() -> usize {
-    ACTIVE_HOOK_COUNT.load(Ordering::Relaxed)
+    std::panic::catch_unwind(|| ACTIVE_HOOK_COUNT.load(Ordering::Relaxed)).unwrap_or(0)
 }
 
 /// Pure admin token check. It never grants a bypass or changes guard state.
 #[no_mangle]
 #[allow(clippy::not_unsafe_ptr_arg_deref)] // FFI export validates non-null before CStr::from_ptr.
 pub extern "C" fn ProjectR_Hook_VerifyAdminSecret(secret_ptr: *const c_char) -> bool {
-    if secret_ptr.is_null() {
-        return false;
-    }
-    let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
-    shield_guard::verify_admin_secret(&secret)
+    std::panic::catch_unwind(|| {
+        if secret_ptr.is_null() {
+            return false;
+        }
+        // SAFETY: validated non-null; FFI callers pass a NUL-terminated token.
+        let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
+        shield_guard::verify_admin_secret(&secret)
+    })
+    .unwrap_or(false)
 }
 
 /// Grant a 15-minute admin bypass after verifying the token. Kept separate
@@ -96,30 +117,99 @@ pub extern "C" fn ProjectR_Hook_VerifyAdminSecret(secret_ptr: *const c_char) -> 
 #[no_mangle]
 #[allow(clippy::not_unsafe_ptr_arg_deref)] // FFI export validates non-null before CStr::from_ptr.
 pub extern "C" fn ProjectR_Hook_AuthorizeAdmin(secret_ptr: *const c_char) -> bool {
-    if secret_ptr.is_null() {
-        return false;
-    }
-    let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
-    shield_guard::authorize_admin_bypass(&secret)
+    std::panic::catch_unwind(|| {
+        if secret_ptr.is_null() {
+            return false;
+        }
+        // SAFETY: validated non-null; FFI callers pass a NUL-terminated token.
+        let secret = unsafe { CStr::from_ptr(secret_ptr) }.to_string_lossy();
+        shield_guard::authorize_admin_bypass(&secret)
+    })
+    .unwrap_or(false)
 }
 
 /// Clear the in-process admin bypass immediately.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_RevokeAdmin() {
-    shield_guard::revoke_admin_bypass();
+    let _ = std::panic::catch_unwind(shield_guard::revoke_admin_bypass);
 }
 
 /// Returns the trainer state JSON. The returned pointer is owned by the
 /// calling thread's cache and stays valid until the next call on that thread.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetTrainerStateJson() -> *const c_char {
-    let json = trainer::snapshot_json();
+    let json = std::panic::catch_unwind(trainer::snapshot_json)
+        .unwrap_or_else(|_| "{}".to_string());
     let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
     TRAINER_JSON.with(|cell| {
         let mut guard = cell.borrow_mut();
         *guard = value;
         guard.as_ptr()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_ShouldRecordReplays() -> bool {
+    std::panic::catch_unwind(hooks_replays::recording_enabled).unwrap_or(false)
+}
+
+/// Returns the local replay API base URL. The pointer is owned by the calling
+/// thread's cache and stays valid until the next call on that thread.
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_GetReplayBaseUrl() -> *const c_char {
+    let url = std::panic::catch_unwind(hooks_replays::replay_base_url)
+        .unwrap_or_else(|_| "http://127.0.0.1:3551/fortnite/api/game/v2/replays".to_string());
+    let value = CString::new(url).unwrap_or_else(|_| CString::new("").expect("empty CString"));
+    REPLAY_BASE_URL.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        *guard = value;
+        guard.as_ptr()
+    })
+}
+
+/// Returns replay hook policy and recording state JSON. Thread-local buffer.
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_GetReplayConfigJson() -> *const c_char {
+    let json = std::panic::catch_unwind(hooks_replays::config_json)
+        .unwrap_or_else(|_| "{}".to_string());
+    let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
+    REPLAY_CONFIG_JSON.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        *guard = value;
+        guard.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_RefreshReplayConfig() -> bool {
+    std::panic::catch_unwind(|| {
+        let _ = hooks_replays::refresh_config();
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// Called when the client engine enters `UGameInstance::StartRecordingReplay`.
+/// Returns true when recording is allowed; never fails because of anti-cheat,
+/// progression mode, or missing MCP profile flags.
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_NotifyStartRecordingReplay(
+    name: *const c_char,
+    friendly: *const c_char,
+) -> bool {
+    std::panic::catch_unwind(|| {
+        let name = hooks_replays::cstr_to_string(name).unwrap_or_default();
+        let friendly = hooks_replays::cstr_to_string(friendly).unwrap_or_default();
+        hooks_replays::notify_start_recording(&name, &friendly)
+    })
+    .unwrap_or(false)
+}
+
+/// Called when the client engine enters `UGameInstance::StopRecordingReplay`.
+/// Flushes the server-side replay recorder when it is loaded.
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_NotifyStopRecordingReplay() -> bool {
+    std::panic::catch_unwind(hooks_replays::notify_stop_recording).unwrap_or(false)
 }
 
 #[cfg(windows)]

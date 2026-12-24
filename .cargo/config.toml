@@ -1,0 +1,4 @@
+# Static MSVC runtime for Windows release builds (equivalent to /MT) so clean
+# Windows machines do not need the Visual C++ redistributable DLLs.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
 
+pub use crate::era::{classify_era, era_for_build, parse_build_version, CompetitiveEra, ParsedBuildVersion};
+
 pub const DEFAULT_ERAS_PATH: &str = "config/eras.toml";
 
 fn default_schema() -> u32 {
@@ -26,31 +28,11 @@ impl BuildVersion {
     }
 
     /// Parse `12.41`, `v12.41`, `++Fortnite+Release-12.41`, or a User-Agent.
-    /// OT labels (`OT1`, `OT6`) map to 0.1 .. 0.11.
+    /// OT labels (`OT1`, `OT6`) map to 0.x; Cert labels map to 0.1. Any
+    /// future major/minor (for example v45.00+) parses without a ceiling.
     pub fn parse(raw: &str) -> Option<Self> {
-        let lower = raw.trim().to_ascii_lowercase();
-        let flagged = if let Some(rest) = lower.strip_prefix("ot") {
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            let n: u32 = digits.parse().ok()?;
-            return Some(Self::new(0, n.clamp(1, 99)));
-        } else if let Some(pos) = lower.find("release-") {
-            lower[pos + "release-".len()..].to_string()
-        } else {
-            lower.clone()
-        };
-        let candidate = flagged.trim_start_matches('v');
-        let mut parts = candidate.split(|c: char| !c.is_ascii_digit() && c != '.');
-        let head = parts
-            .find(|s| !s.is_empty() && s.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
-        let mut nums = head.split('.');
-        let major: u32 = nums.next()?.parse().ok()?;
-        let minor_raw = nums.next().unwrap_or("0");
-        let minor_digits: String = minor_raw
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        let minor: u32 = minor_digits.parse().unwrap_or(0);
-        Some(Self { major, minor })
+        let parsed = crate::era::parse_build_version(raw)?;
+        Some(Self::new(parsed.major, parsed.minor))
     }
 
     pub fn as_string(&self) -> String {
@@ -93,6 +75,12 @@ pub struct EraRule {
     pub uses_lwc_vectors: bool,
     #[serde(default)]
     pub default_playlist: Option<String>,
+    #[serde(default = "default_record_replays")]
+    pub record_replays: bool,
+}
+
+fn default_record_replays() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +105,7 @@ pub struct EraCapabilities {
     pub uses_lwc_vectors: bool,
     pub protocol: String,
     pub default_playlist: String,
+    pub record_replays: bool,
 }
 
 const BASE_CATEGORIES: &[&str] = &[
@@ -190,6 +179,7 @@ fn rule(
         uses_fproperty: fproperty,
         uses_lwc_vectors: lwc,
         default_playlist: None,
+        record_replays: true,
     }
 }
 
@@ -248,6 +238,29 @@ pub fn builtin_eras_config() -> EraConfig {
             ),
         ],
     }
+}
+
+/// Write the built-in era matrix to `path` when it does not exist.
+pub fn ensure_default_eras_file(path: &Path) -> Result<bool, String> {
+    if path.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+    }
+    let parsed = builtin_eras_config();
+    let mut text = toml::to_string_pretty(&parsed)
+        .map_err(|e| format!("Failed to serialize default eras.toml: {e}"))?;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    // Validate the generated file before writing it to disk.
+    parse_eras_toml(&text)?;
+    std::fs::write(path, text).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    Ok(true)
 }
 
 pub fn parse_eras_toml(text: &str) -> Result<EraConfig, String> {
@@ -373,6 +386,7 @@ impl EraCapabilities {
             uses_lwc_vectors: chosen.uses_lwc_vectors,
             protocol: protocol_for(&chosen).to_string(),
             default_playlist,
+            record_replays: chosen.record_replays,
         }
     }
 
@@ -554,6 +568,18 @@ mod tests {
             Some(BuildVersion::new(31, 40))
         );
         assert_eq!(BuildVersion::parse("OT6"), Some(BuildVersion::new(0, 6)));
+        assert_eq!(
+            BuildVersion::parse("Cert-CL-3532353"),
+            Some(BuildVersion::new(0, 1))
+        );
+        assert_eq!(
+            BuildVersion::parse("++Fortnite+Release-Cert-CL-3532353"),
+            Some(BuildVersion::new(0, 1))
+        );
+        assert_eq!(
+            EraCapabilities::for_version("Cert-CL-3532353").era,
+            "legacy"
+        );
         assert_eq!(BuildVersion::parse("not a version"), None);
     }
 

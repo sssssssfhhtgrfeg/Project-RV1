@@ -55,6 +55,12 @@ pub struct OnlineRewardRecord {
     pub eliminations: u32,
     pub stw_mission_completed: bool,
     pub creative_minutes: u32,
+    #[serde(default)]
+    pub hero_xp: u64,
+    #[serde(default)]
+    pub venture_xp: u64,
+    #[serde(default)]
+    pub schematics: Vec<String>,
     pub body_sha256: String,
     pub signature: String,
     pub committed_at: String,
@@ -81,6 +87,10 @@ pub struct OnlineProfile {
     pub matches_played: u64,
     #[serde(default)]
     pub stw_missions_completed: u64,
+    #[serde(default)]
+    pub stw_hero_xp: u64,
+    #[serde(default)]
+    pub stw_venture_xp: u64,
     #[serde(default)]
     pub creative_minutes: u64,
     #[serde(default)]
@@ -185,6 +195,8 @@ pub fn online_profile_from_vault(vault: &AccountVault) -> OnlineProfile {
         eliminations: 0,
         matches_played: 0,
         stw_missions_completed: 0,
+        stw_hero_xp: vault.stw_hero_xp,
+        stw_venture_xp: vault.stw_venture_xp,
         creative_minutes: 0,
         reward_ledger: Vec::new(),
         updated_at: Utc::now().to_rfc3339(),
@@ -222,6 +234,8 @@ pub fn record_online_reward(
             profile.xp = vault_after.xp;
             profile.battle_pass_level = vault_after.battle_pass_level;
             profile.vbucks = reward.new_vbucks_balance;
+            profile.stw_hero_xp = vault_after.stw_hero_xp;
+            profile.stw_venture_xp = vault_after.stw_venture_xp;
             profile.matches_played = profile.matches_played.saturating_add(1);
             profile.eliminations = profile.eliminations.saturating_add(req.eliminations as u64);
             if req.victory_royale {
@@ -246,6 +260,9 @@ pub fn record_online_reward(
                 eliminations: req.eliminations,
                 stw_mission_completed: req.stw_mission_completed,
                 creative_minutes: req.creative_minutes,
+                hero_xp: req.hero_xp.unwrap_or(0),
+                venture_xp: req.venture_xp.unwrap_or(0),
+                schematics: req.schematics.clone(),
                 body_sha256: body_sha256.clone(),
                 signature: signature.clone(),
                 committed_at: profile.updated_at.clone(),
@@ -259,7 +276,7 @@ pub fn record_online_reward(
             Ok(raw)
         },
     )?;
-    Ok(updated_profile.expect("kv_update always builds an online profile"))
+    updated_profile.ok_or_else(|| "online profile update did not produce a profile".to_string())
 }
 
 #[derive(Debug, Deserialize)]

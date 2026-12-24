@@ -29,6 +29,19 @@ enum class BotTier {
     MistMonster,
 };
 
+// Per-match cosmetic and weapon loadout replicated for every bot so replay
+// playback renders each of the 99 Late Game bots with its true skin/loadout.
+struct BotCosmetics {
+    std::string OutfitId;
+    std::string BackBlingId;
+    std::string PickaxeId;
+    std::string GliderId;
+    std::string WrapId;
+    std::string WeaponId;
+    uint64_t Seed = 0;
+    uint64_t Revision = 0;
+};
+
 struct BotSpawnRequest {
     std::string DefinitionName;
     FVector Location{};
@@ -39,6 +52,8 @@ struct BotSpawnRequest {
     // Optional auto-updated manifest selections applied at spawn time.
     std::string CosmeticId;
     std::string WeaponId;
+    // Empty cosmetic fields are randomized per match in SpawnBot().
+    BotCosmetics Cosmetics;
 };
 
 struct BotState {
@@ -58,12 +73,18 @@ struct BotState {
     double RespawnAt = 0.0;
     ProjectR::UE::UObject* Controller = nullptr;
     ProjectR::UE::UObject* Pawn = nullptr;
+    ProjectR::UE::UObject* PlayerState = nullptr;
     std::vector<std::string> DropItems;
     std::string CosmeticId;
     std::string WeaponId;
     std::string MedallionId;
     std::string BoonId;
     std::string SpriteId;
+    BotCosmetics Cosmetics;
+    uint64_t CosmeticRevision = 0;
+    uint64_t LoadoutRevision = 0;
+    bool AlwaysRelevant = true;
+    double NextLoadoutSwitchIn = 20.0;
 };
 
 class BotManager {
@@ -93,8 +114,19 @@ public:
     bool KillBot(uint32_t bot_id, ProjectR::UE::UObject* killer_controller = nullptr);
     void OnBotKilled(uint32_t bot_id, ProjectR::UE::UObject* killer_controller);
 
+    // Mid-match weapon/loadout switch: updates the bot, applies the weapon to
+    // its controller/pawn/PlayerState, bumps LoadoutRevision, forces a network
+    // update and records a replay loadout marker.
+    bool SetBotWeapon(uint32_t bot_id, const std::string& weapon_id);
+    bool SetBotLoadout(uint32_t bot_id, const std::string& weapon_id);
+
     void TickBots(double delta_seconds);
     std::vector<BotState> Snapshot() const;
+
+    // 2.0 ms per-tick distance-bucketed AI scheduler diagnostics.
+    static constexpr double AiTickBudgetMs = 2.0;
+    double LastAiTickMs() const;
+    uint32_t DeferredAiUpdates() const;
 
     // Drops: Mythics, Vault Keycards, Medallions (Ch4-5) and Sprites/Boons (Ch6-7).
     static std::vector<std::string> DropsForBot(const std::string& definition, BotTier tier);

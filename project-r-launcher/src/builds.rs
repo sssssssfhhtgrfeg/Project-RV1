@@ -287,8 +287,15 @@ mod tests {
             Some("OT11".to_string())
         );
         assert_eq!(detect_version_from_name("random_folder"), None);
-        // Outside the supported range.
-        assert_eq!(detect_version_from_name("Fortnite_99.99"), None);
+        // Future builds (v45.00+ / Chapter 8+) are supported dynamically.
+        assert_eq!(
+            detect_version_from_name("Fortnite_45.00").as_deref(),
+            Some("45.00")
+        );
+        assert_eq!(
+            detect_version_from_name("Fortnite_99.99").as_deref(),
+            Some("99.99")
+        );
     }
 
     #[test]

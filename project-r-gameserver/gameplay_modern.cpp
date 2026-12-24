@@ -127,6 +127,14 @@ bool GameplayModern::SetPlaylistRulesForPlayer(const std::string& account_id, bo
     player.AllowLedgeJump = ledge_jump;
     player.AllowSidekicks = sidekicks;
     if (bleed_out > 0.0) player.BleedOutMax = bleed_out;
+    const PlaylistRules active = GameModeManager::Instance().CurrentRules();
+    if (active.StartingHealth > 0.0) {
+        const bool health_cap_changed = player.MaxHealth != active.StartingHealth;
+        player.MaxHealth = active.StartingHealth;
+        if (player.Health <= 0.0 || player.Health > player.MaxHealth || health_cap_changed) {
+            player.Health = player.MaxHealth;
+        }
+    }
     return true;
 }
 
@@ -274,7 +282,7 @@ void GameplayModern::OnElimination(const std::string& account, bool was_win) {
         }
     }
     // Refresh the PlayerState display name before the elimination feed and
-    // scoreboard callbacks run so bracketed dev names never fall back to IDs.
+    // scoreboard callbacks run so custom names never fall back to IDs.
     {
         ProjectR::UE::UObject* controller = nullptr;
         std::string display_name;
@@ -547,6 +555,9 @@ bool GameplayModern::ApplyRollTumble(const std::string& account, double fall_hei
 bool GameplayModern::ApplyDamage(const std::string& account, double amount, double overshield_regen_delay) {
     if (amount <= 0.0) return false;
     if (Sandbox::Instance().IsGodMode()) return true;
+    const PlaylistRules active_rules = GameModeManager::Instance().CurrentRules();
+    if (active_rules.WeaponDamageMultiplier <= 0.0) return true;
+    amount *= active_rules.WeaponDamageMultiplier;
     const std::string owner = account.empty() ? "ProjectR_OfflineUser" : account;
     ProjectR::UE::UObject* pawn = nullptr;
     bool enter_dbno = false;

@@ -8,14 +8,25 @@
 
 namespace ProjectR::Server {
 
-// Removes control characters, newlines and protocol separators ('|'), trims
-// surrounding spaces and collapses repeated spaces. Bracketed dev tags such as
-// "[EPIC] carmiela" are preserved intact. Falls back when the result is empty.
+// Removes bracketed tags such as "[EPIC]", control characters, newlines and
+// protocol separators ('|'), trims surrounding spaces and collapses repeated
+// spaces. Every player uses a custom name without a forced tag. Falls back
+// when the result is empty.
 inline std::string SanitizeDisplayName(const std::string& raw, const std::string& fallback) {
     std::string cleaned;
     cleaned.reserve(raw.size());
+    bool in_tag = false;
     bool last_space = false;
     for (unsigned char c : raw) {
+        if (in_tag) {
+            if (c == ']') in_tag = false;
+            continue;
+        }
+        if (c == '[') {
+            in_tag = true;
+            continue;
+        }
+        if (c == ']') continue;
         if (c < 0x20 || c == 0x7f || c == '|') {
             if (!cleaned.empty() && !last_space) {
                 cleaned.push_back(' ');

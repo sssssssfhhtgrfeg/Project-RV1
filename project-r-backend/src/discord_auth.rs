@@ -18,7 +18,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const BOT_OWNER_DEFAULT_DISPLAY_NAME: &str = "[EPIC] carmiela";
+pub const BOT_OWNER_DEFAULT_DISPLAY_NAME: &str = "carmiela";
 const OAUTH_STATE_TTL_SECS: i64 = 600;
 
 /// Public origins of the private admin site that may receive the Discord OAuth
@@ -151,22 +151,66 @@ pub fn resolve_discord_role(
     ("player", false)
 }
 
+/// Remove bracketed tags such as `[EPIC]` from a name. Legacy names and
+/// Discord names use this so tags never reach clients, XMPP, or rosters.
+pub fn strip_bracket_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for c in raw.chars() {
+        match c {
+            '[' => in_tag = true,
+            ']' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn clean_name_chars(raw: &str) -> String {
+    let untagged = strip_bracket_tags(raw);
+    let cleaned: String = untagged
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '<' | '>' | '&' | '"' | '\'' | '`' | '\u{7f}')
+                && (c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.'))
+        })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Clean a stored, legacy, or imported display name without failing. Bracketed
+/// tags are removed, unsafe characters are dropped, and the result is bounded
+/// to 32 characters. Falls back to `fallback` when cleaning leaves no valid name.
+pub fn sanitize_display_name(raw: &str, fallback: &str) -> String {
+    let cleaned = clean_name_chars(raw);
+    let bounded: String = cleaned.chars().take(32).collect();
+    if (3..=32).contains(&bounded.chars().count()) {
+        return bounded;
+    }
+    let fallback_clean: String = clean_name_chars(fallback).chars().take(32).collect();
+    if (3..=32).contains(&fallback_clean.chars().count()) {
+        return fallback_clean;
+    }
+    "Player".to_string()
+}
+
 /// Validate and normalize a display name.
 ///
 /// Rules: 3..=32 characters after stripping control/HTML characters; spaces,
-/// letters, digits, `_`, `-`, `.` are allowed. `[` and `]` (and therefore
-/// `[EPIC]` tags) are allowed only for `dev`/`admin` accounts. Regular players
-/// get a distinct error so the API can answer `403 Forbidden`.
-pub fn validate_display_name(raw: &str, privileged: bool) -> Result<String, String> {
+/// letters, digits, `_`, `-`, `.` are allowed. Brackets and `[EPIC]` tags are
+/// rejected for every account, including dev and bot-owner accounts.
+pub fn validate_display_name(raw: &str, _privileged: bool) -> Result<String, String> {
     let stripped: String = raw
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | '&' | '"' | '\'' | '`' | '\u{7f}'))
         .collect();
     let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     let name = collapsed.trim();
-    if !privileged && (name.contains('[') || name.contains(']')) {
+    if name.contains('[') || name.contains(']') {
         return Err(
-            "Bracketed tags such as [EPIC] are reserved for bot owners and dev accounts."
+            "Display names cannot contain brackets or [EPIC] tags. Choose a custom name without brackets."
                 .to_string(),
         );
     }
@@ -176,10 +220,10 @@ pub fn validate_display_name(raw: &str, privileged: bool) -> Result<String, Stri
     }
     if !name
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '[' | ']'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.'))
     {
         return Err(
-            "Display name may only contain ASCII letters, digits, spaces, '_', '-', '.' and dev brackets."
+            "Display name may only contain ASCII letters, digits, spaces, '_', '-', and '.'."
                 .to_string(),
         );
     }
@@ -190,7 +234,8 @@ pub fn sanitize_discord_display_name(username: &str, global_name: Option<&str>) 
     let candidate = global_name
         .filter(|g| !g.trim().is_empty())
         .unwrap_or(username);
-    let cleaned: String = candidate
+    let untagged = strip_bracket_tags(candidate);
+    let cleaned: String = untagged
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
         .collect();
@@ -198,7 +243,7 @@ pub fn sanitize_discord_display_name(username: &str, global_name: Option<&str>) 
     if (3..=32).contains(&cleaned.chars().count()) {
         cleaned
     } else {
-        let fallback: String = candidate
+        let fallback: String = untagged
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
             .take(24)
@@ -380,20 +425,23 @@ fn upsert_identity(
     let had_existing = existing.is_some();
     let (role, is_bot_owner) =
         resolve_discord_role(discord_id, bot_owner_id, &cfg.dev_discord_ids.join(","));
-    let default_name = if is_bot_owner {
+    let discord_name =
+        sanitize_discord_display_name(&discord_user.username, discord_user.global_name.as_deref());
+    let default_name = if is_bot_owner && discord_name == "DiscordPlayer" {
         BOT_OWNER_DEFAULT_DISPLAY_NAME.to_string()
     } else {
-        sanitize_discord_display_name(&discord_user.username, discord_user.global_name.as_deref())
+        discord_name
     };
     let now = Utc::now().timestamp();
     let (account_id, linked_at, display_name) = match existing {
         Some(link) => {
             let existing_vault = store.get_account(&link.account_id)?;
-            let display = existing_vault
+            let stored_name = existing_vault
                 .as_ref()
                 .map(|v| v.display_name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or(link.display_name.clone());
+            let display = sanitize_display_name(&stored_name, &default_name);
             (link.account_id, link.linked_at, display)
         }
         None => (discord_account_id(discord_id)?, now, default_name.clone()),
@@ -732,8 +780,8 @@ pub fn resolve_target_account(
 }
 
 /// `POST /api/admin/account/display-name` — admin/dev override, also used by
-/// the Discord `/devname` command. Regular players are rejected with 403 if
-/// the name contains brackets or `[EPIC]`.
+/// the Discord `/devname` command. Brackets and `[EPIC]` tags are rejected for
+/// every account so every player uses a custom name without a forced tag.
 pub async fn admin_set_display_name(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DisplayNameRequest>,
@@ -750,17 +798,10 @@ pub async fn admin_set_display_name(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
     };
-    let privileged = link.as_ref().map(|l| l.is_dev()).unwrap_or(false)
-        || matches!(
-            state.store.get_account(&account_id).ok().flatten().map(|v| v.display_name),
-            Some(name) if name.contains('[')
-        );
-    let display_name = match validate_display_name(&req.display_name, privileged) {
+    let display_name = match validate_display_name(&req.display_name, false) {
         Ok(name) => name,
         Err(err) => {
-            let status = if !privileged
-                && (req.display_name.contains('[') || req.display_name.contains(']'))
-            {
+            let status = if req.display_name.contains('[') || req.display_name.contains(']') {
                 StatusCode::FORBIDDEN
             } else {
                 StatusCode::BAD_REQUEST
@@ -773,11 +814,14 @@ pub async fn admin_set_display_name(
         .update_account_display_name(&account_id, &display_name)
     {
         Ok(vault) => {
+            let _ =
+                crate::accounts::sync_stored_display_name(&state, &account_id, &vault.display_name);
             let _ = state
                 .xmpp_tx
-                .send(crate::xmpp::build_profile_refresh_stanza(
+                .send(crate::xmpp::build_profile_refresh_stanza_named(
                     &account_id,
                     "DisplayName_Updated",
+                    Some(&vault.display_name),
                 ));
             (
                 StatusCode::OK,
@@ -872,25 +916,16 @@ pub async fn admin_discord_link(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
-    let display_name = if let Some(vault) = &existing_vault {
-        // Use the freshly computed role, not the stale stored link, so a user
-        // removed from DEV_DISCORD_IDS loses any bracketed dev display name.
-        let linked_dev = role == "dev";
-        if linked_dev || is_bot_owner {
-            // Preserve a custom bracketed dev name; otherwise use owner default.
-            if vault.display_name.contains('[') || linked_dev {
-                vault.display_name.clone()
-            } else {
-                BOT_OWNER_DEFAULT_DISPLAY_NAME.to_string()
-            }
-        } else {
-            sanitize_discord_display_name(&username, global_name.as_deref())
-        }
-    } else if is_bot_owner {
+    let discord_name = sanitize_discord_display_name(&username, global_name.as_deref());
+    let default_name = if is_bot_owner && discord_name == "DiscordPlayer" {
         BOT_OWNER_DEFAULT_DISPLAY_NAME.to_string()
     } else {
-        sanitize_discord_display_name(&username, global_name.as_deref())
+        discord_name
     };
+    let display_name = existing_vault
+        .as_ref()
+        .map(|vault| sanitize_display_name(&vault.display_name, &default_name))
+        .unwrap_or(default_name);
     if let Err(err) = state
         .store
         .get_or_create_account(&target_account, &display_name)
@@ -903,6 +938,7 @@ pub async fn admin_discord_link(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
     }
+    let _ = crate::accounts::sync_stored_display_name(&state, &target_account, &display_name);
     let now = Utc::now().timestamp();
     let link = DiscordLinkRecord {
         discord_id: discord_id.to_string(),
@@ -911,7 +947,7 @@ pub async fn admin_discord_link(
         global_name,
         role: role.to_string(),
         is_bot_owner,
-        display_name,
+        display_name: display_name.clone(),
         linked_at: existing_link.as_ref().map(|l| l.linked_at).unwrap_or(now),
         updated_at: now,
     };
@@ -920,9 +956,10 @@ pub async fn admin_discord_link(
     }
     let _ = state
         .xmpp_tx
-        .send(crate::xmpp::build_profile_refresh_stanza(
+        .send(crate::xmpp::build_profile_refresh_stanza_named(
             &target_account,
             "Discord_Linked",
+            Some(&display_name),
         ));
     let (token, exp) = match register_session_token(&state, &link) {
         Ok(v) => v,
@@ -999,6 +1036,7 @@ pub async fn admin_discord_lookup(
         .map(|link| link.role.clone())
         .unwrap_or_else(|| "player".to_string());
     let is_bot_owner = link.as_ref().map(|link| link.is_bot_owner).unwrap_or(false);
+    let display_name = sanitize_display_name(&vault.display_name, &vault.account_id);
     let packs: Vec<Value> = vault
         .claimed_special_packs
         .iter()
@@ -1010,8 +1048,8 @@ pub async fn admin_discord_lookup(
             "link": link,
             "account": {
                 "accountId": vault.account_id,
-                "displayName": vault.display_name,
-                "display_name": vault.display_name,
+                "displayName": display_name,
+                "display_name": display_name,
                 "role": role,
                 "isBotOwner": is_bot_owner,
                 "progressionMode": vault.progression_mode,
@@ -1026,7 +1064,7 @@ pub async fn admin_discord_lookup(
 }
 
 /// `GET /account/api/public/account/displayName/:displayName` — lookup by
-/// exact display name (case-insensitive), including dev display names.
+/// exact custom display name (case-insensitive). Legacy bracket tags are removed.
 pub async fn account_by_display_name(
     axum::extract::Path(display_name): axum::extract::Path<String>,
     State(state): State<Arc<AppState>>,
@@ -1035,31 +1073,38 @@ pub async fn account_by_display_name(
     if wanted.is_empty() || wanted.chars().count() > 64 {
         return api_error(StatusCode::BAD_REQUEST, "Invalid display name.").into_response();
     }
+    let wanted_clean = sanitize_display_name(wanted, wanted);
     let vaults = match state.store.list_account_vaults() {
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
     };
     let found = vaults
         .iter()
-        .find(|v| v.display_name.eq_ignore_ascii_case(wanted))
+        .find(|v| {
+            sanitize_display_name(&v.display_name, &v.account_id)
+                .eq_ignore_ascii_case(&wanted_clean)
+        })
         .or_else(|| {
             vaults
                 .iter()
                 .find(|v| v.account_id.eq_ignore_ascii_case(wanted))
         });
     match found {
-        Some(vault) => (
-            StatusCode::OK,
-            Json(json!({
-                "id": vault.account_id,
-                "displayName": vault.display_name,
-                "externalAuths": {},
-                "progressionMode": vault.progression_mode,
-                "vbucks": vault.vbucks,
-                "stwPowerLevel": vault.stw_power_level,
-            })),
-        )
-            .into_response(),
+        Some(vault) => {
+            let display = sanitize_display_name(&vault.display_name, &vault.account_id);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "id": vault.account_id,
+                    "displayName": display,
+                    "externalAuths": {},
+                    "progressionMode": vault.progression_mode,
+                    "vbucks": vault.vbucks,
+                    "stwPowerLevel": vault.stw_power_level,
+                })),
+            )
+                .into_response()
+        }
         None => api_error(StatusCode::NOT_FOUND, "Account display name not found.").into_response(),
     }
 }
@@ -1142,16 +1187,15 @@ mod tests {
     }
 
     #[test]
-    fn anti_impersonation_rejects_brackets_for_players() {
-        assert!(validate_display_name("[EPIC] carmiela", false).is_err());
-        assert!(validate_display_name("Player[Dev]", false).is_err());
+    fn display_names_are_custom_and_never_keep_epic_tags() {
+        for privileged in [false, true] {
+            assert!(validate_display_name("[EPIC] carmiela", privileged).is_err());
+            assert!(validate_display_name("Player[Dev]", privileged).is_err());
+            assert!(validate_display_name("name]", privileged).is_err());
+        }
         assert_eq!(
-            validate_display_name("[EPIC] carmiela", true).unwrap(),
-            "[EPIC] carmiela"
-        );
-        assert_eq!(
-            validate_display_name("  [EPIC]   carmiela  ", true).unwrap(),
-            "[EPIC] carmiela"
+            validate_display_name("  Custom   Name  ", true).unwrap(),
+            "Custom Name"
         );
         assert_eq!(
             validate_display_name("Normal_Player", false).unwrap(),
@@ -1165,6 +1209,64 @@ mod tests {
         assert!(validate_display_name("ab", false).is_err());
         assert!(validate_display_name("a".repeat(33).as_str(), true).is_err());
         assert!(validate_display_name("bad name!", true).is_err());
+        // Legacy tags are removed from stored and imported names.
+        assert_eq!(
+            sanitize_display_name("[EPIC] carmiela", "fallback"),
+            "carmiela"
+        );
+        assert_eq!(
+            sanitize_display_name("  [EPIC]   carmiela  ", "fallback"),
+            "carmiela"
+        );
+        assert_eq!(sanitize_display_name("[EPIC]", "acct_1"), "acct_1");
+        assert_eq!(
+            sanitize_display_name("Legacy[Dev]Name", "acct_1"),
+            "LegacyName"
+        );
+    }
+
+    #[test]
+    fn discord_linking_uses_custom_names_and_cleans_legacy_owner_tag() {
+        let (dir, cfg) = temp_store("owner-custom-name");
+        let store = VaultStore::open(&cfg).expect("open store");
+        let oauth = DiscordOAuthConfig {
+            client_id: "test".to_string(),
+            client_secret: "test".to_string(),
+            redirect_uri: "http://127.0.0.1/cb".to_string(),
+            bot_token: None,
+            dev_discord_ids: Vec::new(),
+        };
+        let owner_id = "100000000000000001";
+        store
+            .update_account_display_name(&format!("discord_{owner_id}"), "[EPIC] carmiela")
+            .expect("seed legacy owner");
+        let legacy_owner = DiscordUser {
+            id: owner_id.to_string(),
+            username: "carmiela".to_string(),
+            global_name: Some("[EPIC] carmiela".to_string()),
+        };
+        let link = upsert_identity(&store, &oauth, &legacy_owner, Some(owner_id))
+            .expect("link legacy owner");
+        assert!(link.is_bot_owner);
+        assert_eq!(link.display_name, "carmiela");
+        let vault = store
+            .get_account(&link.account_id)
+            .expect("read owner")
+            .expect("owner vault");
+        assert_eq!(vault.display_name, "carmiela");
+
+        let custom_id = "100000000000000002";
+        let custom_owner = DiscordUser {
+            id: custom_id.to_string(),
+            username: "whatever".to_string(),
+            global_name: Some("My Custom Name".to_string()),
+        };
+        let custom_link = upsert_identity(&store, &oauth, &custom_owner, Some(custom_id))
+            .expect("link custom owner");
+        assert!(custom_link.is_bot_owner);
+        assert_eq!(custom_link.display_name, "My Custom Name");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1207,7 +1309,7 @@ mod tests {
     fn discord_display_sanitizer_is_bounded() {
         assert_eq!(
             sanitize_discord_display_name("carmiela", Some("[EPIC] carmiela")),
-            "EPIC carmiela"
+            "carmiela"
         );
         assert_eq!(sanitize_discord_display_name("ab", None), "DiscordPlayer");
         let long = sanitize_discord_display_name(&"x".repeat(100), None);

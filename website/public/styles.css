@@ -58,6 +58,21 @@ a {
   color: inherit;
 }
 
+.top-notice {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: rgba(246, 196, 83, 0.09);
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.top-notice a {
+  color: var(--accent-soft);
+  font-weight: 700;
+  text-underline-offset: 2px;
+}
+
 code {
   font-family: var(--mono);
   font-size: 0.86em;

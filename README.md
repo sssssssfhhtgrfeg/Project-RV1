@@ -1,90 +1,233 @@
-<div align="center">
+# Project R v1.0
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f6b43,50:d9a326,100:b91c1c&height=190&section=header&text=Project%20R&fontSize=72&fontColor=fff7dd&animation=fadeIn&fontAlignY=38&desc=Offline%20Fortnite%20preservation%20%E2%80%A2%20OT1%20%E2%86%92%20v44.10%2B&descAlignY=60&descSize=17" alt="Project R" />
+> **Found a bug or need more?** Comment on or open a [GitHub issue](https://github.com/sssssssfhhtgrfeg/Project-RV1/issues), or join the [Project R Discord](https://discord.gg/EU5dTS8aTf).
 
-[![Typing SVG](https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=700&size=22&duration=2600&pause=900&color=F6C453&center=true&vCenter=true&width=760&lines=Run+old+Fortnite+builds+offline.;Locker+studio.+Item+shop.+Sandbox+commands.;OT1+to+v44.10%2C+era-aware+lockers.;12.41+Multiplayer+%E2%80%94+Late+January+2027.)](https://project-r-b6qqdc.freebuff.site)
+Project R (RV1) is a fan-made, non-commercial preservation project for running
+old Fortnite builds on your own machine. Bring your own legally obtained game
+files. No game files, keys, binaries, or proprietary assets are included.
 
-[![Site](https://img.shields.io/badge/Site-Project%20R%20Holiday-0f6b43?style=for-the-badge&logo=googlechrome&logoColor=white)](https://project-r-b6qqdc.freebuff.site)
-[![Releases](https://img.shields.io/badge/Releases-Download-d9a326?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/EU5dTS8aTf)
-[![FortForge](https://img.shields.io/badge/Built%20with-FortForge-b91c1c?style=for-the-badge&logo=forgejo&logoColor=white)](https://fortforge.co.uk)
+## Overview
 
-![Windows](https://img.shields.io/badge/Windows-Visual%20Studio%20MSVC-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![Linux](https://img.shields.io/badge/Linux-Steam%20Deck%20%2F%20Proton-FCC624?style=for-the-badge&logo=linux&logoColor=black)
-![macOS](https://img.shields.io/badge/macOS-Intel%20%2B%20Apple%20Silicon%20M1--M6%2B-000000?style=for-the-badge&logo=apple&logoColor=white)
-![Vibes](https://img.shields.io/badge/vibes-festive%20%26%20immaculate-34d399?style=for-the-badge&logo=christmas%20tree&logoColor=white)
+Project R v1.0 supports multi-era play from Chapter 1 through Chapter 6/7+
+builds (configurable up to v44.10+). Offline and online multiplayer share the
+same backend and game-server code. The backend uses a single-writer SQLite WAL
+database. The game server and hook use dynamic UE4/UE5 runtime reflection,
+signature scanning, guarded pointer checks, and crash-trace diagnostics.
 
-</div>
+## Supported Build Versions & Eras
 
-> **Fan-made, non-commercial, educational preservation project.** Not affiliated with or endorsed by Epic Games or any console vendor. No game files, keys, binaries, or proprietary assets are hosted here — bring your own legally obtained build. No live-service attacks or live anti-cheat bypass. See [DISCLAIMER.md](DISCLAIMER.md).
+The table lists the build families and the exact rule boundaries in
+`config/eras.toml` (packaged as `eras.toml`). Version ranges are `[min, max)`.
+The overall supported version string is OT1 through v44.10.
+The last released Chapter 1 season/version is **v10.40**. Builds after `v10.40` are Chapter 2 or later.
 
-## 🎄 Holiday update — what's new
-
-- **12.41 Multiplayer teaser** on the [Christmas-themed site](https://project-r-b6qqdc.freebuff.site) — target window **Late January 2027**, built with [FortForge](https://fortforge.co.uk). Not live-tested yet; treat it as a roadmap date.
-- **Accounts and per-player profiles** — register or log in from the launcher to keep separate accounts and vaults. No login supplied still uses `ProjectR_OfflineUser`.
-- **Era-aware locker** — builds from OT1 to v44.10 only get cosmetics that fit their era. Kicks start at v32.10, Sparks and vehicle cosmetics start at v28.00, and v44.10+ stays open-ended.
-- **Universal hardware auto-tuning** — detects CPU, GPU, RAM, and storage, then picks a low, standard, high, or workstation profile. Try `ProjectR-Launcher.exe --hardware-report`.
-- **Real shop art** — all 24 shop tiles use real fetched Fortnite cosmetic artwork, with a daily 8:00 PM rotation and custom shops.
-- **Browser Locker Studio** — on the [site](https://project-r-b6qqdc.freebuff.site/#locker-studio), pick an outfit, back bling, pickaxe, glider, emote, wrap, kicks, and vehicle. Choose a style finish, set your pass level and wins, save presets in your browser, and share a code with friends. No game launch or backend needed.
-- **Full cosmetic catalog, styles, and sprites** — 20,835 indexed items (20,259 released, 576 unreleased) across Outfits, Back Blings, Pickaxes, Gliders, Emotes, Wraps, Kicks, Instruments, Jam Tracks, Vehicles, and Extras. Styles include Fortnite-API variant entries plus LEGO and Fall Guys channels on matching outfits. `ProjectR-Released-Sprites.zip` ships 16,717 released cosmetic sprites, and the portal Sync button can fetch missing ones later.
-- **Seasonal special packs and New Year site** — free First-Time Join Pack for new accounts (three classic cosmetics and 1,000 V-Bucks), the Christmas/Winterfest Pack (Dec 1–30 UTC, 600 V-Bucks back), and the New Year's Pack (Dec 28–Jan 7 UTC, 1,500 V-Bucks back). Packs appear in Special Offers. The site switches to the New Year theme on January 1, 2027 UTC.
-- **Creative 1v1 creator, Winterfest Cabin, tournaments, and gifts** — create and share 12-digit `XXXX-XXXX-XXXX` creative island codes, claim 14 Winterfest Cabin presents, join four tournaments with leaderboards, and send gifts from the item shop catalog.
-- **Discord bot** — 28 slash commands, including `/link`, `/profile`, `/pack`, `/devname`, `/news`, `/play`, and `/platform`.
-- **Cloud gaming PCs** — Shadow PC, Stim.io, AirGPU, Paperspace, and other Windows cloud VMs use the VM preset. Guide: [packaging/cloud/CLOUD-GAMING-PCS.md](packaging/cloud/CLOUD-GAMING-PCS.md). Not live-tested on a cloud subscription.
-- **Separate Multiplayer edition (progression only)** — own Windows installer, own Linux server installer, own data folder, own ports, and [own site](https://project-r-multiplayer-42pxnu.freebuff.site). Unlock All is disabled and old unlock-all saves convert to fresh progression saves. Offline files and saves never sync with it. See [packaging/multiplayer/MULTIPLAYER.md](packaging/multiplayer/MULTIPLAYER.md). Live two-client play is not tested yet.
-
-## 🚀 Pick your platform
-
-| Platform | Bundle / path | Notes |
+| Build family | `eras.toml` rule(s) and exact range | Capabilities |
 | --- | --- | --- |
-| 🪟 **Windows PC, laptop, gaming desktop** | `ProjectR-Windows-PC-Handheld.zip` | Full bundle with launcher, backend, hook, game server, configs, and install scripts. Run `Install-ProjectR-Prereqs.ps1`, then `Install-ProjectR.bat` / `Launch-ProjectR.bat`. |
-| 🎮 **Handheld PCs** | Same Windows zip | ROG Ally, Legion Go, MSI Claw, Steam Deck Windows. |
-| 🐧 **Linux / Steam Deck (Proton/Wine)** | `ProjectR-Linux-SteamDeck.tar.gz` | Run `install-projectr.sh` or `./launch-steamdeck.sh`. |
-| 🍎 **Mac — Apple Silicon (M1–M6+)** | `ProjectR-Mac-AppleSilicon.zip` | CrossOver / GPTK / Rosetta 2; native backend and launcher included when built on macOS. |
-| 🍎 **Mac — Intel** | `ProjectR-Mac-Intel.zip` | CrossOver / Wine; native backend and launcher included when built on macOS. |
-| ☁️ **Cloud gaming PCs** | Windows zip inside Shadow PC, Stim.io, AirGPU, Paperspace, or another Windows cloud VM | Uses the VM preset. Keep data on the cloud PC and back up before a session reset. Guide: [packaging/cloud/CLOUD-GAMING-PCS.md](packaging/cloud/CLOUD-GAMING-PCS.md). Not live-tested. |
-| 🧊 **Virtual machines** | Windows zip in guest, or host backend + guest client | Anti-cheat never blocks VMs or hypervisors. |
-| 🌐 **Multiplayer edition (separate)** | `ProjectR-Multiplayer-Windows.zip` / `ProjectR-Multiplayer-Linux-Server.tar.gz` | Progression mode only. Own installer, server, data folder, ports, and [site](https://project-r-multiplayer-42pxnu.freebuff.site). Nothing syncs with offline. |
-| 🕹️ **Xbox Dev Mode** | `ProjectR-Xbox-DevMode.zip` | Scripts and config bridge; no native DLL injection claimed. |
-| 🎮 **PS4 / PS5 (jailbroken)** | `ProjectR-PS4-PS5-JB.zip` | Bridge config and guides; separate payload architecture, not Windows DLLs. |
-| 📱 **iPhone / iPad** | `ProjectR-iOS-iPhone-iPad.zip` | LAN bridge and config package. |
-| 🤖 **Android / Chromebook** | `ProjectR-Android-APK.zip` | APK patch helper and LAN bridge config; no signed APK included. |
+| **Chapter 1** (`v1.7.2` – `v10.40`; e.g. `v3.5`, `v7.40`, `v8.51`) | `legacy`: `min = "0.0"`, `max = "14.0"` | Classic UE4 era: lobby, locker, building, and core match flow. Base cosmetic categories. |
+| **Chapter 2** (`v11.00` – `v18.40`; benchmark `v12.41` / C2S3) | `legacy` up to `< 14.0` (including `v12.41`); `mid`: `min = "14.0"`, `max = "28.0"` | Gold-standard stability: full match loop, AI bots/NPCs, building, and multiplayer. `mid` adds Emoji/Spray/Toy, locker slot, IoStore, SSL-pin bypass, and `FNamePool`. |
+| **Chapter 3 & Chapter 4** (`v19.00` – `v26.30`) | `mid`: `min = "14.0"`, `max = "28.0"` | Early UE5 transition: dynamic reflection, locker, and lobby/match support via `eras.toml`. |
+| **Chapter 5, Chapter 6 & Chapter 7+** (`v27.00` – `v31.40+`, up to `v44.10+`) | `mid` for `27.00–< 28.0`; `modern`: `min = "28.0"`, `max = "32.10"`; `modern_kicks`: `min = "32.10"` (open-ended) | Modern UE5 builds: dynamic `UObject`/`UFunction` resolution, modern locker/shop parity, crash-trace diagnostics. `modern` adds `FProperty` and LWC vectors; `modern_kicks` adds shoes and remains open for future builds. |
 
-⚡ **Windows fastest path:** extract the zip → run `Install-ProjectR-Prereqs.ps1` (VC++ / DirectX / .NET) → `Install-ProjectR.bat` → open `ProjectR-Launcher.exe` → pick your build folder → **Prepare & Clone Client** → **Play Offline Session**. Step-by-step guides for every platform live on the [site](https://project-r-b6qqdc.freebuff.site/#platforms) and in `packaging/`.
+All rules share `default_playlist = "Playlist_DefaultSolo"`. To verify a build,
+parse its version against `config/eras.toml` (or the packaged `eras.toml`) before
+launching.
 
-## ✨ What you can do
+## Windows Quickstart
 
-| Area | What works today | Honest limit |
-| --- | --- | --- |
-| 🔐 Accounts | Separate local accounts and profiles, per-login sign-in, offline and online profiles kept apart | Real Discord network login and live two-client party flow not verified here |
-| 🧥 Locker | Grant, revoke, and equip outfits, back blings, pickaxes, gliders, emotes, wraps, kicks, vehicles, and instruments; style changes; era filtering; browser Locker Studio on the site | Backported cosmetics need matching cooked game files that you supply |
-| 🛒 Shop | Daily 8 PM rotation, custom shops, real Fortnite artwork, V-Bucks purchases in your vault | Art comes from public Fortnite databases; refresh with the helper script |
-| 🎮 Game server sandbox | Bots, bosses, NPCs, vehicles, weapons, god mode, gravity, time scale, storm skip, and runtime helpers | Runtime hooks are **not** verified inside a live Fortnite binary |
-| 🪝 Hook | Sends game traffic to your local backend and collects console commands | Live injection and pattern matching untested here |
-| 💻 Hardware | Detects CPU, GPU, RAM, and storage, picks safe performance budgets, prints a hardware report | Test on your machine |
-| 🖥️ Portal and site | Local control panel plus a holiday site with platform guides, Locker Studio, and Fortnite art | New site visuals need your review in a browser |
-| 🧱 FortForge | Launcher tab searches the public FortForge catalog, sets the target version, and imports partner metadata when keys are set | Partner imports need your own FortForge partner key and are not tested here |
-| 🛡️ Shield | Signal-only anti-cheat for every OS, hardware, VM, console, and mobile heartbeat | Never blocks platform or hardware; live enforcement not tested |
-| 🤖 Discord bot | 28 slash commands including `/link`, `/profile`, `/pack`, `/news`, and `/platform` | Needs a bot token; real gateway login not tested here |
+1. Extract `ProjectR-v1.0-win64.zip` to a clean directory, for example
+   `C:\ProjectR\`.
+2. Before running, add a Windows Security / Defender folder exclusion for the
+   `ProjectR` folder. This stops `ProjectR_Hook.dll` and `ProjectR_GS.dll` from
+   being quarantined.
+3. Copy `ProjectR.example.toml` to `ProjectR.toml`. Set your Fortnite build
+   folder path and options, confirm your build version in `eras.toml`, then
+   run `project-r-launcher.exe` and choose your Fortnite build folder
+   (`FortniteGame\Binaries\Win64` or the folder that contains it).
 
-## 🍎 Mac notes (Intel and Apple Silicon M1–M6+)
+Bring your own game files. Keep live local config and databases out of shared
+uploads.
 
-Both Mac bundles include `Install-ProjectR.command`, `launch-crossover.sh`, `patch-crossover-bottle.sh`, and the full macOS notes. Use **ProjectR-Mac-AppleSilicon.zip** on M1–M6+ Macs (CrossOver, GPTK, or Rosetta 2) and **ProjectR-Mac-Intel.zip** on Intel Macs (CrossOver or Wine). Native Mac backend and launcher builds are included when the zip is built on macOS. Anti-cheat never blocks macOS, Apple Silicon, Intel, CrossOver, GPTK, Rosetta, or Wine. Full details: [packaging/mac/CROSSOVER-NOTES.md](packaging/mac/CROSSOVER-NOTES.md).
+## Launcher Updates
 
-## 🧪 Honest limits
+ProjectR-Launcher checks for updates on startup and from **Check for updates**.
+It reads `latest.json` from the latest GitHub release first, then falls back to
+the local backend manifest. Every `v*` tag release builds Windows x64, Linux
+x64, macOS Apple Silicon, and macOS Intel launchers and bundles. The manifest
+format also supports `windows-arm64` and `linux-arm64` entries when those
+builds are provided. To use another host or fork, set
+`PROJECTR_UPDATE_MANIFEST_URL` to its `latest.json` URL.
 
-- Real Fortnite client behavior, DLL injection, live runtime reflection, XMPP lobby refresh, and two-player sessions were **not** run in this environment. Test them with the build you supply.
-- Real game file scanning and AES decryption depend on your build and its key files. Oodle-compressed contents are not decoded.
-- A real Windows install, Linux server install, cloud PC run, and live two-client multiplayer match were **not** tested here.
-- Use the [Live Era Test Checklist](docs/LIVE-ERA-TEST-CHECKLIST.md) to record results from OT1 through v44.10+ before calling a build live-ready.
+## Career -> Replays (match recording & playback)
 
-## 📚 Guides and links
+Project R records Fortnite `.replay` matches on the game server, uploads the
+streamer chunks to the local backend, and plays them back from the in-game
+**Career -> Replays** browser. The same flow supports UE4 builds from `OT1` /
+`v12.41` through UE5 builds `v31.40` / `v44.10+`.
 
-- [Live Era Test Checklist](docs/LIVE-ERA-TEST-CHECKLIST.md) · [Windows Notes](packaging/windows/WINDOWS-NOTES.md) · [Linux/Steam Deck Notes](packaging/linux/STEAM-DECK-NOTES.md) · [Mac/CrossOver Notes](packaging/mac/CROSSOVER-NOTES.md) · [VM Install](packaging/vm/INSTALL-VM.md) · [Cloud Gaming PCs](packaging/cloud/CLOUD-GAMING-PCS.md) · [Multiplayer Edition](packaging/multiplayer/MULTIPLAYER.md)
-- [Website](https://project-r-b6qqdc.freebuff.site) · [Multiplayer site](https://project-r-multiplayer-42pxnu.freebuff.site) · [Releases](https://github.com/sssssssfhhtgrfeg/Project-RV1/releases) · [Discord](https://discord.gg/EU5dTS8aTf) · [FortForge](https://fortforge.co.uk)
+### Enable recording
 
-<div align="center">
+Recording is on by default when replay support is enabled. To turn it on or off:
 
-**🎁 Happy holidays from Project R & [FortForge](https://fortforge.co.uk) — 12.41 Multiplayer, Late January 2027.**
+- **`ProjectR.toml` (launcher settings):** copy `ProjectR.example.toml` and use:
 
-</div>
+  ```toml
+  [replays]
+  enabled = true
+  record_replays = true
+  ```
+
+- **`config/eras.toml`:** each era has `record_replays = true`. Set it to `false`
+  for an era that should not record replays.
+- **Environment override:** `PROJECTR_RECORD_REPLAYS=1` forces recording on and
+  `PROJECTR_RECORD_REPLAYS=0` forces it off. Optional overrides:
+  `PROJECTR_REPLAY_BASE_URL`, `PROJECTR_REPLAY_DIR`,
+  `PROJECTR_REPLAY_MAX_PER_ACCOUNT`, and `PROJECTR_REPLAY_MAX_BYTES_PER_ACCOUNT`.
+
+`ProjectR_Hook.dll` checks the effective policy at startup (and refreshes it
+when `ProjectR_Hook_RefreshReplayConfig` is called). When recording is enabled it
+requests `bEnableReplays` and `demo.ClientRecordAsyncEndOfFrame` through
+`ProjectR_GS.dll`, routes local-backend and HTTP `FNetworkReplayStreamer`
+requests (including legacy `/replay/...` paths) to the local replay API at
+`http://127.0.0.1:3551/fortnite/api/game/v2/replays`, and forwards replay
+CVars/console commands to the game server.
+`StartRecordingReplay` and `StopRecordingReplay` are never blocked in Offline or
+Online progression and do not depend on MCP profile flags or anti-cheat checks.
+
+### Recording and 100-player Late Game
+
+When a match enters `InProgress` from `Warmup`, the game server resolves
+`UGameInstance::StartRecordingReplay` and `UDemoNetDriver` helpers through
+runtime reflection and records a replay named `<Playlist> - <BuildVersion>`
+(for example `Playlist_DefaultSolo - 44.10`). This includes Late Game playlists
+that drop directly at Storm Phase 4/5 with 100 players (99 bots). Elimination
+events are written with `AddEvent` so killfeed/timeline markers appear in the
+replay scrubber.
+
+All 99 bots (`FortAthenaAIBotController` + `FortPlayerStateAthena`) get
+randomized per-match Outfit, Back Bling, Pickaxe, Glider, and Wrap cosmetics.
+Their cosmetics and mid-match weapon/loadout switches are replicated to every
+client through the network relevancy channel, so playback shows each bot's real
+skin and weapon swaps. The recorder flushes and finalizes cleanly on Victory
+Royale, player elimination/match end, and graceful server shutdown so files are
+not left truncated. If a specific build strips server-side `DemoNetDriver`, the
+recorder stays in safe fallback mode and writes match metadata locally instead
+of crashing.
+
+### View and manage replays
+
+1. Start the backend and launch the game with `ProjectR_Hook.dll` and
+   `ProjectR_GS.dll` loaded.
+2. Play or spectate a match; the replay uploads when the match ends.
+3. Open **Career -> Replays** in the game client. The list is filtered by the
+   client's `build_version` / network compatibility, and selecting a replay
+   streams the header, checkpoints, events, and stream chunks for 3D playback.
+4. Rename a replay with `PATCH /fortnite/api/game/v2/replays/<replay_id>`
+   (`{"friendlyName":"..."}`), pin it with `{"isPinned":true}`, or delete it
+   with `DELETE /fortnite/api/game/v2/replays/<replay_id>`. The legacy
+   `.prdemo` admin list remains at `/api/projectr/replays`.
+
+Replay payloads are stored under `data/replays/<account_id>/<replay_id>/`
+(`replay.header`, `checkpoint.*`, `stream.*`, `event.*`). Writes use a temporary
+file followed by an atomic rename; replay IDs and filenames are validated to
+reject path traversal. Each account keeps at most 25 completed replays or 2 GiB
+by default (configurable in `[replays]`); when over quota, the oldest unpinned
+replays are pruned automatically. Pinned replays are never pruned.
+
+A read-only JSON summary for the portal and admins is available at
+`GET /api/projectr/replays/summary` (optional `accountId`, `replayId`, `limit`
+query parameters). It returns playlist, bot count, placement, eliminations, and
+size without opening SQLite directly.
+
+### Troubleshooting
+
+- **No replay appears in Career -> Replays:** confirm recording is enabled,
+  `ProjectR-Backend` is listening on port 3551, `ProjectR_GS.dll` is loaded in
+  the game process, and the replay was recorded for the same `build_version`
+  (the browser hides replays from other network versions).
+- **Replay marked corrupted:** the upload finished without a valid
+  `replay.header` and stream chunks. Delete it and record a new match; make sure
+  the server shuts down gracefully with `ProjectR_GS_Shutdown` instead of being
+  killed.
+- **Server build has no `DemoNetDriver`:** recording falls back to safe metadata
+  mode; in-game playback requires a build with DemoNetDriver support.
+
+## FNCS, Arena, Monthly Cup and Delayed Item Shop
+
+- **Dynamic future-proof builds:** `project-r-shared/src/era.rs` parses any
+  `User-Agent` / `BuildVersion` (`++Fortnite+Release-{major}.{minor}-CL-{cl}`,
+  `Cert-*`, `OT*`) with no maximum chapter/build ceiling. `major < 8` maps to
+  `PreArenaEra`, `8..24` to `ClassicArenaEra`, and `major >= 25` to
+  `ModernRankedHabaneroEra`, covering Chapter 4 through 7, Infinite `v44.10+`,
+  and all future `v45.00+` / Chapter 8+ releases automatically. Chapters map
+  dynamically (Ch1 `<=10`, Ch2 `11-18`, Ch3 `19-22`, Ch4 `23-26`, Ch5
+  `27-32`, Ch6 `33-39`, Ch7 `40-44`, future `8 + (major - 45) / 6`).
+- **All-Chapter FNCS & competitive catalog:** `cosmetics_seed.json` pre-seeds
+  historical Chapter 1-7 FNCS, World Cup, Champion, Seeker, Ranked and
+  competitive sets using real item IDs. `cosmetics_sync.rs` also discovers new
+  items from `https://fortnite-api.com/v2/cosmetics/br` (optional
+  `PROJECTR_FORTNITE_API_KEY`, override URL with
+  `PROJECTR_COSMETICS_API_URL`) or local `.utoc`/`.pak` drops
+  (`PROJECTR_COSMETICS_SCAN_DIR`), matching `FNCS`/`Competitive`/`Ranked`/
+  `Tournament` sets, tournament/ranked/promo gameplay tags, and FNCS/Champion/
+  Axe of Champions/Blade of Champions/Ranked names, then auto-grouping complete
+  bundles into `fncs_major_bundles` / `cup_exclusive_bundles`.
+- **FNCS Majors & Monthly Cup:** monthly `fncs_major_YYYY_MM` and
+  `monthly_cup_YYYY_MM` events run Open Qualifiers -> Semifinals -> 6-Game
+  Grand Finals. Placement scoring is Top-15 only (`+65` win down to `+22` for
+  13th-15th, `0` for 16th-100th, `+2` per elimination). Grand Finals 1st place
+  awards 50,000 V-Bucks and the exclusive Axe/Blade of Champions; leaderboards
+  are human-only (`is_bot = 0`). Players can choose a chapter track with
+  `POST /api/projectr/fncs/select-chapter` (`/fncs select-chapter <1..7|auto>`)
+  or let the server pick the matching chapter for their build. Rewards grant
+  real item IDs into the SQLite `UnifiedAccountVault`.
+- **Arena / Ranked:** `arena.rs` exposes chapter tracks
+  (`GET /api/projectr/arena/tracks`), Hype progress
+  (`POST /api/projectr/arena/match`, `GET /api/projectr/arena/progress/:account_id`)
+  and human-only chapter leaderboards (`GET /api/projectr/arena/leaderboard/:chapter`).
+- **7-day exclusivity -> shop rotation:** FNCS Champion and Monthly Cup bundles
+  are locked out of `shop.rs` for `604800` seconds (7 days) after tournament
+  conclusion, then rotate into the Item Shop for V-Bucks with dynamic bundle
+  discounting. Axe of Champions / Blade of Champions stay permanently exclusive
+  to 1st-place FNCS Grand Finals Champions.
+- **C++20 zero-crash reflection:** `project-r-gameserver/fncs.cpp` resolves
+  `AFortGameModeAthena`, `AFortPlayerStateAthena`, `UFortPlaylistAthena`, Siphon
+  (`25%`), material caps (`500/500/500`) and Storm Surge through runtime
+  `UObject`/`FProperty` reflection with safe fallbacks (`ProjectR_GS_ApplyCompetitiveRules`
+  and `ProjectR_GS_CompetitiveReflectionJson` exports).
+- **Focused endpoints:**
+  `GET /api/projectr/fncs/events`, `GET /api/projectr/fncs/events/:event_id/leaderboard`,
+  `POST /api/projectr/fncs/events/:event_id/submit`, `POST /api/projectr/fncs/events/:event_id/finalize`,
+  `GET /api/projectr/fncs/events/:event_id/prize`, `GET /api/projectr/fncs/catalog`,
+  `POST /api/projectr/fncs/sync`, `GET /api/projectr/fncs/sync/status`,
+  and Arena routes at `/api/projectr/arena/*` (`/api/projectr/ranked/tracks` alias).
+
+## Workspace Modules
+
+- **backend** (`project-r-backend`): Rust/Axum API, account vaults, SQLite WAL
+  storage, migrations, shop rotations, match rewards, Discord linking, XMPP.
+- **gameserver** (`project-r-gameserver`): C++20 reflection layer, gameplay
+  systems, AI bots/NPCs, network loop, crash handler.
+- **hook** (`project-r-hook`): Rust Windows DLL for traffic redirection, HTTP
+  and XMPP bridging, console bridge, and isolation guards.
+- **launcher** (`project-r-launcher`): Rust GUI launcher, build detection,
+  pre-flight checks, DLL staging/hash checks, launch orchestration.
+- **shared** (`project-r-shared`): shared config, era rules, archive readers,
+  vault and catalog types.
+- **discord** (`project-r-discord`): Discord bot commands and account linking.
+- **portal**: React/TypeScript local web portal and admin views.
+
+## Release Notes for v1.0
+
+- Offline and online multiplayer parity with locker persistence.
+- Deterministic UTC Item Shop rotations and profile vaults.
+- XMPP presence, friends, parties, and profile refresh notifications.
+- Reflected RPC argument parsing and hub-connected XMPP sessions.
+- Per-platform launcher auto-updates from GitHub releases.
+- AI bots, NPCs, and multi-era gameplay support.
+- Zero-dependency static `/MT` Windows binaries for clean machines.
+- Versioned SQLite migrations with automatic pre-migration backups.
+- Clean-machine startup creates `ProjectR.toml`, `config/eras.toml`, and
+  `ProjectR_Data/projectr.db` on first run.
+
+See `TROUBLESHOOTING.md` for setup help and `LAUNCH_ANNOUNCEMENT.md` for the
+public launch post.

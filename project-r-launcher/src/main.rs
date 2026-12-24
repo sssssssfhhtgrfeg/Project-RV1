@@ -70,9 +70,12 @@ struct ProjectRLauncherApp {
     account_display_name_input: String,
     account_password_input: String,
     logged_in_account: Option<String>,
+    logged_in_token: Option<String>,
     account_status: String,
     update_manifest_url: String,
+    update_local_manifest_url: String,
     update_status: String,
+    update_rx: mpsc::Receiver<Result<UpdateInfo, String>>,
     pending_update: Option<UpdateInfo>,
     staged_update: Option<PathBuf>,
     console_command_input: String,
@@ -90,6 +93,25 @@ struct ProjectRLauncherApp {
 impl ProjectRLauncherApp {
     fn new(ctx: egui::Context) -> Self {
         let config = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
+        let update_port = config.network.http_eos_port;
+        let update_manifest_url = updater::manifest_url_for_port(update_port);
+        let update_local_manifest_url = updater::local_manifest_url_for_port(update_port);
+        let update_ctx = ctx.clone();
+        let (update_tx, update_rx) = mpsc::channel();
+        let update_sources =
+            updater::manifest_sources(&update_manifest_url, &update_local_manifest_url);
+        let disable_update_check = env::var("PROJECTR_DISABLE_UPDATE_CHECK")
+            .ok()
+            .map(|v| v.trim() == "1")
+            .unwrap_or(false);
+        if !disable_update_check {
+            std::thread::spawn(move || {
+                let result =
+                    updater::check_for_update_sources(&update_sources, env!("CARGO_PKG_VERSION"));
+                let _ = update_tx.send(result);
+                update_ctx.request_repaint();
+            });
+        }
         let (remote_tx, remote_rx) = mpsc::channel();
         let poll_addr = config.admin_addr();
         std::thread::spawn(move || loop {
@@ -125,9 +147,12 @@ impl ProjectRLauncherApp {
             account_display_name_input: "ProjectRUser".to_string(),
             account_password_input: String::new(),
             logged_in_account: env::var("PROJECTR_ACCOUNT_ID").ok().filter(|s| !s.trim().is_empty()),
-            account_status: "Register a local account or log in. Sessions launched after login inherit PROJECTR_ACCOUNT_ID.".to_string(),
-            update_manifest_url: updater::manifest_url_for_port(config.network.http_eos_port),
-            update_status: format!("Current launcher version: {}. Set PROJECTR_UPDATE_MANIFEST_URL or edit the manifest URL to check for updates.", env!("CARGO_PKG_VERSION")),
+            logged_in_token: None,
+            account_status: "Register with a custom display name or log in. Sessions launched after login inherit PROJECTR_ACCOUNT_ID.".to_string(),
+            update_manifest_url,
+            update_local_manifest_url,
+            update_status: format!("Current launcher version: {}. Auto-update checks the published GitHub release first, then the local backend. Set PROJECTR_UPDATE_MANIFEST_URL to override the manifest URL.", env!("CARGO_PKG_VERSION")),
+            update_rx,
             pending_update: None,
             staged_update: None,
             console_command_input: "listassets weapons".to_string(),
@@ -419,6 +444,25 @@ impl ProjectRLauncherApp {
 impl eframe::App for ProjectRLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_remote_discord_command();
+        if let Ok(result) = self.update_rx.try_recv() {
+            match result {
+                Ok(info) => {
+                    self.update_status = if info.available {
+                        format!(
+                            "Update available: {} for {} (current {}). {}",
+                            info.latest_version, info.platform, info.current_version, info.notes
+                        )
+                    } else {
+                        format!("Launcher is up to date (latest {}).", info.latest_version)
+                    };
+                    self.pending_update = Some(info);
+                }
+                Err(e) => {
+                    self.update_status = format!("Automatic update check skipped: {e}");
+                }
+            }
+            self.status_log = self.update_status.clone();
+        }
         egui::TopBottomPanel::top("projectr_header").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Project R");
@@ -807,16 +851,24 @@ impl eframe::App for ProjectRLauncherApp {
                 });
                 ui.horizontal(|ui| {
                     ui.label("Manifest URL:");
-                    ui.add(egui::TextEdit::singleline(&mut self.update_manifest_url).desired_width(380.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.update_manifest_url).desired_width(420.0));
                 });
+                ui.label(format!(
+                    "Published manifest is tried first; local fallback: {}",
+                    self.update_local_manifest_url
+                ));
                 ui.horizontal(|ui| {
                     if ui.button("Check for Update").clicked() {
-                        match updater::check_for_update(&self.update_manifest_url, env!("CARGO_PKG_VERSION")) {
+                        let sources = updater::manifest_sources(
+                            &self.update_manifest_url,
+                            &self.update_local_manifest_url,
+                        );
+                        match updater::check_for_update_sources(&sources, env!("CARGO_PKG_VERSION")) {
                             Ok(info) => {
                                 self.update_status = if info.available {
                                     format!(
-                                        "Update available: {} (current {}). {}",
-                                        info.latest_version, info.current_version, info.notes
+                                        "Update available: {} for {} (current {}). {}",
+                                        info.latest_version, info.platform, info.current_version, info.notes
                                     )
                                 } else {
                                     format!("Launcher is up to date (latest {}).", info.latest_version)
@@ -841,7 +893,7 @@ impl eframe::App for ProjectRLauncherApp {
                                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
                                 .unwrap_or_else(|| PathBuf::from("."));
                             match updater::download_update(&info, &dest) {
-                                Ok(path) => match updater::apply_update_windows(&path) {
+                                Ok(path) => match updater::apply_update(&path) {
                                     Ok(msg) => {
                                         self.update_status = msg;
                                         self.staged_update = Some(path);
@@ -857,6 +909,15 @@ impl eframe::App for ProjectRLauncherApp {
                             }
                         }
                         self.status_log = self.update_status.clone();
+                    }
+                    if let Some(path) = self.staged_update.clone() {
+                        if ui.button("Apply Staged Update").clicked() {
+                            match updater::apply_update(&path) {
+                                Ok(msg) => self.update_status = msg,
+                                Err(e) => self.update_status = format!("Apply staged update failed: {e}"),
+                            }
+                            self.status_log = self.update_status.clone();
+                        }
                     }
                 });
                 ui.label(&self.update_status);
@@ -1054,7 +1115,8 @@ impl eframe::App for ProjectRLauncherApp {
 
             LauncherTab::Account => {
                 ui.heading("Account Login & Registration");
-                ui.label("Local accounts are stored by the Rust backend (redb). Logged-in sessions inherit PROJECTR_ACCOUNT_ID.");
+                ui.label("Local accounts are stored by the Rust backend (SQLite WAL). Logged-in sessions pass this account as -AUTH_LOGIN.");
+                ui.label("Use a custom display name (3-32 ASCII letters, digits, spaces, _ - .). Brackets such as [EPIC] are not allowed. The same name works in offline and online multiplayer.");
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Backend URL:");
@@ -1098,6 +1160,8 @@ impl eframe::App for ProjectRLauncherApp {
                                         Ok(v) => {
                                             let acc = v["accountId"].as_str().unwrap_or(&account_id).to_string();
                                             let name = v["displayName"].as_str().unwrap_or(&display_name).to_string();
+                                            self.logged_in_token = v["sessionToken"].as_str().map(str::to_string);
+                                            self.account_display_name_input = name.clone();
                                             self.account_status = format!("Registered account {acc} ({name}).");
                                         }
                                         Err(e) => self.account_status = format!("Register returned invalid JSON: {e}"),
@@ -1127,6 +1191,8 @@ impl eframe::App for ProjectRLauncherApp {
                                             let vbucks = v["vbucks"].as_i64().map(|n| n.to_string()).unwrap_or_else(|| "?".to_string());
                                             let has_token = v["sessionToken"].as_str().map(|t| !t.is_empty()).unwrap_or(false);
                                             self.logged_in_account = Some(acc.clone());
+                                            self.logged_in_token = v["sessionToken"].as_str().map(str::to_string);
+                                            self.account_display_name_input = name.clone();
                                             env::set_var("PROJECTR_ACCOUNT_ID", &acc);
                                             self.account_status = format!(
                                                 "Logged in as {acc} ({name}) · V-Bucks: {vbucks} · session token: {}",
@@ -1145,14 +1211,73 @@ impl eframe::App for ProjectRLauncherApp {
                     }
                     if ui.button("Log Out").clicked() {
                         self.logged_in_account = None;
+                        self.logged_in_token = None;
                         env::remove_var("PROJECTR_ACCOUNT_ID");
                         self.account_status = "Logged out. Offline sessions use ProjectR_OfflineUser.".to_string();
+                        self.status_log = self.account_status.clone();
+                    }
+                    if ui.button("Update Display Name").clicked() {
+                        match backend_addr_from_url(&self.account_backend_url) {
+                            Ok(addr) => {
+                                let display_name = self.account_display_name_input.trim().to_string();
+                                let account_id = self.account_id_input.trim().to_string();
+                                let reply = if !self.account_password_input.is_empty() {
+                                    let body = serde_json::json!({
+                                        "accountId": &account_id,
+                                        "password": &self.account_password_input,
+                                        "displayName": &display_name,
+                                    })
+                                    .to_string();
+                                    Some(http_request(
+                                        &addr,
+                                        "POST",
+                                        "/api/projectr/accounts/display-name",
+                                        Some(&body),
+                                    ))
+                                } else if let Some(token) = self.logged_in_token.clone() {
+                                    let body = serde_json::json!({ "displayName": &display_name }).to_string();
+                                    let header = format!("Bearer {token}");
+                                    Some(http_request_with_headers(
+                                        &addr,
+                                        "POST",
+                                        "/api/projectr/accounts/display-name",
+                                        Some(&body),
+                                        &[("Authorization", header.as_str())],
+                                        std::time::Duration::from_secs(2),
+                                        std::time::Duration::from_secs(8),
+                                    ))
+                                } else {
+                                    None
+                                };
+                                match reply {
+                                    Some(Ok(r)) if r.status == 200 => {
+                                        match serde_json::from_str::<serde_json::Value>(&r.body) {
+                                            Ok(v) => {
+                                                let name = v["displayName"]
+                                                    .as_str()
+                                                    .unwrap_or(&display_name)
+                                                    .to_string();
+                                                self.account_display_name_input = name.clone();
+                                                self.account_status = format!(
+                                                    "Display name updated to {name}. Restart a running game session to see it there."
+                                                );
+                                            }
+                                            Err(e) => self.account_status = format!("Display name update returned invalid JSON: {e}"),
+                                        }
+                                    }
+                                    Some(Ok(r)) => self.account_status = format!("Display name update failed (HTTP {}): {}", r.status, r.body),
+                                    Some(Err(e)) => self.account_status = format!("Display name update failed: {e}"),
+                                    None => self.account_status = "Log in or type your password to update the display name.".to_string(),
+                                }
+                            }
+                            Err(e) => self.account_status = e,
+                        }
                         self.status_log = self.account_status.clone();
                     }
                 });
                 ui.add_space(8.0);
                 ui.label(match &self.logged_in_account {
-                    Some(acc) => format!("Active account: {acc} (PROJECTR_ACCOUNT_ID is set for launched sessions)"),
+                    Some(acc) => format!("Active account: {acc} (launched sessions use -AUTH_LOGIN={acc})"),
                     None => "No account logged in. Offline sessions use ProjectR_OfflineUser.".to_string(),
                 });
                 ui.label(&self.account_status);
@@ -1459,15 +1584,23 @@ fn run_auto_update_cli(args: &[String]) -> i32 {
     let skip_packs = args.iter().any(|a| a == "--no-packs");
     let skip_auto_scan = args.iter().any(|a| a == "--no-auto-scan");
     let cfg = ProjectRConfig::load_or_default(Path::new("ProjectR.toml"));
-    let manifest_url = updater::manifest_url_for_port(cfg.network.http_eos_port);
+    let manifest_sources = updater::manifest_sources_for_port(cfg.network.http_eos_port);
+    let manifest_url = manifest_sources
+        .first()
+        .cloned()
+        .unwrap_or_else(|| updater::DEFAULT_REMOTE_MANIFEST_URL.to_string());
     let mut launcher_ok = true;
     println!("Project R auto-update");
     println!("  Launcher manifest: {manifest_url}");
+    if manifest_sources.len() > 1 {
+        println!("  Local fallback: {}", manifest_sources[1]);
+    }
     let dest = env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
-    match updater::auto_update_launcher(&manifest_url, env!("CARGO_PKG_VERSION"), &dest) {
+    match updater::auto_update_launcher_sources(&manifest_sources, env!("CARGO_PKG_VERSION"), &dest)
+    {
         Ok(report) => {
             println!("  Launcher: {}", report.message);
             if report.update_available {
@@ -1487,7 +1620,7 @@ fn run_auto_update_cli(args: &[String]) -> i32 {
                 .unwrap_or(true)
             {
                 println!(
-                    "  Hint: start ProjectR-Backend first, or set {} to a manifest URL.",
+                    "  Hint: check your internet connection, publish a GitHub release with latest.json, start ProjectR-Backend for the local fallback, or set {} to a manifest URL.",
                     updater::MANIFEST_URL_ENV
                 );
             }

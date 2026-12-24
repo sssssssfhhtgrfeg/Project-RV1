@@ -920,9 +920,10 @@ mod tests {
         assert!(!fallback.exact && fallback.fallback && fallback.supported);
         assert_eq!(fallback.pack.version, "40.00");
 
-        // A future build above the range is flagged as unsupported.
+        // Future builds (v45.00+ / Chapter 8+) are supported dynamically and
+        // fall back to the nearest pack until a dedicated pack is generated.
         let future = resolve_version_pack(None, "45.00").unwrap();
-        assert!(!future.supported && future.fallback);
+        assert!(future.supported && future.fallback);
         assert_eq!(future.pack.version, "44.10");
 
         assert!(resolve_version_pack(None, "  ").is_err());

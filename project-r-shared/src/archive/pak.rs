@@ -5,10 +5,12 @@
 //! and bounded per-block decompression through [`super::decompress`].
 
 use super::decompress::{decompress_block, BlockError, CompressionMethod, MAX_BLOCK_SIZE};
+use super::path_hash::{collect_candidate_paths, pak_path_hash_candidates};
 use super::{
     align_up_16, decrypt_aes256_ecb, read_at, ArchiveError, SafeReader, MAX_INDEX_BYTES,
     MAX_INDEX_ENTRIES,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -31,6 +33,16 @@ pub struct PakFooter {
     pub frozen_index: bool,
     /// Fixed-width compression slot names for v8+. Empty for legacy versions.
     pub compression_names: Vec<String>,
+    /// Primary-index `bHasPathHashIndex` flag (v10+).
+    pub has_path_hash_index: bool,
+    /// Primary-index `bHasFullDirectoryIndex` flag (v10+).
+    pub has_full_directory_index: bool,
+    /// `PathHashSeed` stored in the v10+ primary index.
+    pub path_hash_seed: u64,
+    /// Absolute path-hash index region offset when present.
+    pub path_hash_index_offset: Option<u64>,
+    /// Path-hash index region size when present.
+    pub path_hash_index_size: Option<u64>,
 }
 
 impl PakFooter {
@@ -99,6 +111,30 @@ pub struct PakIndexIssue {
     pub detail: String,
 }
 
+/// Parsed `TMap<uint64, FPakEntryLocation>` from a v10+ path-hash index.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PakPathHashIndex {
+    entries: BTreeMap<u64, i32>,
+}
+
+impl PakPathHashIndex {
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, path_hash: u64) -> Option<i32> {
+        self.entries.get(&path_hash).copied()
+    }
+
+    pub fn entries(&self) -> &BTreeMap<u64, i32> {
+        &self.entries
+    }
+}
+
 /// Opened `.pak` archive with bounds-checked entry reads.
 #[derive(Debug, Clone)]
 pub struct PakArchive {
@@ -110,6 +146,32 @@ pub struct PakArchive {
     index_key: Option<[u8; 32]>,
     used_index_key: bool,
     issues: Vec<PakIndexIssue>,
+    path_hash_index: Option<PakPathHashIndex>,
+    unmapped_hashed_entries: usize,
+}
+
+#[derive(Debug)]
+struct ParsedPakIndex {
+    entries: Vec<PakEntry>,
+    issues: Vec<PakIndexIssue>,
+    path_hash_index: Option<PakPathHashIndex>,
+    has_path_hash_index: bool,
+    has_full_directory_index: bool,
+    path_hash_seed: u64,
+    path_hash_index_offset: Option<u64>,
+    path_hash_index_size: Option<u64>,
+    unmapped_hashed_entries: usize,
+}
+
+struct IndexParseContext<'a> {
+    footer: &'a PakFooter,
+    v8a: bool,
+    file: &'a mut File,
+    file_len: u64,
+    index_key: Option<&'a [u8; 32]>,
+    archive_path: &'a Path,
+    keys: &'a [[u8; 32]],
+    extra_candidates: &'a [String],
 }
 
 impl PakArchive {
@@ -119,6 +181,17 @@ impl PakArchive {
 
     /// Open a `.pak`, trying the supplied AES-256 keys for an encrypted index.
     pub fn open_with_keys(path: &Path, keys: &[[u8; 32]]) -> Result<Self, ArchiveError> {
+        Self::open_with_keys_and_seeds(path, keys, &[])
+    }
+
+    /// Open a `.pak` with extra candidate paths or IDs for a stripped path-hash
+    /// index. Sibling `.utoc`/`.ucas` files, `config/eras.toml` and JSON asset
+    /// manifests are also used to seed the candidate dictionary.
+    pub fn open_with_keys_and_seeds(
+        path: &Path,
+        keys: &[[u8; 32]],
+        extra_candidates: &[String],
+    ) -> Result<Self, ArchiveError> {
         let meta = std::fs::metadata(path).map_err(ArchiveError::io)?;
         let file_len = meta.len();
         if file_len < MIN_FOOTER_BYTES {
@@ -178,18 +251,27 @@ impl PakArchive {
                 if decrypt_aes256_ecb(key, &mut decrypted).is_err() {
                     continue;
                 }
-                match parse_pak_index(&decrypted, &footer, v8a, &mut file, file_len, Some(key)) {
-                    Ok((entries, issues)) => {
-                        return Ok(Self {
-                            path: path.to_path_buf(),
+                let mut context = IndexParseContext {
+                    footer: &footer,
+                    v8a,
+                    file: &mut file,
+                    file_len,
+                    index_key: Some(key),
+                    archive_path: path,
+                    keys,
+                    extra_candidates,
+                };
+                match parse_pak_index_with_context(&decrypted, &mut context) {
+                    Ok(parsed) => {
+                        return Ok(Self::from_parsed(
+                            path,
                             file_len,
                             footer,
                             v8a,
-                            entries,
-                            index_key: Some(*key),
-                            used_index_key: true,
-                            issues,
-                        });
+                            parsed,
+                            Some(*key),
+                            true,
+                        ));
                     }
                     Err(error) => last_error = Some(error),
                 }
@@ -202,18 +284,60 @@ impl PakArchive {
             });
         }
 
-        let (entries, issues) =
-            parse_pak_index(&index_bytes, &footer, v8a, &mut file, file_len, None)?;
-        Ok(Self {
+        let mut context = IndexParseContext {
+            footer: &footer,
+            v8a,
+            file: &mut file,
+            file_len,
+            index_key: None,
+            archive_path: path,
+            keys,
+            extra_candidates,
+        };
+        let parsed = parse_pak_index_with_context(&index_bytes, &mut context)?;
+        Ok(Self::from_parsed(
+            path, file_len, footer, v8a, parsed, None, false,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn from_parsed(
+        path: &Path,
+        file_len: u64,
+        mut footer: PakFooter,
+        v8a: bool,
+        parsed: ParsedPakIndex,
+        index_key: Option<[u8; 32]>,
+        used_index_key: bool,
+    ) -> Self {
+        let ParsedPakIndex {
+            entries,
+            issues,
+            path_hash_index,
+            has_path_hash_index,
+            has_full_directory_index,
+            path_hash_seed,
+            path_hash_index_offset,
+            path_hash_index_size,
+            unmapped_hashed_entries,
+        } = parsed;
+        footer.has_path_hash_index = has_path_hash_index;
+        footer.has_full_directory_index = has_full_directory_index;
+        footer.path_hash_seed = path_hash_seed;
+        footer.path_hash_index_offset = path_hash_index_offset;
+        footer.path_hash_index_size = path_hash_index_size;
+        Self {
             path: path.to_path_buf(),
             file_len,
             footer,
             v8a,
             entries,
-            index_key: None,
-            used_index_key: false,
+            index_key,
+            used_index_key,
             issues,
-        })
+            path_hash_index,
+            unmapped_hashed_entries,
+        }
     }
 
     pub fn footer(&self) -> &PakFooter {
@@ -226,6 +350,33 @@ impl PakArchive {
 
     pub fn issues(&self) -> &[PakIndexIssue] {
         &self.issues
+    }
+
+    /// Parsed path-hash index map (`TMap<uint64, FPakEntryLocation>`), if present.
+    pub fn path_hash_index(&self) -> Option<&PakPathHashIndex> {
+        self.path_hash_index.as_ref()
+    }
+
+    /// Number of path-hash entries left unresolved after candidate matching.
+    pub fn unmapped_hashed_entries(&self) -> usize {
+        self.unmapped_hashed_entries
+    }
+
+    /// Resolve the compression codec for an index entry.
+    pub fn entry_compression_method(
+        &self,
+        entry: &PakEntry,
+    ) -> Result<CompressionMethod, ArchiveError> {
+        self.footer.method_for_index(entry.compression_index)
+    }
+
+    /// Find a resolved entry by path, ignoring case, mount style and `/Game/`
+    /// versus `FortniteGame/Content/` spelling.
+    pub fn find_entry(&self, path: &str) -> Option<&PakEntry> {
+        let query = lookup_path_key(path);
+        self.entries
+            .iter()
+            .find(|entry| lookup_path_key(&entry.path) == query)
     }
 
     /// True when the index needed one of the supplied AES keys.
@@ -635,9 +786,15 @@ fn parse_footer(buf: &[u8], version: u32, footer_size: u64) -> Result<PakFooter,
         encryption_key_guid,
         frozen_index,
         compression_names,
+        has_path_hash_index: false,
+        has_full_directory_index: false,
+        path_hash_seed: 0,
+        path_hash_index_offset: None,
+        path_hash_index_size: None,
     })
 }
 
+#[cfg(test)]
 fn parse_pak_index(
     index: &[u8],
     footer: &PakFooter,
@@ -645,11 +802,28 @@ fn parse_pak_index(
     file: &mut File,
     file_len: u64,
     index_key: Option<&[u8; 32]>,
-) -> Result<(Vec<PakEntry>, Vec<PakIndexIssue>), ArchiveError> {
+) -> Result<ParsedPakIndex, ArchiveError> {
+    let mut context = IndexParseContext {
+        footer,
+        v8a,
+        file,
+        file_len,
+        index_key,
+        archive_path: Path::new(""),
+        keys: &[],
+        extra_candidates: &[],
+    };
+    parse_pak_index_with_context(index, &mut context)
+}
+
+fn parse_pak_index_with_context(
+    index: &[u8],
+    context: &mut IndexParseContext<'_>,
+) -> Result<ParsedPakIndex, ArchiveError> {
     let mut reader = SafeReader::new(index);
     let mount = reader.read_fstring("pak mount point")?;
-    if footer.version >= 10 {
-        parse_path_hash_index(&mut reader, &mount, footer, v8a, file, file_len, index_key)
+    if context.footer.version >= 10 {
+        parse_v10_index(&mut reader, &mount, context)
     } else {
         let count = reader.read_u32_le("pak entry count")?;
         let count_usize = cap_count(count, MAX_INDEX_ENTRIES, "pak entry count")?;
@@ -661,11 +835,21 @@ fn parse_pak_index(
             })?;
         for _ in 0..count_usize {
             let name = reader.read_fstring("pak entry name")?;
-            let mut entry = parse_inline_entry(&mut reader, footer.version, v8a)?;
+            let mut entry = parse_inline_entry(&mut reader, context.footer.version, context.v8a)?;
             entry.path = join_pak_path(&mount, "", &name);
             entries.push(entry);
         }
-        Ok((entries, Vec::new()))
+        Ok(ParsedPakIndex {
+            entries,
+            issues: Vec::new(),
+            path_hash_index: None,
+            has_path_hash_index: false,
+            has_full_directory_index: false,
+            path_hash_seed: 0,
+            path_hash_index_offset: None,
+            path_hash_index_size: None,
+            unmapped_hashed_entries: 0,
+        })
     }
 }
 
@@ -739,26 +923,26 @@ fn parse_inline_entry(
     })
 }
 
-fn parse_path_hash_index(
+fn parse_v10_index(
     reader: &mut SafeReader<'_>,
     mount: &str,
-    footer: &PakFooter,
-    v8a: bool,
-    file: &mut File,
-    file_len: u64,
-    index_key: Option<&[u8; 32]>,
-) -> Result<(Vec<PakEntry>, Vec<PakIndexIssue>), ArchiveError> {
+    context: &mut IndexParseContext<'_>,
+) -> Result<ParsedPakIndex, ArchiveError> {
+    let footer = context.footer;
     let file_count = reader.read_u32_le("pak file count")?;
     let file_count_usize = cap_count(file_count, MAX_INDEX_ENTRIES, "pak file count")?;
-    let _path_hash_seed = reader.read_u64_le("pak path hash seed")?;
-    let has_path_hash_index = reader.read_u32_le("pak path hash index flag")?;
-    if has_path_hash_index != 0 {
-        let _offset = reader.read_u64_le("pak path hash index offset")?;
-        let _size = reader.read_u64_le("pak path hash index size")?;
+    let path_hash_seed = reader.read_u64_le("pak path hash seed")?;
+    let path_hash_flag = reader.read_u32_le("pak path hash index flag")?;
+    let path_hash_descriptor = if path_hash_flag != 0 {
+        let offset = reader.read_u64_le("pak path hash index offset")?;
+        let size = reader.read_u64_le("pak path hash index size")?;
         reader.skip(20)?;
-    }
-    let has_full_directory_index = reader.read_u32_le("pak full directory index flag")?;
-    let directory_index = if has_full_directory_index != 0 {
+        Some((offset, size))
+    } else {
+        None
+    };
+    let directory_flag = reader.read_u32_le("pak full directory index flag")?;
+    let directory_descriptor = if directory_flag != 0 {
         let offset = reader.read_u64_le("pak directory index offset")?;
         let size = reader.read_u64_le("pak directory index size")?;
         reader.skip(20)?;
@@ -786,36 +970,247 @@ fn parse_path_hash_index(
             requested: non_encoded_count_usize.saturating_mul(std::mem::size_of::<PakEntry>()),
         })?;
     for _ in 0..non_encoded_count_usize {
-        non_encoded.push(parse_inline_entry(reader, footer.version, v8a)?);
+        non_encoded.push(parse_inline_entry(reader, footer.version, context.v8a)?);
     }
-    let Some((directory_offset, directory_size)) = directory_index else {
-        return Ok((Vec::new(), Vec::new()));
+
+    let path_hash_index = match path_hash_descriptor {
+        Some((offset, size)) => {
+            let key = context.index_key;
+            let bytes = read_secondary_index_region(
+                &mut *context.file,
+                context.file_len,
+                footer,
+                key,
+                offset,
+                size,
+                "pak path hash index",
+            )?;
+            Some(parse_path_hash_index_bytes(&bytes)?)
+        }
+        None => None,
     };
-    if directory_size == 0 || directory_size > MAX_INDEX_BYTES {
+    let has_path_hash_index = path_hash_index.is_some();
+    let has_full_directory_index = directory_descriptor.is_some();
+
+    if let Some((directory_offset, directory_size)) = directory_descriptor {
+        let key = context.index_key;
+        let directory_bytes = read_secondary_index_region(
+            &mut *context.file,
+            context.file_len,
+            footer,
+            key,
+            directory_offset,
+            directory_size,
+            "pak full directory index",
+        )?;
+        let directory = parse_directory_index(
+            &directory_bytes,
+            mount,
+            encoded_blob,
+            &non_encoded,
+            file_count_usize,
+        )?;
+        let unmapped_hashed_entries = match &path_hash_index {
+            Some(index) => {
+                let resolved = index
+                    .entries
+                    .values()
+                    .filter(|location| directory.locations.contains(location))
+                    .count();
+                index.len().saturating_sub(resolved)
+            }
+            None => 0,
+        };
+        return Ok(ParsedPakIndex {
+            entries: directory.entries,
+            issues: directory.issues,
+            path_hash_index,
+            has_path_hash_index,
+            has_full_directory_index,
+            path_hash_seed,
+            path_hash_index_offset: path_hash_descriptor.map(|(offset, _)| offset),
+            path_hash_index_size: path_hash_descriptor.map(|(_, size)| size),
+            unmapped_hashed_entries,
+        });
+    }
+
+    let mut entries = Vec::new();
+    let mut issues = Vec::new();
+    let mut attempted_hashes: BTreeSet<u64> = BTreeSet::new();
+    let mut resolved_hashes: BTreeSet<u64> = BTreeSet::new();
+    if let Some(index) = &path_hash_index {
+        if !index.is_empty() {
+            let candidates = collect_candidate_paths(
+                Some(context.archive_path),
+                context.keys,
+                context.extra_candidates,
+            );
+            for candidate in &candidates {
+                if resolved_hashes.len() >= index.len() {
+                    break;
+                }
+                let hashes =
+                    pak_path_hash_candidates(mount, candidate, path_hash_seed, footer.version);
+                for hash in hashes {
+                    if attempted_hashes.contains(&hash) {
+                        continue;
+                    }
+                    let Some(location) = index.get(hash) else {
+                        continue;
+                    };
+                    attempted_hashes.insert(hash);
+                    match resolve_location(location, encoded_blob, &non_encoded) {
+                        Ok(mut entry) => {
+                            entry.path = candidate.clone();
+                            push_capped_entry(&mut entries, entry)?;
+                            resolved_hashes.insert(hash);
+                        }
+                        Err(error) => {
+                            let block_offset = if location >= 0 {
+                                u64::try_from(location).unwrap_or(0)
+                            } else {
+                                0
+                            };
+                            issues.push(PakIndexIssue {
+                                block_offset,
+                                detail: error.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let unmapped_hashed_entries = path_hash_index
+        .as_ref()
+        .map_or(0, |index| index.len().saturating_sub(resolved_hashes.len()));
+    Ok(ParsedPakIndex {
+        entries,
+        issues,
+        path_hash_index,
+        has_path_hash_index,
+        has_full_directory_index,
+        path_hash_seed,
+        path_hash_index_offset: path_hash_descriptor.map(|(offset, _)| offset),
+        path_hash_index_size: path_hash_descriptor.map(|(_, size)| size),
+        unmapped_hashed_entries,
+    })
+}
+
+fn read_secondary_index_region(
+    file: &mut File,
+    file_len: u64,
+    footer: &PakFooter,
+    index_key: Option<&[u8; 32]>,
+    offset: u64,
+    size: u64,
+    label: &'static str,
+) -> Result<Vec<u8>, ArchiveError> {
+    if size == 0 {
+        return Err(ArchiveError::invalid(label, "zero-sized index region"));
+    }
+    if size > MAX_INDEX_BYTES {
         return Err(ArchiveError::Bounds {
-            field: "pak directory index size",
-            value: directory_size,
+            field: label,
+            value: size,
             limit: MAX_INDEX_BYTES,
         });
     }
-    let directory_len = usize::try_from(directory_size)
-        .map_err(|_| ArchiveError::invalid("pak directory index", "size overflow"))?;
-    let mut directory_bytes = read_at(
-        file,
-        file_len,
-        directory_offset,
-        directory_len,
-        "pak full directory index",
-    )?;
-    if footer.encrypted_index {
-        let key = index_key.ok_or(ArchiveError::Encrypted {
-            context: "pak full directory index",
-        })?;
-        decrypt_aes256_ecb(key, &mut directory_bytes).map_err(|_| ArchiveError::Encrypted {
-            context: "pak full directory index",
-        })?;
+    let end = offset
+        .checked_add(size)
+        .ok_or_else(|| ArchiveError::invalid(label, "offset overflow"))?;
+    if end > file_len {
+        return Err(ArchiveError::truncated(
+            label,
+            usize::try_from(size).unwrap_or(usize::MAX),
+            usize::try_from(file_len.saturating_sub(offset)).unwrap_or(usize::MAX),
+        ));
     }
-    let mut directory_reader = SafeReader::new(&directory_bytes);
+    let length =
+        usize::try_from(size).map_err(|_| ArchiveError::invalid(label, "size overflow"))?;
+    let mut bytes = read_at(file, file_len, offset, length, label)?;
+    if footer.encrypted_index {
+        let key = index_key.ok_or(ArchiveError::Encrypted { context: label })?;
+        decrypt_aes256_ecb(key, &mut bytes)
+            .map_err(|_| ArchiveError::Encrypted { context: label })?;
+    }
+    Ok(bytes)
+}
+
+fn parse_path_hash_index_bytes(bytes: &[u8]) -> Result<PakPathHashIndex, ArchiveError> {
+    let mut reader = SafeReader::new(bytes);
+    let count = reader.read_u32_le("pak path hash entry count")?;
+    let count_usize = cap_count(count, MAX_INDEX_ENTRIES, "pak path hash entry count")?;
+    let needed = count_usize
+        .checked_mul(12)
+        .ok_or_else(|| ArchiveError::invalid("pak path hash index", "entry table size overflow"))?;
+    let available = reader.remaining();
+    if available < needed {
+        return Err(ArchiveError::truncated(
+            "pak path hash index",
+            needed,
+            available,
+        ));
+    }
+    let mut entries: BTreeMap<u64, i32> = BTreeMap::new();
+    for _ in 0..count_usize {
+        let hash = reader.read_u64_le("pak path hash")?;
+        let location = reader.read_i32_le("pak path hash entry location")?;
+        entries.insert(hash, location);
+    }
+    Ok(PakPathHashIndex { entries })
+}
+
+fn resolve_location(
+    location: i32,
+    encoded_blob: &[u8],
+    non_encoded: &[PakEntry],
+) -> Result<PakEntry, ArchiveError> {
+    if location == i32::MIN {
+        return Err(ArchiveError::invalid(
+            "pak entry location",
+            "deleted entry marker",
+        ));
+    }
+    if location >= 0 {
+        let encoded_offset = usize::try_from(location)
+            .map_err(|_| ArchiveError::invalid("pak entry location", "negative value"))?;
+        let blob = encoded_blob.get(encoded_offset..).ok_or_else(|| {
+            ArchiveError::invalid(
+                "pak entry location",
+                "encoded pak entry offset is out of bounds",
+            )
+        })?;
+        parse_encoded_entry(blob)
+    } else {
+        let index = location
+            .unsigned_abs()
+            .checked_sub(1)
+            .and_then(|value| usize::try_from(value).ok());
+        match index.and_then(|value| non_encoded.get(value)) {
+            Some(entry) => Ok(entry.clone()),
+            None => Err(ArchiveError::invalid(
+                "pak entry location",
+                format!("invalid non-encoded pak entry reference {location}"),
+            )),
+        }
+    }
+}
+
+struct ParsedDirectoryIndex {
+    entries: Vec<PakEntry>,
+    issues: Vec<PakIndexIssue>,
+    locations: BTreeSet<i32>,
+}
+
+fn parse_directory_index(
+    bytes: &[u8],
+    mount: &str,
+    encoded_blob: &[u8],
+    non_encoded: &[PakEntry],
+    file_count_usize: usize,
+) -> Result<ParsedDirectoryIndex, ArchiveError> {
+    let mut directory_reader = SafeReader::new(bytes);
     let directory_count = directory_reader.read_u32_le("pak directory count")?;
     let directory_count_usize =
         cap_count(directory_count, MAX_INDEX_ENTRIES, "pak directory count")?;
@@ -826,6 +1221,7 @@ fn parse_path_hash_index(
             requested: file_count_usize.saturating_mul(std::mem::size_of::<PakEntry>()),
         })?;
     let mut issues = Vec::new();
+    let mut locations = BTreeSet::new();
     for _ in 0..directory_count_usize {
         let directory_name = directory_reader.read_fstring("pak directory name")?;
         let entries_in_directory = directory_reader.read_u32_le("pak directory file count")?;
@@ -840,47 +1236,32 @@ fn parse_path_hash_index(
             if location == i32::MIN {
                 continue;
             }
+            locations.insert(location);
             let path = join_pak_path(mount, &directory_name, &file_name);
-            if location >= 0 {
-                let encoded_offset = usize::try_from(location)
-                    .map_err(|_| ArchiveError::invalid("pak file location", "negative value"))?;
-                let Some(blob) = encoded_blob.get(encoded_offset..) else {
-                    issues.push(PakIndexIssue {
-                        block_offset: encoded_offset as u64,
-                        detail: "encoded pak entry offset is out of bounds".to_string(),
-                    });
-                    continue;
-                };
-                match parse_encoded_entry(blob) {
-                    Ok(mut entry) => {
-                        entry.path = path;
-                        push_capped_entry(&mut entries, entry)?;
-                    }
-                    Err(error) => issues.push(PakIndexIssue {
-                        block_offset: encoded_offset as u64,
-                        detail: error.to_string(),
-                    }),
+            match resolve_location(location, encoded_blob, non_encoded) {
+                Ok(mut entry) => {
+                    entry.path = path;
+                    push_capped_entry(&mut entries, entry)?;
                 }
-            } else {
-                let index = location
-                    .unsigned_abs()
-                    .checked_sub(1)
-                    .and_then(|value| usize::try_from(value).ok());
-                match index.and_then(|value| non_encoded.get(value)) {
-                    Some(entry) => {
-                        let mut entry = entry.clone();
-                        entry.path = path;
-                        push_capped_entry(&mut entries, entry)?;
-                    }
-                    None => issues.push(PakIndexIssue {
-                        block_offset: 0,
-                        detail: format!("invalid non-encoded pak entry reference {location}"),
-                    }),
+                Err(error) => {
+                    let block_offset = if location >= 0 {
+                        u64::try_from(location).unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    issues.push(PakIndexIssue {
+                        block_offset,
+                        detail: error.to_string(),
+                    });
                 }
             }
         }
     }
-    Ok((entries, issues))
+    Ok(ParsedDirectoryIndex {
+        entries,
+        issues,
+        locations,
+    })
 }
 
 fn push_capped_entry(entries: &mut Vec<PakEntry>, entry: PakEntry) -> Result<(), ArchiveError> {
@@ -1161,6 +1542,20 @@ fn cap_count(value: u32, limit: usize, field: &'static str) -> Result<usize, Arc
     })
 }
 
+fn lookup_path_key(path: &str) -> String {
+    let normalized = super::path_hash::normalized_pak_relative_path("", path);
+    let mut key: &str = &normalized;
+    while let Some(rest) = key.strip_prefix("../") {
+        key = rest;
+    }
+    if let Some(rest) = key.strip_prefix("fortnitegame/content/") {
+        key = rest;
+    } else if let Some(rest) = key.strip_prefix("game/") {
+        key = rest;
+    }
+    key.to_string()
+}
+
 fn join_pak_path(mount: &str, directory: &str, file: &str) -> String {
     let mut path = String::new();
     let mount_clean = mount.trim_matches(['/', '\\']);
@@ -1372,6 +1767,11 @@ mod tests {
             encryption_key_guid: [0u8; 16],
             frozen_index: false,
             compression_names: vec!["Zlib".to_string()],
+            has_path_hash_index: false,
+            has_full_directory_index: false,
+            path_hash_seed: 0,
+            path_hash_index_offset: None,
+            path_hash_index_size: None,
         };
         let dir = std::env::temp_dir().join(format!("projectr_pakhuge_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();

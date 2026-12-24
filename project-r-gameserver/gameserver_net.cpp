@@ -16,13 +16,16 @@
 #include "metaverse.h"
 #include "npcs.h"
 #include "playlist_registry.h"
+#include "replays.h"
 #include "sandbox.h"
 #include "stw.h"
 #include "ue_helpers.h"
+#include "src/rpc/ProcessEventRpcBindings.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 
@@ -130,6 +133,95 @@ bool SameEndpoint(const sockaddr_in& a, const sockaddr_in& b) {
     return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
 }
 
+// Bounded JSON string escaping keeps a 99-bot roster inside one UDP datagram
+// while preserving all cosmetic/loadout identifiers and display names.
+std::string JsonEscape(const std::string& value, size_t max_len) {
+    const size_t limit = std::min(value.size(), max_len);
+    std::string out;
+    out.reserve(limit + 8);
+    for (size_t i = 0; i < limit; ++i) {
+        const unsigned char c = static_cast<unsigned char>(value[i]);
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8]{};
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+std::string JsonStr(const std::string& value, size_t max_len) {
+    return "\"" + JsonEscape(value, max_len) + "\"";
+}
+
+std::string BotWeaponId(const BotState& bot) {
+    return bot.Cosmetics.WeaponId.empty() ? bot.WeaponId : bot.Cosmetics.WeaponId;
+}
+
+std::string BotToJson(const BotState& bot) {
+    std::ostringstream os;
+    os << "{\"id\":" << bot.Id
+       << ",\"definition\":" << JsonStr(bot.Definition, 32)
+       << ",\"displayName\":" << JsonStr(bot.DisplayName, 48)
+       << ",\"team\":" << bot.TeamIndex
+       << ",\"alive\":" << (bot.Alive ? "true" : "false")
+       << ",\"health\":" << FormatDouble(bot.Health)
+       << ",\"maxHealth\":" << FormatDouble(bot.MaxHealth)
+       << ",\"x\":" << FormatDouble(bot.Location.X)
+       << ",\"y\":" << FormatDouble(bot.Location.Y)
+       << ",\"z\":" << FormatDouble(bot.Location.Z)
+       << ",\"outfit\":" << JsonStr(bot.Cosmetics.OutfitId, 40)
+       << ",\"backBling\":" << JsonStr(bot.Cosmetics.BackBlingId, 40)
+       << ",\"pickaxe\":" << JsonStr(bot.Cosmetics.PickaxeId, 40)
+       << ",\"glider\":" << JsonStr(bot.Cosmetics.GliderId, 40)
+       << ",\"wrap\":" << JsonStr(bot.Cosmetics.WrapId, 40)
+       << ",\"weapon\":" << JsonStr(BotWeaponId(bot), 48)
+       << ",\"cosmeticRevision\":" << bot.CosmeticRevision
+       << ",\"loadoutRevision\":" << bot.LoadoutRevision
+       << ",\"alwaysRelevant\":" << (bot.AlwaysRelevant ? "true" : "false")
+       << "}";
+    return os.str();
+}
+
+std::string BotCosmeticUpdateJson(const BotState& bot) {
+    std::ostringstream os;
+    os << "{\"type\":\"BotCosmeticUpdate\",\"id\":" << bot.Id
+       << ",\"displayName\":" << JsonStr(bot.DisplayName, 48)
+       << ",\"outfit\":" << JsonStr(bot.Cosmetics.OutfitId, 48)
+       << ",\"backBling\":" << JsonStr(bot.Cosmetics.BackBlingId, 48)
+       << ",\"pickaxe\":" << JsonStr(bot.Cosmetics.PickaxeId, 48)
+       << ",\"glider\":" << JsonStr(bot.Cosmetics.GliderId, 48)
+       << ",\"wrap\":" << JsonStr(bot.Cosmetics.WrapId, 48)
+       << ",\"weapon\":" << JsonStr(BotWeaponId(bot), 48)
+       << ",\"cosmeticRevision\":" << bot.CosmeticRevision
+       << ",\"loadoutRevision\":" << bot.LoadoutRevision
+       << "}";
+    return os.str();
+}
+
+std::string BotLoadoutUpdateJson(const BotState& bot) {
+    std::ostringstream os;
+    os << "{\"type\":\"BotLoadoutUpdate\",\"id\":" << bot.Id
+       << ",\"displayName\":" << JsonStr(bot.DisplayName, 48)
+       << ",\"weapon\":" << JsonStr(BotWeaponId(bot), 48)
+       << ",\"outfit\":" << JsonStr(bot.Cosmetics.OutfitId, 48)
+       << ",\"cosmeticRevision\":" << bot.CosmeticRevision
+       << ",\"loadoutRevision\":" << bot.LoadoutRevision
+       << "}";
+    return os.str();
+}
+
 } // namespace
 
 GameServerNet& GameServerNet::Instance() {
@@ -178,6 +270,11 @@ bool GameServerNet::Start(uint16_t udp_port) {
             NextPlayerId_ = 1;
             DatagramsReceived_ = 0;
             DatagramsSent_ = 0;
+            bot_replication_cache_.clear();
+            bot_roster_seeded_ = false;
+            last_elimination_key_.clear();
+            last_elimination_time_ = -1000.0;
+            victory_notified_ = false;
             if (key_len > 0 && key_len < static_cast<DWORD>(sizeof(key))) MatchKey_ = key;
         }
     }
@@ -197,9 +294,15 @@ void GameServerNet::Stop() {
         if (!Running_) return;
         Running_ = false;
         sock = Socket_;
-        Socket_ = INVALID_SOCKET;
-        Players_.clear();
-    }
+                    Socket_ = INVALID_SOCKET;
+            Players_.clear();
+            bot_replication_cache_.clear();
+            bot_roster_seeded_ = false;
+            last_elimination_key_.clear();
+            last_elimination_time_ = -1000.0;
+            victory_notified_ = false;
+        }
+
     if (sock != INVALID_SOCKET) {
         closesocket(sock);
     }
@@ -353,8 +456,9 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
        << GameModeManager::Instance().CurrentPlaylist() << "\n" << (welcome.Host ? 1 : 0) << "\n"
        << welcome.TeamIndex << "\n" << welcome.SquadId;
     SendMessage(welcome, NetMessageType::Welcome, os.str());
+    SendBotRoster(welcome);
     // Party/lobby roster and any already-spawned controller receive the exact
-    // verified name (for example "[EPIC] carmiela").
+    // verified custom name (for example "Carmiela Custom").
     HydrateControllersForAccount(account, welcome.DisplayName);
     BroadcastPartyRoster();
     return id;
@@ -372,6 +476,7 @@ bool GameServerNet::HandleLogin(uint32_t player_id, const std::string& access_to
         copy = *player;
     }
     SendMessage(copy, NetMessageType::Ack, "Login\n" + std::to_string(player_id));
+    SendBotRoster(copy);
     HydrateControllersForAccount(copy.AccountId, copy.DisplayName);
     BroadcastPartyRoster();
     return true;
@@ -410,6 +515,7 @@ bool GameServerNet::HandleJoin(uint32_t player_id, const std::string& playlist_i
     os << "Join\n" << copy.PlayerId << "\n" << copy.TeamIndex << "\n" << copy.SquadId << "\n"
        << MatchKey() << "\n" << copy.SelectedPlaylist;
     SendMessage(copy, NetMessageType::Ack, os.str());
+    SendBotRoster(copy);
     HydrateControllersForAccount(copy.AccountId, copy.DisplayName);
     BroadcastPartyRoster();
     return true;
@@ -608,6 +714,10 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
         case NetMessageType::Welcome:
         case NetMessageType::Control:
         case NetMessageType::PartySync:
+        case NetMessageType::BotRoster:
+        case NetMessageType::BotCosmeticUpdate:
+        case NetMessageType::BotLoadoutUpdate:
+        case NetMessageType::ReplayMarker:
         default:
             return false;
     }
@@ -693,6 +803,7 @@ void GameServerNet::RunHookTick(double delta_seconds) {
             if (reflection.InitializeRuntime()) InstallReflectionHooks();
         }
     }
+    if (reflection.IsProcessEventValidated()) reflection.TickProcessEventVerification();
     HookAccumulator_ += delta_seconds;
     if (HookAccumulator_ < 0.05) return;
     const double step = HookAccumulator_;
@@ -730,6 +841,7 @@ void GameServerNet::RunHookTick(double delta_seconds) {
         }
     }
     BroadcastState(step);
+    BroadcastBotReplication(step);
 }
 
 void GameServerNet::Tick(double delta_seconds) {
@@ -825,6 +937,89 @@ void GameServerNet::BroadcastState(double delta_seconds) {
             body.push_back('\n');
         }
         SendMessage(receiver, NetMessageType::State, body);
+    }
+}
+
+std::string GameServerNet::BuildBotRosterJson() const {
+    const std::vector<BotState> bots = BotManager::Instance().Snapshot();
+    std::string body;
+    body.reserve(64 + bots.size() * 560);
+    body += "{\"type\":\"BotRoster\",\"count\":";
+    body += std::to_string(bots.size());
+    body += ",\"bots\":[";
+    for (size_t i = 0; i < bots.size(); ++i) {
+        if (i > 0) body.push_back(',');
+        body += BotToJson(bots[i]);
+    }
+    body += "]}";
+    return body;
+}
+
+void GameServerNet::SendBotRoster(const NetPlayer& player) {
+    NetPlayer copy = player;
+    SendMessage(copy, NetMessageType::BotRoster, BuildBotRosterJson());
+}
+
+void GameServerNet::BroadcastBotReplication(double delta_seconds) {
+    (void)delta_seconds;
+    const std::vector<BotState> bots = BotManager::Instance().Snapshot();
+    std::vector<std::pair<NetMessageType, std::string>> outbound;
+    bool send_full_roster = false;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        if (bots.empty()) {
+            if (bot_roster_seeded_ || !bot_replication_cache_.empty()) {
+                bot_replication_cache_.clear();
+                bot_roster_seeded_ = true;
+                send_full_roster = true;
+            }
+        } else {
+            bool cache_matches_ids = bot_roster_seeded_ && !bot_replication_cache_.empty() &&
+                                     bot_replication_cache_.size() == bots.size();
+            if (cache_matches_ids) {
+                for (const auto& bot : bots) {
+                    auto it = bot_replication_cache_.find(bot.Id);
+                    if (it == bot_replication_cache_.end() || it->second.Seed != bot.Cosmetics.Seed) {
+                        cache_matches_ids = false;
+                        break;
+                    }
+                }
+            }
+            if (!bot_roster_seeded_ || !cache_matches_ids) {
+                bot_replication_cache_.clear();
+                for (const auto& bot : bots) {
+                    bot_replication_cache_[bot.Id] = {bot.CosmeticRevision, bot.LoadoutRevision,
+                                                      bot.Cosmetics.Seed, BotWeaponId(bot)};
+                }
+                bot_roster_seeded_ = true;
+                send_full_roster = true;
+            } else {
+                for (const auto& bot : bots) {
+                    auto it = bot_replication_cache_.find(bot.Id);
+                    if (it == bot_replication_cache_.end()) continue;
+                    const std::string weapon = BotWeaponId(bot);
+                    if (it->second.CosmeticRevision != bot.CosmeticRevision) {
+                        outbound.emplace_back(NetMessageType::BotCosmeticUpdate,
+                                              BotCosmeticUpdateJson(bot));
+                    }
+                    if (it->second.LoadoutRevision != bot.LoadoutRevision || it->second.Weapon != weapon) {
+                        outbound.emplace_back(NetMessageType::BotLoadoutUpdate,
+                                              BotLoadoutUpdateJson(bot));
+                    }
+                    it->second.CosmeticRevision = bot.CosmeticRevision;
+                    it->second.LoadoutRevision = bot.LoadoutRevision;
+                    it->second.Seed = bot.Cosmetics.Seed;
+                    it->second.Weapon = weapon;
+                }
+            }
+        }
+    }
+    if (send_full_roster) {
+        Broadcast(NetMessageType::BotRoster, BuildBotRosterJson());
+        return;
+    }
+    for (const auto& msg : outbound) {
+        Broadcast(msg.first, msg.second);
     }
 }
 
@@ -1004,6 +1199,10 @@ bool GameServerNet::OnHostCommand(uint32_t player_id, const std::string& command
     if (!cmd.empty() && cmd[0] == '!') cmd.erase(0, 1);
     auto& gm = GameModeManager::Instance();
     if (cmd == "start") {
+        {
+            std::lock_guard<std::mutex> lock(Mutex_);
+            victory_notified_ = false;
+        }
         gm.StartMatch();
         Broadcast(NetMessageType::Control, "Start\n" + gm.CurrentPlaylist(), player_id);
         SendMessage(copy, NetMessageType::Control, "Start\n" + gm.CurrentPlaylist());
@@ -1023,6 +1222,18 @@ bool GameServerNet::OnHostCommand(uint32_t player_id, const std::string& command
         return true;
     }
     if (cmd == "end") {
+        const MatchRuntime runtime = gm.Runtime();
+        if (!runtime.Winner.empty()) {
+            bool emit_victory = false;
+            {
+                std::lock_guard<std::mutex> lock(Mutex_);
+                if (!victory_notified_) {
+                    victory_notified_ = true;
+                    emit_victory = true;
+                }
+            }
+            if (emit_victory) NotifyReplayVictory(runtime.Winner);
+        }
         gm.EndMatch();
         Broadcast(NetMessageType::Control, "End");
         return true;
@@ -1125,6 +1336,8 @@ void GameServerNet::HookServerAcknowledgePossession(ProjectR::UE::UObject* playe
     FVector location{};
     if (pawn) ProjectR::UE::ReadActorLocation(pawn, location);
     std::string display = account;
+    NetPlayer roster_target;
+    bool roster_ready = false;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
         NetPlayer* existing = nullptr;
@@ -1155,7 +1368,10 @@ void GameServerNet::HookServerAcknowledgePossession(ProjectR::UE::UObject* playe
         existing->LastPacketTime = ElapsedNow();
         display = SanitizeDisplayName(existing->DisplayName, account);
         existing->DisplayName = display;
+        roster_target = *existing;
+        roster_ready = true;
     }
+    if (roster_ready) SendBotRoster(roster_target);
     // PostLogin / possession: set PlayerState.PlayerNamePrivate and call
     // OnRep_PlayerName before the gameplay spawn hooks inspect the player.
     ProjectR::UE::HydratePlayerDisplayName(player_controller, display);
@@ -1235,6 +1451,36 @@ bool GameServerNet::HookNotifyControlMessage(ProjectR::UE::UObject* /*connection
         default:
             return false;
     }
+}
+
+bool GameServerNet::HookProcessEventRpc(ProjectR::UE::UObject* object, const std::string& function_name,
+                                        const void* params, size_t params_size) {
+    const std::string lower = Lower(function_name);
+    const bool is_elimination =
+        lower.find("eliminat") != std::string::npos || lower.find("playerkilled") != std::string::npos ||
+        lower.find("playerdied") != std::string::npos || lower == "serverkillplayer" ||
+        lower == "killplayer" || lower == "serverdie" || lower == "serverplayerdied";
+    if (is_elimination && object) {
+        std::string victim = ProjectR::UE::ControllerAccountId(object);
+        if (victim.empty()) victim = "Player";
+        std::string display = victim;
+        if (const NetPlayer* player = FindPlayerByAccount(victim)) {
+            if (!player->DisplayName.empty()) display = player->DisplayName;
+        }
+        const double now = ElapsedNow();
+        bool emit = false;
+        {
+            std::lock_guard<std::mutex> lock(Mutex_);
+            const std::string key = victim + "|" + lower;
+            if (key != last_elimination_key_ || now - last_elimination_time_ > 1.5) {
+                last_elimination_key_ = key;
+                last_elimination_time_ = now;
+                emit = true;
+            }
+        }
+        if (emit) NotifyReplayElimination("Unknown", display, "", false, 0, false);
+    }
+    return ProjectR::Rpc::DispatchIncomingProcessEventRpc(function_name, object, params, params_size);
 }
 
 bool GameServerNet::HooksInstalled() const {

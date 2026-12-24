@@ -171,23 +171,24 @@ fn remove_link(list: &mut Vec<FriendLink>, account_id: &str) {
     list.retain(|f| !f.account_id.eq_ignore_ascii_case(account_id));
 }
 
-/// Resolve the SQLite-backed display name for an account without creating a
-/// new vault. Linked Discord accounts and dev names like `[EPIC] carmiela`
-/// appear exactly as stored.
+/// Resolve the SQLite-backed custom display name for an account without
+/// creating a new vault. Legacy bracket tags are removed so every surface sees
+/// the same clean name.
 pub fn display_name_for(state: &AppState, account_id: &str) -> String {
     if let Ok(Some(link)) = state.store.discord_get_by_account_id(account_id) {
         if !link.display_name.trim().is_empty() {
-            return link.display_name;
+            return crate::discord_auth::sanitize_display_name(&link.display_name, account_id);
         }
     }
-    state
+    let raw = state
         .store
         .get_account(account_id)
         .ok()
         .flatten()
         .map(|vault| vault.display_name)
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| account_id.to_string())
+        .unwrap_or_else(|| account_id.to_string());
+    crate::discord_auth::sanitize_display_name(&raw, account_id)
 }
 
 fn friend_entry_view(state: &AppState, link: &FriendLink) -> Value {
@@ -1356,6 +1357,16 @@ pub async fn set_presence(
     body: Bytes,
 ) -> impl IntoResponse {
     let payload = parse_body(&body);
+    let show = payload
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("online");
+    state.xmpp_hub.update_presence(
+        &account_id,
+        &format!("{account_id}@epicgames.com"),
+        &payload.to_string(),
+        show,
+    );
     let entry = PresenceEntry {
         account_id: account_id.clone(),
         status: payload

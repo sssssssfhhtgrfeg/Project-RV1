@@ -2,11 +2,14 @@
 
 #include "gamemodes.h"
 #include "playlist_registry.h"
+#include "replays.h"
 #include "ue_helpers.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <mutex>
 #include <unordered_map>
 
@@ -15,6 +18,16 @@ namespace ProjectR::Server {
 namespace {
 
 std::atomic<uint32_t> g_configured_bots{99};
+std::atomic<double> g_last_ai_tick_ms{0.0};
+std::atomic<uint32_t> g_deferred_ai_updates{0};
+
+uint64_t CellKey(double x, double y) {
+    const int64_t cx = static_cast<int64_t>(std::floor(x / 8000.0));
+    const int64_t cy = static_cast<int64_t>(std::floor(y / 8000.0));
+    const uint64_t ux = static_cast<uint64_t>(static_cast<uint32_t>(cx));
+    const uint64_t uy = static_cast<uint64_t>(static_cast<uint32_t>(cy));
+    return (ux << 32) ^ uy;
+}
 
 struct BossDropInfo {
     const char* Keyword;
@@ -157,6 +170,374 @@ ProjectR::UE::UObject* FindClassCached(const std::string& class_name) {
         cache[class_name] = cls;
     }
     return cls;
+}
+
+std::atomic<uint64_t> g_current_match_seed{0x9E3779B97F4A7C15ull};
+std::atomic<uint64_t> g_match_counter{0};
+uint64_t SplitMix64(uint64_t& state) {
+    state += 0x9E3779B97F4A7C15ull;
+    uint64_t z = state;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+
+uint64_t MixSeed(uint64_t a, uint64_t b) {
+    uint64_t state = a ^ (b + 0x9E3779B97F4A7C15ull + (a << 6) + (a >> 2));
+    return SplitMix64(state) ^ SplitMix64(state);
+}
+
+uint64_t NewMatchSeed() {
+    const uint64_t now = static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const uint64_t seq = g_match_counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    return MixSeed(now, seq * 0x9E3779B97F4A7C15ull);
+}
+
+template <typename T, size_t N>
+constexpr size_t ArrayCount(const T (&)[N]) {
+    return N;
+}
+
+// Curated cross-era cosmetic fallbacks. Used when a mounted build does not
+// expose its cosmetic asset objects through GObjects (or in headless tests),
+// so all 99 bots always carry complete randomized Loadout data.
+const char* const kFallbackOutfits[] = {
+    "CID_001_Athena_Commando_F", "CID_002_Athena_Commando_F", "CID_003_Athena_Commando_F",
+    "CID_004_Athena_Commando_M", "CID_005_Athena_Commando_M", "CID_006_Athena_Commando_M",
+    "CID_007_Athena_Commando_M", "CID_008_Athena_Commando_M", "CID_017_Athena_Commando_M",
+    "CID_028_Athena_Commando_F", "CID_029_Athena_Commando_F", "CID_030_Athena_Commando_M",
+};
+const char* const kFallbackBackBlings[] = {
+    "BID_001_BlueSquid", "BID_002_Spider", "BID_003_Cat", "BID_004_BlackKnight",
+    "BID_005_DarkBomber", "BID_006_RedKnight", "BID_007_BlackKnight", "BID_008_Tomato",
+    "BID_009_Raptor", "BID_010_Panda",
+};
+const char* const kFallbackPickaxes[] = {
+    "Pickaxe_ID_001_Default", "Pickaxe_ID_002_Default", "Pickaxe_ID_003_Default",
+    "Pickaxe_ID_004_Default", "Pickaxe_ID_005_Default", "Pickaxe_ID_006_Default",
+    "Pickaxe_ID_007_Default", "Pickaxe_ID_008_Default", "Pickaxe_ID_009_Default",
+    "Pickaxe_ID_010_Default",
+};
+const char* const kFallbackGliders[] = {
+    "Glider_ID_001_Default", "Glider_ID_002_Default", "Glider_ID_003_Default",
+    "Glider_ID_004_Default", "Glider_ID_005_Default", "Glider_ID_006_Default",
+    "Glider_ID_007_Default", "Glider_ID_008_Default", "Glider_ID_009_Default",
+    "Glider_ID_010_Default",
+};
+const char* const kFallbackWraps[] = {
+    "Wrap_001_Default", "Wrap_002_Default", "Wrap_003_Default", "Wrap_004_Default",
+    "Wrap_005_Default", "Wrap_006_Default", "Wrap_007_Default", "Wrap_008_Default",
+    "Wrap_009_Default", "Wrap_010_Default",
+};
+const char* const kFallbackWeapons[] = {
+    "WID_Assault_Auto_Athena_Common", "WID_Assault_Auto_Athena_Uncommon",
+    "WID_Assault_Auto_Athena_Rare", "WID_Assault_Auto_Athena_Epic",
+    "WID_Assault_Auto_Athena_Legendary", "WID_Shotgun_Athena_Rare",
+    "WID_SMG_Athena_Uncommon", "WID_Pistol_Athena_Common",
+    "WID_Sniper_BoltAction_Scope_Athena_Rare",
+};
+
+struct CosmeticCatalog {
+    std::vector<std::string> Outfits;
+    std::vector<std::string> BackBlings;
+    std::vector<std::string> Pickaxes;
+    std::vector<std::string> Gliders;
+    std::vector<std::string> Wraps;
+};
+
+CosmeticCatalog LoadCosmeticCatalog() {
+    CosmeticCatalog catalog;
+    auto& registry = PlaylistRegistry::Instance();
+    catalog.Outfits = registry.AssetsByKind("AthenaCharacter");
+    catalog.BackBlings = registry.AssetsByKind("AthenaBackpack");
+    catalog.Pickaxes = registry.AssetsByKind("AthenaPickaxe");
+    catalog.Gliders = registry.AssetsByKind("AthenaGlider");
+    catalog.Wraps = registry.AssetsByKind("AthenaItemWrap");
+    return catalog;
+}
+
+std::string PickCosmetic(const std::vector<std::string>& live, const char* const* fallback,
+                         size_t fallback_count, uint64_t& rng, uint32_t bot_index, uint32_t salt) {
+    if (!live.empty()) {
+        const size_t idx = (static_cast<size_t>(SplitMix64(rng)) + static_cast<size_t>(bot_index) +
+                            static_cast<size_t>(salt)) %
+                           live.size();
+        return live[idx];
+    }
+    if (fallback_count == 0) return {};
+    const size_t idx = (static_cast<size_t>(SplitMix64(rng)) + static_cast<size_t>(bot_index) +
+                        static_cast<size_t>(salt)) %
+                       fallback_count;
+    return fallback[idx];
+}
+
+std::vector<std::string> CandidateWeapons(const PlaylistRules& rules,
+                                          const std::vector<std::string>& drops) {
+    std::vector<std::string> candidates;
+    for (const char* weapon : kFallbackWeapons) candidates.emplace_back(weapon);
+    for (const auto& weapon : drops) {
+        if (weapon.rfind("WID_", 0) == 0) candidates.push_back(weapon);
+    }
+    for (const auto& weapon : rules.StartingWeapons) candidates.push_back(weapon);
+    std::vector<std::string> allowed;
+    for (const auto& weapon : candidates) {
+        if (!LootPoolAllowsWeapon(rules, weapon)) continue;
+        if (std::find(allowed.begin(), allowed.end(), weapon) == allowed.end()) allowed.push_back(weapon);
+    }
+    if (allowed.empty()) {
+        const std::string fallback = LootPoolDefaultWeapon(rules);
+        if (!fallback.empty()) allowed.push_back(fallback);
+    }
+    if (allowed.empty()) allowed.emplace_back(kFallbackWeapons[0]);
+    return allowed;
+}
+
+std::string PickRandomWeapon(const PlaylistRules& rules, const std::vector<std::string>& drops,
+                             uint64_t& rng, const std::string& avoid) {
+    const std::vector<std::string> allowed = CandidateWeapons(rules, drops);
+    std::vector<std::string> choices;
+    for (const auto& weapon : allowed) {
+        if (weapon != avoid) choices.push_back(weapon);
+    }
+    if (choices.empty()) return allowed.empty() ? std::string() : allowed[0];
+    return choices[static_cast<size_t>(SplitMix64(rng) % static_cast<uint64_t>(choices.size()))];
+}
+
+void FillMissingCosmetics(BotState& bot, const PlaylistRules& rules, const std::string& explicit_outfit) {
+    if (bot.Cosmetics.Seed == 0) {
+        bot.Cosmetics.Seed = MixSeed(g_current_match_seed.load(std::memory_order_relaxed),
+                                     static_cast<uint64_t>(bot.Id) + 1);
+    }
+    uint64_t rng = bot.Cosmetics.Seed;
+    const bool need_catalog = bot.Cosmetics.OutfitId.empty() || bot.Cosmetics.BackBlingId.empty() ||
+                              bot.Cosmetics.PickaxeId.empty() || bot.Cosmetics.GliderId.empty() ||
+                              bot.Cosmetics.WrapId.empty();
+    CosmeticCatalog catalog;
+    if (need_catalog) catalog = LoadCosmeticCatalog();
+    if (!explicit_outfit.empty()) bot.Cosmetics.OutfitId = explicit_outfit;
+    if (bot.Cosmetics.OutfitId.empty()) {
+        bot.Cosmetics.OutfitId = PickCosmetic(catalog.Outfits, kFallbackOutfits,
+                                              ArrayCount(kFallbackOutfits), rng, bot.Id, 0);
+    }
+    if (bot.Cosmetics.BackBlingId.empty()) {
+        bot.Cosmetics.BackBlingId = PickCosmetic(catalog.BackBlings, kFallbackBackBlings,
+                                                 ArrayCount(kFallbackBackBlings), rng, bot.Id, 1);
+    }
+    if (bot.Cosmetics.PickaxeId.empty()) {
+        bot.Cosmetics.PickaxeId = PickCosmetic(catalog.Pickaxes, kFallbackPickaxes,
+                                               ArrayCount(kFallbackPickaxes), rng, bot.Id, 2);
+    }
+    if (bot.Cosmetics.GliderId.empty()) {
+        bot.Cosmetics.GliderId = PickCosmetic(catalog.Gliders, kFallbackGliders,
+                                              ArrayCount(kFallbackGliders), rng, bot.Id, 3);
+    }
+    if (bot.Cosmetics.WrapId.empty()) {
+        bot.Cosmetics.WrapId = PickCosmetic(catalog.Wraps, kFallbackWraps,
+                                            ArrayCount(kFallbackWraps), rng, bot.Id, 4);
+    }
+    if (bot.Cosmetics.WeaponId.empty()) {
+        uint64_t weapon_rng = MixSeed(bot.Cosmetics.Seed, 0x574541504F4Eull);
+        bot.Cosmetics.WeaponId = PickRandomWeapon(rules, bot.DropItems, weapon_rng, "");
+    }
+    bot.CosmeticId = bot.Cosmetics.OutfitId;
+    bot.WeaponId = bot.Cosmetics.WeaponId;
+    if (bot.CosmeticRevision == 0) bot.CosmeticRevision = 1;
+    if (bot.LoadoutRevision == 0) bot.LoadoutRevision = 1;
+    bot.Cosmetics.Revision = bot.CosmeticRevision;
+}
+
+UObject* ResolveReflectedObject(const std::string& id) {
+    if (id.empty()) return nullptr;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return nullptr;
+    UObject* obj = r.FindObject(id);
+    if (!obj) obj = r.FindObjectFast(id);
+    return obj;
+}
+
+void ForceBotNetUpdate(const BotState& bot) {
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return;
+    UObject* targets[3] = {bot.Controller, bot.Pawn, bot.PlayerState};
+    for (UObject* target : targets) {
+        if (!target) continue;
+        if (r.HasFunction(target, "ForceNetUpdate")) r.CallFunction(target, "ForceNetUpdate");
+        if (r.HasFunction(target, "FlushNetDormancy")) r.CallFunction(target, "FlushNetDormancy");
+    }
+}
+
+void ApplyRelevancyToBot(const BotState& bot) {
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return;
+    UObject* targets[3] = {bot.Controller, bot.Pawn, bot.PlayerState};
+    for (UObject* target : targets) {
+        if (!target) continue;
+        r.SetBoolProperty(target, "bAlwaysRelevant", true);
+        r.SetBoolProperty(target, "bReplicateMovement", true);
+        r.SetFloatProperty(target, "NetUpdateFrequency", 30.0);
+        r.SetFloatProperty(target, "MinNetUpdateFrequency", 10.0);
+        r.SetFloatProperty(target, "NetCullDistanceSquared", 1.0e12);
+    }
+    ForceBotNetUpdate(bot);
+}
+
+bool CallBotReflected(UObject* target, const char* function_name,
+                      const std::vector<ProjectR::UE::FunctionArg>& args) {
+    if (!target) return false;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized() || !r.HasFunction(target, function_name)) return false;
+    return r.CallFunction(target, function_name, args);
+}
+
+void ApplyCosmeticSlot(const BotState& bot, const std::string& item_id,
+                       const char* const* prop_names, size_t prop_count,
+                       const char* const* function_names, size_t function_count, int slot_index) {
+    if (item_id.empty()) return;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return;
+    using ProjectR::UE::FunctionArg;
+    using ProjectR::UE::FString;
+    UObject* item = ResolveReflectedObject(item_id);
+    UObject* targets[3] = {bot.Controller, bot.Pawn, bot.PlayerState};
+    const std::wstring wide = ProjectR::UE::WidenAscii(item_id);
+    FString fstr = ProjectR::UE::TempFString(wide);
+    std::vector<FunctionArg> args;
+    if (item) {
+        const char* ptr_names[] = {
+            "CosmeticData", "CustomizationData", "BotCustomizationData", "CosmeticItem",
+            "CosmeticItemDefinition", "ItemDefinition", "NewItem", "OutfitData", "Outfit",
+            "BackBling", "Backpack", "Pickaxe", "Glider", "ItemWrap", "Weapon",
+            "WeaponDefinition",
+        };
+        for (const char* name : ptr_names) args.push_back(FunctionArg::Ptr(name, item));
+    }
+    args.push_back(FunctionArg::Int("SlotIndex", slot_index));
+    args.push_back(FunctionArg::Int("Slot", slot_index));
+    args.push_back(FunctionArg::Int("Variant", 0));
+    args.push_back(FunctionArg::Bool("bApplyToAllSlots", false));
+    args.push_back(FunctionArg::Bool("bEquip", true));
+    const char* str_names[] = {
+        "CosmeticId", "ItemId", "OutfitId", "BackBlingId", "PickaxeId", "GliderId",
+        "WrapId", "ItemWrapId",
+    };
+    for (const char* name : str_names) args.push_back(FunctionArg::Raw(name, &fstr, sizeof(FString)));
+    for (UObject* target : targets) {
+        if (!target) continue;
+        UObject* target_class = r.GetClass(target);
+        for (size_t i = 0; i < prop_count; ++i) {
+            const int32_t prop_size = r.GetPropertySize(target_class, prop_names[i]);
+            if (item && prop_size == static_cast<int32_t>(sizeof(UObject*))) {
+                if (r.SetObjectProperty(target, prop_names[i], item)) continue;
+            }
+            if (prop_size >= static_cast<int32_t>(sizeof(FString))) {
+                r.SetStringProperty(target, prop_names[i], item_id);
+            }
+        }
+        for (size_t i = 0; i < function_count; ++i) {
+            CallBotReflected(target, function_names[i], args);
+        }
+    }
+}
+
+void ApplyCosmeticsToBot(BotState& bot) {
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return;
+    const char* const kOutfitProps[] = {
+        "CustomizationData", "CharacterData", "Outfit", "OutfitId", "Character", "AthenaCharacter",
+    };
+    const char* const kBackBlingProps[] = {
+        "BackBling", "Backpack", "BackBlingId", "BackpackId", "BackpackData",
+    };
+    const char* const kPickaxeProps[] = {
+        "Pickaxe", "PickaxeId", "HarvestingTool", "HarvestingToolId", "PickaxeData",
+    };
+    const char* const kGliderProps[] = {"Glider", "GliderId", "GliderData"};
+    const char* const kWrapProps[] = {
+        "ItemWrap", "Wrap", "ItemWrapId", "WrapId", "ItemWrapData",
+    };
+    const char* const kOutfitFns[] = {
+        "ApplyBotCustomization", "SetCustomizationData", "ApplyBotCosmetic", "SetOutfit",
+        "SetCharacter", "SetCosmeticItem", "ApplyCosmetic", "SetCosmeticLockerSlot",
+    };
+    const char* const kBackBlingFns[] = {
+        "SetBackBling", "SetBackpack", "SetCosmeticItem", "ApplyCosmetic", "ApplyBotCosmetic",
+        "EquipCosmetic", "SetCosmeticLockerSlot",
+    };
+    const char* const kPickaxeFns[] = {
+        "SetPickaxe", "EquipPickaxe", "SetCosmeticItem", "ApplyCosmetic", "ApplyBotCosmetic",
+        "EquipCosmetic", "SetCosmeticLockerSlot",
+    };
+    const char* const kGliderFns[] = {
+        "SetGlider", "EquipGlider", "SetCosmeticItem", "ApplyCosmetic", "ApplyBotCosmetic",
+        "EquipCosmetic", "SetCosmeticLockerSlot",
+    };
+    const char* const kWrapFns[] = {
+        "SetItemWrap", "SetWrap", "SetCosmeticItem", "ApplyCosmetic", "ApplyBotCosmetic",
+        "EquipCosmetic", "SetCosmeticLockerSlot",
+    };
+    ApplyCosmeticSlot(bot, bot.Cosmetics.OutfitId, kOutfitProps, ArrayCount(kOutfitProps),
+                      kOutfitFns, ArrayCount(kOutfitFns), 0);
+    ApplyCosmeticSlot(bot, bot.Cosmetics.BackBlingId, kBackBlingProps, ArrayCount(kBackBlingProps),
+                      kBackBlingFns, ArrayCount(kBackBlingFns), 1);
+    ApplyCosmeticSlot(bot, bot.Cosmetics.PickaxeId, kPickaxeProps, ArrayCount(kPickaxeProps),
+                      kPickaxeFns, ArrayCount(kPickaxeFns), 2);
+    ApplyCosmeticSlot(bot, bot.Cosmetics.GliderId, kGliderProps, ArrayCount(kGliderProps),
+                      kGliderFns, ArrayCount(kGliderFns), 3);
+    ApplyCosmeticSlot(bot, bot.Cosmetics.WrapId, kWrapProps, ArrayCount(kWrapProps),
+                      kWrapFns, ArrayCount(kWrapFns), 4);
+    ForceBotNetUpdate(bot);
+}
+
+void ApplyLoadoutToBot(BotState& bot, const std::string& weapon_id) {
+    if (weapon_id.empty()) return;
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (!r.IsInitialized()) return;
+    using ProjectR::UE::FunctionArg;
+    using ProjectR::UE::FString;
+    if (bot.Controller) ProjectR::UE::GiveItemToController(bot.Controller, weapon_id, 1, 999);
+    std::string lookup = weapon_id;
+    const size_t colon = lookup.find(':');
+    if (colon != std::string::npos && lookup.find('/') == std::string::npos) {
+        lookup = lookup.substr(colon + 1);
+    }
+    UObject* weapon = ResolveReflectedObject(weapon_id);
+    if (!weapon) weapon = ResolveReflectedObject(lookup);
+    const std::wstring wide = ProjectR::UE::WidenAscii(weapon_id);
+    FString fstr = ProjectR::UE::TempFString(wide);
+    std::vector<FunctionArg> args;
+    if (weapon) {
+        const char* ptr_names[] = {
+            "Weapon", "WeaponDefinition", "CurrentWeapon", "ItemDefinition", "Item", "EquippedWeapon",
+        };
+        for (const char* name : ptr_names) args.push_back(FunctionArg::Ptr(name, weapon));
+    }
+    args.push_back(FunctionArg::Raw("WeaponId", &fstr, sizeof(FString)));
+    args.push_back(FunctionArg::Raw("ItemId", &fstr, sizeof(FString)));
+    args.push_back(FunctionArg::Raw("WeaponPath", &fstr, sizeof(FString)));
+    args.push_back(FunctionArg::Int("Quantity", 1));
+    args.push_back(FunctionArg::Bool("bEquip", true));
+    args.push_back(FunctionArg::Bool("bAutoEquip", true));
+    UObject* targets[3] = {bot.Controller, bot.Pawn, bot.PlayerState};
+    const char* prop_names[] = {"CurrentWeapon", "EquippedWeapon", "Weapon", "WeaponDefinition"};
+    const char* function_names[] = {
+        "EquipWeapon", "SetCurrentWeapon", "SwitchWeapon", "ServerEquipWeapon",
+        "SetEquippedWeapon", "EquipItem", "SetWeapon",
+    };
+    for (UObject* target : targets) {
+        if (!target) continue;
+        UObject* target_class = r.GetClass(target);
+        for (const char* prop : prop_names) {
+            const int32_t prop_size = r.GetPropertySize(target_class, prop);
+            if (weapon && prop_size == static_cast<int32_t>(sizeof(UObject*))) {
+                r.SetObjectProperty(target, prop, weapon);
+            } else if (prop_size >= static_cast<int32_t>(sizeof(FString))) {
+                r.SetStringProperty(target, prop, weapon_id);
+            }
+        }
+        for (const char* fn : function_names) CallBotReflected(target, fn, args);
+    }
+    ForceBotNetUpdate(bot);
 }
 
 } // namespace
@@ -350,9 +731,18 @@ uint32_t BotManager::SpawnBot(const BotSpawnRequest& request) {
     if (bot.Tier == BotTier::MiniBoss) bot.MaxHealth = std::max(bot.MaxHealth, 2500.0);
     bot.Health = bot.MaxHealth;
     bot.Alive = true;
-    bot.CosmeticId = request.CosmeticId;
-    bot.WeaponId = request.WeaponId;
-    bot.DropItems = DropsForBot(bot.Definition, bot.Tier);
+    bot.Cosmetics = request.Cosmetics;
+    if (!request.CosmeticId.empty()) bot.Cosmetics.OutfitId = request.CosmeticId;
+    if (!request.WeaponId.empty()) bot.Cosmetics.WeaponId = request.WeaponId;
+    bot.CosmeticRevision = 1;
+    bot.LoadoutRevision = 1;
+    bot.AlwaysRelevant = true;
+    bot.NextLoadoutSwitchIn =
+        15.0 + static_cast<double>(
+                   MixSeed(g_current_match_seed.load(std::memory_order_relaxed), static_cast<uint64_t>(bot.Id)) % 25);
+    const PlaylistRules active_rules = GameModeManager::Instance().CurrentRules();
+    bot.DropItems = FilterLootDrops(active_rules, DropsForBot(bot.Definition, bot.Tier));
+    FillMissingCosmetics(bot, active_rules, request.CosmeticId);
     for (const auto& drop : bot.DropItems) {
         if (drop.rfind("Medallion_", 0) == 0) bot.MedallionId = drop;
         if (drop.rfind("Boon_", 0) == 0) bot.BoonId = drop;
@@ -383,6 +773,32 @@ uint32_t BotManager::SpawnBot(const BotSpawnRequest& request) {
                 r.CallFunction(bot.Controller, "Possess", args);
                 r.CallFunction(bot.Controller, "OnPossess", args);
             }
+            // Acquire or spawn the FortPlayerStateAthena that carries replicated
+            // cosmetics for every bot (including all 99 Late Game bots).
+            ProjectR::UE::UObject* player_state = nullptr;
+            for (const char* state_prop : {"PlayerState", "MyPlayerState"}) {
+                if (r.GetObjectProperty(bot.Controller, state_prop, player_state) && player_state) break;
+            }
+            if (!player_state) {
+                ProjectR::UE::UObject* state_cls = FindClassCached("FortPlayerStateAthena");
+                if (!state_cls) state_cls = FindClassCached("FortPlayerState");
+                if (state_cls && world) {
+                    player_state = ProjectR::UE::SpawnActorThroughWorld(world, state_cls, bot.Location, FRotator{});
+                }
+                if (player_state) {
+                    r.SetObjectProperty(bot.Controller, "PlayerState", player_state);
+                    r.SetObjectProperty(bot.Controller, "MyPlayerState", player_state);
+                    if (bot.Pawn) r.SetObjectProperty(bot.Pawn, "PlayerState", player_state);
+                }
+            }
+            bot.PlayerState = player_state;
+            if (player_state) {
+                r.SetIntProperty(player_state, "TeamIndex", bot.TeamIndex);
+                r.SetIntProperty(player_state, "SquadId", bot.TeamIndex);
+                r.SetBoolProperty(player_state, "bIsABot", true);
+                r.SetBoolProperty(player_state, "bAlwaysRelevant", true);
+                ProjectR::UE::HydratePlayerDisplayName(player_state, bot.DisplayName);
+            }
             // Apply the discovered customization definition when present.
             ProjectR::UE::UObject* def = r.FindObject(bot.Definition);
             if (!def) def = r.FindObjectFast(bot.Definition);
@@ -394,49 +810,15 @@ uint32_t BotManager::SpawnBot(const BotSpawnRequest& request) {
                 r.CallFunction(bot.Controller, "SetCustomizationData", args);
                 r.SetObjectProperty(bot.Controller, "BotCustomizationData", def);
                 if (bot.Pawn) r.SetObjectProperty(bot.Pawn, "BotCustomizationData", def);
+                if (player_state) r.SetObjectProperty(player_state, "BotCustomizationData", def);
             }
-            // Auto-updated cosmetic outfit selected by the sandbox spawnbot command.
-            if (!bot.CosmeticId.empty()) {
-                ProjectR::UE::UObject* cosmetic = r.FindObject(bot.CosmeticId);
-                if (!cosmetic) cosmetic = r.FindObjectFast(bot.CosmeticId);
-                if (cosmetic) {
-                    r.SetObjectProperty(bot.Controller, "CustomizationData", cosmetic);
-                    if (bot.Pawn) r.SetObjectProperty(bot.Pawn, "CustomizationData", cosmetic);
-                    std::vector<ProjectR::UE::FunctionArg> c_args;
-                    c_args.push_back(ProjectR::UE::FunctionArg::Ptr("CosmeticData", cosmetic));
-                    c_args.push_back(ProjectR::UE::FunctionArg::Ptr("CustomizationData", cosmetic));
-                    c_args.push_back(ProjectR::UE::FunctionArg::Ptr("OutfitData", cosmetic));
-                    r.CallFunction(bot.Controller, "ApplyBotCosmetic", c_args);
-                    r.CallFunction(bot.Controller, "SetCosmeticItem", c_args);
-                    if (bot.Pawn) {
-                        r.CallFunction(bot.Pawn, "ApplyCosmetic", c_args);
-                        r.CallFunction(bot.Pawn, "SetCosmeticItem", c_args);
-                    }
-                }
-            }
-            // Auto-updated weapon: grant to the bot controller and expose on the pawn.
-            if (!bot.WeaponId.empty()) {
-                std::string weapon_lookup = bot.WeaponId;
-                const size_t colon = weapon_lookup.find(':');
-                if (colon != std::string::npos && weapon_lookup.find('/') == std::string::npos) {
-                    weapon_lookup = weapon_lookup.substr(colon + 1);
-                }
-                ProjectR::UE::UObject* weapon = r.FindObject(weapon_lookup);
-                if (!weapon) weapon = r.FindObjectFast(weapon_lookup);
-                ProjectR::UE::GiveItemToController(bot.Controller, bot.WeaponId, 1, 999);
-                if (weapon) {
-                    r.SetObjectProperty(bot.Controller, "CurrentWeapon", weapon);
-                    if (bot.Pawn) r.SetObjectProperty(bot.Pawn, "CurrentWeapon", weapon);
-                    std::vector<ProjectR::UE::FunctionArg> w_args;
-                    w_args.push_back(ProjectR::UE::FunctionArg::Ptr("Weapon", weapon));
-                    w_args.push_back(ProjectR::UE::FunctionArg::Ptr("WeaponDefinition", weapon));
-                    r.CallFunction(bot.Controller, "EquipWeapon", w_args);
-                    if (bot.Pawn) r.CallFunction(bot.Pawn, "EquipWeapon", w_args);
-                }
-            }
+            // Randomised per-match outfit, back bling, pickaxe, glider and wrap.
+            ApplyCosmeticsToBot(bot);
+            // Starting weapon/loadout replicated to controller, pawn and PlayerState.
+            ApplyLoadoutToBot(bot, bot.WeaponId);
             // Bosses get larger reflected health/shield pools.
             if (bot.Tier == BotTier::Boss || bot.Tier == BotTier::MiniBoss) {
-                UObject* targets[2] = {bot.Pawn, bot.Controller};
+                UObject* targets[3] = {bot.Pawn, bot.Controller, bot.PlayerState};
                 for (UObject* target : targets) {
                     if (!target) continue;
                     r.SetFloatProperty(target, "MaxHealth", bot.MaxHealth);
@@ -445,6 +827,7 @@ uint32_t BotManager::SpawnBot(const BotSpawnRequest& request) {
                     r.SetFloatProperty(target, "Shield", 1000.0);
                 }
             }
+            ApplyRelevancyToBot(bot);
         }
     }
 
@@ -503,25 +886,46 @@ bool BotManager::KillBot(uint32_t bot_id, ProjectR::UE::UObject* killer_controll
 void BotManager::OnBotKilled(uint32_t bot_id, ProjectR::UE::UObject* killer_controller) {
     BotState snapshot;
     bool found = false;
+    uint32_t killer_bot_id = 0;
+    std::string killer_display;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
+        if (killer_controller) {
+            for (const auto& candidate : Bots_) {
+                if (candidate.Controller == killer_controller) {
+                    killer_bot_id = candidate.Id;
+                    killer_display = candidate.DisplayName;
+                    break;
+                }
+            }
+        }
         for (auto& bot : Bots_) {
             if (bot.Id != bot_id) continue;
             bot.Alive = false;
             bot.Health = 0.0;
-            if (bot.Controller) {
-                auto& r = ProjectR::UE::ReflectionResolver::Instance();
-                std::vector<ProjectR::UE::FunctionArg> args;
-                args.push_back(ProjectR::UE::FunctionArg::Int("Damage", 99999));
-                r.CallFunction(bot.Controller, "StopFire");
-                r.CallFunction(bot.Pawn ? bot.Pawn : bot.Controller, "ForceNetUpdate");
-            }
+            bot.Firing = false;
+            bot.AlwaysRelevant = true;
             snapshot = bot;
             found = true;
             break;
         }
     }
     if (!found) return;
+    const bool killer_is_bot = killer_bot_id != 0;
+    std::string killer_label = "Environment";
+    if (killer_controller) {
+        if (killer_is_bot) {
+            killer_label = killer_display;
+        } else {
+            killer_label = ProjectR::UE::ControllerAccountId(killer_controller);
+            if (killer_label.empty()) killer_label = "Player";
+        }
+    }
+    auto& r = ProjectR::UE::ReflectionResolver::Instance();
+    if (r.IsInitialized()) {
+        if (snapshot.Controller) r.CallFunction(snapshot.Controller, "StopFire");
+        ApplyRelevancyToBot(snapshot);
+    }
     if (killer_controller) {
         for (const auto& drop : snapshot.DropItems) {
             ProjectR::UE::GiveItemToController(killer_controller, drop, 1, 0);
@@ -532,6 +936,72 @@ void BotManager::OnBotKilled(uint32_t bot_id, ProjectR::UE::UObject* killer_cont
             OutputDebugStringA(status.c_str());
         }
     }
+    std::string killer_weapon = snapshot.WeaponId;
+    if (killer_is_bot) {
+        BotState killer_snapshot;
+        bool have_killer = false;
+        {
+            std::lock_guard<std::mutex> lock(Mutex_);
+            for (const auto& bot : Bots_) {
+                if (bot.Id == killer_bot_id) {
+                    killer_snapshot = bot;
+                    have_killer = true;
+                    break;
+                }
+            }
+        }
+        if (have_killer && killer_snapshot.Alive) {
+            if (!killer_snapshot.Cosmetics.WeaponId.empty()) {
+                killer_weapon = killer_snapshot.Cosmetics.WeaponId;
+            }
+            const PlaylistRules rules = GameModeManager::Instance().CurrentRules();
+            uint64_t rng = MixSeed(
+                g_current_match_seed.load(std::memory_order_relaxed) ^
+                    static_cast<uint64_t>(killer_bot_id),
+                killer_snapshot.LoadoutRevision + 0x4B494C4Cull);
+            const std::string next_weapon =
+                PickRandomWeapon(rules, killer_snapshot.DropItems, rng, killer_snapshot.Cosmetics.WeaponId);
+            if (!next_weapon.empty() && next_weapon != killer_snapshot.Cosmetics.WeaponId) {
+                SetBotWeapon(killer_bot_id, next_weapon);
+            }
+        }
+    }
+    NotifyReplayElimination(killer_label, snapshot.DisplayName, killer_weapon, true,
+                            static_cast<int>(bot_id), killer_is_bot);
+}
+
+bool BotManager::SetBotWeapon(uint32_t bot_id, const std::string& weapon_id) {
+    if (weapon_id.empty()) return false;
+    BotState snapshot;
+    bool found = false;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        for (auto& bot : Bots_) {
+            if (bot.Id != bot_id) continue;
+            found = true;
+            if (bot.Cosmetics.WeaponId != weapon_id || bot.WeaponId != weapon_id) {
+                bot.Cosmetics.WeaponId = weapon_id;
+                bot.WeaponId = weapon_id;
+                ++bot.LoadoutRevision;
+                bot.Cosmetics.Revision = std::max(bot.Cosmetics.Revision, bot.LoadoutRevision);
+                uint64_t timer_rng = static_cast<uint64_t>(bot.Id);
+                bot.NextLoadoutSwitchIn = 15.0 + static_cast<double>(SplitMix64(timer_rng) % 21);
+                changed = true;
+            }
+            snapshot = bot;
+            break;
+        }
+    }
+    if (!found) return false;
+    if (!changed) return true;
+    ApplyLoadoutToBot(snapshot, weapon_id);
+    NotifyReplayLoadoutChange(static_cast<int>(bot_id), snapshot.DisplayName, weapon_id);
+    return true;
+}
+
+bool BotManager::SetBotLoadout(uint32_t bot_id, const std::string& weapon_id) {
+    return SetBotWeapon(bot_id, weapon_id);
 }
 
 ProjectR::UE::UObject* BotManager::FindClosestPlayer(const FVector& location, FVector* out_location) const {
@@ -630,13 +1100,16 @@ void BotManager::RunAiThink(BotState& bot, double delta_seconds, ProjectR::UE::U
 
 void BotManager::TickBots(double delta_seconds) {
     if (delta_seconds <= 0.0) return;
+    const auto tick_start = std::chrono::steady_clock::now();
 
-    // Snapshot player pawns once per tick so 100 bots do not each scan GObjects.
+    // Snapshot player pawns once per tick and bucket them by distance so 100
+    // bots do not each scan GObjects or every player.
     struct PlayerSnapshot {
         ProjectR::UE::UObject* Pawn = nullptr;
         FVector Location{};
     };
     std::vector<PlayerSnapshot> players;
+    std::unordered_map<uint64_t, std::vector<size_t>> player_buckets;
     auto& r = ProjectR::UE::ReflectionResolver::Instance();
     if (r.IsInitialized()) {
         for (const char* cls_name : {"FortPlayerControllerAthena", "FortPlayerController"}) {
@@ -651,38 +1124,120 @@ void BotManager::TickBots(double delta_seconds) {
             if (!players.empty()) break;
         }
     }
+    for (size_t i = 0; i < players.size(); ++i) {
+        player_buckets[CellKey(players[i].Location.X, players[i].Location.Y)].push_back(i);
+    }
+    auto nearest_player = [&](const FVector& from, double* out_dist,
+                              ProjectR::UE::UObject** out_pawn) {
+        double best = 1e18;
+        ProjectR::UE::UObject* closest = nullptr;
+        const int64_t cx = static_cast<int64_t>(std::floor(from.X / 8000.0));
+        const int64_t cy = static_cast<int64_t>(std::floor(from.Y / 8000.0));
+        auto scan = [&](int64_t x, int64_t y) {
+            const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) ^
+                                 static_cast<uint64_t>(static_cast<uint32_t>(y));
+            auto it = player_buckets.find(key);
+            if (it == player_buckets.end()) return;
+            for (size_t idx : it->second) {
+                const double dist = (players[idx].Location - from).SizeSquared();
+                if (dist < best) {
+                    best = dist;
+                    closest = players[idx].Pawn;
+                }
+            }
+        };
+        for (int64_t radius = 0; radius <= 2 && !closest; ++radius) {
+            for (int64_t dx = -radius; dx <= radius; ++dx) {
+                for (int64_t dy = -radius; dy <= radius; ++dy) {
+                    if (radius > 0 && std::max(std::abs(dx), std::abs(dy)) != radius) continue;
+                    scan(cx + dx, cy + dy);
+                }
+            }
+        }
+        if (!closest) {
+            for (const auto& p : players) {
+                const double dist = (p.Location - from).SizeSquared();
+                if (dist < best) {
+                    best = dist;
+                    closest = p.Pawn;
+                }
+            }
+        }
+        if (out_dist) *out_dist = best;
+        if (out_pawn) *out_pawn = closest;
+    };
 
-    std::vector<uint32_t> ids;
+    struct DueBot {
+        uint32_t Id = 0;
+        double DistanceSquared = 0.0;
+        ProjectR::UE::UObject* Closest = nullptr;
+    };
+    struct SwitchRequest {
+        uint32_t Id = 0;
+        std::string Weapon;
+    };
+    std::vector<DueBot> due;
+    std::vector<SwitchRequest> switches;
+    const PlaylistRules active_rules = GameModeManager::Instance().CurrentRules();
     {
         std::lock_guard<std::mutex> lock(Mutex_);
-        ids.reserve(Bots_.size());
-        for (const auto& bot : Bots_) ids.push_back(bot.Id);
+        due.reserve(Bots_.size());
+        for (auto& bot : Bots_) {
+            if (!bot.Alive) continue;
+            bot.NextThinkIn -= delta_seconds;
+            bot.NextLoadoutSwitchIn -= delta_seconds;
+            if (bot.NextLoadoutSwitchIn <= 0.0) {
+                uint64_t weapon_rng = MixSeed(
+                    g_current_match_seed.load(std::memory_order_relaxed) ^
+                        static_cast<uint64_t>(bot.Id),
+                    bot.LoadoutRevision + 0x53574954ull);
+                const std::string next_weapon =
+                    PickRandomWeapon(active_rules, bot.DropItems, weapon_rng, bot.Cosmetics.WeaponId);
+                if (!next_weapon.empty() && next_weapon != bot.Cosmetics.WeaponId) {
+                    switches.push_back({bot.Id, next_weapon});
+                }
+                uint64_t timer_rng =
+                    static_cast<uint64_t>(bot.Id) + bot.LoadoutRevision * 0x9E3779B9ull;
+                bot.NextLoadoutSwitchIn = 12.0 + static_cast<double>(SplitMix64(timer_rng) % 25);
+            }
+            if (bot.NextThinkIn > 0.0) continue;
+            DueBot candidate;
+            candidate.Id = bot.Id;
+            nearest_player(bot.Location, &candidate.DistanceSquared, &candidate.Closest);
+            due.push_back(candidate);
+        }
     }
-
-    for (uint32_t id : ids) {
+    // Apply due mid-match weapon/loadout swaps outside the bot mutex so the
+    // reflection apply and replay notification cannot deadlock AI ticks.
+    for (const SwitchRequest& sw : switches) SetBotWeapon(sw.Id, sw.Weapon);
+    // Nearest bots think first; the 2.0 ms budget defers the rest to the next tick.
+    std::sort(due.begin(), due.end(), [](const DueBot& a, const DueBot& b) {
+        if (a.DistanceSquared != b.DistanceSquared) return a.DistanceSquared < b.DistanceSquared;
+        return a.Id < b.Id;
+    });
+    uint32_t deferred = 0;
+    for (const DueBot& candidate : due) {
+        const double elapsed_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - tick_start)
+                                      .count();
+        if (elapsed_ms >= AiTickBudgetMs) {
+            ++deferred;
+            continue;
+        }
         BotState bot;
         {
             std::lock_guard<std::mutex> lock(Mutex_);
-            auto it = std::find_if(Bots_.begin(), Bots_.end(), [id](const BotState& b) { return b.Id == id; });
+            auto it = std::find_if(Bots_.begin(), Bots_.end(),
+                                   [&](const BotState& b) { return b.Id == candidate.Id; });
             if (it == Bots_.end() || !it->Alive) continue;
-            it->NextThinkIn -= delta_seconds;
-            if (it->NextThinkIn > 0.0) continue;
             it->NextThinkIn = 0.4 + (it->Id % 5) * 0.05;
             bot = *it;
         }
-        ProjectR::UE::UObject* closest = nullptr;
-        double best = 1e18;
-        for (const auto& p : players) {
-            const double dist = (p.Location - bot.Location).SizeSquared();
-            if (dist < best) {
-                best = dist;
-                closest = p.Pawn;
-            }
-        }
-        RunAiThink(bot, delta_seconds, closest);
+        RunAiThink(bot, delta_seconds, candidate.Closest);
         {
             std::lock_guard<std::mutex> lock(Mutex_);
-            auto it = std::find_if(Bots_.begin(), Bots_.end(), [id](const BotState& b) { return b.Id == id; });
+            auto it = std::find_if(Bots_.begin(), Bots_.end(),
+                                   [&](const BotState& b) { return b.Id == candidate.Id; });
             if (it == Bots_.end()) continue;
             it->Location = bot.Location;
             it->FocalPoint = bot.FocalPoint;
@@ -690,6 +1245,18 @@ void BotManager::TickBots(double delta_seconds) {
             it->NextThinkIn = bot.NextThinkIn;
         }
     }
+    g_deferred_ai_updates.store(deferred);
+    g_last_ai_tick_ms.store(
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start)
+            .count());
+}
+
+double BotManager::LastAiTickMs() const {
+    return g_last_ai_tick_ms.load();
+}
+
+uint32_t BotManager::DeferredAiUpdates() const {
+    return g_deferred_ai_updates.load();
 }
 
 void BotManager::SpawnBotsForMatch() {
@@ -697,7 +1264,6 @@ void BotManager::SpawnBotsForMatch() {
 }
 
 void BotManager::SpawnBotsForMatch(const std::vector<uint32_t>& player_team_indices) {
-    (void)player_team_indices;
     ResetForMatch();
     const uint32_t count = g_configured_bots.load();
     if (count == 0) return;
@@ -709,7 +1275,23 @@ void BotManager::SpawnBotsForMatch(const std::vector<uint32_t>& player_team_indi
     if (defs.empty()) {
         for (const auto& def : kCuratedDefinitions) defs.emplace_back(def.Name);
     }
+    const PlaylistRules rules = GameModeManager::Instance().CurrentRules();
     const std::string preferred = Lower(GameModeManager::Instance().CurrentPlaylist());
+    const bool big_team = rules.MaxTeams == 2 && rules.TeamSize >= 20;
+    int humans_team0 = 0;
+    int humans_team1 = 0;
+    for (uint32_t team : player_team_indices) {
+        if (team == 0) ++humans_team0;
+        else if (team == 1) ++humans_team1;
+    }
+    int bots_team0 = 0;
+    int bots_team1 = 0;
+    const int target_team0 = std::max(0, rules.TeamSize - humans_team0);
+    const int target_team1 = std::max(0, rules.TeamSize - humans_team1);
+    const std::string pool_weapon = LootPoolDefaultWeapon(rules);
+    const CosmeticCatalog catalog = LoadCosmeticCatalog();
+    const uint64_t match_seed = NewMatchSeed();
+    g_current_match_seed.store(match_seed, std::memory_order_relaxed);
     for (uint32_t i = 0; i < count; ++i) {
         BotSpawnRequest req;
         req.DefinitionName = defs[i % defs.size()];
@@ -717,7 +1299,36 @@ void BotManager::SpawnBotsForMatch(const std::vector<uint32_t>& player_team_indi
         if (preferred.find("horde") != std::string::npos) req.DefinitionName = "Husk_Default";
         if (preferred.find("stormking") != std::string::npos) req.DefinitionName = "Boss_StormKing";
         req.Tier = TierForDefinition(req.DefinitionName);
-        req.TeamIndex = 100;
+        if (big_team) {
+            const bool fill_team0 =
+                bots_team0 < target_team0 &&
+                (bots_team0 <= bots_team1 || bots_team1 >= target_team1);
+            if (fill_team0) {
+                req.TeamIndex = 0;
+                ++bots_team0;
+            } else {
+                req.TeamIndex = 1;
+                ++bots_team1;
+            }
+        } else {
+            req.TeamIndex = 100;
+        }
+        BotCosmetics cosmetics;
+        cosmetics.Seed = MixSeed(match_seed, static_cast<uint64_t>(i) + 0xC0FFEEull);
+        cosmetics.Revision = 1;
+        uint64_t pick_rng = cosmetics.Seed;
+        cosmetics.OutfitId = PickCosmetic(catalog.Outfits, kFallbackOutfits,
+                                          ArrayCount(kFallbackOutfits), pick_rng, i, 0);
+        cosmetics.BackBlingId = PickCosmetic(catalog.BackBlings, kFallbackBackBlings,
+                                             ArrayCount(kFallbackBackBlings), pick_rng, i, 1);
+        cosmetics.PickaxeId = PickCosmetic(catalog.Pickaxes, kFallbackPickaxes,
+                                           ArrayCount(kFallbackPickaxes), pick_rng, i, 2);
+        cosmetics.GliderId = PickCosmetic(catalog.Gliders, kFallbackGliders,
+                                          ArrayCount(kFallbackGliders), pick_rng, i, 3);
+        cosmetics.WrapId = PickCosmetic(catalog.Wraps, kFallbackWraps,
+                                        ArrayCount(kFallbackWraps), pick_rng, i, 4);
+        req.Cosmetics = cosmetics;
+        req.WeaponId = pool_weapon;
         req.Location = FVector(static_cast<double>((i % 10) * 1200) - 6000.0,
                                static_cast<double>((i / 10) * 1200) - 6000.0, 2500.0);
         SpawnBot(req);

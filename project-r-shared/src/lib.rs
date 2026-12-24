@@ -6,9 +6,11 @@ use std::path::Path;
 
 pub mod archive;
 pub mod auto_update;
+pub mod era;
 pub mod eras;
 pub mod fortforge;
 pub mod hardware;
+pub mod replays;
 pub mod universe;
 pub mod version_packs;
 
@@ -35,6 +37,8 @@ pub struct ProjectRConfig {
     pub anticheat: AnticheatSection,
     #[serde(default)]
     pub offline_shop: OfflineShopSection,
+    #[serde(default)]
+    pub replays: replays::ReplaySection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +98,12 @@ pub struct SeasonPreset {
     pub default_playlist: String,
 }
 
+/// True for pre-cert / cert client labels such as `Cert-CL-3532353`.
+pub fn is_cert_build_version(version: &str) -> bool {
+    let lower = version.trim().to_ascii_lowercase();
+    lower.starts_with("cert") || lower.contains("release-cert")
+}
+
 pub fn is_ot_build_version(version: &str) -> bool {
     let cleaned = version.trim().to_ascii_uppercase();
     if let Some(rest) = cleaned.strip_prefix("OT") {
@@ -102,11 +112,11 @@ pub fn is_ot_build_version(version: &str) -> bool {
         let major_ok = parts
             .next()
             .and_then(|p| p.parse::<u32>().ok())
-            .map(|n| (1..=15).contains(&n))
+            .map(|n| n > 0)
             .unwrap_or(false);
         let minor_ok = match parts.next() {
             None => true,
-            Some(m) => m.parse::<u32>().ok().map(|n| n <= 99).unwrap_or(false),
+            Some(m) => m.parse::<u32>().is_ok(),
         };
         return major_ok && minor_ok && parts.next().is_none();
     }
@@ -114,56 +124,17 @@ pub fn is_ot_build_version(version: &str) -> bool {
 }
 
 pub fn parse_major_minor(version: &str) -> (u32, u32) {
-    let raw = version.trim();
-    if is_ot_build_version(raw) {
-        let upper = raw.to_ascii_uppercase();
-        let rest = upper
-            .trim_start_matches("OT")
-            .trim_start_matches(['-', '_', ' ']);
-        let mut parts = rest.split('.');
-        let ot_num = parts
-            .next()
-            .and_then(|p| p.parse::<u32>().ok())
-            .unwrap_or(1);
-        return (0, ot_num);
+    if let Some(parsed) = crate::era::parse_build_version(version) {
+        return (parsed.major, parsed.minor);
     }
-    let cleaned = raw.trim_start_matches('v').trim_start_matches('V');
-    let mut parts = cleaned.split('.');
-    let major = parts
-        .next()
-        .and_then(|p| p.parse::<u32>().ok())
-        .unwrap_or(44);
-    let minor = parts
-        .next()
-        .and_then(|p| p.parse::<u32>().ok())
-        .unwrap_or(10);
-    (major, minor)
+    (44, 10)
 }
 
+/// True when the backend should accept this build label. Every parseable
+/// release (including v45.00+ and future chapters) is accepted dynamically;
+/// there is no hardcoded maximum version.
 pub fn is_supported_build_version(version: &str) -> bool {
-    let raw = version.trim();
-    if raw.is_empty() {
-        return false;
-    }
-    if is_ot_build_version(raw) {
-        return true;
-    }
-    let cleaned = raw.trim_start_matches('v').trim_start_matches('V');
-    let mut parts = cleaned.split('.');
-    let Some(major_str) = parts.next() else {
-        return false;
-    };
-    let Ok(major) = major_str.parse::<u32>() else {
-        return false;
-    };
-    let minor = match parts.next() {
-        Some(m) => match m.parse::<u32>() {
-            Ok(val) => val,
-            Err(_) => return false,
-        },
-        None => 0,
-    };
-    major <= 44 && minor <= 99
+    crate::era::parse_build_version(version).is_some()
 }
 
 pub fn detect_ue_generation(version: &str) -> UeGeneration {
@@ -183,16 +154,15 @@ pub fn season_num_from_version(version: &str) -> u32 {
 }
 
 /// True when the backend should accept this build version.
-/// Official range `OT1 – 44.10` always passes. Newer builds pass when they are
-/// valid version strings and auto packs are enabled (`PROJECTR_AUTO_PACKS`).
+/// All parseable builds pass, including future releases (v45.00+ / Chapter 8+).
 pub fn accept_build_version(version: &str) -> bool {
-    if is_supported_build_version(version) {
-        return true;
-    }
-    version_packs::auto_packs_enabled() && version_packs::auto_pack_version(version).is_some()
+    is_supported_build_version(version)
 }
 
 pub fn saved_dir_suffix_for_version(version: &str) -> String {
+    if is_cert_build_version(version) {
+        return "Saved_ProjectR_Cert".to_string();
+    }
     if is_ot_build_version(version) {
         let safe = version
             .trim()
@@ -1321,6 +1291,7 @@ impl Default for ProjectRConfig {
             bridge: BridgeSection::default(),
             anticheat: AnticheatSection::default(),
             offline_shop: OfflineShopSection::default(),
+            replays: replays::ReplaySection::default(),
         }
     }
 }
@@ -1422,6 +1393,46 @@ impl ProjectRConfig {
             self.network.gameserver_udp_port
         )
     }
+
+    /// Serialize the built-in default configuration as valid TOML.
+    pub fn default_toml() -> Result<String, String> {
+        toml::to_string_pretty(&Self::default())
+            .map_err(|e| format!("Failed to serialize default ProjectR.toml: {e}"))
+    }
+
+    /// Write a default config file when it does not exist. Returns true when
+    /// the file was created and false when an existing file was left alone.
+    pub fn ensure_default_file(path: &Path) -> Result<bool, String> {
+        if path.exists() {
+            return Ok(false);
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+            }
+        }
+        let mut text = Self::default_toml()?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        fs::write(path, text).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        Ok(true)
+    }
+}
+
+/// Clean-machine bootstrap: create default ProjectR.toml and config/eras.toml
+/// in an empty working directory before the backend opens SQLite.
+pub fn bootstrap_runtime_files(root: &Path) -> Result<(), String> {
+    let config_path = root.join("ProjectR.toml");
+    if ProjectRConfig::ensure_default_file(&config_path)? {
+        eprintln!("[ProjectR] Created default {}", config_path.display());
+    }
+    let eras_path = root.join(eras::DEFAULT_ERAS_PATH);
+    if eras::ensure_default_eras_file(&eras_path)? {
+        eprintln!("[ProjectR] Created default {}", eras_path.display());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
@@ -1721,6 +1732,12 @@ pub struct AccountVault {
     pub scratched_8ball_percent: u8,
     pub stw_power_level: u32,
     pub stw_twine_peaks_unlocked: bool,
+    #[serde(default)]
+    pub stw_hero_xp: u64,
+    #[serde(default)]
+    pub stw_venture_xp: u64,
+    #[serde(default)]
+    pub stw_schematics: Vec<String>,
     /// Per-cosmetic style (variant) overrides keyed by lowercase template id.
     #[serde(default)]
     pub item_styles: BTreeMap<String, ItemStyleOverride>,
@@ -1787,6 +1804,18 @@ pub struct MatchRewardRequest {
     pub creative_minutes: u32,
     pub stw_mission_completed: bool,
     pub xp_earned: Option<u64>,
+    #[serde(default)]
+    pub hero_xp: Option<u64>,
+    #[serde(default)]
+    pub venture_xp: Option<u64>,
+    #[serde(default)]
+    pub schematics: Vec<String>,
+    #[serde(default)]
+    pub stw_mission_id: Option<String>,
+    #[serde(default)]
+    pub reward_source: Option<String>,
+    #[serde(default)]
+    pub msk_mythic_cache: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1806,6 +1835,12 @@ pub struct MatchRewardResponse {
     pub new_battle_pass_level: u32,
     pub new_xp: u64,
     pub breakdown: MatchRewardBreakdown,
+    #[serde(default)]
+    pub hero_xp_awarded: u64,
+    #[serde(default)]
+    pub venture_xp_awarded: u64,
+    #[serde(default)]
+    pub schematics_awarded: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

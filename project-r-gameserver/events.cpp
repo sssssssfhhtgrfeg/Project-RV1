@@ -36,6 +36,7 @@ std::string JsonEscape(const std::string& in) {
 // Tries to spawn a reflected live-event actor when a real world is present.
 // Builds without that class simply get the runtime modifier.
 ProjectR::UE::UObject* TrySpawnEventActor(const LiveEventDefinition& def) {
+    (void)def;
     auto& resolver = ProjectR::UE::ReflectionResolver::Instance();
     if (!resolver.IsInitialized()) return nullptr;
     ProjectR::UE::UObject* world = resolver.GetWorld();

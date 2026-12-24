@@ -1,0 +1,24 @@
+Project R - Quick Start (Windows)
+=================================
+
+1. Extract the entire ZIP to a dedicated folder, for example C:\ProjectR.
+   Add that folder to Windows Defender exclusions so ProjectR_Hook.dll is not
+   quarantined: Windows Security > Virus & threat protection > Manage settings >
+   Exclusions > Add or remove exclusions > Add an exclusion > Folder.
+
+2. Run ProjectR-Launcher.exe and sign in with Discord.
+
+3. In the Play tab, select your Fortnite installation folder
+   (FortniteGame\Binaries\Win64), check the pre-flight status, and click
+   "Play Offline Session". The launcher starts the backend, Discord bot, and
+   the client, then injects the Project R DLLs.
+
+Troubleshooting
+---------------
+- Windows Defender removed a DLL: restore it from Protection history and add a
+  folder exclusion for your Project R folder. Do not use UPX or packed builds.
+- Windows Firewall asks for access: allow Private networks. For LAN hosting,
+  allow UDP 7777-7787 and the backend HTTP/XMPP ports.
+- A crash or failed launch happens: use "Collect Crash & Diagnostic Logs" in
+  the launcher and send the ZIP. See TROUBLESHOOTING.md in the release folder.
+- Bring your own game files. This package contains no copyrighted game assets.
