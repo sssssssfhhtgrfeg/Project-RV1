@@ -992,7 +992,7 @@ export default function App() {
                     <ArrowRight size={16} />
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('shop')}>
-                    <span><strong>3. Check the local item shop</strong><small>New PNG shop every day at 8 PM, manual rotates, and custom shops.</small></span>
+                    <span><strong>3. Check the local item shop</strong><small>Permanent Mega-Shop, new PNG shop every day at 8 PM, manual rotates, and custom shops.</small></span>
                     <ArrowRight size={16} />
                   </button>
                   <button type="button" className="pr-row-btn" onClick={() => setTab('console')}>
@@ -1013,10 +1013,14 @@ export default function App() {
               <article className="pr-card">
                 <div className="pr-card-head">
                   <h2>What is new</h2>
-                  <span className="pr-badge is-good">Shop + bridge</span>
+                  <span className="pr-badge is-good">Launch v1.1</span>
                 </div>
                 <ul className="pr-steps" style={{ marginBottom: 0 }}>
+                  <li><strong>Permanent Mega-Shop:</strong> 26 sections and 260 released offers stay live through 2099, with real PNG tiles, legacy-safe display assets, and a real fallback image.</li>
                   <li><strong>Item shop:</strong> PNG tiles for every offer, a new automatic shop every day at 8 PM local time, manual rotates, and custom shops from the pool or any item template ID.</li>
+                  <li><strong>Season calendar:</strong> 365-day chapter timer, Winterfest Dec 24 to Jan 7, monthly Cups from Jan 2027, quarterly FNCS/Arena splits, and <code>/season advance</code> or <code>/season extend &lt;days&gt;</code>.</li>
+                  <li><strong>Locks and sprites:</strong> cosmetic locks are enforced online and bypassed offline. <code>POST /api/sprites/extract</code> is the only collection write path, with duplicate L5 Dust rewards and mastery cosmetics.</li>
+                  <li><strong>C++ safety hooks:</strong> RpcGuard pointer/buffer/rate-limit checks, SEH-safe ProcessEvent, and ProjectRShield server validation are wired into the game server.</li>
                   <li><strong>New launcher:</strong> Start Here checklist, Console tab, pre-launch auto-update scan, one-click session, and the Locker, ShopAI, Backport, Shield, and Account tools.</li>
                   <li><strong>Console command bridge:</strong> queue a command here or in the launcher. The game hook polls the backend and calls the game server inside the running game.</li>
                   <li><strong>Purple website:</strong> platform tutorials for Windows, handhelds, Linux/Steam Deck, Apple Silicon, VMs, Xbox, PS4/PS5, iOS, and Android/Chromebook, plus in-game, friends, and anti-cheat guides.</li>

@@ -1,4 +1,4 @@
-# Project R v1.0
+# Project R v1.1
 
 > **Found a bug or need more?** Comment on or open a [GitHub issue](https://github.com/sssssssfhhtgrfeg/Project-RV1/issues), or join the [Project R Discord](https://discord.gg/EU5dTS8aTf).
 
@@ -8,11 +8,15 @@ files. No game files, keys, binaries, or proprietary assets are included.
 
 ## Overview
 
-Project R v1.0 supports multi-era play from Chapter 1 through Chapter 6/7+
+Project R v1.1 supports multi-era play from Chapter 1 through Chapter 6/7+
 builds (configurable up to v44.10+). Offline and online multiplayer share the
 same backend and game-server code. The backend uses a single-writer SQLite WAL
 database. The game server and hook use dynamic UE4/UE5 runtime reflection,
 signature scanning, guarded pointer checks, and crash-trace diagnostics.
+
+The v1.1 launch update adds the permanent 26-section Mega-Shop with real PNG
+artwork, the 365-day season calendar, strict online/offline cosmetic locks, the
+cosmetic sprite pipeline, and wired C++ safety hooks.
 
 ## Supported Build Versions & Eras
 
@@ -32,9 +36,42 @@ All rules share `default_playlist = "Playlist_DefaultSolo"`. To verify a build,
 parse its version against `config/eras.toml` (or the packaged `eras.toml`) before
 launching.
 
+## Launch Readiness (v1.1)
+
+- **Permanent Mega-Shop:** 26 sections with 260 offers, all released catalog
+  items, and `expiration = "2099-12-31T23:59:59.999Z"`. Legacy clients before
+  v15 never receive `DAv2_` display asset IDs. Routes include
+  `GET /api/projectr/shop/mega`, `/api/projectr/shop/mega/offers`,
+  `/api/projectr/shop/mega/section/:section`, and `/api/projectr/shop/mega/offer/:offer_id`
+  (with `/api/shop/mega*` aliases). Every offer and bundle tile has a real PNG
+  in `data/assets/icons/` served by `GET /api/cdn/shop-icons/:id.png`, with a
+  real fallback image.
+- **Season calendar:** one active Chapter Finale build online, 365-day chapter
+  rotation anchored to first boot (`LAUNCH_TIMESTAMP_UTC` can override it),
+  inaugural December 2026 Winter Cup with the shop release delayed 7 days,
+  monthly 2027 Cups, quarterly FNCS/Arena splits, and Winterfest from Dec 24 to
+  Jan 7. Admins can run `/season advance` and `/season extend <days>` or call
+  `POST /api/projectr/season/advance` and `POST /api/projectr/season/extend`.
+- **Offline vs online isolation:** cosmetic locks are enforced in Online
+  Multiplayer and bypassed in Offline Local. The shared lock table is available
+  from `GET /api/cosmetics/locks`.
+- **Sprites:** `POST /api/sprites/extract` is the only collection write path.
+  Duplicate L5 extraction grants `10,000` Dust times `server_xp_rate` and the
+  Gummy/Gold bonus; mastery cosmetics and signed pack verification are included.
+  The C++ `SpriteSystem` runtime uses SEH guards. The released pack contains
+  16,717 sprites (`ProjectR-Released-Sprites.zip`).
+- **C++ safety hooks:** `RpcGuard` pointer/buffer/rate-limit/cosmetic checks,
+  SEH-safe `SafeProcessEvent`, and `ProjectRShield` movement/weapon/RPC
+  validation are wired through `src/security/SafetyHooks.hpp`, the ProcessEvent
+  RPC bridge, `ue_reflection.cpp`, and `ProjectR_GS_*` DLL exports.
+- **Display names:** regular accounts use 3–32 ASCII characters (letters,
+  digits, spaces, `_ - .`). Brackets are rejected for regular users. The
+  normalized `[EPIC] ` prefix is allowed only for the auto-detected bot owner
+  or a `dev` role account.
+
 ## Windows Quickstart
 
-1. Extract `ProjectR-v1.0-win64.zip` to a clean directory, for example
+1. Extract `ProjectR-Windows-PC-Handheld.zip` (or run `ProjectR-Setup-Windows-x64.exe`) to a clean directory, for example
    `C:\ProjectR\`.
 2. Before running, add a Windows Security / Defender folder exclusion for the
    `ProjectR` folder. This stops `ProjectR_Hook.dll` and `ProjectR_GS.dll` from
@@ -214,9 +251,26 @@ size without opening SQLite directly.
 - **shared** (`project-r-shared`): shared config, era rules, archive readers,
   vault and catalog types.
 - **discord** (`project-r-discord`): Discord bot commands and account linking.
+- **shield** (`project-r-shield`): Rust anti-cheat config, version packs, doctor, and platform plans.
 - **portal**: React/TypeScript local web portal and admin views.
+- **sites**: static landing pages in `website/`, `website-multiplayer/`, and `admin-site/`.
 
-## Release Notes for v1.0
+## Release Notes for v1.1
+
+- Permanent 26-section Mega-Shop with 260 released offers, 2099 expiration,
+  legacy-safe display assets, and 454 real precomputed PNG tile icons.
+- 365-day chapter timer and season schedule with Winterfest, monthly Cups,
+  quarterly FNCS/Arena splits, one active Chapter Finale build online, and
+  `/season advance` / `/season extend <days>`.
+- Cosmetic lock enforcement in Online Multiplayer with Offline Local bypass,
+  shared between Rust and C++.
+- Cosmetic sprite pipeline with extraction rewards, mastery cosmetics, signed
+  pack verification, and the C++ `SpriteSystem` runtime.
+- Wired C++ safety hooks and host tests for pointer checks, rate limits,
+  cosmetic policy, SafeInvoker, and ServerValidator.
+- Workspace version `1.1.0`, refreshed site pages, and new release notes.
+
+### v1.0
 
 - Offline and online multiplayer parity with locker persistence.
 - Deterministic UTC Item Shop rotations and profile vaults.
