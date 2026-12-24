@@ -1929,6 +1929,23 @@ pub fn scan_auto_update_manifest(
                 }
             }
         }
+        // Safe built-in archive pipeline. Corrupt entries/blocks are logged by
+        // the scanner and skipped; an unsupported archive leaves the existing
+        // unpak/retoc results untouched.
+        if lower.ends_with(".pak") || lower.ends_with(".utoc") {
+            let options = crate::archive::ArchiveScanOptions::default();
+            if let Ok(scan) = crate::archive::scan_archive_path(path, &aes_keys, &options) {
+                if scan.entries_scanned > 0 {
+                    indexed = true;
+                }
+                for item in &scan.items {
+                    collector.feed_text(&item.text, &path_str, "archive-scan");
+                    if collector.total >= MAX_ASSETS {
+                        break;
+                    }
+                }
+            }
+        }
 
         let sample = if size > 0 {
             read_scan_sample(path, size)
