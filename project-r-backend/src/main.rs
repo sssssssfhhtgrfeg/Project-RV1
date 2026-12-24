@@ -2027,7 +2027,7 @@ async fn mcp_client_command(
                             });
                     if let Err(err) = delivered {
                         // Refund the sender when delivery fails; never report success.
-                        let _ = state.store.mutate_account(&account_id, |v| {
+                        let refunded = state.store.mutate_account(&account_id, |v| {
                             v.vbucks = v.vbucks.saturating_add(receipt.total_mtx_paid);
                             if let Some(common_core) = v.profiles.get_mut("common_core") {
                                 if let Some(mtx) =
@@ -2041,14 +2041,31 @@ async fn mcp_client_command(
                             }
                             Ok(())
                         });
-                        let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
-                            &account_id,
-                            "ShopAI_GiftRefunded",
-                        ));
-                        return api_error(
-                            StatusCode::BAD_GATEWAY,
-                            format!("Gift delivery failed; sender refunded. {err}"),
-                        );
+                        match refunded {
+                            Ok(_) => {
+                                let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                                    &account_id,
+                                    "ShopAI_GiftRefunded",
+                                ));
+                                return api_error(
+                                    StatusCode::BAD_GATEWAY,
+                                    format!("Gift delivery failed; sender refunded. {err}"),
+                                );
+                            }
+                            Err(refund_err) => {
+                                tracing::error!(
+                                    "Gift delivery failed for {} and sender refund for {} failed: {err}; {refund_err}",
+                                    receipt.recipient_account_id,
+                                    account_id
+                                );
+                                return api_error(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    format!(
+                                        "Gift delivery failed and the sender refund failed: {err}; refund error: {refund_err}"
+                                    ),
+                                );
+                            }
+                        }
                     }
                     let gift_record = json!({
                         "receipt": receipt,
