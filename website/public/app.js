@@ -203,14 +203,14 @@ const STUDIO_SLOTS = [
 
 const STUDIO_ITEMS = {
   outfit: [
-    { id: 'AthenaCharacter:CID_028_Athena_Commando_F', name: 'Renegade Raider' },
-    { id: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval', name: 'Black Knight' },
-    { id: 'AthenaCharacter:Character_BananaAdventure', name: 'Adventure Peely' },
-    { id: 'AthenaCharacter:Character_AuraCop_Bullet', name: 'Outlaw Midas' },
-    { id: 'AthenaCharacter:Character_CritterBran', name: 'Storm-Wild Raven' },
+    { id: 'AthenaCharacter:CID_028_Athena_Commando_F', name: 'Renegade Raider', art: '/shop/renegade-raider.png' },
+    { id: 'AthenaCharacter:CID_035_Athena_Commando_M_Medieval', name: 'Black Knight', art: '/shop/black-knight.png' },
+    { id: 'AthenaCharacter:Character_BananaAdventure', name: 'Adventure Peely', art: '/shop/peely.png' },
+    { id: 'AthenaCharacter:Character_AuraCop_Bullet', name: 'Outlaw Midas', art: '/shop/golden-midas-bundle.png' },
+    { id: 'AthenaCharacter:Character_CritterBran', name: 'Storm-Wild Raven', art: '/shop/raven.png' },
     { id: 'AthenaCharacter:Character_FearlessFlightHero', name: 'Spider-Man (Miles Morales)' },
-    { id: 'AthenaCharacter:CID_971_Athena_Commando_M_Jupiter_S0Z6M', name: 'Master Chief' },
-    { id: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone', name: 'Travis Scott' },
+    { id: 'AthenaCharacter:CID_971_Athena_Commando_M_Jupiter_S0Z6M', name: 'Master Chief', art: '/shop/master-chief.png' },
+    { id: 'AthenaCharacter:CID_703_Athena_Commando_M_Cyclone', name: 'Travis Scott', art: '/shop/travis-scott.png' },
     { id: 'AthenaCharacter:Character_PillowMill_Mastery', name: 'Gwenpool' },
     { id: 'AthenaCharacter:Character_BuffCatCruise', name: 'Purradise Meowscles' },
     { id: 'AthenaCharacter:Character_GrimeHold', name: 'Blinky Fishstick' },
@@ -444,6 +444,18 @@ function initStudio() {
     const previewName = document.getElementById('studioPreviewName');
     const previewMeta = document.getElementById('studioPreviewMeta');
     const chips = document.getElementById('studioChips');
+    const art = document.getElementById('studioArt');
+    if (art) {
+      if (outfit.art) {
+        art.src = outfit.art;
+        art.hidden = false;
+        preview.dataset.hasArt = 'true';
+      } else {
+        art.hidden = true;
+        art.removeAttribute('src');
+        delete preview.dataset.hasArt;
+      }
+    }
     if (avatar) avatar.textContent = outfit.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'PR';
     if (previewName) previewName.textContent = outfit.name;
     if (previewMeta) previewMeta.textContent = `${current.name} · Level ${current.level} · ${current.wins} wins`;

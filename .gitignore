@@ -16,6 +16,9 @@ desktop.ini
 .vscode/
 .idea/
 
+# Private admin site (deployed separately; never commit it)
+admin-site/
+
 # Environment variables, secrets & private keys
 .env
 .env.*

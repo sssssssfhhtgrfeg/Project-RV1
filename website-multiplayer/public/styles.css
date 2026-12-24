@@ -40,3 +40,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .ideas { background: #11261d; border: 1px solid #2b5542; border-radius: 14px; padding: 16px 20px 16px 36px; }
 .ideas li { margin-bottom: 7px; }
 @media (max-width: 640px) { table { font-size: .84rem; } th, td { padding: 6px; } }
+
+/* Fortnite character art */
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(240px, .85fr); gap: 24px; align-items: center; }
+.hero-art { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hero-art img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; border: 1px solid rgba(252, 211, 77, .35); box-shadow: 0 12px 28px rgba(0, 0, 0, .4); transition: transform .18s ease; }
+.hero-art img:nth-child(odd) { transform: rotate(-1.4deg); }
+.hero-art img:nth-child(even) { transform: rotate(1.4deg); }
+.hero-art img:hover { transform: translateY(-4px) rotate(0deg); }
+.art-strip { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; margin: 20px 0 6px; }
+.art-strip figure { margin: 0; position: relative; border: 1px solid #2b5542; border-radius: 12px; overflow: hidden; background: #11261d; }
+.art-strip img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; transition: transform .25s ease; }
+.art-strip figure:hover img { transform: scale(1.06); }
+.art-strip figcaption { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: 6px; background: rgba(0, 0, 0, .58); color: #fde68a; font-size: 10px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 820px) { .hero-grid { grid-template-columns: 1fr; } .hero-art { grid-template-columns: repeat(4, minmax(0, 1fr)); } .art-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .art-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

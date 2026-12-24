@@ -414,19 +414,32 @@ jobs:
           retention-days: 14
 
   bundles-macos:
-    name: macOS bundle on macos-latest (Apple Silicon)
-    runs-on: macos-latest
+    name: macOS bundle (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            label: Apple Silicon M1-M6+
+            artifact: AppleSilicon
+            runner: macos-latest
+          - arch: intel
+            label: Intel
+            artifact: Intel
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    # macOS builds run only for tags and manual dispatch. A cancelled queued
-    # macOS runner used to mark every main/PR workflow red, even when Windows,
-    # Linux and the release succeeded.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    # macOS builds run on pull requests, tags, and manual dispatch. They are
+    # skipped on main pushes so a queued or cancelled macOS runner cannot delay
+    # or block the Windows, Linux, and release jobs there. continue-on-error
+    # keeps a flaky macOS runner from marking the whole run red.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/')
     continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Rust (Apple Silicon)
+      - name: Set up Rust (${{ matrix.label }})
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build
@@ -435,6 +448,8 @@ jobs:
       - name: Build macOS bundle
         env:
           PROJECTR_BUNDLES_ONLY: macos
+          PROJECTR_MAC_ARCH: ${{ matrix.arch }}
+          PROJECTR_BUILD_LAUNCHER: 1
           PROJECTR_MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
           PROJECTR_MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           PROJECTR_MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -444,8 +459,8 @@ jobs:
       - name: Upload macOS bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ProjectR-Mac-AppleSilicon
-          path: dist/ProjectR-Mac-AppleSilicon.zip
+          name: ProjectR-Mac-${{ matrix.artifact }}
+          path: dist/ProjectR-Mac-${{ matrix.artifact }}.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -484,12 +499,20 @@ jobs:
           name: ProjectR-Linux-SteamDeck
           path: release-assets
 
-      - name: Download macOS bundle artifact
+      - name: Download macOS Apple Silicon bundle artifact
         if: needs.bundles-macos.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: ProjectR-Mac-AppleSilicon
+          path: release-assets
+
+      - name: Download macOS Intel bundle artifact
+        if: needs.bundles-macos.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ProjectR-Mac-Intel
           path: release-assets
 
       - name: Build multiplayer bundles
@@ -548,15 +571,20 @@ jobs:
             release-assets/ProjectR-Multiplayer-Linux-Server.tar.gz
             release-assets/ProjectR-Released-Sprites.zip
           )
-          mac_zip="release-assets/ProjectR-Mac-AppleSilicon.zip"
           notes_file="$notes"
-          if [ -f "$mac_zip" ]; then
-            unix_assets+=("$mac_zip")
-          else
-            echo "::warning::macOS bundle is missing; publishing the release without the macOS zip."
+          mac_notes=""
+          for mac_zip in release-assets/ProjectR-Mac-AppleSilicon.zip release-assets/ProjectR-Mac-Intel.zip; do
+            if [ -f "$mac_zip" ]; then
+              unix_assets+=("$mac_zip")
+            else
+              echo "::warning::Missing macOS bundle $mac_zip; publishing the release without it."
+              mac_notes="${mac_notes}\n> Note: $(basename "$mac_zip") is not included in this build because its macOS build job did not complete."
+            fi
+          done
+          if [ -n "$mac_notes" ]; then
             notes_file="$(mktemp)"
             cp "$notes" "$notes_file"
-            printf '\n> Note: the macOS zip is not included in this build because the macOS build job did not complete.\n' >> "$notes_file"
+            printf '%b\n' "$mac_notes" >> "$notes_file"
           fi
           missing=0
           for f in "${unix_assets[@]}"; do

@@ -143,7 +143,7 @@ Run at least one machine from each group you plan to support:
 - [ ] Typical gaming PC (8–16 cores, 16–32 GB RAM, NVMe, 8–16 GB VRAM)
 - [ ] High-end/workstation (32–128+ cores, 32–256 GB RAM, RTX PRO/Radeon PRO, multi-NUMA)
 - [ ] Linux / Steam Deck / Proton (`PROJECTR_PLATFORM=linux_steam_deck`)
-- [ ] Apple Silicon Mac via CrossOver/GPTK/Rosetta (launcher/backend native or documented bridge)
+- [ ] Mac (Apple Silicon M1–M6+ or Intel) via CrossOver/GPTK/Rosetta/Wine (launcher/backend native or documented bridge)
 - [ ] Windows VM or Linux VM (never blocked by anti-cheat)
 - [ ] Handheld PC (ROG Ally / Legion Go / MSI Claw controls and suspend/resume)
 - [ ] Xbox Dev Mode, PS4/PS5 JB bridge, iPhone/iPad, Android via LAN bridge (scripts/config only; no native DLL injection claimed)
