@@ -13,6 +13,7 @@
     <header class="topbar">
       <span class="brand">Project R <b>Multiplayer</b></span>
       <nav aria-label="Page sections">
+        <a href="#new">v1.1</a>
         <a href="#start">Start</a>
         <a href="#play">Play</a>
         <a href="#host">Host</a>
@@ -41,7 +42,7 @@
               <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Released-Sprites.zip" target="_blank" rel="noopener noreferrer">Sprite pack</a>
             </div>
             <p class="note">Downloads use the latest GitHub release. If a file is missing, the current release build is still running. Check the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases page</a>.</p>
-            <p class="note"><strong>Readiness:</strong> alpha/beta online/LAN multiplayer is available to test now through this separate edition. Treat it as an early test build. Separate installers, configs, ports, progression rules, and local APIs are implemented. Live two-client matches, equipped cosmetics in the lobby or in game, friends-list icons, and real Windows/Linux installs are not verified yet.</p>
+            <p class="note"><strong>Readiness:</strong> alpha/beta online/LAN multiplayer is available to test now through this separate edition. Treat it as an early test build. Separate installers, configs, ports, progression rules, and local APIs are implemented. <strong>v1.1 adds the permanent Mega-Shop, season calendar, online cosmetic locks, sprite extraction, and wired C++ safety hooks.</strong> Live two-client matches, equipped cosmetics in the lobby or in game, friends-list icons, and real Windows/Linux installs are not verified yet.</p>
           </div>
           <div class="hero-art" aria-hidden="true">
             <img src="/art/renegade-raider.png" alt="" width="640" height="360" />
@@ -79,9 +80,34 @@
             <li>Unlock All is disabled in the portal and in the Rust backend.</li>
             <li>Old Unlock All saves are converted to fresh progression saves.</li>
             <li>Starting V-Bucks are 0. Earn rewards by playing.</li>
+            <li>The permanent 26-section Mega-Shop and daily rotation use earned V-Bucks.</li>
+            <li>Cosmetic locks are enforced online; Offline Local bypasses them.</li>
             <li>Anti-cheat is signal-only and never blocks a platform or VM.</li>
           </ul>
         </article>
+      </section>
+
+      <section id="new" class="section">
+        <p class="kicker">v1.1 update</p>
+        <h2>What is new in Multiplayer</h2>
+        <div class="grid">
+          <article>
+            <h3>Permanent 26-section Mega-Shop</h3>
+            <p>260 released offers stay live through <code>2099-12-31T23:59:59.999Z</code>. Every tile and bundle has real PNG artwork served by the local CDN, and builds before v15 never receive <code>DAv2_</code> display IDs.</p>
+          </article>
+          <article>
+            <h3>Season calendar and Cups</h3>
+            <p>One 365-day chapter rotation anchors to first boot, with one active Chapter Finale build online. Winterfest runs Dec 24 to Jan 7. The inaugural Winter Cup lands in Dec 2026, monthly Cups start in Jan 2027, and FNCS/Arena splits run each quarter. Admins can use <code>/season advance</code> and <code>/season extend &lt;days&gt;</code>.</p>
+          </article>
+          <article>
+            <h3>Locks and sprites</h3>
+            <p>Cosmetic locks are enforced in Online Multiplayer. <code>POST /api/sprites/extract</code> is the only collection write path, duplicate L5 extraction pays 10,000 Dust plus bonuses, and mastery cosmetics are available. The released pack has 16,717 sprites.</p>
+          </article>
+          <article>
+            <h3>Wired C++ safety hooks</h3>
+            <p><code>RpcGuard</code> checks pointers, buffers, RPC rate limits, and cosmetic policy. <code>SafeProcessEvent</code> wraps native calls with SEH protection. <code>ProjectRShield</code> exposes movement, weapon, and invalid-RPC validation through DLL exports.</p>
+          </article>
+        </div>
       </section>
 
       <section id="start" class="section">
@@ -93,7 +119,7 @@
           <li><strong>Install prerequisites if needed.</strong> If the folder has <code>Install-ProjectR-Prereqs.ps1</code>, run it once with PowerShell to check VC++, DirectX, and the .NET runtime. Skip this only if you already have them.</li>
           <li><strong>Run <code>Install-ProjectR-Multiplayer.bat</code>.</strong> It copies files to <code>%LOCALAPPDATA%\Programs\Project R Multiplayer</code>, adds a <strong>Project R Multiplayer</strong> shortcut, and installs the released sprite pack into <code>multiplayer_data\cosmetics_cache\icons</code>.</li>
           <li><strong>Open the shortcut.</strong> <code>Launch-ProjectR-Multiplayer.bat</code> sets <code>PROJECTR_EDITION=multiplayer</code>, uses <code>multiplayer_data\</code>, and starts the backend with the multiplayer config (progression mode, ports 3651-3653, UDP 7778).</li>
-          <li><strong>Register each player.</strong> In the launcher Account tab, register and log in a separate account for each player. Pick a custom display name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code>. Brackets such as <code>[EPIC]</code> are rejected for every account. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, and both offline and online editions use the same custom name rules.</li>
+          <li><strong>Register each player.</strong> In the launcher Account tab, register and log in a separate account for each player. Pick a custom display name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code>. Regular accounts cannot use brackets. The normalized <code>[EPIC] </code> prefix is allowed only for the auto-detected bot owner or a <code>dev</code> role account. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, and both offline and online editions use the same custom name rules.</li>
           <li><strong>Keep it private.</strong> The backend binds <code>127.0.0.1</code> by default. Do not expose port 3651, 3100, or UDP 7778 to the public internet. For friends, use a private LAN or Tailscale.</li>
         </ol>
         <p class="note">You do not need to uninstall offline Project R. The two editions use different folders, configs, ports, and saves.</p>
@@ -160,7 +186,7 @@
           </article>
           <article>
             <h3>Use the sprite pack</h3>
-            <p>Installers copy 16,717 released cosmetic sprites into the multiplayer cache. The portal Sync button can also download missing sprites later.</p>
+            <p>Installers copy 16,717 released cosmetic sprites into the multiplayer cache. The portal Sync button can download missing sprites later. <code>POST /api/sprites/extract</code> is the only collection write path, with duplicate L5 Dust rewards, mastery cosmetics, and signed pack verification.</p>
           </article>
         </div>
       </section>
@@ -235,7 +261,7 @@
         <p><strong>Readiness:</strong> alpha/beta online/LAN multiplayer is available to test now. Treat it as an early test build; Project R is not yet 100% ready for a friend's live co-op test. Multiplayer enforcement, separate data paths, ports, installers, release bundles, and local APIs are implemented. A live two-client match, a real Windows install, and a real systemd install were not tested in this build environment.</p>
         <p><strong>What launch reads and writes:</strong> Prepare &amp; Clone copies <code>ProjectRClient-Win64-Shipping.exe</code> into your build's <code>FortniteGame/Binaries/Win64</code> folder and writes <code>GameUserSettings.ini</code> under <code>%LOCALAPPDATA%\FortniteGame\Saved_ProjectR_&lt;version&gt;\Config\WindowsClient\</code>. Saves use the isolated <code>-saveddirsuffix=ProjectR</code> profile under <code>%LOCALAPPDATA%\FortniteGame</code>. Multiplayer accounts and profiles stay in <code>multiplayer_data/project_r.sqlite</code> (SQLite WAL). Your <code>.pak</code>, <code>.utoc</code>, and <code>.ucas</code> files are not modified.</p>
         <p><strong>Cosmetics and friends:</strong> equipping updates the Athena profile and queues a refresh. The friends API returns display names, online status, and presence only; cosmetic or banner icons in the friends view are not implemented, and live lobby/in-game rendering is not verified.</p>
-        <p><strong>Display names:</strong> every account chooses a custom name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code> after cleaning. Brackets such as <code>[EPIC]</code> are rejected for all accounts, including dev and bot-owner accounts, and legacy tags are removed. Update the name in the launcher Account tab, with <code>POST /api/projectr/accounts/display-name</code>, or with Discord <code>/devname</code>.</p>
+        <p><strong>Display names:</strong> every account chooses a custom name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code> after cleaning. Regular accounts cannot use brackets. The normalized <code>[EPIC] </code> prefix is allowed only for the auto-detected bot owner or a <code>dev</code> role account, and legacy tags are removed. Update the name in the launcher Account tab, with <code>POST /api/projectr/accounts/display-name</code>, or with Discord <code>/devname</code>.</p>
         <p><strong>Archive scan:</strong> the pre-launch scan uses the safe bounded <code>.pak</code>/<code>.utoc</code> pipeline with pure-Rust Oodle decode, corrupt-entry skip/warning, and stripped v10/v11+ <code>PathHashIndex</code> lookup seeded from cosmetic prefixes, catalogs, manifests, and sibling <code>.utoc/.ucas</code> containers. Unresolved hashes are counted in <code>unmapped_hashed_entries</code>. Synthetic archive tests pass; real encrypted Fortnite archives are untested.</p>
         <p>Project R is not affiliated with Epic Games. It does not connect to live game services or bypass live anti-cheat.</p>
         <p><a href="https://project-r-b6qqdc.freebuff.site" target="_blank" rel="noopener noreferrer">Offline Project R site</a> · <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1" target="_blank" rel="noopener noreferrer">GitHub</a></p>

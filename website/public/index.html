@@ -7,7 +7,7 @@
     <title>Project R — Offline Fortnite preservation suite</title>
     <meta
       name="description"
-      content="Project R is a local, offline preservation suite for Fortnite builds OT1 through v44.10. Rust backend, launcher, hook, game server, locker, item shop, Discord bot, and setup guides for Windows, handhelds, Linux, macOS, VMs, consoles, and mobile."
+      content="Project R is a local, offline preservation suite for Fortnite builds OT1 through v44.10. Rust backend, launcher, hook, game server, permanent Mega-Shop, season calendar, sprites, Discord bot, and setup guides for Windows, handhelds, Linux, macOS, VMs, consoles, and mobile."
     />
     <meta property="og:title" content="Project R — Offline Fortnite preservation suite" />
     <meta
@@ -42,6 +42,7 @@
         <nav class="nav-links" id="nav-links" data-nav-links aria-label="Main">
           <a href="#holiday" data-season-link>🎄 Holiday</a>
           <a href="#features">Features</a>
+          <a href="#launch">v1.1 Update</a>
           <a href="#locker-studio">Locker Studio</a>
           <a href="#download">Download</a>
           <a href="#platforms">Platforms</a>
@@ -115,7 +116,8 @@
             <div class="summary-row"><span>Console bridge</span><strong>Backend queue · hook poll</strong></div>
             <div class="summary-row"><span>Portal</span><strong>React · 7 tabs · local API</strong></div>
             <div class="summary-row"><span>Auto-update index</span><strong>JSON manifest + SQLite</strong></div>
-            <div class="summary-row"><span>Item shop</span><strong>Daily 8 PM · PNG tiles · custom</strong></div>
+            <div class="summary-row"><span>Item shop</span><strong>26-section Mega-Shop · 260 offers · real PNGs</strong></div>
+            <div class="summary-row"><span>Season calendar</span><strong>365-day chapters · Cups · Winterfest</strong></div>
             <div class="summary-row"><span>Discord bot</span><strong>28 slash commands</strong></div>
             <div class="summary-row"><span>Platforms</span><strong>PC · handheld · Linux · macOS · VM · consoles · mobile</strong></div>
             <div class="summary-row"><span>Anti-cheat</span><strong>Cheat signals only · never platform or hardware</strong></div>
@@ -128,6 +130,45 @@
         <div class="wrap">
           <div class="callout">
             <p><strong>Readiness:</strong> Project R is <strong>not 100% ready</strong> for a friend to test both editions as a live co-op game. Solo offline sessions and the local APIs are ready to try, and <strong>alpha/beta online/LAN multiplayer is available to test now</strong> through the separate Multiplayer edition; treat it as an early test build. Live Fortnite launch, DLL injection, cosmetics rendering, friends-list icons, two-client friend play, and real installs on each platform are still unverified. Check the <a href="#limits">limits</a> and the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/blob/main/docs/LIVE-ERA-TEST-CHECKLIST.md" target="_blank" rel="noopener noreferrer">live test checklist</a>.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="launch">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Launch readiness · v1.1</p>
+            <h2>What is new in this release</h2>
+            <p class="section-lead">The v1.1 update finishes the shop, season, sprite, and safety systems. Everything runs on loopback by default and uses your own game files.</p>
+          </div>
+          <div class="grid-3">
+            <article class="card">
+              <h3>Permanent 26-section Mega-Shop</h3>
+              <p>260 offers stay live through <code>2099-12-31T23:59:59.999Z</code>, with released catalog items only and legacy-safe display assets.</p>
+              <ul>
+                <li>26 sections covering daily deals, featured sets, bundles, and more</li>
+                <li>454 real PNG tile and bundle icons served by <code>/api/cdn/shop-icons/:id.png</code></li>
+                <li><code>DAv2</code> display asset IDs are stripped for builds before v15</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Season calendar and Cups</h3>
+              <p>One 365-day chapter rotation anchors to first boot, so online builds stay on one Chapter Finale at a time.</p>
+              <ul>
+                <li>First-boot UTC anchor with optional <code>LAUNCH_TIMESTAMP_UTC</code> override</li>
+                <li>Inaugural Winter Cup in Dec 2026, monthly Cups from Jan 2027, and quarterly FNCS/Arena splits</li>
+                <li>Winterfest runs Dec 24 to Jan 7; admins can use <code>/season advance</code> and <code>/season extend &lt;days&gt;</code></li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Sprites, locks, and safety hooks</h3>
+              <p>Cosmetic rules now match the mode you play. Offline Local stays open; Online Multiplayer enforces locks.</p>
+              <ul>
+                <li><code>POST /api/sprites/extract</code> is the only sprite collection write path, with duplicate L5 Dust rewards and mastery cosmetics</li>
+                <li>16,717 released sprites ship in the sprite pack and install into the local cache</li>
+                <li>C++ safety hooks run through <code>RpcGuard</code>, SEH-safe <code>ProcessEvent</code>, and <code>ProjectRShield</code> exports</li>
+              </ul>
+            </article>
           </div>
         </div>
       </section>
@@ -163,7 +204,9 @@
                 <li>🗜️ <strong>Safe archive pipeline</strong> — bounded <code>.pak</code> / <code>.utoc</code> / <code>.ucas</code> readers, Zen/FName headers, pure-Rust Oodle decode, and v10/v11+ stripped <code>PathHashIndex</code> lookup seeded from cosmetic prefixes, catalogs, manifests, and sibling <code>.utoc/.ucas</code> containers. Unmatched hashes are counted in <code>unmapped_hashed_entries</code>. Synthetic archive tests pass; real encrypted Fortnite archives are not verified.</li>
                 <li>🧥 <strong>Era-aware cosmetics</strong> — legacy builds never receive modern slots. Native categories plus verified backports only.</li>
                 <li>⚙️ <strong>Auto-tuning hardware layer</strong> — detects CPU/NUMA, GPU/VRAM, RAM, and storage, then picks safe budgets (8 GB laptops to multi-GPU workstations).</li>
-                <li>🖼️ <strong>Real shop art</strong> — all 24 shop tiles now use fetched Fortnite cosmetic artwork, not generated placeholders.</li>
+                <li>🖼️ <strong>Real shop art</strong> — all 24 sample shop tiles plus 454 Mega-Shop icons and bundle tiles use real Fortnite artwork, not generated placeholders.</li>
+                <li>🏪 <strong>Permanent Mega-Shop</strong> — 26 sections and 260 released offers stay live through 2099, with real PNGs from the local CDN.</li>
+                <li>🛡️ <strong>Safety hooks and sprites</strong> — C++ RpcGuard, SEH-safe ProcessEvent, and ProjectRShield exports are wired; sprite extraction and mastery rewards are included.</li>
               </ul>
               <div class="actions">
                 <a class="btn btn-primary" href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">Visit FortForge ↗</a>
@@ -509,7 +552,8 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
                 <li>Version checks always return no update</li>
                 <li>Local matchmaking points to 127.0.0.1:7777</li>
                 <li>Dynamic 0 V-Bucks storefront from the latest build</li>
-                <li>Daily 8 PM shop rotation with PNG tiles and custom shops</li>
+                <li>Permanent 26-section Mega-Shop, daily 8 PM rotation, and custom shops</li>
+                <li>Real PNG tiles for every shop and Mega-Shop offer</li>
               </ul>
             </article>
             <article class="card">
@@ -540,6 +584,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
                 <li>Grant, revoke, and equip loadout slots</li>
                 <li>V-Bucks, stats, and Battle Pass level</li>
                 <li>Locker image export</li>
+                <li>Online cosmetic locks enforced; offline local bypass</li>
               </ul>
             </article>
             <article class="card">
@@ -560,6 +605,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
                 <li>Cosmetics and auto-update API endpoints</li>
                 <li>28 slash commands with copy buttons</li>
                 <li>Install scripts and config downloads</li>
+                <li>Sprite extraction, sync, and deck previews</li>
               </ul>
             </article>
             <article class="card">
@@ -571,6 +617,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
                 <li><strong>Never blocks</strong> an OS, hardware, handheld overlay, Wine/Proton/DXVK, CrossOver/GPTK, jailbreak, or VM/hypervisor</li>
                 <li>Configured in <code>ProjectR.toml</code> <code>[anticheat]</code> + <code>projectr_anticheat.toml</code>; disable with <code>enabled = false</code> or <code>PROJECTR_ANTICHEAT_ENABLED=0</code></li>
                 <li>Admin Anti-Cheat tab, heartbeat view, manual bans, and crash reports remain</li>
+                <li>C++ RpcGuard, SEH-safe ProcessEvent, and ProjectRShield server checks are wired</li>
               </ul>
             </article>
             <article class="card">
@@ -713,8 +760,8 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
         <div class="wrap">
           <div class="section-head">
             <p class="kicker">Item shop</p>
-            <h2>PNG tiles, a daily 8 PM rotation, and custom shops</h2>
-            <p class="section-lead">The portal shop and the local game storefront share one idea: each shop slot looks different, the same slot always gives the same shop, and the automatic shop changes at 8:00 PM local time.</p>
+            <h2>Permanent Mega-Shop, daily rotation, and custom shops</h2>
+            <p class="section-lead">The permanent Mega-Shop keeps 26 sections and 260 offers live through 2099. The rotating shop still changes every day at 8:00 PM local time, and custom shops let you build your own lineup.</p>
           </div>
           <div class="shop-gallery" aria-label="Sample shop PNG tiles">
             <figure class="shop-shot"><img src="/shop/renegade-raider.png" alt="Renegade Raider shop tile" width="640" height="360" loading="lazy" /><figcaption>Renegade Raider · Featured · Epic</figcaption></figure>
@@ -754,8 +801,18 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
                 <li>Backend routes: <code>POST /api/projectr/shop/custom</code> and <code>POST /api/projectr/shop/auto</code></li>
               </ul>
             </article>
+            <article class="card">
+              <h3>Permanent Mega-Shop</h3>
+              <p>26 sections and 260 released offers stay available through 2099. The local storefront includes every Mega-Shop section automatically.</p>
+              <ul>
+                <li>Offer expiration: <code>2099-12-31T23:59:59.999Z</code></li>
+                <li>Read routes: <code>GET /api/projectr/shop/mega</code>, <code>/offers</code>, <code>/section/:section</code>, and <code>/offer/:offer_id</code></li>
+                <li>Aliases also exist under <code>/api/shop/mega*</code></li>
+                <li>Every tile uses real artwork under <code>data/assets/icons/</code>; missing IDs return a real fallback image</li>
+              </ul>
+            </article>
           </div>
-          <p class="muted shop-note">Shop PNGs use real fetched Fortnite cosmetic artwork and live in <code>public/shop/</code> and <code>website/public/shop/</code>. Refresh all 24 tiles with <code>node scripts/fetch-shop-pngs.mjs</code> (sources are recorded in <code>public/shop/sources.json</code>).</p>
+          <p class="muted shop-note">Shop PNGs use real fetched Fortnite cosmetic artwork. The 24 sample shop tiles live in <code>public/shop/</code> and <code>website/public/shop/</code> and refresh with <code>node scripts/fetch-shop-pngs.mjs</code>. The Mega-Shop uses 454 precomputed tile and bundle PNGs in <code>data/assets/icons/</code>, built from the cached cosmetic artwork in <code>cache/cosmetics/icons/</code>.</p>
         </div>
       </section>
 
@@ -880,7 +937,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
               <h3>Current limits (important)</h3>
               <ul>
                 <li><strong>Accounts:</strong> register and log in on each launcher's Account tab. A logged-in launch passes that account as <code>-AUTH_LOGIN</code>, so separate logins get separate vaults. With no login, both clients share the default offline account.</li>
-                <li><strong>Names:</strong> every player chooses a custom name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code> after cleaning. Brackets such as <code>[EPIC]</code> are rejected for all accounts, including dev and bot-owner accounts. Legacy tags are removed. Use the launcher Account tab, <code>POST /api/projectr/accounts/display-name</code>, or Discord <code>/devname</code> in both offline and online editions.</li>
+                <li><strong>Names:</strong> every player chooses a custom name with 3–32 ASCII letters, digits, spaces, <code>_ - .</code> after cleaning. Regular accounts cannot use brackets. The normalized <code>[EPIC] </code> prefix is allowed only for the auto-detected bot owner or a <code>dev</code> role account. Legacy tags are removed. Use the launcher Account tab, <code>POST /api/projectr/accounts/display-name</code>, or Discord <code>/devname</code> in both offline and online editions.</li>
                 <li><strong>Friends and icons:</strong> the friends API returns display name, online flag, and presence only. It has no equipped-cosmetic icon or custom banner-icon field, so cosmetic icons in the friends view are not implemented.</li>
                 <li><strong>Cosmetics:</strong> equipping writes favorite loadout fields to the Athena profile and queues an XMPP refresh. Real lobby, in-game, and friends-list rendering were not verified.</li>
                 <li>Separate backends do not share parties, friends, or matchmaking tickets.</li>
@@ -1087,6 +1144,6 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
       </div>
     </footer>
 
-    <script type="module" src="/app.js?v=20261224c"></script>
+    <script type="module" src="/app.js?v=20261224d"></script>
   </body>
 </html>
