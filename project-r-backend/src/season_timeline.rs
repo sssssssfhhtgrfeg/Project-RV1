@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
+use chrono::{DateTime, Datelike, Duration, Utc, Weekday};
 use project_r_shared::season_timeline::{
     finale_by_code, first_finale, next_chapter_code, ChapterFinale, TOTAL_FINALE_PHASES,
 };
@@ -23,6 +23,14 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 pub const SERVER_STATE_TABLE: &str = "server_state";
+pub const CHAPTER_DURATION_SECONDS: i64 = 31_536_000;
+pub const CHAPTER_DURATION_DAYS: i64 = 365;
+pub const QUARTER_DURATION_SECONDS: i64 = CHAPTER_DURATION_SECONDS / 4;
+pub const CHAPTER_SCHEDULER_TICK_SECONDS: u64 = 60;
+pub const MONTHLY_CUPS_PER_YEAR: u32 = 12;
+pub const FNCS_MAJORS_PER_YEAR: u32 = 4;
+pub const ARENA_SPLITS_PER_YEAR: u32 = 4;
+pub const FNCS_MAJOR_1ST_PRIZE_VBUCKS: i64 = 50_000;
 
 /// Authoritative live chapter state stored in the single-row `server_state`
 /// table (`id = 1`).
@@ -42,6 +50,12 @@ pub struct CommunityServerState {
     pub archive_sequence: u32,
     pub label: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub chapter_started_at: String,
+    #[serde(default)]
+    pub chapter_ends_at: String,
+    #[serde(default)]
+    pub ranked_split_index: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +92,9 @@ fn row_to_state(row: &rusqlite::Row<'_>) -> rusqlite::Result<CommunityServerStat
     let phase: i64 = row.get(3)?;
     let archive_sequence: i64 = row.get(6)?;
     let updated_at: String = row.get(7)?;
+    let chapter_started_at: Option<String> = row.get(8)?;
+    let chapter_ends_at: Option<String> = row.get(9)?;
+    let ranked_split_index: i64 = row.get(10).unwrap_or(0);
     Ok(CommunityServerState {
         active_chapter_code: fallback.code.clone(),
         active_chapter: fallback.chapter,
@@ -92,6 +109,9 @@ fn row_to_state(row: &rusqlite::Row<'_>) -> rusqlite::Result<CommunityServerStat
         archive_sequence: archive_sequence.max(0) as u32,
         label: fallback.label,
         updated_at,
+        chapter_started_at: chapter_started_at.unwrap_or_default(),
+        chapter_ends_at: chapter_ends_at.unwrap_or_default(),
+        ranked_split_index: ranked_split_index.max(0) as u32,
     })
 }
 
@@ -101,7 +121,8 @@ pub fn load_server_state(db: &DbPool) -> Result<CommunityServerState, String> {
     let state = db.with_read(|conn| {
         conn.query_row(
             "SELECT active_chapter_code, active_build_version, active_dll_name, phase, \
-             optional_toggle, optional_build_version, archive_sequence, updated_at \
+             optional_toggle, optional_build_version, archive_sequence, updated_at, \
+             chapter_started_at, chapter_ends_at, ranked_split_index \
              FROM server_state WHERE id = 1",
             [],
             row_to_state,
@@ -113,12 +134,15 @@ pub fn load_server_state(db: &DbPool) -> Result<CommunityServerState, String> {
         return Ok(state);
     }
     let first = first_finale();
-    let now = Utc::now().to_rfc3339();
+    let started = launch_timestamp().unwrap_or_else(Utc::now);
+    let now = started.to_rfc3339();
+    let ends = (started + Duration::seconds(CHAPTER_DURATION_SECONDS)).to_rfc3339();
     db.with_tx(|tx| {
         tx.execute(
             "INSERT OR IGNORE INTO server_state (id, active_chapter_code, active_build_version, \
              active_dll_name, phase, optional_toggle, optional_build_version, archive_sequence, \
-             updated_at) VALUES (1, ?1, ?2, ?3, ?4, 0, ?5, 0, ?6)",
+             updated_at, chapter_started_at, chapter_ends_at, ranked_split_index) \
+             VALUES (1, ?1, ?2, ?3, ?4, 0, ?5, 0, ?6, ?6, ?7, 0)",
             params![
                 first.code,
                 first.build_version,
@@ -126,6 +150,7 @@ pub fn load_server_state(db: &DbPool) -> Result<CommunityServerState, String> {
                 first.phase as i64,
                 first.optional_build_version,
                 now,
+                ends,
             ],
         )
         .map_err(|e| format!("server_state seed failed: {e}"))?;
@@ -139,13 +164,16 @@ pub fn save_server_state(db: &DbPool, state: &CommunityServerState) -> Result<()
         tx.execute(
             "INSERT INTO server_state (id, active_chapter_code, active_build_version, \
              active_dll_name, phase, optional_toggle, optional_build_version, archive_sequence, \
-             updated_at) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             updated_at, chapter_started_at, chapter_ends_at, ranked_split_index) \
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
              ON CONFLICT(id) DO UPDATE SET active_chapter_code = excluded.active_chapter_code, \
              active_build_version = excluded.active_build_version, \
              active_dll_name = excluded.active_dll_name, phase = excluded.phase, \
              optional_toggle = excluded.optional_toggle, \
              optional_build_version = excluded.optional_build_version, \
-             archive_sequence = excluded.archive_sequence, updated_at = excluded.updated_at",
+             archive_sequence = excluded.archive_sequence, updated_at = excluded.updated_at, \
+             chapter_started_at = excluded.chapter_started_at, chapter_ends_at = excluded.chapter_ends_at, \
+             ranked_split_index = excluded.ranked_split_index",
             params![
                 state.active_chapter_code,
                 state.active_build_version,
@@ -155,6 +183,9 @@ pub fn save_server_state(db: &DbPool, state: &CommunityServerState) -> Result<()
                 state.optional_build_version,
                 state.archive_sequence as i64,
                 state.updated_at,
+                state.chapter_started_at,
+                state.chapter_ends_at,
+                state.ranked_split_index as i64,
             ],
         )
         .map_err(|e| format!("server_state write failed: {e}"))?;
@@ -259,12 +290,131 @@ pub fn gate_client_build(
     })
 }
 
+/// Optional launch timestamp override (`2026-12-25T18:00:00Z`).
+pub fn launch_timestamp() -> Option<DateTime<Utc>> {
+    std::env::var("LAUNCH_TIMESTAMP_UTC")
+        .ok()
+        .and_then(|v| DateTime::parse_from_rfc3339(v.trim()).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+pub fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(raw.trim()).ok().map(|dt| dt.with_timezone(&Utc))
+}
+
+fn chapter_window(state: &CommunityServerState, now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+    let started = parse_timestamp(&state.chapter_started_at).unwrap_or(now);
+    let ends = parse_timestamp(&state.chapter_ends_at)
+        .unwrap_or_else(|| started + Duration::seconds(CHAPTER_DURATION_SECONDS));
+    (started, ends)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterTiming {
+    pub chapter_code: String,
+    pub chapter_started_at: String,
+    pub chapter_ends_at: String,
+    pub elapsed_seconds: i64,
+    pub remaining_seconds: i64,
+    pub days_remaining: i64,
+    pub next_chapter_code: String,
+    pub next_chapter_build: String,
+    pub countdown_label: String,
+}
+
+pub fn chapter_timing_at(state: &CommunityServerState, now: DateTime<Utc>) -> ChapterTiming {
+    let finale = active_finale(state);
+    let (started, ends) = chapter_window(state, now);
+    let remaining = (ends - now).num_seconds().max(0);
+    let elapsed = (now - started).num_seconds().max(0);
+    let days_remaining = (remaining + 86_399) / 86_400;
+    let next_code = next_chapter_code(&state.active_chapter_code);
+    let next_finale = finale_by_code(&next_code).unwrap_or_else(first_finale);
+    let label_name = if finale.open_ended {
+        format!("Chapter {}+ Finale", finale.chapter)
+    } else {
+        format!("Chapter {} Finale", finale.chapter)
+    };
+    let live = effective_build_version(state);
+    ChapterTiming {
+        chapter_code: state.active_chapter_code.clone(),
+        chapter_started_at: started.to_rfc3339(),
+        chapter_ends_at: ends.to_rfc3339(),
+        elapsed_seconds: elapsed,
+        remaining_seconds: remaining,
+        days_remaining,
+        next_chapter_code: next_code,
+        next_chapter_build: next_finale.build_version.clone(),
+        countdown_label: format!(
+            "Active Era: {} (v{}) — Next Chapter Rotation in {} Days",
+            label_name, live, days_remaining
+        ),
+    }
+}
+
+/// Winterfest / Holiday Event window: December 24 through January 7.
+pub fn winterfest_event_active(now: DateTime<Utc>) -> bool {
+    let (m, d) = (now.month(), now.day());
+    m == 12 && d >= 24 || m == 1 && d <= 7
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InauguralCupSchedule {
+    pub cup_id: String,
+    pub name: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub shop_release_at: String,
+    pub shop_release_ts: i64,
+    pub chapter_code: String,
+    pub build_version: String,
+}
+
+/// Inaugural December 2026 Exclusive Cup held on the first weekend after the
+/// server first goes live, with Item Shop release exactly 7 days after the Cup ends.
+pub fn inaugural_cup_schedule(started: DateTime<Utc>) -> InauguralCupSchedule {
+    let days_until_sat = match started.weekday() {
+        Weekday::Sat => 0,
+        Weekday::Sun => 6,
+        other => 6 - other.num_days_from_monday() as i64,
+    };
+    let sat = started + Duration::days(days_until_sat);
+    let starts = sat
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .map(|d| DateTime::<Utc>::from_naive_utc_and_offset(d, Utc))
+        .unwrap_or(started);
+    let ends = starts + Duration::days(2) - Duration::seconds(1);
+    let release = ends + Duration::days(7);
+    InauguralCupSchedule {
+        cup_id: format!("cup_{:04}_{:02}", starts.year(), starts.month()),
+        name: "Inaugural December 2026 Exclusive Cup".to_string(),
+        starts_at: starts.to_rfc3339(),
+        ends_at: ends.to_rfc3339(),
+        shop_release_at: release.to_rfc3339(),
+        shop_release_ts: release.timestamp(),
+        chapter_code: "CH1".to_string(),
+        build_version: "10.40".to_string(),
+    }
+}
+
+pub fn chapter_timing(state: &CommunityServerState) -> ChapterTiming {
+    chapter_timing_at(state, Utc::now())
+}
+
 /// Full status payload consumed by `/api/projectr/status` and the launcher.
 pub fn status_json(state: &CommunityServerState, client_build: Option<&str>) -> Value {
+    status_json_at(state, client_build, Utc::now())
+}
+
+pub fn status_json_at(state: &CommunityServerState, client_build: Option<&str>, now: DateTime<Utc>) -> Value {
     let finale = active_finale(state);
     let live_build = effective_build_version(state);
     let dll = effective_dll_name(state);
     let allowed = active_allowed_builds(state);
+    let timing = chapter_timing_at(state, now);
     let build_accepted = client_build
         .map(|raw| {
             gate_client_build_from_state(state, raw)
@@ -304,6 +454,26 @@ pub fn status_json(state: &CommunityServerState, client_build: Option<&str>) -> 
             "autoLaunchActiveBuild": true,
         },
         "updatedAt": state.updated_at,
+        "chapter_started_at": timing.chapter_started_at,
+        "chapter_ends_at": timing.chapter_ends_at,
+        "chapterStartedAt": timing.chapter_started_at,
+        "chapterEndsAt": timing.chapter_ends_at,
+        "days_remaining": timing.days_remaining,
+        "daysRemaining": timing.days_remaining,
+        "next_chapter_code": timing.next_chapter_code,
+        "nextChapterCode": timing.next_chapter_code,
+        "next_chapter_build": timing.next_chapter_build,
+        "nextChapterBuild": timing.next_chapter_build,
+        "remaining_seconds": timing.remaining_seconds,
+        "countdownLabel": timing.countdown_label,
+        "winterfestActive": winterfest_event_active(now),
+        "inauguralCup": inaugural_cup_schedule(chapter_window(state, now).0),
+        "annualSchedule": {
+            "monthlyCupsPerYear": MONTHLY_CUPS_PER_YEAR,
+            "fncsMajorsPerYear": FNCS_MAJORS_PER_YEAR,
+            "arenaSplitsPerYear": ARENA_SPLITS_PER_YEAR,
+            "fncsMajorFirstPrizeVbucks": FNCS_MAJOR_1ST_PRIZE_VBUCKS,
+        },
     })
 }
 
@@ -693,6 +863,15 @@ pub fn advance_season(
     store: &VaultStore,
     target_code: Option<&str>,
 ) -> Result<AdvanceOutcome, String> {
+    advance_season_at(store, target_code, Utc::now())
+}
+
+/// Advance with an explicit timestamp (used by the 60-second scheduler and tests).
+pub fn advance_season_at(
+    store: &VaultStore,
+    target_code: Option<&str>,
+    now_dt: DateTime<Utc>,
+) -> Result<AdvanceOutcome, String> {
     let db = store.db();
     let previous = load_server_state(db)?;
     let previous_build = effective_build_version(&previous);
@@ -710,7 +889,9 @@ pub fn advance_season(
     let next = finale_by_code(&next_code).unwrap_or_else(first_finale);
     let staying_open_ended = next.code == previous.active_chapter_code && next.open_ended;
     let optional_toggle = staying_open_ended && previous.optional_toggle;
-    let now = Utc::now().to_rfc3339();
+    let started = now_dt;
+    let now = started.to_rfc3339();
+    let chapter_ends = (started + Duration::seconds(CHAPTER_DURATION_SECONDS)).to_rfc3339();
     let mut state = CommunityServerState {
         active_chapter_code: next.code.clone(),
         active_chapter: next.chapter,
@@ -724,7 +905,10 @@ pub fn advance_season(
         open_ended: next.open_ended,
         archive_sequence: archive.sequence,
         label: next.label.clone(),
-        updated_at: now,
+        updated_at: now.clone(),
+        chapter_started_at: now,
+        chapter_ends_at: chapter_ends,
+        ranked_split_index: 0,
     };
     // CH7+ keeps an explicit open-ended live build (v44.10+ / v45.00+) when
     // advancing the open-ended phase; other chapters reset to the finale build.
@@ -760,6 +944,138 @@ pub fn advance_season(
         hype_rows_reset,
         vaults_preserved: true,
         message,
+    })
+}
+
+/// Extend (or shorten) the current chapter timer by whole days.
+pub fn extend_chapter(db: &DbPool, days: i64, now: DateTime<Utc>) -> Result<CommunityServerState, String> {
+    if days == 0 {
+        return Err("days must be non-zero.".to_string());
+    }
+    let mut state = load_server_state(db)?;
+    let (started, ends) = chapter_window(&state, now);
+    let new_ends = ends + Duration::seconds(days * 86_400);
+    if new_ends <= now {
+        return Err("extension would end the chapter before now.".to_string());
+    }
+    state.chapter_started_at = started.to_rfc3339();
+    state.chapter_ends_at = new_ends.to_rfc3339();
+    state.updated_at = now.to_rfc3339();
+    save_server_state(db, &state)?;
+    Ok(state)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankedSplitReset {
+    pub chapter_code: String,
+    pub split_index: u32,
+    pub split_started_at: String,
+    pub split_ends_at: String,
+    pub hype_rows_reset: usize,
+    pub cosmetics_preserved: bool,
+    pub vbucks_preserved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerTickResult {
+    pub advanced: Option<AdvanceOutcome>,
+    pub split_reset: Option<RankedSplitReset>,
+    pub checked_at: String,
+}
+
+/// Automatic 1-year chapter rotation. Archives, advances, resets timers, and
+/// soft-resets Arena/Ranked when `now >= chapter_ends_at`.
+pub fn auto_advance_if_due(
+    store: &VaultStore,
+    now: DateTime<Utc>,
+) -> Result<Option<AdvanceOutcome>, String> {
+    let state = load_server_state(store.db())?;
+    let (_, ends) = chapter_window(&state, now);
+    if now < ends {
+        return Ok(None);
+    }
+    advance_season_at(store, None, now).map(Some)
+}
+
+/// Quarterly Arena/Ranked split reset (every 3 months = quarter of chapter year).
+pub fn maybe_reset_ranked_split(
+    db: &DbPool,
+    now: DateTime<Utc>,
+) -> Result<Option<RankedSplitReset>, String> {
+    let mut state = load_server_state(db)?;
+    let (started, ends) = chapter_window(&state, now);
+    if now >= ends {
+        return Ok(None);
+    }
+    let elapsed = (now - started).num_seconds().max(0);
+    let split_index = (elapsed / QUARTER_DURATION_SECONDS).min(3) as u32;
+    if split_index <= state.ranked_split_index {
+        return Ok(None);
+    }
+    let rows = soft_reset_seasonal_rank(db, state.active_chapter)?;
+    state.ranked_split_index = split_index;
+    state.updated_at = now.to_rfc3339();
+    save_server_state(db, &state)?;
+    let split_start = started + Duration::seconds(QUARTER_DURATION_SECONDS * split_index as i64);
+    Ok(Some(RankedSplitReset {
+        chapter_code: state.active_chapter_code.clone(),
+        split_index,
+        split_started_at: split_start.to_rfc3339(),
+        split_ends_at: (split_start + Duration::seconds(QUARTER_DURATION_SECONDS)).to_rfc3339(),
+        hype_rows_reset: rows,
+        cosmetics_preserved: true,
+        vbucks_preserved: true,
+    }))
+}
+
+pub fn scheduler_tick(store: &VaultStore, now: DateTime<Utc>) -> Result<SchedulerTickResult, String> {
+    if let Some(advanced) = auto_advance_if_due(store, now)? {
+        return Ok(SchedulerTickResult {
+            advanced: Some(advanced),
+            split_reset: None,
+            checked_at: now.to_rfc3339(),
+        });
+    }
+    let split_reset = maybe_reset_ranked_split(store.db(), now)?;
+    Ok(SchedulerTickResult {
+        advanced: None,
+        split_reset,
+        checked_at: now.to_rfc3339(),
+    })
+}
+
+/// Background chapter scheduler; ticks every 60 seconds.
+pub fn spawn_scheduler(state: std::sync::Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
+            CHAPTER_SCHEDULER_TICK_SECONDS,
+        ));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            let now = Utc::now();
+            match scheduler_tick(&state.store, now) {
+                Ok(result) => {
+                    if let Some(outcome) = result.advanced {
+                        let stanza = crate::xmpp::build_server_announcement_stanza(&outcome.message);
+                        let _ = state.xmpp_tx.send(stanza);
+                        let _ = state.xmpp_tx.send(crate::xmpp::build_profile_refresh_stanza(
+                            "season",
+                            "SeasonAdvance",
+                        ));
+                    }
+                    if let Some(split) = result.split_reset {
+                        tracing::info!(
+                            "[ProjectR-Season] Ranked split {} started for {} ({} rows reset)",
+                            split.split_index, split.chapter_code, split.hype_rows_reset
+                        );
+                    }
+                }
+                Err(err) => tracing::warn!("[ProjectR-Season] scheduler tick failed: {err}"),
+            }
+        }
     })
 }
 
@@ -887,6 +1203,9 @@ pub async fn http_season_advance(
                     archive_sequence: outcome.archive.sequence,
                     label: String::new(),
                     updated_at: Utc::now().to_rfc3339(),
+                    chapter_started_at: String::new(),
+                    chapter_ends_at: String::new(),
+                    ranked_split_index: 0,
                 }
             });
             let _ = state.xmpp_tx.send(crate::xmpp::build_profile_refresh_stanza(
@@ -932,11 +1251,64 @@ pub async fn http_season_command(
             .map(str::to_string);
         return advance_response(&state, target.as_deref());
     }
+    if let Some(rest) = lower
+        .strip_prefix("/season extend")
+        .or_else(|| lower.strip_prefix("season extend"))
+    {
+        let days_text = rest.trim();
+        let days: i64 = match days_text.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Use /season extend <days> with a whole number of days.",
+                )
+                .into_response()
+            }
+        };
+        return extend_response(&state, days);
+    }
     api_error(
         StatusCode::BAD_REQUEST,
-        "Unknown season command. Use /season advance.",
+        "Unknown season command. Use /season advance or /season extend <days>.",
     )
     .into_response()
+}
+
+fn extend_response(state: &AppState, days: i64) -> Response {
+    match extend_chapter(state.store.db(), days, Utc::now()) {
+        Ok(current) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "extended": true,
+                "days": days,
+                "status": status_json(&current, None),
+            })),
+        )
+            .into_response(),
+        Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
+    }
+}
+
+pub async fn http_season_extend(
+    State(state): State<std::sync::Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    if let Err(resp) = require_admin(&state, &headers) {
+        return resp;
+    }
+    let value = parse_body_value(&body);
+    let days = value
+        .get("days")
+        .and_then(Value::as_i64)
+        .or_else(|| {
+            query_value(&query, &["days"]).and_then(|v| v.parse::<i64>().ok())
+        })
+        .unwrap_or(0);
+    extend_response(&state, days)
 }
 
 fn advance_response(state: &AppState, target: Option<&str>) -> Response {
@@ -957,6 +1329,9 @@ fn advance_response(state: &AppState, target: Option<&str>) -> Response {
                     archive_sequence: outcome.archive.sequence,
                     label: String::new(),
                     updated_at: Utc::now().to_rfc3339(),
+                    chapter_started_at: String::new(),
+                    chapter_ends_at: String::new(),
+                    ranked_split_index: 0,
                 }
             });
             (
@@ -1031,6 +1406,7 @@ pub fn router() -> Router<crate::RouterState> {
         .route("/api/projectr/season/archives", get(http_season_archives))
         .route("/api/projectr/season/advance", post(http_season_advance))
         .route("/api/projectr/season/command", post(http_season_command))
+        .route("/api/projectr/season/extend", post(http_season_extend))
         .route("/api/projectr/season/toggle", post(http_season_toggle))
 }
 

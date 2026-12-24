@@ -5513,6 +5513,7 @@ async fn main() {
     );
 
     let _shop_task = shop::spawn_scheduler(state.clone());
+    let _season_task = season_timeline::spawn_scheduler(state.clone());
     let _orchestrator_task = orchestrator::spawn_health_loop(state.clone());
     let _pack_sync_task = spawn_pack_sync_loop(state.clone());
     let _auto_update_watch_task = auto_update::spawn_watcher(state.clone());

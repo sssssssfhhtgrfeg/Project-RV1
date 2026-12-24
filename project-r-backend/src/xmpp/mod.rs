@@ -66,6 +66,20 @@ pub fn build_profile_refresh_stanza_named(
     )
 }
 
+/// Server-wide announcement stanza for chapter rotations and maintenance.
+pub fn build_server_announcement_stanza(message: &str) -> String {
+    let body = serde_json::json!({
+        "type": "com.epicgames.server.announcement",
+        "message": message,
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+    })
+    .to_string();
+    format!(
+        "<message from=\"xmpp-admin@projectr.local\" to=\"projectr.local\" type=\"com.epicgames.server.announcement\"><body>{}</body></message>",
+        xml_escape_text(&format!("{message}\n{body}"))
+    )
+}
+
 /// Catalog-outdated push. Broadcast 5 seconds before the 01:00 UTC (8:00 PM
 /// EST) shop reset so online clients flip their storefront live at 8 PM EST.
 pub fn build_catalog_outdated_stanza(account_id: Option<&str>) -> String {
