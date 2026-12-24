@@ -29,6 +29,11 @@ impl BuildVersion {
     /// OT labels (`OT1`, `OT6`) map to 0.1 .. 0.11.
     pub fn parse(raw: &str) -> Option<Self> {
         let lower = raw.trim().to_ascii_lowercase();
+        // Pre-cert and Cert builds (for example `Cert-CL-3532353` or
+        // `++Fortnite+Release-Cert-CL-3532353`) are the earliest legacy era.
+        if lower.starts_with("cert") || lower.contains("release-cert") {
+            return Some(Self::new(0, 1));
+        }
         let flagged = if let Some(rest) = lower.strip_prefix("ot") {
             let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             let n: u32 = digits.parse().ok()?;
@@ -577,6 +582,18 @@ mod tests {
             Some(BuildVersion::new(31, 40))
         );
         assert_eq!(BuildVersion::parse("OT6"), Some(BuildVersion::new(0, 6)));
+        assert_eq!(
+            BuildVersion::parse("Cert-CL-3532353"),
+            Some(BuildVersion::new(0, 1))
+        );
+        assert_eq!(
+            BuildVersion::parse("++Fortnite+Release-Cert-CL-3532353"),
+            Some(BuildVersion::new(0, 1))
+        );
+        assert_eq!(
+            EraCapabilities::for_version("Cert-CL-3532353").era,
+            "legacy"
+        );
         assert_eq!(BuildVersion::parse("not a version"), None);
     }
 

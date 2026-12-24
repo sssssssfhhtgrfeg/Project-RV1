@@ -94,6 +94,12 @@ pub struct SeasonPreset {
     pub default_playlist: String,
 }
 
+/// True for pre-cert / cert client labels such as `Cert-CL-3532353`.
+pub fn is_cert_build_version(version: &str) -> bool {
+    let lower = version.trim().to_ascii_lowercase();
+    lower.starts_with("cert") || lower.contains("release-cert")
+}
+
 pub fn is_ot_build_version(version: &str) -> bool {
     let cleaned = version.trim().to_ascii_uppercase();
     if let Some(rest) = cleaned.strip_prefix("OT") {
@@ -115,6 +121,9 @@ pub fn is_ot_build_version(version: &str) -> bool {
 
 pub fn parse_major_minor(version: &str) -> (u32, u32) {
     let raw = version.trim();
+    if is_cert_build_version(raw) {
+        return (0, 1);
+    }
     if is_ot_build_version(raw) {
         let upper = raw.to_ascii_uppercase();
         let rest = upper
@@ -145,7 +154,7 @@ pub fn is_supported_build_version(version: &str) -> bool {
     if raw.is_empty() {
         return false;
     }
-    if is_ot_build_version(raw) {
+    if is_cert_build_version(raw) || is_ot_build_version(raw) {
         return true;
     }
     let cleaned = raw.trim_start_matches('v').trim_start_matches('V');
@@ -193,6 +202,9 @@ pub fn accept_build_version(version: &str) -> bool {
 }
 
 pub fn saved_dir_suffix_for_version(version: &str) -> String {
+    if is_cert_build_version(version) {
+        return "Saved_ProjectR_Cert".to_string();
+    }
     if is_ot_build_version(version) {
         let safe = version
             .trim()
@@ -1761,6 +1773,12 @@ pub struct AccountVault {
     pub scratched_8ball_percent: u8,
     pub stw_power_level: u32,
     pub stw_twine_peaks_unlocked: bool,
+    #[serde(default)]
+    pub stw_hero_xp: u64,
+    #[serde(default)]
+    pub stw_venture_xp: u64,
+    #[serde(default)]
+    pub stw_schematics: Vec<String>,
     /// Per-cosmetic style (variant) overrides keyed by lowercase template id.
     #[serde(default)]
     pub item_styles: BTreeMap<String, ItemStyleOverride>,
@@ -1827,6 +1845,18 @@ pub struct MatchRewardRequest {
     pub creative_minutes: u32,
     pub stw_mission_completed: bool,
     pub xp_earned: Option<u64>,
+    #[serde(default)]
+    pub hero_xp: Option<u64>,
+    #[serde(default)]
+    pub venture_xp: Option<u64>,
+    #[serde(default)]
+    pub schematics: Vec<String>,
+    #[serde(default)]
+    pub stw_mission_id: Option<String>,
+    #[serde(default)]
+    pub reward_source: Option<String>,
+    #[serde(default)]
+    pub msk_mythic_cache: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1846,6 +1876,12 @@ pub struct MatchRewardResponse {
     pub new_battle_pass_level: u32,
     pub new_xp: u64,
     pub breakdown: MatchRewardBreakdown,
+    #[serde(default)]
+    pub hero_xp_awarded: u64,
+    #[serde(default)]
+    pub venture_xp_awarded: u64,
+    #[serde(default)]
+    pub schematics_awarded: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

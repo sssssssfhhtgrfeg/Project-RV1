@@ -1357,6 +1357,16 @@ pub async fn set_presence(
     body: Bytes,
 ) -> impl IntoResponse {
     let payload = parse_body(&body);
+    let show = payload
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("online");
+    state.xmpp_hub.update_presence(
+        &account_id,
+        &format!("{account_id}@epicgames.com"),
+        &payload.to_string(),
+        show,
+    );
     let entry = PresenceEntry {
         account_id: account_id.clone(),
         status: payload

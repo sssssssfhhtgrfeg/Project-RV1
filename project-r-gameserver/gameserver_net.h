@@ -151,6 +151,8 @@ public:
     void HookHandleStartingNewPlayer(ProjectR::UE::UObject* player_controller);
     bool HookNotifyControlMessage(ProjectR::UE::UObject* connection, uint8_t message_type, const void* data,
                                   size_t size);
+    bool HookProcessEventRpc(ProjectR::UE::UObject* object, const std::string& function_name, const void* params,
+                             size_t params_size);
     bool HooksInstalled() const;
     std::string NetDriverClassName() const;
 

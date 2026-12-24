@@ -1152,6 +1152,76 @@ pub fn apply_match_reward(
         athena.command_revision += 1;
     }
 
+    let hero_xp_awarded = req.hero_xp.unwrap_or(0);
+    let venture_xp_awarded = req.venture_xp.unwrap_or(0);
+    let mut schematics_awarded: Vec<String> = Vec::new();
+    for raw in &req.schematics {
+        let schematic = raw.trim();
+        if schematic.is_empty()
+            || schematic.len() > 160
+            || !schematic
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'))
+        {
+            continue;
+        }
+        if !schematics_awarded.iter().any(|seen| seen == schematic) {
+            schematics_awarded.push(schematic.to_string());
+        }
+    }
+    let has_stw_grant =
+        hero_xp_awarded > 0 || venture_xp_awarded > 0 || !schematics_awarded.is_empty();
+    if has_stw_grant {
+        vault.stw_hero_xp = vault.stw_hero_xp.saturating_add(hero_xp_awarded);
+        vault.stw_venture_xp = vault.stw_venture_xp.saturating_add(venture_xp_awarded);
+        for schematic in &schematics_awarded {
+            if !vault.stw_schematics.iter().any(|seen| seen == schematic) {
+                vault.stw_schematics.push(schematic.clone());
+            }
+        }
+        if let Some(campaign) = vault.profiles.get_mut("campaign") {
+            for schematic in &schematics_awarded {
+                let entry = campaign
+                    .items
+                    .entry(schematic.clone())
+                    .or_insert_with(|| McpItem {
+                        template_id: schematic.clone(),
+                        attributes: json!({
+                            "level": 50,
+                            "power_level": 130,
+                            "item_seen": true,
+                            "legacy_alterations": false,
+                            "granted_by": req.reward_source.clone().unwrap_or_else(|| "ProjectR-GameServer".to_string())
+                        }),
+                        quantity: 0,
+                    });
+                entry.quantity = entry.quantity.saturating_add(1);
+            }
+            if let Some(attrs) = campaign
+                .stats
+                .get_mut("attributes")
+                .and_then(|value| value.as_object_mut())
+            {
+                attrs.insert("hero_xp".to_string(), json!(vault.stw_hero_xp));
+                attrs.insert("venture_xp".to_string(), json!(vault.stw_venture_xp));
+                attrs.insert(
+                    "hero_level".to_string(),
+                    json!(1u64.saturating_add(vault.stw_hero_xp / 10_000)),
+                );
+                attrs.insert(
+                    "venture_level".to_string(),
+                    json!(1u64.saturating_add(vault.stw_venture_xp / 10_000)),
+                );
+                if req.msk_mythic_cache {
+                    attrs.insert("msk_mythic_cache_claimed".to_string(), json!(true));
+                }
+            }
+            campaign.rvn += 1;
+            campaign.command_revision += 1;
+            campaign.updated = Utc::now();
+        }
+    }
+
     MatchRewardResponse {
         account_id: vault.account_id.clone(),
         vbucks_awarded,
@@ -1164,6 +1234,9 @@ pub fn apply_match_reward(
             stw_vbucks,
             creative_party_vbucks,
         },
+        hero_xp_awarded,
+        venture_xp_awarded,
+        schematics_awarded,
     }
 }
 

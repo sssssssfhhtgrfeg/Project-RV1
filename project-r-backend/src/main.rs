@@ -12,6 +12,9 @@ mod discord_auth;
 mod events;
 mod fortforge;
 mod matches;
+mod mcp;
+#[allow(dead_code)]
+mod middleware;
 mod orchestrator;
 mod passes;
 mod portal_profile;
@@ -30,9 +33,9 @@ mod xmpp;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
-use axum::middleware;
+use axum::middleware as axum_middleware;
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use db::VaultStore;
@@ -64,6 +67,7 @@ struct AppState {
     config: ProjectRConfig,
     store: Arc<VaultStore>,
     xmpp_tx: broadcast::Sender<String>,
+    xmpp_hub: Arc<xmpp::presence::XmppHub>,
     xmpp_access_tokens: Arc<RwLock<HashMap<String, i64>>>,
     /// Account ID bound to each issued session/OAuth token. Used to prove
     /// account ownership before issuing a signed shield session token.
@@ -86,6 +90,21 @@ struct AppState {
     storefront_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
+#[derive(Clone)]
+struct RouterState(Arc<AppState>);
+
+impl axum::extract::FromRef<RouterState> for Arc<AppState> {
+    fn from_ref(state: &RouterState) -> Self {
+        state.0.clone()
+    }
+}
+
+impl axum::extract::FromRef<RouterState> for Arc<xmpp::presence::XmppHub> {
+    fn from_ref(state: &RouterState) -> Self {
+        state.0.xmpp_hub.clone()
+    }
+}
+
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
     if let Some(hdr) = headers
         .get("x-projectr-build")
@@ -96,6 +115,10 @@ fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
         }
     }
     if let Some(ua) = headers.get("user-agent").and_then(|v| v.to_str().ok()) {
+        let ua_lower = ua.to_ascii_lowercase();
+        if ua_lower.contains("cert") && ua_lower.contains("-cl-") {
+            return "Cert".to_string();
+        }
         if let Some(idx) = ua.find("Release-") {
             let rest = &ua[idx + "Release-".len()..];
             let ver: String = rest
@@ -199,6 +222,52 @@ fn token_display_name(state: &AppState, account_id: &str) -> String {
 
 fn api_error(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<serde_json::Value>) {
     (status, Json(json!({ "error": msg.into() })))
+}
+
+/// EOS / Caldera compatibility stubs. The hook redirects Epic Online
+/// Services and Caldera hosts here; clients need a valid JSON 200 response so
+/// login and telemetry do not stall.
+async fn eos_caldera_stub() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "ok",
+            "stub": true,
+            "service": "projectr-eos-caldera"
+        })),
+    )
+}
+
+/// Future-proof Infinite matchmaking / discovery / hotfix surface. Unknown
+/// v45+ clients receive the same capability envelope as v44.10+.
+async fn infinite_stub(
+    Path(path): Path<String>,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let version = extract_client_version(&headers, &state);
+    let era = project_r_shared::eras::EraCapabilities::for_version(&version);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "ok",
+            "service": "fortnite-infinite",
+            "path": path,
+            "buildVersion": version,
+            "era": era.era,
+            "protocol": era.protocol,
+            "defaultPlaylist": era.default_playlist,
+            "maintenance": false,
+            "hotfix": format!("Hotfix-{}.ini", era.version),
+            "season": "Winterfest 2026",
+            "features": {
+                "iostore": era.supports_iostore,
+                "sslPinBypass": era.requires_ssl_pin_bypass,
+                "fnamePool": era.uses_fname_pool,
+                "fproperty": era.uses_fproperty,
+            }
+        })),
+    )
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -865,7 +934,7 @@ fn is_chapter1_build_version(version: &str) -> bool {
         .trim()
         .trim_start_matches(['v', 'V'])
         .to_ascii_lowercase();
-    if clean.starts_with("ot") {
+    if clean.starts_with("ot") || project_r_shared::is_cert_build_version(&clean) {
         return true;
     }
     let major: Option<u32> = clean
@@ -1666,6 +1735,154 @@ fn claim_offline_pass_tiers(
     Ok((vault, claimed, granted))
 }
 
+fn locker_mode_from_query(
+    query: &HashMap<String, String>,
+    vault_mode: project_r_shared::ProgressionMode,
+) -> mcp::athena::LockerMode {
+    let requested = query
+        .get("lockerMode")
+        .or_else(|| query.get("locker_mode"))
+        .map(|value| value.trim().to_ascii_lowercase());
+    match requested.as_deref() {
+        Some("everythingraw") | Some("everything_raw") | Some("raw") | Some("unlockall") => {
+            mcp::athena::LockerMode::EverythingRaw
+        }
+        Some("progression") => mcp::athena::LockerMode::Progression,
+        Some("cleanall") | Some("clean_all") | Some("clean") => mcp::athena::LockerMode::CleanAll,
+        _ => match vault_mode {
+            project_r_shared::ProgressionMode::Progression => mcp::athena::LockerMode::Progression,
+            project_r_shared::ProgressionMode::UnlockAll => mcp::athena::LockerMode::CleanAll,
+        },
+    }
+}
+
+fn athena_profile_via_mcp(
+    account_id: &str,
+    profile: &project_r_shared::McpProfile,
+    mode: &mcp::athena::LockerMode,
+) -> Value {
+    let mut catalog = Vec::new();
+    let mut owned_ids = Vec::new();
+    let mut banners = Vec::new();
+
+    for (item_key, item) in &profile.items {
+        let template_id = item.template_id.trim();
+        if template_id.is_empty()
+            || template_id == "CosmeticLocker:cosmeticlocker_athena"
+            || item_key == "sandbox_loadout"
+        {
+            continue;
+        }
+        if template_id.starts_with("AthenaBannerToken:")
+            || template_id.starts_with("AthenaBanner:")
+            || template_id.starts_with("Banner:")
+        {
+            banners.push((item_key.clone(), template_id.to_string()));
+            continue;
+        }
+        let attrs = &item.attributes;
+        let icon_path = attrs
+            .get("icon_preview")
+            .or_else(|| attrs.get("icon_path"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let variants = attrs
+            .get("variants")
+            .cloned()
+            .and_then(|value| {
+                serde_json::from_value::<Vec<mcp::athena::VariantChannel>>(value).ok()
+            })
+            .unwrap_or_default();
+        let is_unreleased = attrs
+            .get("unreleased")
+            .and_then(Value::as_bool)
+            .or_else(|| {
+                attrs
+                    .get("released")
+                    .and_then(Value::as_bool)
+                    .map(|released| !released)
+            })
+            .unwrap_or(false);
+        owned_ids.push(template_id.to_string());
+        catalog.push(mcp::athena::CosmeticAsset {
+            template_id: template_id.to_string(),
+            backend_type: template_id
+                .split(':')
+                .next()
+                .unwrap_or(template_id)
+                .to_string(),
+            icon_path,
+            variants,
+            is_unreleased,
+        });
+    }
+
+    let mut loadout = mcp::athena::LockerLoadout::default();
+    if let Some(attrs) = profile
+        .items
+        .get("sandbox_loadout")
+        .or_else(|| profile.items.get("CosmeticLocker:cosmeticlocker_athena"))
+        .map(|item| &item.attributes)
+    {
+        let slots = attrs.pointer("/locker_slots_data/slots");
+        let slot_item = |names: &[&str], index: usize| -> Option<String> {
+            names.iter().find_map(|name| {
+                slots
+                    .and_then(|slots| slots.get(*name))
+                    .and_then(|slot| slot.get("items"))
+                    .and_then(|items| items.get(index))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+        };
+        let replace = |target: &mut String, names: &[&str], index: usize| {
+            if let Some(value) = slot_item(names, index) {
+                if !value.trim().is_empty() {
+                    *target = value;
+                }
+            }
+        };
+        replace(&mut loadout.character, &["Character"], 0);
+        replace(&mut loadout.backpack, &["Backpack"], 0);
+        replace(&mut loadout.pickaxe, &["Pickaxe"], 0);
+        replace(&mut loadout.glider, &["Glider"], 0);
+        replace(&mut loadout.contrail, &["SkyDiveContrail"], 0);
+        replace(&mut loadout.music_pack, &["MusicPack"], 0);
+        replace(&mut loadout.loading_screen, &["LoadingScreen"], 0);
+        replace(&mut loadout.shoes, &["Shoes", "Kicks"], 0);
+        for index in 0..loadout.dances.len() {
+            replace(&mut loadout.dances[index], &["Dance"], index);
+        }
+        for index in 0..loadout.item_wraps.len() {
+            replace(&mut loadout.item_wraps[index], &["ItemWrap"], index);
+        }
+        for index in 0..loadout.jam_tracks.len() {
+            replace(&mut loadout.jam_tracks[index], &["JamTrack"], index);
+        }
+        if let Some(icon) = attrs.get("banner_icon_template").and_then(Value::as_str) {
+            if !icon.trim().is_empty() {
+                loadout.banner_icon = icon.to_string();
+            }
+        }
+        if let Some(color) = attrs.get("banner_color_template").and_then(Value::as_str) {
+            if !color.trim().is_empty() {
+                loadout.banner_color = color.to_string();
+            }
+        }
+    }
+
+    mcp::athena::build_athena_profile(
+        account_id,
+        i64::try_from(profile.rvn).unwrap_or(i64::MAX),
+        mode,
+        &catalog,
+        &owned_ids,
+        &loadout,
+        &banners,
+    )
+}
+
 async fn mcp_client_command(
     Path((account_id, operation)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
@@ -1899,11 +2116,12 @@ async fn mcp_client_command(
                         &account_id,
                         "ShopAI_Purchase",
                     ));
-                    let profile = vault
-                        .profiles
-                        .get(parsed_profile.as_str())
-                        .cloned()
-                        .unwrap();
+                    let Some(profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "profile missing after mutation",
+                        );
+                    };
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -2002,7 +2220,12 @@ async fn mcp_client_command(
             });
             match updated {
                 Ok(vault) => {
-                    let receipt = gift_receipt.expect("gift receipt was set on success");
+                    let Some(receipt) = gift_receipt else {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "gift receipt missing",
+                        );
+                    };
                     // Deliver the gifted templates to the recipient's athena profile.
                     let delivered =
                         state
@@ -2147,11 +2370,12 @@ async fn mcp_client_command(
                         &account_id,
                         "ShopAI_Refund",
                     ));
-                    let profile = vault
-                        .profiles
-                        .get(parsed_profile.as_str())
-                        .cloned()
-                        .unwrap();
+                    let Some(profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "profile missing after mutation",
+                        );
+                    };
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -2206,6 +2430,7 @@ async fn mcp_client_command(
             let slot_idx = match category.as_str() {
                 "Dance" => slot_idx.min(5),
                 "ItemWrap" => slot_idx.min(6),
+                "JamTrack" => slot_idx.min(19),
                 _ => 0,
             };
             let locker_id = payload
@@ -2233,6 +2458,7 @@ async fn mcp_client_command(
                             let max_len = match category.as_str() {
                                 "Dance" => 6,
                                 "ItemWrap" => 7,
+                                "JamTrack" => 20,
                                 _ => 1,
                             };
                             while arr.len() < max_len {
@@ -2244,16 +2470,19 @@ async fn mcp_client_command(
                 }
                 athena.rvn += 1;
                 athena.command_revision += 1;
+                athena.updated = Utc::now();
                 Ok(())
             });
             match updated {
                 Ok(vault) => {
+                    state.xmpp_hub.send_profile_refresh(&account_id, "athena");
                     send_profile_refresh(&state, &account_id, "SetCosmeticLockerSlot_Updated");
-                    let profile = vault
-                        .profiles
-                        .get(parsed_profile.as_str())
-                        .cloned()
-                        .unwrap();
+                    let Some(profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "profile missing after mutation",
+                        );
+                    };
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -2310,16 +2539,151 @@ async fn mcp_client_command(
             });
             match updated {
                 Ok(vault) => {
+                    state.xmpp_hub.send_profile_refresh(&account_id, "athena");
                     send_profile_refresh(
                         &state,
                         &account_id,
                         "EquipBattleRoyaleCustomization_Updated",
                     );
-                    let profile = vault
+                    let Some(profile) = vault.profiles.get(parsed_profile.as_str()).cloned() else {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "profile missing after mutation",
+                        );
+                    };
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "profileRevision": profile.rvn,
+                            "profileId": profile.profile_id,
+                            "profileChangesBaseRevision": profile.rvn.saturating_sub(1),
+                            "profileChanges": [{ "changeType": "fullProfileUpdate", "profile": profile }],
+                            "profileCommandRevision": profile.command_revision,
+                            "serverTime": Utc::now(),
+                            "notifications": [],
+                            "responseVersion": 1
+                        })),
+                    )
+                }
+                Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+            }
+        }
+        "SetCosmeticLockerBanner" => {
+            let icon_payload = payload
+                .get("bannerIconTemplateName")
+                .or_else(|| payload.get("bannerIconTemplate"))
+                .or_else(|| payload.get("banner_icon_template"))
+                .or_else(|| payload.get("bannerIconId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let color_payload = payload
+                .get("bannerColorTemplateName")
+                .or_else(|| payload.get("bannerColorTemplate"))
+                .or_else(|| payload.get("banner_color_template"))
+                .or_else(|| payload.get("bannerColorId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let valid_banner_value = |value: &str| {
+                !value.is_empty()
+                    && value.len() <= 64
+                    && value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+            };
+            if (!icon_payload.is_empty() && !valid_banner_value(icon_payload))
+                || (!color_payload.is_empty() && !valid_banner_value(color_payload))
+            {
+                return api_error(StatusCode::BAD_REQUEST, "Invalid banner template name.");
+            }
+            if icon_payload.is_empty() && color_payload.is_empty() {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Missing bannerIconTemplateName or bannerColorTemplateName.",
+                );
+            }
+            let requested_icon = icon_payload.to_string();
+            let requested_color = color_payload.to_string();
+            let locker_id = payload
+                .get("lockerItem")
+                .and_then(Value::as_str)
+                .unwrap_or("CosmeticLocker:cosmeticlocker_athena")
+                .to_string();
+
+            let updated = state.store.mutate_account(&account_id, |vault| {
+                let athena = vault
+                    .profiles
+                    .get_mut("athena")
+                    .ok_or_else(|| "athena profile missing".to_string())?;
+                let existing = athena
+                    .items
+                    .get(&locker_id)
+                    .or_else(|| athena.items.get("CosmeticLocker:cosmeticlocker_athena"))
+                    .map(|item| item.attributes.clone())
+                    .unwrap_or(Value::Null);
+                let resolved_icon = if requested_icon.is_empty() {
+                    existing
+                        .get("banner_icon_template")
+                        .and_then(Value::as_str)
+                        .unwrap_or("StandardBanner1")
+                        .to_string()
+                } else {
+                    requested_icon.clone()
+                };
+                let resolved_color = if requested_color.is_empty() {
+                    existing
+                        .get("banner_color_template")
+                        .and_then(Value::as_str)
+                        .unwrap_or("DefaultColor1")
+                        .to_string()
+                } else {
+                    requested_color.clone()
+                };
+                for target_id in [
+                    locker_id.as_str(),
+                    "CosmeticLocker:cosmeticlocker_athena",
+                    "sandbox_loadout",
+                ] {
+                    if let Some(locker) = athena.items.get_mut(target_id) {
+                        if let Some(attrs) = locker.attributes.as_object_mut() {
+                            attrs.insert("banner_icon_template".to_string(), json!(resolved_icon));
+                            attrs
+                                .insert("banner_color_template".to_string(), json!(resolved_color));
+                        }
+                    }
+                }
+                if let Some(attrs) = athena
+                    .stats
+                    .get_mut("attributes")
+                    .and_then(Value::as_object_mut)
+                {
+                    attrs.insert("banner_icon".to_string(), json!(resolved_icon));
+                    attrs.insert("banner_color".to_string(), json!(resolved_color));
+                }
+                athena.rvn += 1;
+                athena.command_revision += 1;
+                athena.updated = Utc::now();
+                Ok(())
+            });
+            match updated {
+                Ok(vault) => {
+                    state.xmpp_hub.send_profile_refresh(&account_id, "athena");
+                    let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
+                        &account_id,
+                        "SetCosmeticLockerBanner_Updated",
+                    ));
+                    let Some(profile) = vault
                         .profiles
                         .get(parsed_profile.as_str())
                         .cloned()
-                        .unwrap();
+                        .or_else(|| vault.profiles.get("athena").cloned())
+                    else {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "profile missing after mutation",
+                        );
+                    };
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -2443,6 +2807,16 @@ async fn mcp_client_command(
             // Hide categories this client cannot load. The saved vault keeps
             // every equipped item (for example Kicks equipped on v44.10).
             project_r_shared::eras::filter_profile_for_version(&mut profile, &era);
+            let athena_profile =
+                if operation == "QueryProfile" && parsed_profile.as_str() == "athena" {
+                    Some(athena_profile_via_mcp(
+                        &account_id,
+                        &profile,
+                        &locker_mode_from_query(&query, vault.progression_mode),
+                    ))
+                } else {
+                    None
+                };
             let notifications = if first_join_granted {
                 vec![json!({
                     "type": "GiftBoxGranted",
@@ -2453,7 +2827,7 @@ async fn mcp_client_command(
             } else {
                 Vec::new()
             };
-            let resp = json!({
+            let mut resp = json!({
                 "profileRevision": profile.rvn,
                 "profileId": profile.profile_id,
                 "profileChangesBaseRevision": profile.rvn,
@@ -2468,6 +2842,11 @@ async fn mcp_client_command(
                 "notifications": notifications,
                 "responseVersion": 1
             });
+            if let Some(built) = athena_profile {
+                if let Some(profile_value) = built.pointer("/profileChanges/0/profile") {
+                    resp["profileChanges"][0]["profile"] = profile_value.clone();
+                }
+            }
             (StatusCode::OK, Json(resp))
         }
     }
@@ -2638,7 +3017,9 @@ async fn match_reward(
             let _ = passes::save_passes(&state, &pass_progress);
             // Server-authoritative online progression has its own table. The
             // offline override table is never read or written here.
-            let reward = reward_res.expect("reward result was set on success");
+            let Some(reward) = reward_res else {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, "reward result missing");
+            };
             let body_hash = security::hex_encode(&Sha256::digest(&raw_body));
             let online_profile = match progression::record_online_reward(
                 &state,
@@ -2656,6 +3037,13 @@ async fn match_reward(
                     None
                 }
             };
+            state
+                .xmpp_hub
+                .send_profile_refresh(&account_id, "common_core");
+            state.xmpp_hub.send_profile_refresh(&account_id, "athena");
+            if reward_mode_dbg.contains("SaveTheWorld") {
+                state.xmpp_hub.send_profile_refresh(&account_id, "campaign");
+            }
             let _ = state.xmpp_tx.send(xmpp::build_profile_refresh_stanza(
                 &account_id,
                 "MatchReward",
@@ -2665,6 +3053,14 @@ async fn match_reward(
                 obj.insert("passes".to_string(), pass_progress.view());
                 obj.insert("questsCompleted".to_string(), json!(quests_completed));
                 obj.insert("serverAuthoritative".to_string(), json!(true));
+                obj.insert(
+                    "stw".to_string(),
+                    json!({
+                        "heroXp": vault.stw_hero_xp,
+                        "ventureXp": vault.stw_venture_xp,
+                        "schematics": vault.stw_schematics
+                    }),
+                );
                 if let Some(profile) = online_profile {
                     obj.insert("onlineProfile".to_string(), json!(profile));
                 }
@@ -3474,7 +3870,7 @@ fn load_local_dotenv() {
 /// loopback HTTP API only when the preflight response opts in explicitly.
 async fn allow_private_network(
     request: axum::extract::Request,
-    next: middleware::Next,
+    next: axum_middleware::Next,
 ) -> axum::response::Response {
     let requested = request
         .headers()
@@ -3492,9 +3888,84 @@ async fn allow_private_network(
     response
 }
 
+fn ratelimit_security_state(state: &AppState) -> middleware::ratelimit::SecurityState {
+    let gs_secret = std::env::var("PROJECTR_GS_HMAC_SECRET")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            std::env::var("PROJECTR_REWARD_HMAC_SECRET")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| state.shield.admin_token.clone());
+    middleware::ratelimit::SecurityState::new(gs_secret, state.shield.admin_token.clone())
+}
+
+fn public_rate_limited_routes(state: &Arc<AppState>) -> Router<RouterState> {
+    let security = ratelimit_security_state(state);
+    Router::new()
+        .route("/account/api/oauth/token", post(oauth_token))
+        .route("/account/api/oauth/verify", get(oauth_verify))
+        .route(
+            "/account/api/oauth/sessions/kill",
+            delete(oauth_kill_sessions),
+        )
+        .route(
+            "/account/api/oauth/sessions/kill/:token",
+            delete(oauth_kill_sessions),
+        )
+        .route(
+            "/fortnite/api/game/v2/profile/:accountId/client/:operation",
+            post(mcp_client_command),
+        )
+        .route(
+            "/fortnite/api/game/v2/profile/:accountId/client/ClaimSubscriptionRewards",
+            post(mcp::crew::claim_subscription_rewards),
+        )
+        .route(
+            "/vbucks/subscriptions/:accountId",
+            get(mcp::crew::get_crew_subscription_status),
+        )
+        .route(
+            "/fortnite/api/matchmaking/session/findPlayer/:account_id",
+            get(matches::matchmaking_find_player),
+        )
+        .route(
+            "/fortnite/api/game/v2/matchmakingservice/ticket/player/:account_id",
+            get(matches::matchmaking_ticket),
+        )
+        .route(
+            "/fortnite/api/matchmaking/session/:session_id",
+            get(matches::matchmaking_session_info),
+        )
+        .route(
+            "/fortnite/api/matchmaking/session/:session_id/join",
+            post(matches::matchmaking_session_join),
+        )
+        .route_layer(axum_middleware::from_fn_with_state(
+            security,
+            middleware::ratelimit::ip_rate_limit_middleware,
+        ))
+}
+
 fn build_http_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/eos", any(eos_caldera_stub))
+        .route("/eos/*path", any(eos_caldera_stub))
+        .route("/epic", any(eos_caldera_stub))
+        .route("/epic/*path", any(eos_caldera_stub))
+        .route("/caldera", any(eos_caldera_stub))
+        .route("/caldera/*path", any(eos_caldera_stub))
+        .route("/fortnite/api/game/v2/eos/*path", any(eos_caldera_stub))
+        .route("/fortnite/api/game/v2/infinite/*path", any(infinite_stub))
+        .route("/fortnite/api/infinite/*path", any(infinite_stub))
+        .route(
+            "/fortnite/api/game/v2/matchmaking/*path",
+            any(infinite_stub),
+        )
         .route("/api/system/hardware", get(system_hardware))
         .route("/fortnite/api/versioncheck", get(version_check))
         .route(
@@ -3524,16 +3995,6 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route(
             "/datarouter/api/v1/public/data/clients",
             post(stateful::datarouter_post),
-        )
-        .route("/account/api/oauth/token", post(oauth_token))
-        .route("/account/api/oauth/verify", get(oauth_verify))
-        .route(
-            "/account/api/oauth/sessions/kill",
-            delete(oauth_kill_sessions),
-        )
-        .route(
-            "/account/api/oauth/sessions/kill/:token",
-            delete(oauth_kill_sessions),
         )
         .route("/account/api/public/account", get(account_query))
         .route(
@@ -3760,23 +4221,6 @@ fn build_http_router(state: Arc<AppState>) -> Router {
             "/api/projectr/matches/:key/leave",
             post(matches::leave_match),
         )
-        // Matchmaking ticket and session
-        .route(
-            "/fortnite/api/matchmaking/session/findPlayer/:account_id",
-            get(matches::matchmaking_find_player),
-        )
-        .route(
-            "/fortnite/api/game/v2/matchmakingservice/ticket/player/:account_id",
-            get(matches::matchmaking_ticket),
-        )
-        .route(
-            "/fortnite/api/matchmaking/session/:session_id",
-            get(matches::matchmaking_session_info),
-        )
-        .route(
-            "/fortnite/api/matchmaking/session/:session_id/join",
-            post(matches::matchmaking_session_join),
-        )
         // Four-pass progression and Save the World campaign
         .route("/api/projectr/passes/:account_id", get(passes::get_passes))
         .route(
@@ -3817,10 +4261,6 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/projectr/equip", post(portal_equip))
         .route(
-            "/fortnite/api/game/v2/profile/:account_id/client/:operation",
-            post(mcp_client_command),
-        )
-        .route(
             "/api/locker/v4/:deployment_id/account/:account_id/items",
             get(locker_v4_get),
         )
@@ -3842,16 +4282,17 @@ fn build_http_router(state: Arc<AppState>) -> Router {
         .route("/companion/icon.svg", get(companion::companion_icon))
         .route("/companion/api/state", get(companion::companion_state))
         .route("/companion/api/pair/claim", post(companion::pair_claim))
+        .merge(public_rate_limited_routes(&state))
         .merge(extra_routes())
         .merge(admin_protected_routes(state.clone()))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
-        .layer(middleware::from_fn(allow_private_network))
-        .with_state(state)
+        .layer(axum_middleware::from_fn(allow_private_network))
+        .with_state(RouterState(state))
 }
 
 /// Shield, bridge, orchestrator, admin dashboard, events, shop and replay routes.
-fn extra_routes() -> Router<Arc<AppState>> {
+fn extra_routes() -> Router<RouterState> {
     Router::new()
         .route("/admin", get(admin::admin_page))
         // Admin API key -> short-lived admin JWT.
@@ -4012,9 +4453,30 @@ fn extra_routes() -> Router<Arc<AppState>> {
         )
 }
 
+fn admin_dashboard_api_routes(state: Arc<AppState>) -> Router<RouterState> {
+    let security = ratelimit_security_state(&state);
+    Router::new()
+        .route("/admin/api/overview", get(admin::admin_overview))
+        .route("/admin/api/grant", post(admin::admin_grant))
+        .route("/admin/api/diagnostics", get(admin::admin_diagnostics))
+        .route(
+            "/admin/api/companion/pair/start",
+            post(companion::pair_start),
+        )
+        .route("/admin/api/companion/devices", get(companion::list_devices))
+        .route(
+            "/admin/api/companion/devices/:id",
+            delete(companion::revoke_device),
+        )
+        .route_layer(axum_middleware::from_fn_with_state(
+            security,
+            middleware::ratelimit::require_admin_token,
+        ))
+}
+
 /// Admin, diagnostics, telemetry and partner-data routes. Every route here is
 /// wrapped in the admin auth middleware (API key from `.env` or admin JWT).
-fn admin_protected_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+fn admin_protected_routes(state: Arc<AppState>) -> Router<RouterState> {
     Router::new()
         .route(
             "/api/admin/progression/:account_id",
@@ -4044,18 +4506,6 @@ fn admin_protected_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/admin/discord/lookup",
             get(discord_auth::admin_discord_lookup),
-        )
-        .route("/admin/api/overview", get(admin::admin_overview))
-        .route("/admin/api/grant", post(admin::admin_grant))
-        .route("/admin/api/diagnostics", get(admin::admin_diagnostics))
-        .route(
-            "/admin/api/companion/pair/start",
-            post(companion::pair_start),
-        )
-        .route("/admin/api/companion/devices", get(companion::list_devices))
-        .route(
-            "/admin/api/companion/devices/:id",
-            delete(companion::revoke_device),
         )
         .route("/api/projectr/admin/season", post(admin_set_season))
         .route("/api/projectr/admin/locker", post(admin_locker_command))
@@ -4114,7 +4564,8 @@ fn admin_protected_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/projectr/datarouter/events",
             get(stateful::list_datarouter_events),
         )
-        .layer(middleware::from_fn_with_state(
+        .merge(admin_dashboard_api_routes(state.clone()))
+        .layer(axum_middleware::from_fn_with_state(
             state,
             security::require_admin_middleware,
         ))
@@ -4170,8 +4621,8 @@ fn build_admin_router(state: Arc<AppState>) -> Router {
         .merge(admin_protected_routes(state.clone()))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
-        .layer(middleware::from_fn(allow_private_network))
-        .with_state(state)
+        .layer(axum_middleware::from_fn(allow_private_network))
+        .with_state(RouterState(state))
 }
 
 /// Background pack sync: pulls the version-pack feed at startup and every 6
@@ -4397,6 +4848,7 @@ async fn main() {
         config: config.clone(),
         store,
         xmpp_tx: xmpp_tx.clone(),
+        xmpp_hub: xmpp::presence::XmppHub::new(),
         xmpp_access_tokens: Arc::new(RwLock::new(HashMap::new())),
         token_owners: Arc::new(RwLock::new(HashMap::new())),
         registry,

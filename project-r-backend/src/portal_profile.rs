@@ -253,16 +253,21 @@ pub fn parse_stats_request(req: &StatsActionRequest) -> Result<ParsedStats, Stri
     })
 }
 
-fn ensure_attributes(value: &mut Value) -> &mut Map<String, Value> {
+fn ensure_attributes(value: &mut Value) -> Option<&mut Map<String, Value>> {
     if !value.is_object() {
         *value = json!({});
     }
-    let obj = value.as_object_mut().expect("object");
+    let Value::Object(obj) = value else {
+        return None;
+    };
     let attrs = obj.entry("attributes").or_insert_with(|| json!({}));
     if !attrs.is_object() {
         *attrs = json!({});
     }
-    attrs.as_object_mut().expect("attributes object")
+    match attrs {
+        Value::Object(map) => Some(map),
+        _ => None,
+    }
 }
 
 /// Apply validated career stat edits to the vault and Athena profile.
@@ -298,8 +303,7 @@ pub fn apply_stats_to_vault(
         .profiles
         .get_mut("athena")
         .ok_or_else(|| "athena profile missing".to_string())?;
-    {
-        let attrs = ensure_attributes(&mut athena.stats);
+    if let Some(attrs) = ensure_attributes(&mut athena.stats) {
         if let Some(wins) = stats.wins {
             attrs.insert("wins".to_string(), json!(wins));
         }
@@ -323,21 +327,22 @@ pub fn apply_stats_to_vault(
     athena.updated = chrono::Utc::now();
 
     if let Some(common_core) = vault.profiles.get_mut("common_core") {
-        let attrs = ensure_attributes(&mut common_core.stats);
-        if let Some(wins) = stats.wins {
-            attrs.insert("wins".to_string(), json!(wins));
-        }
-        if let Some(eliminations) = stats.eliminations {
-            attrs.insert("eliminations".to_string(), json!(eliminations));
-        }
-        if let Some(matches_played) = stats.matches_played {
-            attrs.insert("matchesPlayed".to_string(), json!(matches_played));
-        }
-        if let Some(level) = stats.battle_pass_level {
-            attrs.insert("level".to_string(), json!(level));
-        }
-        if let Some(power) = stats.stw_power_level {
-            attrs.insert("powerLevel".to_string(), json!(power));
+        if let Some(attrs) = ensure_attributes(&mut common_core.stats) {
+            if let Some(wins) = stats.wins {
+                attrs.insert("wins".to_string(), json!(wins));
+            }
+            if let Some(eliminations) = stats.eliminations {
+                attrs.insert("eliminations".to_string(), json!(eliminations));
+            }
+            if let Some(matches_played) = stats.matches_played {
+                attrs.insert("matchesPlayed".to_string(), json!(matches_played));
+            }
+            if let Some(level) = stats.battle_pass_level {
+                attrs.insert("level".to_string(), json!(level));
+            }
+            if let Some(power) = stats.stw_power_level {
+                attrs.insert("powerLevel".to_string(), json!(power));
+            }
         }
         common_core.rvn += 1;
         common_core.command_revision += 1;

@@ -7,6 +7,7 @@
 #include "events.h"
 #include "hardware_scaler.h"
 #include "version_pack.h"
+#include "src/rpc/ProcessEventRpcBindings.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -188,6 +189,15 @@ __declspec(dllexport) void ProjectR_GS_RevokeAdmin(const char* player_id) {
 
 __declspec(dllexport) int ProjectR_GS_NetPlayerCount() {
     return static_cast<int>(ProjectR::Server::GameServerNet::Instance().PlayerCount());
+}
+
+// Incoming ProcessEvent RPC bridge. Returns true when the RPC was handled by
+// the STW campaign or modern mechanics bindings; unknown RPCs leave the
+// existing UE4/UE5 ProcessEvent path untouched.
+__declspec(dllexport) bool ProjectR_GS_HandleProcessEventRpc(const char* function_name, void* object,
+                                                              const void* params, uint32_t params_size) {
+    if (!function_name) return false;
+    return ProjectR::Rpc::DispatchIncomingProcessEventRpc(function_name, object, params, params_size);
 }
 
 // ----- Live events, hardware scaling, crash handler and e2e exports -----

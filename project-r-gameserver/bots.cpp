@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <mutex>
 #include <unordered_map>
 
@@ -15,6 +17,16 @@ namespace ProjectR::Server {
 namespace {
 
 std::atomic<uint32_t> g_configured_bots{99};
+std::atomic<double> g_last_ai_tick_ms{0.0};
+std::atomic<uint32_t> g_deferred_ai_updates{0};
+
+uint64_t CellKey(double x, double y) {
+    const int64_t cx = static_cast<int64_t>(std::floor(x / 8000.0));
+    const int64_t cy = static_cast<int64_t>(std::floor(y / 8000.0));
+    const uint64_t ux = static_cast<uint64_t>(static_cast<uint32_t>(cx));
+    const uint64_t uy = static_cast<uint64_t>(static_cast<uint32_t>(cy));
+    return (ux << 32) ^ uy;
+}
 
 struct BossDropInfo {
     const char* Keyword;
@@ -352,7 +364,9 @@ uint32_t BotManager::SpawnBot(const BotSpawnRequest& request) {
     bot.Alive = true;
     bot.CosmeticId = request.CosmeticId;
     bot.WeaponId = request.WeaponId;
-    bot.DropItems = DropsForBot(bot.Definition, bot.Tier);
+    const PlaylistRules active_rules = GameModeManager::Instance().CurrentRules();
+    bot.DropItems = FilterLootDrops(active_rules, DropsForBot(bot.Definition, bot.Tier));
+    if (bot.WeaponId.empty()) bot.WeaponId = LootPoolDefaultWeapon(active_rules);
     for (const auto& drop : bot.DropItems) {
         if (drop.rfind("Medallion_", 0) == 0) bot.MedallionId = drop;
         if (drop.rfind("Boon_", 0) == 0) bot.BoonId = drop;
@@ -630,13 +644,16 @@ void BotManager::RunAiThink(BotState& bot, double delta_seconds, ProjectR::UE::U
 
 void BotManager::TickBots(double delta_seconds) {
     if (delta_seconds <= 0.0) return;
+    const auto tick_start = std::chrono::steady_clock::now();
 
-    // Snapshot player pawns once per tick so 100 bots do not each scan GObjects.
+    // Snapshot player pawns once per tick and bucket them by distance so 100
+    // bots do not each scan GObjects or every player.
     struct PlayerSnapshot {
         ProjectR::UE::UObject* Pawn = nullptr;
         FVector Location{};
     };
     std::vector<PlayerSnapshot> players;
+    std::unordered_map<uint64_t, std::vector<size_t>> player_buckets;
     auto& r = ProjectR::UE::ReflectionResolver::Instance();
     if (r.IsInitialized()) {
         for (const char* cls_name : {"FortPlayerControllerAthena", "FortPlayerController"}) {
@@ -651,38 +668,96 @@ void BotManager::TickBots(double delta_seconds) {
             if (!players.empty()) break;
         }
     }
+    for (size_t i = 0; i < players.size(); ++i) {
+        player_buckets[CellKey(players[i].Location.X, players[i].Location.Y)].push_back(i);
+    }
+    auto nearest_player = [&](const FVector& from, double* out_dist,
+                              ProjectR::UE::UObject** out_pawn) {
+        double best = 1e18;
+        ProjectR::UE::UObject* closest = nullptr;
+        const int64_t cx = static_cast<int64_t>(std::floor(from.X / 8000.0));
+        const int64_t cy = static_cast<int64_t>(std::floor(from.Y / 8000.0));
+        auto scan = [&](int64_t x, int64_t y) {
+            const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) ^
+                                 static_cast<uint64_t>(static_cast<uint32_t>(y));
+            auto it = player_buckets.find(key);
+            if (it == player_buckets.end()) return;
+            for (size_t idx : it->second) {
+                const double dist = (players[idx].Location - from).SizeSquared();
+                if (dist < best) {
+                    best = dist;
+                    closest = players[idx].Pawn;
+                }
+            }
+        };
+        for (int64_t radius = 0; radius <= 2 && !closest; ++radius) {
+            for (int64_t dx = -radius; dx <= radius; ++dx) {
+                for (int64_t dy = -radius; dy <= radius; ++dy) {
+                    if (radius > 0 && std::max(std::abs(dx), std::abs(dy)) != radius) continue;
+                    scan(cx + dx, cy + dy);
+                }
+            }
+        }
+        if (!closest) {
+            for (const auto& p : players) {
+                const double dist = (p.Location - from).SizeSquared();
+                if (dist < best) {
+                    best = dist;
+                    closest = p.Pawn;
+                }
+            }
+        }
+        if (out_dist) *out_dist = best;
+        if (out_pawn) *out_pawn = closest;
+    };
 
-    std::vector<uint32_t> ids;
+    struct DueBot {
+        uint32_t Id = 0;
+        double DistanceSquared = 0.0;
+        ProjectR::UE::UObject* Closest = nullptr;
+    };
+    std::vector<DueBot> due;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
-        ids.reserve(Bots_.size());
-        for (const auto& bot : Bots_) ids.push_back(bot.Id);
+        due.reserve(Bots_.size());
+        for (auto& bot : Bots_) {
+            if (!bot.Alive) continue;
+            bot.NextThinkIn -= delta_seconds;
+            if (bot.NextThinkIn > 0.0) continue;
+            DueBot candidate;
+            candidate.Id = bot.Id;
+            nearest_player(bot.Location, &candidate.DistanceSquared, &candidate.Closest);
+            due.push_back(candidate);
+        }
     }
-
-    for (uint32_t id : ids) {
+    // Nearest bots think first; the 2.0 ms budget defers the rest to the next tick.
+    std::sort(due.begin(), due.end(), [](const DueBot& a, const DueBot& b) {
+        if (a.DistanceSquared != b.DistanceSquared) return a.DistanceSquared < b.DistanceSquared;
+        return a.Id < b.Id;
+    });
+    uint32_t deferred = 0;
+    for (const DueBot& candidate : due) {
+        const double elapsed_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - tick_start)
+                                      .count();
+        if (elapsed_ms >= AiTickBudgetMs) {
+            ++deferred;
+            continue;
+        }
         BotState bot;
         {
             std::lock_guard<std::mutex> lock(Mutex_);
-            auto it = std::find_if(Bots_.begin(), Bots_.end(), [id](const BotState& b) { return b.Id == id; });
+            auto it = std::find_if(Bots_.begin(), Bots_.end(),
+                                   [&](const BotState& b) { return b.Id == candidate.Id; });
             if (it == Bots_.end() || !it->Alive) continue;
-            it->NextThinkIn -= delta_seconds;
-            if (it->NextThinkIn > 0.0) continue;
             it->NextThinkIn = 0.4 + (it->Id % 5) * 0.05;
             bot = *it;
         }
-        ProjectR::UE::UObject* closest = nullptr;
-        double best = 1e18;
-        for (const auto& p : players) {
-            const double dist = (p.Location - bot.Location).SizeSquared();
-            if (dist < best) {
-                best = dist;
-                closest = p.Pawn;
-            }
-        }
-        RunAiThink(bot, delta_seconds, closest);
+        RunAiThink(bot, delta_seconds, candidate.Closest);
         {
             std::lock_guard<std::mutex> lock(Mutex_);
-            auto it = std::find_if(Bots_.begin(), Bots_.end(), [id](const BotState& b) { return b.Id == id; });
+            auto it = std::find_if(Bots_.begin(), Bots_.end(),
+                                   [&](const BotState& b) { return b.Id == candidate.Id; });
             if (it == Bots_.end()) continue;
             it->Location = bot.Location;
             it->FocalPoint = bot.FocalPoint;
@@ -690,6 +765,18 @@ void BotManager::TickBots(double delta_seconds) {
             it->NextThinkIn = bot.NextThinkIn;
         }
     }
+    g_deferred_ai_updates.store(deferred);
+    g_last_ai_tick_ms.store(
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start)
+            .count());
+}
+
+double BotManager::LastAiTickMs() const {
+    return g_last_ai_tick_ms.load();
+}
+
+uint32_t BotManager::DeferredAiUpdates() const {
+    return g_deferred_ai_updates.load();
 }
 
 void BotManager::SpawnBotsForMatch() {
@@ -697,7 +784,6 @@ void BotManager::SpawnBotsForMatch() {
 }
 
 void BotManager::SpawnBotsForMatch(const std::vector<uint32_t>& player_team_indices) {
-    (void)player_team_indices;
     ResetForMatch();
     const uint32_t count = g_configured_bots.load();
     if (count == 0) return;
@@ -709,7 +795,20 @@ void BotManager::SpawnBotsForMatch(const std::vector<uint32_t>& player_team_indi
     if (defs.empty()) {
         for (const auto& def : kCuratedDefinitions) defs.emplace_back(def.Name);
     }
+    const PlaylistRules rules = GameModeManager::Instance().CurrentRules();
     const std::string preferred = Lower(GameModeManager::Instance().CurrentPlaylist());
+    const bool big_team = rules.MaxTeams == 2 && rules.TeamSize >= 20;
+    int humans_team0 = 0;
+    int humans_team1 = 0;
+    for (uint32_t team : player_team_indices) {
+        if (team == 0) ++humans_team0;
+        else if (team == 1) ++humans_team1;
+    }
+    int bots_team0 = 0;
+    int bots_team1 = 0;
+    const int target_team0 = std::max(0, rules.TeamSize - humans_team0);
+    const int target_team1 = std::max(0, rules.TeamSize - humans_team1);
+    const std::string pool_weapon = LootPoolDefaultWeapon(rules);
     for (uint32_t i = 0; i < count; ++i) {
         BotSpawnRequest req;
         req.DefinitionName = defs[i % defs.size()];
@@ -717,7 +816,21 @@ void BotManager::SpawnBotsForMatch(const std::vector<uint32_t>& player_team_indi
         if (preferred.find("horde") != std::string::npos) req.DefinitionName = "Husk_Default";
         if (preferred.find("stormking") != std::string::npos) req.DefinitionName = "Boss_StormKing";
         req.Tier = TierForDefinition(req.DefinitionName);
-        req.TeamIndex = 100;
+        if (big_team) {
+            const bool fill_team0 =
+                bots_team0 < target_team0 &&
+                (bots_team0 <= bots_team1 || bots_team1 >= target_team1);
+            if (fill_team0) {
+                req.TeamIndex = 0;
+                ++bots_team0;
+            } else {
+                req.TeamIndex = 1;
+                ++bots_team1;
+            }
+        } else {
+            req.TeamIndex = 100;
+        }
+        req.WeaponId = pool_weapon;
         req.Location = FVector(static_cast<double>((i % 10) * 1200) - 6000.0,
                                static_cast<double>((i / 10) * 1200) - 6000.0, 2500.0);
         SpawnBot(req);

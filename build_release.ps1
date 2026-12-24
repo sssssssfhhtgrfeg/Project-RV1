@@ -279,6 +279,10 @@ function Copy-Common([string]$Dir, [string]$Target) {
         Copy-Item -Force -LiteralPath $troubleshooting -Destination (Join-Path $Dir "TROUBLESHOOTING.md")
     }
     Copy-Item -Force -LiteralPath (Join-Path $Root "projectr_anticheat.toml") -Destination (Join-Path $Dir "projectr_anticheat.toml")
+    $startHostScript = Join-Path $Root "scripts/start_host.ps1"
+    if (Test-Path -LiteralPath $startHostScript -PathType Leaf) {
+        Copy-Item -Force -LiteralPath $startHostScript -Destination (Join-Path $Dir "start_host.ps1")
+    }
     Copy-Item -Force -LiteralPath $RootCa -Destination (Join-Path $Dir "ProjectR_RootCA.crt")
     Write-Plan $Target (Join-Path $Dir "connection-plan.json")
     $packsSrc = Join-Path $Root "version-packs"
@@ -454,6 +458,11 @@ if (-not (Test-Path -LiteralPath $erasSrc -PathType Leaf)) { throw "[build_relea
 Copy-Item -Force -LiteralPath $erasSrc -Destination (Join-Path $V1Stage "eras.toml")
 New-Item -ItemType Directory -Force -Path (Join-Path $V1Stage "config") | Out-Null
 Copy-Item -Force -LiteralPath $erasSrc -Destination (Join-Path $V1Stage "config/eras.toml")
+$startHostSrc = Join-Path $Root "scripts/start_host.ps1"
+if (-not (Test-Path -LiteralPath $startHostSrc -PathType Leaf)) { throw "[build_release] ERROR: required v1.0 host script missing: scripts/start_host.ps1" }
+New-Item -ItemType Directory -Force -Path (Join-Path $V1Stage "scripts") | Out-Null
+Copy-Item -Force -LiteralPath $startHostSrc -Destination (Join-Path $V1Stage "start_host.ps1")
+Copy-Item -Force -LiteralPath $startHostSrc -Destination (Join-Path $V1Stage "scripts/start_host.ps1")
 
 # Refuse to ship runtime state, logs, symbols, or live secrets.
 $forbidden = @(Get-ChildItem -LiteralPath $V1Stage -Recurse -File | Where-Object {
@@ -467,7 +476,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $v1Check = [System.IO.Compression.ZipFile]::OpenRead($V1Zip)
 try {
     $entryNames = @($v1Check.Entries | ForEach-Object { $_.FullName })
-    foreach ($need in @("project-r-launcher.exe", "project-r-backend.exe", "ProjectR_GS.dll", "ProjectR_Hook.dll", "ProjectR.example.toml", "eras.toml", "README.md", "TROUBLESHOOTING.md", "LAUNCH_ANNOUNCEMENT.md")) {
+    foreach ($need in @("project-r-launcher.exe", "project-r-backend.exe", "ProjectR_GS.dll", "ProjectR_Hook.dll", "ProjectR.example.toml", "eras.toml", "start_host.ps1", "scripts/start_host.ps1", "HOW_TO_PLAY.txt", "README.md", "TROUBLESHOOTING.md", "LAUNCH_ANNOUNCEMENT.md")) {
         if ($entryNames -notcontains $need) { throw "[build_release] ERROR: ProjectR-v1.0-win64.zip is missing $need" }
     }
     foreach ($entry in $entryNames) {

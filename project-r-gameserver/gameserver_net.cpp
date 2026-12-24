@@ -19,6 +19,7 @@
 #include "sandbox.h"
 #include "stw.h"
 #include "ue_helpers.h"
+#include "src/rpc/ProcessEventRpcBindings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1236,6 +1237,11 @@ bool GameServerNet::HookNotifyControlMessage(ProjectR::UE::UObject* /*connection
         default:
             return false;
     }
+}
+
+bool GameServerNet::HookProcessEventRpc(ProjectR::UE::UObject* object, const std::string& function_name,
+                                        const void* params, size_t params_size) {
+    return ProjectR::Rpc::DispatchIncomingProcessEventRpc(function_name, object, params, params_size);
 }
 
 bool GameServerNet::HooksInstalled() const {

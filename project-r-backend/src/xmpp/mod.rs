@@ -1,3 +1,5 @@
+pub mod presence;
+
 use futures_util::{Sink, SinkExt, StreamExt};
 use project_r_shared::is_private_lan_ipv4;
 use quick_xml::events::Event;

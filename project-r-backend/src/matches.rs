@@ -55,6 +55,8 @@ pub struct CustomMatch {
     #[serde(default)]
     pub bot_fill: u32,
     #[serde(default)]
+    pub lobby_countdown_seconds: f64,
+    #[serde(default)]
     pub active_event: String,
     #[serde(default = "default_storm_phase")]
     pub storm_phase: u8,
@@ -106,6 +108,7 @@ impl CustomMatch {
             "maxTeams": self.max_teams,
             "customKey": self.key,
             "botFill": self.bot_fill,
+            "lobbyCountdownSeconds": self.lobby_countdown_seconds,
             "stormPhase": self.storm_phase,
             "gravityScale": self.gravity_scale,
             "started": self.started,
@@ -307,6 +310,7 @@ fn new_match(
         team_size: 1,
         max_teams: 100,
         bot_fill: 0,
+        lobby_countdown_seconds: 35.0,
         active_event: String::new(),
         storm_phase: 1,
         gravity_scale: 1.0,
@@ -372,8 +376,9 @@ fn apply_rules(m: &mut CustomMatch, rules: &PlaylistRules, family: &str) {
     m.family = family.to_string();
     m.team_size = rules.team_size.max(1);
     m.max_teams = rules.max_teams.max(1);
-    m.max_players = (u32::from(m.max_teams) * u32::from(m.team_size)).max(1);
-    m.bot_fill = u32::from(rules.bot_fill_cap).min(99);
+    m.max_players = rules.max_players.max(1);
+    m.bot_fill = u32::from(rules.bot_fill_cap).min(m.max_players);
+    m.lobby_countdown_seconds = rules.lobby_countdown_secs.max(0.0);
 }
 
 /// Create a match for `host` or join the existing match for the same key.
@@ -959,6 +964,9 @@ pub async fn matchmaking_ticket(
         "sessionId": match_info.as_ref().map(|m| m.session_id.clone()),
         "serverAddress": host,
         "serverPort": match_info.as_ref().map(|m| m.udp_port).unwrap_or(state.config.network.gameserver_udp_port),
+        "maxPlayers": rules.max_players,
+        "lobbyCountdownSeconds": rules.lobby_countdown_secs,
+        "botFill": rules.bot_fill_cap,
         "rules": rules,
         "version": 2,
         "accountId": account_id,
@@ -1031,7 +1039,7 @@ pub async fn matchmaking_session_info(
                 .as_ref()
                 .map(|d| d.rules.clone())
                 .unwrap_or_else(|| PlaylistRules::for_family("battle_royale"));
-            let max = (u32::from(rules.max_teams) * u32::from(rules.team_size)).max(1);
+            let max = rules.max_players.max(1);
             (
                 default_playlist,
                 None,
@@ -1044,11 +1052,15 @@ pub async fn matchmaking_session_info(
         }
     };
     let open = max_players.saturating_sub(players.len() as u32);
-    let family = state
-        .registry
-        .resolve_rules(&playlist_id)
-        .map(|d| d.family)
+    let resolved_session_rules = state.registry.resolve_rules(&playlist_id);
+    let family = resolved_session_rules
+        .as_ref()
+        .map(|d| d.family.clone())
         .unwrap_or_else(|| "battle_royale".to_string());
+    let lobby_countdown_seconds = resolved_session_rules
+        .as_ref()
+        .map(|d| d.rules.lobby_countdown_secs.max(0.0))
+        .unwrap_or(35.0);
     let game_mode = if family == "stw" {
         "FORTSTW"
     } else {
@@ -1078,6 +1090,7 @@ pub async fn matchmaking_session_info(
         "serverAddress": host,
         "serverPort": port,
         "maxPublicPlayers": max_players,
+        "maxPlayers": max_players,
         "openPublicPlayers": open,
         "maxPrivatePlayers": 0,
         "openPrivatePlayers": 0,
@@ -1090,6 +1103,7 @@ pub async fn matchmaking_session_info(
         "buildUniqueId": "projectr_v1_to_v44",
         "playlistId": playlist_id,
         "family": family,
+        "lobbyCountdownSeconds": lobby_countdown_seconds,
         "rules": if rules_view.is_null() {
             state.registry.resolve_rules(&playlist_id).map(|d| d.rules)
         } else {

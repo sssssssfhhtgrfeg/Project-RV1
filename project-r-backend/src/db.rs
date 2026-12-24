@@ -20,7 +20,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SCHEMA_SQL: &str = include_str!("../migrations/20261224_sqlite_wal.sql");
-const MIGRATIONS: &[(i64, &str, &str)] = &[(1, "sqlite_wal_base", SCHEMA_SQL)];
+const CREW_SCHEMA_SQL: &str = include_str!("../migrations/20261225_crew_subscriptions.sql");
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (1, "sqlite_wal_base", SCHEMA_SQL),
+    (2, "crew_subscriptions", CREW_SCHEMA_SQL),
+];
 
 const LEGACY_VAULT_MARKER: &str = "migration:legacy_vault_redb_imported";
 const LEGACY_ACCOUNTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("accounts");
@@ -242,6 +246,9 @@ impl VaultStore {
         rebuilt.claimed_special_packs = existing.claimed_special_packs;
         rebuilt.xp = existing.xp;
         rebuilt.battle_pass_level = existing.battle_pass_level.clamp(1, 200);
+        rebuilt.stw_hero_xp = existing.stw_hero_xp;
+        rebuilt.stw_venture_xp = existing.stw_venture_xp;
+        rebuilt.stw_schematics = existing.stw_schematics;
         rebuilt
     }
 
@@ -489,7 +496,6 @@ impl VaultStore {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub fn db(&self) -> &DbPool {
         &self.pool
     }
@@ -1283,8 +1289,8 @@ mod multiplayer_enforcement_tests {
                 .map_err(|e| e.to_string())
             })
             .expect("migration row");
-        assert_eq!(version, 1);
-        assert_eq!(name, "sqlite_wal_base");
+        assert_eq!(version, 2);
+        assert_eq!(name, "crew_subscriptions");
         drop(pool);
         // A second open has no pending migrations and keeps the same schema.
         let reopened = DbPool::open(&path).expect("reopen");
@@ -1296,7 +1302,7 @@ mod multiplayer_enforcement_tests {
                 .map_err(|e| e.to_string())
             })
             .expect("count migrations");
-        assert_eq!(applied, 1);
+        assert_eq!(applied, MIGRATIONS.len() as i64);
         drop(reopened);
         let _ = fs::remove_dir_all(&dir);
     }

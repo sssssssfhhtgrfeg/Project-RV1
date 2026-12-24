@@ -6,6 +6,7 @@
 #include "ue_helpers.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <unordered_map>
 
@@ -675,6 +676,7 @@ void NpcManager::Tick(double delta_seconds) {
 }
 
 void NpcManager::TickFollowers(double delta_seconds) {
+    const auto tick_start = std::chrono::steady_clock::now();
     auto& r = ProjectR::UE::ReflectionResolver::Instance();
     // Snapshot the player controllers once per tick so followers can locate owners.
     std::vector<ProjectR::UE::UObject*> owner_controllers;
@@ -697,6 +699,10 @@ void NpcManager::TickFollowers(double delta_seconds) {
     }
 
     for (uint64_t id : due) {
+        const double elapsed_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - tick_start)
+                                      .count();
+        if (elapsed_ms >= 2.0) continue;
         SpawnedNpc npc;
         {
             std::lock_guard<std::mutex> lock(Mutex_);

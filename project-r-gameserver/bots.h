@@ -96,6 +96,11 @@ public:
     void TickBots(double delta_seconds);
     std::vector<BotState> Snapshot() const;
 
+    // 2.0 ms per-tick distance-bucketed AI scheduler diagnostics.
+    static constexpr double AiTickBudgetMs = 2.0;
+    double LastAiTickMs() const;
+    uint32_t DeferredAiUpdates() const;
+
     // Drops: Mythics, Vault Keycards, Medallions (Ch4-5) and Sprites/Boons (Ch6-7).
     static std::vector<std::string> DropsForBot(const std::string& definition, BotTier tier);
     static BotTier TierForDefinition(const std::string& definition);

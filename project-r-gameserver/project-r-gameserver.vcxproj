@@ -50,7 +50,8 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_DEBUG;PROJECTR_GS_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
@@ -65,7 +66,8 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
@@ -106,6 +108,9 @@
     <ClInclude Include="e2e_test.h" />
     <ClInclude Include="auto_update_manifest.h" />
     <ClInclude Include="sandbox.h" />
+    <ClInclude Include="src\stw\StwCampaignManager.h" />
+    <ClInclude Include="src\gameplay\ModernMechanics.h" />
+    <ClInclude Include="src\rpc\ProcessEventRpcBindings.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />
@@ -128,6 +133,9 @@
     <ClCompile Include="e2e_test.cpp" />
     <ClCompile Include="auto_update_manifest.cpp" />
     <ClCompile Include="sandbox.cpp" />
+    <ClCompile Include="src\stw\StwCampaignManager.cpp" />
+    <ClCompile Include="src\gameplay\ModernMechanics.cpp" />
+    <ClCompile Include="src\rpc\ProcessEventRpcBindings.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
