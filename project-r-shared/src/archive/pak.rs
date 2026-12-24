@@ -854,7 +854,7 @@ fn parse_path_hash_index(
                 match parse_encoded_entry(blob) {
                     Ok(mut entry) => {
                         entry.path = path;
-                        entries.push(entry);
+                        push_capped_entry(&mut entries, entry)?;
                     }
                     Err(error) => issues.push(PakIndexIssue {
                         block_offset: encoded_offset as u64,
@@ -870,7 +870,7 @@ fn parse_path_hash_index(
                     Some(entry) => {
                         let mut entry = entry.clone();
                         entry.path = path;
-                        entries.push(entry);
+                        push_capped_entry(&mut entries, entry)?;
                     }
                     None => issues.push(PakIndexIssue {
                         block_offset: 0,
@@ -881,6 +881,22 @@ fn parse_path_hash_index(
         }
     }
     Ok((entries, issues))
+}
+
+fn push_capped_entry(entries: &mut Vec<PakEntry>, entry: PakEntry) -> Result<(), ArchiveError> {
+    let limit = u64::try_from(MAX_INDEX_ENTRIES).unwrap_or(u64::MAX);
+    let next_count = u64::try_from(entries.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    if next_count > limit {
+        return Err(ArchiveError::Bounds {
+            field: "pak directory entry count",
+            value: next_count,
+            limit,
+        });
+    }
+    entries.push(entry);
+    Ok(())
 }
 
 fn parse_encoded_entry(blob: &[u8]) -> Result<PakEntry, ArchiveError> {
@@ -964,6 +980,7 @@ fn parse_encoded_entry(blob: &[u8]) -> Result<PakEntry, ArchiveError> {
             let end = record_size
                 .checked_add(compressed_size)
                 .ok_or_else(|| ArchiveError::invalid("encoded pak entry", "block overflow"))?;
+            validate_block_range(record_size, end)?;
             blocks.push(PakBlock {
                 start: record_size,
                 end,
@@ -980,6 +997,7 @@ fn parse_encoded_entry(blob: &[u8]) -> Result<PakEntry, ArchiveError> {
                 let end = cursor
                     .checked_add(size)
                     .ok_or_else(|| ArchiveError::invalid("encoded pak entry", "block overflow"))?;
+                validate_block_range(cursor, end)?;
                 blocks.push(PakBlock { start: cursor, end });
                 let advance = if encrypted {
                     align_up_16(size).ok_or_else(|| {
@@ -1382,7 +1400,10 @@ mod tests {
         huge_blob[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         huge_blob[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
         huge_blob[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(parse_encoded_entry(&huge_blob).is_ok());
+        assert!(matches!(
+            parse_encoded_entry(&huge_blob),
+            Err(ArchiveError::Block { .. })
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

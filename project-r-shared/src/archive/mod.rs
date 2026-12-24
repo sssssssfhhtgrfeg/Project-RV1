@@ -271,12 +271,13 @@ impl<'a> SafeReader<'a> {
         Ok(value)
     }
 
-    /// Read an Unreal `FString`: positive length is UTF-8 with a NUL, negative
-    /// length is the count of UTF-16LE code units including the NUL.
+    /// Read an Unreal `FString`: length 0 is an empty string, positive length
+    /// is UTF-8 with a NUL, negative length is the count of UTF-16LE code units
+    /// including the NUL.
     pub fn read_fstring(&mut self, context: &'static str) -> Result<String, ArchiveError> {
         let len = self.read_i32_le(context)?;
         if len == 0 {
-            return Err(ArchiveError::invalid(context, "empty FString length"));
+            return Ok(String::new());
         }
         if len > 0 {
             let bytes_len = usize::try_from(len)
@@ -412,4 +413,31 @@ pub(crate) fn decrypt_aes256_ecb(key: &[u8; 32], data: &mut [u8]) -> Result<(), 
 /// Round an encrypted byte length up to the 16-byte AES block size.
 pub(crate) fn align_up_16(len: u64) -> Option<u64> {
     len.checked_add(15).map(|value| value & !15)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_fstring_accepts_empty_and_utf16_strings() {
+        let empty_bytes = 0u32.to_le_bytes();
+        let mut empty_reader = SafeReader::new(&empty_bytes);
+        assert_eq!(empty_reader.read_fstring("empty fstring").unwrap(), "");
+
+        let mut wide = Vec::new();
+        wide.extend_from_slice(&(-3i32).to_le_bytes());
+        for unit in [u16::from(b'H'), u16::from(b'i'), 0] {
+            wide.extend_from_slice(&unit.to_le_bytes());
+        }
+        let mut wide_reader = SafeReader::new(&wide);
+        assert_eq!(wide_reader.read_fstring("wide fstring").unwrap(), "Hi");
+        assert!(wide_reader.read_fstring("truncated fstring").is_err());
+    }
 }
