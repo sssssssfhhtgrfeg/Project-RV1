@@ -88,6 +88,9 @@ struct ProjectRLauncherApp {
     fortforge_builds: Vec<project_r_shared::fortforge::FortForgeBuild>,
     fortforge_selected: Option<usize>,
     fortforge_preview: String,
+    server_status: Option<serde_json::Value>,
+    server_status_rx: mpsc::Receiver<serde_json::Value>,
+    follow_live_chapter: bool,
 }
 
 impl ProjectRLauncherApp {
@@ -112,6 +115,30 @@ impl ProjectRLauncherApp {
                 update_ctx.request_repaint();
             });
         }
+        // Poll the authoritative single-active-chapter status so the launcher
+        // automatically selects the live chapter build and DLL.
+        let (status_tx, server_status_rx) = mpsc::channel();
+        let status_addr = config.admin_addr();
+        let status_ctx = ctx.clone();
+        std::thread::spawn(move || loop {
+            if let Ok(reply) = http_request_with_timeout(
+                &status_addr,
+                "GET",
+                "/api/projectr/status",
+                None,
+                std::time::Duration::from_millis(800),
+            ) {
+                if reply.status == 200 {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&reply.body) {
+                        if status_tx.send(val).is_err() {
+                            break;
+                        }
+                        status_ctx.request_repaint();
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        });
         let (remote_tx, remote_rx) = mpsc::channel();
         let poll_addr = config.admin_addr();
         std::thread::spawn(move || loop {
@@ -190,7 +217,55 @@ impl ProjectRLauncherApp {
             bot_child: None,
             client_child: None,
             remote_rx,
+            server_status: None,
+            server_status_rx,
+            follow_live_chapter: true,
         }
+    }
+
+    fn fetch_server_status(&self) -> Option<serde_json::Value> {
+        let addr = self.config.admin_addr();
+        let reply = http_request_with_timeout(
+            &addr,
+            "GET",
+            "/api/projectr/status",
+            None,
+            std::time::Duration::from_millis(900),
+        )
+        .ok()?;
+        if reply.status != 200 {
+            return None;
+        }
+        serde_json::from_str::<serde_json::Value>(&reply.body).ok()
+    }
+
+    fn apply_server_status(&mut self, val: &serde_json::Value) {
+        if val["ok"].as_bool() != Some(true) {
+            return;
+        }
+        if let Some(live) = val["liveBuildVersion"]
+            .as_str()
+            .or_else(|| val["activeBuildVersion"].as_str())
+        {
+            if self.follow_live_chapter && is_supported_build_version(live) {
+                self.target_version = live.to_string();
+            }
+        }
+        self.server_status = Some(val.clone());
+    }
+
+    /// Refresh `/api/projectr/status` before launch and return the authoritative
+    /// live build version (none when the backend is offline/not reachable).
+    fn refresh_live_server_build(&mut self) -> Option<String> {
+        if let Some(val) = self.fetch_server_status() {
+            self.apply_server_status(&val);
+        }
+        self.server_status.as_ref().and_then(|val| {
+            val["liveBuildVersion"]
+                .as_str()
+                .or_else(|| val["activeBuildVersion"].as_str())
+                .map(str::to_string)
+        })
     }
 
     fn stop_session(&mut self) {
@@ -227,8 +302,55 @@ impl ProjectRLauncherApp {
         self.config.platform.target_device = self.target_device;
         self.config.platform.lan_host_ip = self.lan_host_ip.clone();
         self.config.platform.lan_bridge_enabled = self.target_device.requires_lan_bridge();
-        let body = format!("{{\"build_version\":\"{}\"}}", self.target_version);
-        self.post_admin("/api/projectr/admin/season", &body);
+        // Single-active-chapter gate: follow the live build from
+        // `/api/projectr/status`; never silently override the server chapter
+        // with a stale launcher dropdown value.
+        if let Some(live_build) = self.refresh_live_server_build() {
+            let chapter_code = self
+                .server_status
+                .as_ref()
+                .and_then(|v| v["activeChapterCode"].as_str())
+                .unwrap_or("live chapter");
+            let dll = self
+                .server_status
+                .as_ref()
+                .and_then(|v| v["gameserverDll"].as_str())
+                .unwrap_or("ProjectR_GS.dll");
+            if !is_supported_build_version(&live_build) {
+                self.status_log = format!(
+                    "Live chapter {} requires build v{}, which is outside this launcher's supported range (OT1 - v44.10). Update the launcher.",
+                    chapter_code, live_build
+                );
+                return;
+            }
+            if self.follow_live_chapter {
+                self.target_version = live_build.clone();
+            }
+            if self.target_version != live_build {
+                self.status_log = format!(
+                    "Build mismatch blocked: {} is live on v{} with {}. Select v{} or enable 'Follow live chapter build' before launching.",
+                    chapter_code, live_build, dll, live_build
+                );
+                return;
+            }
+            if let Some(folder_version) = detect_version_from_folder(Path::new(&self.build_folder)) {
+                if folder_version != live_build {
+                    self.status_log = format!(
+                        "Build mismatch blocked: {} is live on v{} ({}), but the selected build folder is v{}. Point Build Folder to a v{} build.",
+                        chapter_code, live_build, dll, folder_version, live_build
+                    );
+                    return;
+                }
+            }
+            self.status_log = format!(
+                "Launching live chapter {} on v{} with {}",
+                chapter_code, live_build, dll
+            );
+        } else {
+            // Legacy/offline backend fallback: keep the previous dev behavior.
+            let body = format!("{{\"build_version\":\"{}\"}}", self.target_version);
+            self.post_admin("/api/projectr/admin/season", &body);
+        }
         match launch_offline_session(
             Path::new(&self.build_folder),
             &self.target_version,
@@ -250,6 +372,8 @@ impl ProjectRLauncherApp {
                 let remote_sync = serde_json::json!({
                     "action": "clear",
                     "build_version": self.target_version,
+                    "active_chapter_code": self.server_status.as_ref().and_then(|v| v["activeChapterCode"].as_str()),
+                    "live_build_version": self.server_status.as_ref().and_then(|v| v["liveBuildVersion"].as_str()),
                     "playlist_id": self.selected_playlist.playlist_id(),
                     "bot_count": self.bot_count,
                     "inject_gameserver": self.inject_gameserver,
@@ -444,6 +568,9 @@ impl ProjectRLauncherApp {
 impl eframe::App for ProjectRLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_remote_discord_command();
+        while let Ok(status) = self.server_status_rx.try_recv() {
+            self.apply_server_status(&status);
+        }
         if let Ok(result) = self.update_rx.try_recv() {
             match result {
                 Ok(info) => {
@@ -638,6 +765,25 @@ impl eframe::App for ProjectRLauncherApp {
 
             LauncherTab::PlaySetup => {
                 ui.heading("1-Click Setup & Play (OT1 – v44.10)");
+                ui.horizontal(|ui| {
+                    if let Some(status) = &self.server_status {
+                        let chapter = status["activeChapterCode"].as_str().unwrap_or("?");
+                        let live = status["liveBuildVersion"].as_str().unwrap_or("?");
+                        let dll = status["gameserverDll"].as_str().unwrap_or("ProjectR_GS.dll");
+                        ui.colored_label(
+                            egui::Color32::from_rgb(120, 220, 140),
+                            format!("LIVE: {} — v{} — {}", chapter, live, dll),
+                        );
+                    } else {
+                        ui.label("Live chapter: waiting for backend /api/projectr/status ...");
+                    }
+                    ui.checkbox(&mut self.follow_live_chapter, "Follow live chapter build");
+                });
+                if let Some(status) = &self.server_status {
+                    if let Some(message) = status["message"].as_str() {
+                        ui.label(message);
+                    }
+                }
                 ui.label("New: build files are scanned before every launch, and the hook bridges console commands. See Start Here for the task list and descriptions.");
                 ui.horizontal(|ui| {
                     ui.label("Target Season (OT1 – 44.10):");

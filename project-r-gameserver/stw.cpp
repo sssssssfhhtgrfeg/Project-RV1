@@ -794,6 +794,8 @@ bool StwManager::GrantMissionRewards(ProjectR::UE::UObject* controller) {
     const StwMissionState snapshot = Snapshot();
     MatchRewardPayload payload;
     payload.mode = "save_the_world";
+    payload.is_bot = false;
+    payload.playlist_id = "SaveTheWorld";
     payload.stw_mission_completed = true;
     payload.reward_source = "stw_mission_completion";
     payload.stw_mission_id = snapshot.MissionId;

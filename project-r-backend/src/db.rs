@@ -24,11 +24,14 @@ const CREW_SCHEMA_SQL: &str = include_str!("../migrations/20261225_crew_subscrip
 const REPLAYS_SCHEMA_SQL: &str = include_str!("../migrations/20261226_game_replays.sql");
 const COMPETITIVE_SCHEMA_SQL: &str =
     include_str!("../migrations/20261227_competitive_systems.sql");
+const COMMUNITY_FINALE_SCHEMA_SQL: &str =
+    include_str!("../migrations/20261228_community_finale.sql");
 const MIGRATIONS: &[(i64, &str, &str)] = &[
     (1, "sqlite_wal_base", SCHEMA_SQL),
     (2, "crew_subscriptions", CREW_SCHEMA_SQL),
     (3, "game_replays", REPLAYS_SCHEMA_SQL),
     (4, "competitive_systems", COMPETITIVE_SCHEMA_SQL),
+    (5, "community_finale", COMMUNITY_FINALE_SCHEMA_SQL),
 ];
 
 const LEGACY_VAULT_MARKER: &str = "migration:legacy_vault_redb_imported";
@@ -1295,7 +1298,7 @@ mod multiplayer_enforcement_tests {
             })
             .expect("migration row");
         assert_eq!(version, MIGRATIONS.last().map(|m| m.0).unwrap_or(0));
-        assert_eq!(name, "competitive_systems");
+        assert_eq!(name, MIGRATIONS.last().map(|m| m.1).unwrap_or(""));
         drop(pool);
         // A second open has no pending migrations and keeps the same schema.
         let reopened = DbPool::open(&path).expect("reopen");

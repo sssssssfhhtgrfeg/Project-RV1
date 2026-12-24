@@ -606,6 +606,36 @@ pub fn apply_logged_in_account(args: &mut [String], account_id: Option<&str>) {
     }
 }
 
+/// Active chapter finale DLL filename for a client build (for example
+/// `10.40` -> `ProjectR_GS_v10_40.dll`, `44.10` -> `ProjectR_GS_v43_11.dll`).
+pub fn gameserver_dll_name_for_build(build_version: &str) -> Option<String> {
+    project_r_shared::season_timeline::dll_name_for_build(build_version)
+}
+
+fn active_gameserver_dll_path(
+    exe_dir: &Path,
+    build_folder: &Path,
+    build_version: &str,
+    cfg: &ProjectRConfig,
+) -> PathBuf {
+    if let Some(name) = gameserver_dll_name_for_build(build_version) {
+        let exe_candidate = exe_dir.join(&name);
+        if exe_candidate.exists() {
+            return exe_candidate;
+        }
+        let bin_candidate = build_folder
+            .join("FortniteGame")
+            .join("Binaries")
+            .join("Win64")
+            .join(&name);
+        if bin_candidate.exists() {
+            return bin_candidate;
+        }
+        return exe_dir.join(name);
+    }
+    exe_dir.join(&cfg.launcher.gameserver_dll)
+}
+
 pub fn launch_offline_session(
     build_folder: &Path,
     build_version: &str,
@@ -734,7 +764,9 @@ pub fn launch_offline_session(
     apply_logged_in_account(&mut launch_args, logged_in.as_deref());
 
     let hook_dll = exe_dir.join(&cfg.launcher.hook_dll);
-    let gs_dll = exe_dir.join(&cfg.launcher.gameserver_dll);
+    // Prefer the active chapter finale DLL (ProjectR_GS_v10_40.dll,
+    // ProjectR_GS_v18_40.dll, ...). Fall back to the configured generic name.
+    let gs_dll = active_gameserver_dll_path(&exe_dir, build_folder, build_version, cfg);
     let gs_opt = if inject_gameserver {
         Some(gs_dll.as_path())
     } else {

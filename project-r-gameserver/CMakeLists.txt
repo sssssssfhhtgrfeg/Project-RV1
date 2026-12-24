@@ -20,6 +20,7 @@ add_library(ProjectR_GS SHARED
     gamemodes.cpp
     fncs.cpp
     rewards.cpp
+    mcp_loadout_applier.cpp
     bots.cpp
     npcs.cpp
     stw.cpp
@@ -38,6 +39,7 @@ add_library(ProjectR_GS SHARED
     src/gameplay/ModernMechanics.cpp
     src/rpc/ProcessEventRpcBindings.cpp
     src/stw/StwCampaignManager.h
+    mcp_loadout_applier.h
     src/gameplay/ModernMechanics.h
     src/rpc/ProcessEventRpcBindings.h
 )

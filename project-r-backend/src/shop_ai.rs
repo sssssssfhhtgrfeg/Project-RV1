@@ -383,21 +383,40 @@ pub fn execute_purchase(
     let offer = find_offer(catalog, &req.offer_id)
         .ok_or_else(|| format!("Offer not found in ShopAI catalog: {}", req.offer_id))?;
 
-    if req.expected_total_price >= 0 && req.expected_total_price != offer.price_vbucks {
+    // Dynamic partial-ownership discounting for bundles. Items already in the
+    // locker are removed and only the remaining items are charged.
+    let partial = crate::tournaments::partial_ownership_price(vault, &offer.template_ids);
+    if !offer.template_ids.is_empty() && partial.unowned_count == 0 {
+        return Err(format!("Offer {} is already fully owned.", offer.offer_id));
+    }
+    let effective_price = if partial.owned_count > 0 {
+        partial.price
+    } else {
+        offer.price_vbucks
+    };
+    let expected_ok = req.expected_total_price < 0
+        || req.expected_total_price == effective_price
+        || (partial.owned_count > 0 && req.expected_total_price == offer.price_vbucks);
+    if !expected_ok {
         return Err(format!(
             "Price mismatch for {}: expected {}, actual {}",
-            offer.offer_id, req.expected_total_price, offer.price_vbucks
+            offer.offer_id, req.expected_total_price, effective_price
         ));
     }
 
-    if vault.vbucks < offer.price_vbucks {
+    if vault.vbucks < effective_price {
         return Err(format!(
             "Insufficient V-Bucks: have {}, need {}",
-            vault.vbucks, offer.price_vbucks
+            vault.vbucks, effective_price
         ));
     }
 
-    vault.vbucks -= offer.price_vbucks;
+    vault.vbucks -= effective_price;
+    let delivered_template_ids = if partial.owned_count > 0 {
+        partial.unowned_template_ids.clone()
+    } else {
+        offer.template_ids.clone()
+    };
     if let Some(cc) = vault.profiles.get_mut("common_core") {
         if let Some(mtx) = cc.items.get_mut("Currency:MtxPurchased") {
             mtx.quantity = vault.vbucks;
@@ -408,7 +427,7 @@ pub fn execute_purchase(
     }
 
     if let Some(athena) = vault.profiles.get_mut("athena") {
-        for tid in &offer.template_ids {
+        for tid in &delivered_template_ids {
             athena.items.insert(
                 tid.clone(),
                 McpItem {
@@ -430,8 +449,8 @@ pub fn execute_purchase(
     let entry = PurchaseHistoryEntry {
         purchase_id: Uuid::new_v4().to_string(),
         offer_id: offer.offer_id,
-        template_ids: offer.template_ids,
-        total_mtx_paid: offer.price_vbucks,
+        template_ids: delivered_template_ids,
+        total_mtx_paid: effective_price,
         purchased_at: now,
         refunded: false,
         free_undo_eligible_until: now + Duration::hours(24),

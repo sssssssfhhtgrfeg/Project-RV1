@@ -167,6 +167,8 @@ void StwCampaignManager::SendReward(bool msk_cache) {
     ProjectR::Server::MatchRewardPayload payload;
     payload.mode = "save_the_world";
     payload.account_id = player_account_.empty() ? std::string("ProjectR_OfflineUser") : player_account_;
+    payload.playlist_id = "SaveTheWorld";
+    payload.is_bot = false;
     payload.stw_mission_completed = true;
     if (msk_cache) {
         payload.msk_mythic_cache = true;
@@ -211,6 +213,21 @@ bool StwCampaignManager::CraftSchematic(void* player_controller, const std::stri
         int Tier;
         int Quantity;
     } params{ schematic_id.c_str(), std::clamp(tier, 1, 5), 1 };
+    ProcessEventSafe(player_controller, "ServerCraftSchematic", &params);
+    return true;
+}
+
+bool StwCampaignManager::CraftWorldItem(void* player_controller, const std::string& schematic_id, int tier) {
+    if (!player_controller || !IsAllowedStwTemplate(schematic_id)) return false;
+    struct {
+        const char* SchematicId;
+        int Tier;
+        int Quantity;
+    } params{ schematic_id.c_str(), std::clamp(tier, 1, 5), 1 };
+    // `CraftWorldItem` is the MCP operation name; route it to the same safe
+    // reflected craft call used by STW gameplay so crafted weapons/traps land
+    // in the persisted campaign backpack.
+    ProcessEventSafe(player_controller, "CraftWorldItem", &params);
     ProcessEventSafe(player_controller, "ServerCraftSchematic", &params);
     return true;
 }

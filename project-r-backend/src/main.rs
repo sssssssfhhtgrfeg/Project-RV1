@@ -2,7 +2,9 @@ mod accounts;
 mod admin;
 mod admin_packs;
 mod arena;
+mod arena_rewards;
 mod auto_update;
+mod backport_scanner;
 mod campaign;
 mod catalog;
 mod companion;
@@ -14,6 +16,7 @@ mod discord_auth;
 mod events;
 mod fncs;
 mod fortforge;
+mod gs_manager;
 mod matches;
 mod mcp;
 #[allow(dead_code)]
@@ -27,10 +30,12 @@ mod replay_library;
 mod replays;
 mod security;
 mod shield;
+mod season_timeline;
 mod shop;
 mod shop_ai;
 mod social;
 mod stateful;
+mod tournaments;
 mod winterfest;
 mod xmpp;
 
@@ -107,6 +112,24 @@ impl axum::extract::FromRef<RouterState> for Arc<xmpp::presence::XmppHub> {
     fn from_ref(state: &RouterState) -> Self {
         state.0.xmpp_hub.clone()
     }
+}
+
+/// Explicitly advertised client build (header or Release-version UA), or
+/// `None` when the caller did not advertise a build.
+fn explicit_client_build(headers: &HeaderMap) -> Option<String> {
+    if let Some(hdr) = headers
+        .get("x-projectr-build")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        return Some(hdr.to_string());
+    }
+    headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .and_then(project_r_shared::era::parse_build_version)
+        .map(|parsed| parsed.version_string())
 }
 
 fn extract_client_version(headers: &HeaderMap, state: &AppState) -> String {
@@ -424,6 +447,13 @@ async fn oauth_token(
     headers: HeaderMap,
     body: Bytes,
 ) -> axum::response::Response {
+    // Login build gate: only the single active chapter finale is accepted.
+    let requested_build = explicit_client_build(&headers);
+    if let Err(gate) = season_timeline::gate_client_build(state.store.db(), requested_build.as_deref()) {
+        let mut body = gate.json();
+        body["liveBuildMessage"] = json!(gate.message);
+        return (gate.status, Json(body)).into_response();
+    }
     let account_id = match oauth_requested_account(&headers, &body) {
         Ok(Some(id)) => id,
         Ok(None) => "ProjectR_OfflineUser".to_string(),
@@ -929,18 +959,16 @@ async fn get_or_refresh_shop(state: &AppState) -> Result<project_r_shared::ShopA
     let manifest = manifest_snapshot(state);
     let nonce = shop::manifest_manual_nonce(state, &slot.slot_key);
     let mut fresh = shop_ai::generate_manifest_shop_at(&state.config, &manifest, now, &slot, nonce);
+    let shop_build = if manifest.build_version.trim().is_empty() {
+        state.config.project.build_version.clone()
+    } else {
+        manifest.build_version.clone()
+    };
     fncs::inject_shop_entries(
         &mut fresh,
-        fncs::db_delayed_shop_entries(
-            state.store.db(),
-            now,
-            &if manifest.build_version.trim().is_empty() {
-                state.config.project.build_version.clone()
-            } else {
-                manifest.build_version.clone()
-            },
-        ),
+        fncs::db_delayed_shop_entries(state.store.db(), now, &shop_build),
     );
+    tournaments::inject_cup_shop_entries(&mut fresh, state.store.db(), now, &shop_build);
     save_storefront_shop(state, &fresh)?;
     Ok(fresh)
 }
@@ -1054,6 +1082,12 @@ async fn rotate_shop_now(State(state): State<Arc<AppState>>) -> impl IntoRespons
     fncs::inject_shop_entries(
         &mut fresh,
         fncs::db_delayed_shop_entries(state.store.db(), now, &manifest.build_version),
+    );
+    tournaments::inject_cup_shop_entries(
+        &mut fresh,
+        state.store.db(),
+        now,
+        &manifest.build_version,
     );
     if let Err(e) = save_storefront_shop(&state, &fresh) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, e);
@@ -2721,6 +2755,76 @@ async fn mcp_client_command(
                 Err(e) => api_error(StatusCode::BAD_REQUEST, e),
             }
         }
+        // Save the World campaign MCP operations (Hero Loadouts, Survivors,
+        // CraftWorldItem & Founder/Starter/daily-quest progression).
+        "CraftWorldItem"
+        | "CraftItem"
+        | "CraftAndEquipWorldItem"
+        | "CraftWeapon"
+        | "AssignHeroToLoadout"
+        | "SetHeroLoadout"
+        | "SetActiveHeroLoadout"
+        | "AssignHero"
+        | "AssignHeroToAll"
+        | "AssignSupportHero"
+        | "AssignHeroes"
+        | "AssignSurvivor"
+        | "AssignSurvivorToSquad"
+        | "SetSurvivorSquad"
+        | "ClaimDailyQuest"
+        | "ClaimSTWQuest"
+        | "ClaimSTWMissionQuest"
+        | "ClaimStarterPack"
+        | "ClaimStarter"
+        | "ClaimStarterPackRewards"
+        | "ClaimFounderRewards"
+        | "ClaimFounderPack"
+        | "ClaimFounder"
+        | "UpgradeFounderPack"
+        | "ResetDailyQuests" => {
+            let (campaign_profile, result, notification) = match campaign::apply_mcp_operation(
+                &state,
+                &account_id,
+                &operation,
+                &payload,
+            ) {
+                Ok(outcome) => outcome,
+                Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+            };
+            let mcp_profile =
+                campaign::profile_to_mcp_json(&state, &account_id, &campaign_profile);
+            let rvn = mcp_profile
+                .get("rvn")
+                .and_then(Value::as_u64)
+                .unwrap_or(1);
+            let _ = state
+                .xmpp_tx
+                .send(xmpp::build_profile_refresh_stanza(&account_id, &notification));
+            let body = json!({
+                "profileRevision": rvn,
+                "profileId": "campaign",
+                "profileChangesBaseRevision": rvn.saturating_sub(1),
+                "profileChanges": [{
+                    "changeType": "fullProfileUpdate",
+                    "profile": mcp_profile,
+                }],
+                "profileCommandRevision": rvn,
+                "serverTime": Utc::now().to_rfc3339(),
+                "responseVersion": 1,
+                "notifications": [{ "type": notification, "result": result }],
+                "result": result,
+                "accountId": account_id,
+                "campaign": {
+                    "profile": campaign_profile,
+                    "heroLoadouts": campaign_profile.hero_loadouts,
+                    "activeHeroLoadoutId": campaign_profile.active_hero_loadout_id,
+                    "dailyQuests": campaign_profile.daily_quests,
+                    "vbucksAlerts": campaign_profile.vbucks_alerts,
+                    "powerLevel": campaign_profile.power_level,
+                }
+            });
+            (StatusCode::OK, Json(body))
+        }
         "ClaimMfaEnabled" => {
             let mut kind = payload
                 .get("pass")
@@ -2994,6 +3098,27 @@ async fn match_reward(
             )
         }
     };
+    // Strict human-only competitive gate: AI/bot participants never earn
+    // rewards or enter leaderboards, even if a client submits their payload.
+    if req.is_bot {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "Bots are blocked from leaderboards and rewards (human-only).",
+                "code": "BOT_NOT_ELIGIBLE",
+                "humanOnly": true,
+                "accepted": false,
+                "vbucks_awarded": 0,
+                "new_vbucks_balance": 0,
+                "breakdown": {
+                    "elimination_vbucks": 0,
+                    "win_vbucks": 0,
+                    "stw_vbucks": 0,
+                    "creative_party_vbucks": 0
+                }
+            })),
+        );
+    }
     let account_id = req
         .account_id
         .clone()
@@ -3057,6 +3182,26 @@ async fn match_reward(
                     None
                 }
             };
+            // Persist full Save the World mission progression (SSDs, Ventures,
+            // Dungeons, MSK, alerts, daily quests and schematics) into the
+            // campaign profile alongside the shared vault reward.
+            let mut campaign_rewards: Option<Value> = None;
+            if reward_mode_dbg.contains("SaveTheWorld") && req.stw_mission_completed {
+                let mission_id = req.stw_mission_id.clone().unwrap_or_default();
+                let reward_source = req.reward_source.clone().unwrap_or_default();
+                match campaign::apply_stw_mission_reward(
+                    &state,
+                    &account_id,
+                    &mission_id,
+                    &reward_source,
+                    &req.schematics,
+                ) {
+                    Ok(rewards) => campaign_rewards = Some(rewards),
+                    Err(err) => {
+                        tracing::warn!("STW campaign progression update failed for {account_id}: {err}");
+                    }
+                }
+            }
             state
                 .xmpp_hub
                 .send_profile_refresh(&account_id, "common_core");
@@ -3081,6 +3226,9 @@ async fn match_reward(
                         "schematics": vault.stw_schematics
                     }),
                 );
+                if let Some(rewards) = campaign_rewards {
+                    obj.insert("campaignRewards".to_string(), rewards);
+                }
                 if let Some(profile) = online_profile {
                     obj.insert("onlineProfile".to_string(), json!(profile));
                 }
@@ -3522,6 +3670,34 @@ async fn admin_set_season(
     }
     // New seasons work on first use: make or load the pack for this build.
     let pack = project_r_shared::version_packs::ensure_version_pack(&req.build_version).ok();
+    // Keep the single-active-chapter timeline in sync when the requested build
+    // is a chapter finale (including optional OG/Remix and open-ended CH7+).
+    if let Some(finale) = project_r_shared::season_timeline::finale_for_build(&req.build_version) {
+        let optional = finale
+            .optional_build_version
+            .as_deref()
+            .map(|opt| {
+                project_r_shared::era::parse_build_version(&req.build_version)
+                    .zip(project_r_shared::era::parse_build_version(opt))
+                    .map(|(a, b)| a.major == b.major && a.minor == b.minor)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        let _ = season_timeline::set_optional_toggle(
+            state.store.db(),
+            optional,
+            Some(&finale.code),
+        );
+        if finale.code == "CH7+" {
+            let active_build = project_r_shared::era::parse_build_version(&req.build_version)
+                .map(|p| p.version_string())
+                .unwrap_or_else(|| req.build_version.clone());
+            if active_build != "43.11" {
+                let _ = season_timeline::set_open_ended_build(state.store.db(), &active_build);
+            }
+        }
+        let _ = gs_manager::stop_active_if_mismatch(state.store.db());
+    }
     if let Ok(mut guard) = state.active_build_version.write() {
         *guard = req.build_version.clone();
     }
@@ -4279,6 +4455,34 @@ fn build_http_router(state: Arc<AppState>) -> Router {
             "/api/projectr/stw/campaign/:account_id/expedition",
             post(campaign::post_expedition),
         )
+        .route(
+            "/api/projectr/stw/campaign/:account_id/loadout",
+            post(campaign::post_hero_loadout),
+        )
+        .route(
+            "/api/projectr/stw/campaign/:account_id/survivor",
+            post(campaign::post_survivor),
+        )
+        .route(
+            "/api/projectr/stw/campaign/:account_id/craft-world-item",
+            post(campaign::post_craft_world_item),
+        )
+        .route(
+            "/api/projectr/stw/campaign/:account_id/daily-quest/claim",
+            post(campaign::post_claim_daily_quest),
+        )
+        .route(
+            "/api/projectr/stw/progression/:account_id",
+            get(campaign::get_progression),
+        )
+        .route(
+            "/api/projectr/stw/starter-pack/:account_id",
+            post(campaign::post_claim_starter_pack),
+        )
+        .route(
+            "/api/projectr/stw/founder/:account_id",
+            post(campaign::post_claim_founder),
+        )
         .route("/api/projectr/equip", post(portal_equip))
         .route(
             "/api/locker/v4/:deployment_id/account/:account_id/items",
@@ -4417,8 +4621,16 @@ fn extra_routes() -> Router<RouterState> {
             get(replays::get_replay).delete(replays::delete_replay),
         )
         .merge(replay_library::router())
+        .route("/api/projectr/matches/commit", post(matches::http_commit_match))
+        .route("/api/projectr/match/commit", post(matches::http_commit_match))
+        .route("/api/projectr/commit_match", post(matches::http_commit_match))
         .merge(fncs::router())
         .merge(arena::router())
+        .merge(season_timeline::router())
+        .merge(gs_manager::router())
+        .merge(arena_rewards::router())
+        .merge(tournaments::router())
+        .merge(backport_scanner::router())
         .route("/api/projectr/accounts", get(accounts::list_accounts))
         .route(
             "/api/projectr/accounts/register",

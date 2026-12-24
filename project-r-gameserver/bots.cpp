@@ -1,6 +1,7 @@
 #include "bots.h"
 
 #include "gamemodes.h"
+#include "mcp_loadout_applier.h"
 #include "playlist_registry.h"
 #include "replays.h"
 #include "ue_helpers.h"
@@ -486,6 +487,23 @@ void ApplyCosmeticsToBot(BotState& bot) {
                       kGliderFns, ArrayCount(kGliderFns), 3);
     ApplyCosmeticSlot(bot, bot.Cosmetics.WrapId, kWrapProps, ArrayCount(kWrapProps),
                       kWrapFns, ArrayCount(kWrapFns), 4);
+    // Route bot cosmetic/backport loadouts through McpLoadoutApplier so only
+    // templates verified for the active chapter build are applied (legacy
+    // builds never crash on unsupported backport assets).
+    {
+        McpLoadout loadout;
+        loadout.AccountId = "Bot_" + std::to_string(bot.Id);
+        loadout.CharacterId = bot.Cosmetics.OutfitId;
+        loadout.BackpackId = bot.Cosmetics.BackBlingId;
+        loadout.PickaxeId = bot.Cosmetics.PickaxeId;
+        loadout.GliderId = bot.Cosmetics.GliderId;
+        loadout.WrapId = bot.Cosmetics.WrapId;
+        loadout.Source = "bot_replication";
+        loadout.TemplateIds = {bot.Cosmetics.OutfitId, bot.Cosmetics.BackBlingId,
+                               bot.Cosmetics.PickaxeId, bot.Cosmetics.GliderId,
+                               bot.Cosmetics.WrapId};
+        McpLoadoutApplier::Instance().ApplyLoadoutToPlayer(nullptr, loadout, nullptr);
+    }
     ForceBotNetUpdate(bot);
 }
 

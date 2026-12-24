@@ -11,6 +11,7 @@ pub mod eras;
 pub mod fortforge;
 pub mod hardware;
 pub mod replays;
+pub mod season_timeline;
 pub mod universe;
 pub mod version_packs;
 
@@ -1816,6 +1817,10 @@ pub struct MatchRewardRequest {
     pub reward_source: Option<String>,
     #[serde(default)]
     pub msk_mythic_cache: bool,
+    /// AI/bot participants are blocked at both C++ and Rust from leaderboards
+    /// and rewards.
+    #[serde(default, alias = "is_bot", alias = "isBot", alias = "bIsBot", alias = "b_is_bot")]
+    pub is_bot: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

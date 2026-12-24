@@ -208,14 +208,22 @@ fn slash_command_definitions() -> Value {
         },
         {
             "name": "season",
-            "description": "Switch the active Project R Fortnite build version (OT1 - 44.10)",
+            "description": "Switch the live chapter finale build or run /season advance",
             "type": 1,
-            "options": [{
-                "name": "version",
-                "description": "Target build version OT1 - 44.10 (e.g. 44.10, 31.40, 12.61, 8.51, OT6.5)",
-                "type": 3,
-                "required": true
-            }]
+            "options": [
+                {
+                    "name": "version",
+                    "description": "Target build version OT1 - 44.10 (e.g. 44.10, 31.40, 12.61, 8.51, OT6.5) or 'advance'",
+                    "type": 3,
+                    "required": false
+                },
+                {
+                    "name": "advance",
+                    "description": "Archive the current chapter and switch the server to the next chapter finale",
+                    "type": 5,
+                    "required": false
+                }
+            ]
         },
         {
             "name": "launcher",
@@ -1366,10 +1374,63 @@ async fn execute_slash_command(
             )
         }
         "season" => {
-            let version = opt_str(options, "version")
-                .unwrap_or("44.10")
-                .trim()
-                .trim_start_matches(['v', 'V']);
+            let raw_version = opt_str(options, "version").map(str::trim);
+            let advance = opt_bool(options, "advance").unwrap_or(false)
+                || raw_version
+                    .map(|value| value.eq_ignore_ascii_case("advance"))
+                    .unwrap_or(false);
+            if advance {
+                return match admin_http
+                    .post(format!("{admin_base}/api/projectr/season/advance"))
+                    .json(&json!({ "requested_by": invoker }))
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status().is_success() => {
+                        let body: Value = r.json().await.unwrap_or_default();
+                        let next_code = body["outcome"]["activeChapterCode"]
+                            .as_str()
+                            .or_else(|| body["status"]["activeChapterCode"].as_str())
+                            .unwrap_or("next chapter");
+                        let next_build = body["outcome"]["activeBuildVersion"]
+                            .as_str()
+                            .or_else(|| body["status"]["liveBuildVersion"].as_str())
+                            .unwrap_or("?");
+                        let dll = body["outcome"]["gameserverDll"]
+                            .as_str()
+                            .or_else(|| body["status"]["gameserverDll"].as_str())
+                            .unwrap_or("ProjectR_GS.dll");
+                        let message = body["outcome"]["message"]
+                            .as_str()
+                            .unwrap_or("Archived standings and advanced the chapter.");
+                        (
+                            format!("Season Advanced to {} (v{})", next_code, next_build),
+                            format!(
+                                "{message}\n\n**Live build:** `v{next_build}` | **GameServer:** `{dll}`"
+                            ),
+                            COLOR_GREEN,
+                        )
+                    }
+                    Ok(r) => (
+                        "Season advance failed".to_string(),
+                        format!("Backend returned HTTP {}. Check the admin token and backend logs.", r.status()),
+                        COLOR_RED,
+                    ),
+                    Err(e) => (
+                        "Season advance failed".to_string(),
+                        format!("Could not reach backend: {e}"),
+                        COLOR_RED,
+                    ),
+                };
+            }
+            let Some(raw_version) = raw_version.filter(|value| !value.is_empty()) else {
+                return (
+                    "Missing season version".to_string(),
+                    "Provide `version:<build>` to switch builds, or `advance:true` to run `/season advance`.".to_string(),
+                    COLOR_RED,
+                );
+            };
+            let version = raw_version.trim_start_matches(['v', 'V']);
             if !is_supported_build_version(version) {
                 return (
                     "Unsupported Season".to_string(),

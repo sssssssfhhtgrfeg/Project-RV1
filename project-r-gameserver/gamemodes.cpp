@@ -9,6 +9,7 @@
 #include "hardware_scaler.h"
 #include "gameplay_modern.h"
 #include "metaverse.h"
+#include "mcp_loadout_applier.h"
 #include "npcs.h"
 #include "playlist_registry.h"
 #include "replays.h"
@@ -1207,11 +1208,41 @@ std::string PrimaryPlayerAccount() {
     const auto players = GameServerNet::Instance().Players();
     std::string fallback;
     for (const auto& player : players) {
-        if (player.AccountId.empty()) continue;
+        if (player.AccountId.empty() || player.Bot) continue;
         if (player.Host) return player.AccountId;
         if (fallback.empty()) fallback = player.AccountId;
     }
     return fallback.empty() ? std::string("ProjectR_OfflineUser") : fallback;
+}
+
+bool HasConnectedHumanPlayer() {
+    const auto players = GameServerNet::Instance().Players();
+    for (const auto& player : players) {
+        if (!player.Bot && !player.AccountId.empty() &&
+            (player.Connected || player.Authorized || player.Host)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string CompetitiveTargetForPlaylist(const std::string& playlist_id) {
+    std::string lower;
+    lower.reserve(playlist_id.size());
+    for (char c : playlist_id) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (lower.find("fncs") != std::string::npos) return "fncs";
+    if (lower.find("cup") != std::string::npos || lower.find("tournament") != std::string::npos) {
+        return "cup";
+    }
+    if (lower.find("ranked") != std::string::npos || lower.find("habanero") != std::string::npos) {
+        return "ranked";
+    }
+    if (lower.find("showdown") != std::string::npos || lower.find("arena") != std::string::npos) {
+        return "arena";
+    }
+    return "";
 }
 
 } // namespace
@@ -1234,6 +1265,7 @@ void GameModeManager::EndMatch() {
             payload.stw_mission_completed = g_rules.Stw && StwManager::Instance().Snapshot().MissionComplete;
             if (g_rules.Creative) payload.creative_minutes = static_cast<uint32_t>(g_runtime.Elapsed / 60.0);
             payload.reward_source = "match_end";
+            payload.playlist_id = g_rules.PlaylistId;
             if (payload.mode == "save_the_world") {
                 payload.account_id = ProjectR::STW::StwCampaignManager::Get().PlayerAccount();
                 payload.reward_source = "stw_match_end";
@@ -1244,6 +1276,16 @@ void GameModeManager::EndMatch() {
                                          ? stw_account
                                          : PrimaryPlayerAccount();
             }
+            // Strict human-only gate: a lobby with bots but no connected human
+            // player is marked as bot and blocked from rewards/leaderboards.
+            const bool bot_lobby = payload.mode != "save_the_world" &&
+                                   BotManager::Instance().ActiveBotCount() > 0 &&
+                                   (payload.account_id.empty() ||
+                                    payload.account_id == "ProjectR_OfflineUser") &&
+                                   !HasConnectedHumanPlayer();
+            payload.is_bot = bot_lobby || payload.account_id.rfind("Bot_", 0) == 0 ||
+                             payload.account_id.rfind("bot_", 0) == 0;
+            payload.target = CompetitiveTargetForPlaylist(g_rules.PlaylistId);
         }
         winner = g_runtime.Winner;
     }
@@ -1252,7 +1294,12 @@ void GameModeManager::EndMatch() {
     ReplayRecorder::Instance().OnMatchEnded(winner.empty() ? "match_end" : "victory_royale");
     g_replay_started.store(false);
     if (!was_running) return;
+    // C++ strict bot exclusion: no HTTP reward or leaderboard commit for bots.
+    if (IsBotRewardBlocked(payload)) return;
     RewardReporter::Instance().PostMatchReward(payload);
+    if (!payload.target.empty()) {
+        RewardReporter::Instance().CommitMatch(payload);
+    }
 }
 
 bool GameModeManager::ApplyHostCommand(const std::string& command, const std::string& argument) {

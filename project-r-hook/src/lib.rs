@@ -5,6 +5,7 @@ pub mod hooks_console;
 pub mod hooks_isolation;
 pub mod hooks_network;
 pub mod hooks_replays;
+pub mod live_status;
 pub mod reflection_bridge;
 pub mod shield_guard;
 pub mod trainer;
@@ -26,6 +27,8 @@ thread_local! {
         std::cell::RefCell::new(CString::new("{}").expect("valid JSON"));
     static REPLAY_BASE_URL: std::cell::RefCell<CString> =
         std::cell::RefCell::new(CString::new("").expect("empty CString"));
+    static LIVE_STATUS_JSON: std::cell::RefCell<CString> =
+        std::cell::RefCell::new(CString::new("{}").expect("valid JSON"));
 }
 
 fn resolve_target_url() -> &'static CString {
@@ -40,6 +43,9 @@ fn init_hook() -> bool {
         return true;
     }
     let _ = resolve_target_url();
+    // Refresh the single-active-chapter gate status at hook start; failures are
+    // non-fatal so offline play still works.
+    let _ = live_status::refresh();
     shield_guard::init_from_env();
     // Replay policy is installed before the network hooks start redirecting
     // so replay endpoints immediately use the local backend.
@@ -89,7 +95,7 @@ pub extern "C" fn ProjectR_Hook_GetTargetUrl() -> *const c_char {
 
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_VerifyExports() -> u32 {
-    16 // Number of ProjectR_Hook_* exported symbols
+    21 // Number of ProjectR_Hook_* exported symbols
 }
 
 #[no_mangle]
@@ -210,6 +216,88 @@ pub extern "C" fn ProjectR_Hook_NotifyStartRecordingReplay(
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_NotifyStopRecordingReplay() -> bool {
     std::panic::catch_unwind(hooks_replays::notify_stop_recording).unwrap_or(false)
+}
+
+/// Returns the live chapter status JSON (`GET /api/projectr/status`). The
+/// returned pointer is owned by the calling thread's cache.
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_GetLiveChapterStatusJson() -> *const c_char {
+    let json = std::panic::catch_unwind(live_status::status_json)
+        .unwrap_or_else(|_| "{}".to_string());
+    let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
+    LIVE_STATUS_JSON.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        *guard = value;
+        guard.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ProjectR_Hook_RefreshLiveChapterStatus() -> bool {
+    std::panic::catch_unwind(|| live_status::refresh().is_some()).unwrap_or(false)
+}
+
+/// Returns true when the given client build matches the live chapter build.
+/// Offline/missing status returns true (never blocks local play).
+#[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "C" fn ProjectR_Hook_IsBuildAllowedForLiveChapter(
+    build_ptr: *const c_char,
+) -> bool {
+    std::panic::catch_unwind(|| {
+        if build_ptr.is_null() {
+            return true;
+        }
+        // SAFETY: validated non-null; FFI callers pass a NUL-terminated build.
+        let build = unsafe { CStr::from_ptr(build_ptr) }.to_string_lossy();
+        live_status::is_build_allowed_for_live_chapter(&build)
+    })
+    .unwrap_or(true)
+}
+
+/// Forward a verified MCP/backport loadout slot to `ProjectR_GS.dll`
+/// (McpLoadoutApplier) for replication across connected players.
+#[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "C" fn ProjectR_Hook_ApplyMcpLoadoutSlot(
+    account_id_ptr: *const c_char,
+    slot_ptr: *const c_char,
+    template_id_ptr: *const c_char,
+) -> bool {
+    std::panic::catch_unwind(|| {
+        if slot_ptr.is_null() || template_id_ptr.is_null() {
+            return false;
+        }
+        // SAFETY: validated non-null; FFI callers pass NUL-terminated strings.
+        let account = if account_id_ptr.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(account_id_ptr) }.to_string_lossy().to_string()
+        };
+        let slot = unsafe { CStr::from_ptr(slot_ptr) }.to_string_lossy();
+        let template = unsafe { CStr::from_ptr(template_id_ptr) }.to_string_lossy();
+        live_status::apply_mcp_loadout_slot(&account, &slot, &template)
+    })
+    .unwrap_or(false)
+}
+
+/// Register a verified backport template for a build in `ProjectR_GS.dll`.
+#[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "C" fn ProjectR_Hook_RegisterVerifiedBackport(
+    build_ptr: *const c_char,
+    template_id_ptr: *const c_char,
+) -> bool {
+    std::panic::catch_unwind(|| {
+        if build_ptr.is_null() || template_id_ptr.is_null() {
+            return false;
+        }
+        // SAFETY: validated non-null; FFI callers pass NUL-terminated strings.
+        let build = unsafe { CStr::from_ptr(build_ptr) }.to_string_lossy();
+        let template = unsafe { CStr::from_ptr(template_id_ptr) }.to_string_lossy();
+        live_status::register_verified_backport(&build, &template)
+    })
+    .unwrap_or(false)
 }
 
 #[cfg(windows)]

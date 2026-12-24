@@ -21,8 +21,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-pub const ARENA_HYPE_PER_ELIM: i64 = 20;
-pub const RANKED_HYPE_PER_ELIM: i64 = 20;
+/// Habanero-style Siphon: +50 Hype per elimination in both Arena and Ranked.
+pub const ARENA_HYPE_PER_ELIM: i64 = 50;
+pub const RANKED_HYPE_PER_ELIM: i64 = 50;
+pub const ARENA_SIPHON_PER_ELIM: i64 = 50;
+/// Competitive material caps (wood / stone / metal).
+pub const ARENA_MATERIAL_CAP: i64 = 500;
+/// Arena/Ranked match reward multipliers.
+pub const ARENA_VBUCKS_MULTIPLIER: f64 = 1.5;
+pub const ARENA_XP_MULTIPLIER: f64 = 1.25;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +40,7 @@ pub struct ArenaDivision {
     pub tier: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ArenaTrack {
     pub chapter: u32,
@@ -43,91 +50,53 @@ pub struct ArenaTrack {
     pub playlist_id: String,
     pub display_name: String,
     pub hype_per_elim: i64,
+    pub siphon_per_elim: i64,
+    pub material_caps: ArenaMaterialCaps,
+    pub vbucks_multiplier: f64,
+    pub xp_multiplier: f64,
+    pub ranked_synced: bool,
     pub placement_scoring: String,
     pub divisions: Vec<ArenaDivision>,
     pub human_only: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArenaMaterialCaps {
+    pub wood: i64,
+    pub stone: i64,
+    pub metal: i64,
+}
+
+/// Ten Arena/Ranked divisions from `0` Hype to open-ended `15,000+` Hype,
+/// synced to Habanero Ranked (`Bronze` -> `Unreal`) on Chapter 4+ builds.
 fn arena_divisions() -> Vec<ArenaDivision> {
-    vec![
-        ArenaDivision {
-            name: "Open League".to_string(),
-            min_hype: 0,
-            max_hype: Some(500),
-            tier: 1,
-        },
-        ArenaDivision {
-            name: "Contender League".to_string(),
-            min_hype: 500,
-            max_hype: Some(1500),
-            tier: 2,
-        },
-        ArenaDivision {
-            name: "Champion League".to_string(),
-            min_hype: 1500,
-            max_hype: Some(3000),
-            tier: 3,
-        },
-        ArenaDivision {
-            name: "Unreal".to_string(),
-            min_hype: 3000,
-            max_hype: None,
-            tier: 4,
-        },
-    ]
+    ranked_divisions()
 }
 
 fn ranked_divisions() -> Vec<ArenaDivision> {
-    vec![
-        ArenaDivision {
-            name: "Bronze".to_string(),
-            min_hype: 0,
-            max_hype: Some(500),
-            tier: 1,
-        },
-        ArenaDivision {
-            name: "Silver".to_string(),
-            min_hype: 500,
-            max_hype: Some(1000),
-            tier: 2,
-        },
-        ArenaDivision {
-            name: "Gold".to_string(),
-            min_hype: 1000,
-            max_hype: Some(1500),
-            tier: 3,
-        },
-        ArenaDivision {
-            name: "Platinum".to_string(),
-            min_hype: 1500,
-            max_hype: Some(2000),
-            tier: 4,
-        },
-        ArenaDivision {
-            name: "Diamond".to_string(),
-            min_hype: 2000,
-            max_hype: Some(2500),
-            tier: 5,
-        },
-        ArenaDivision {
-            name: "Elite".to_string(),
-            min_hype: 2500,
-            max_hype: Some(3000),
-            tier: 6,
-        },
-        ArenaDivision {
-            name: "Champion".to_string(),
-            min_hype: 3000,
-            max_hype: Some(5000),
-            tier: 7,
-        },
-        ArenaDivision {
-            name: "Unreal".to_string(),
-            min_hype: 5000,
-            max_hype: None,
-            tier: 8,
-        },
-    ]
+    let table: [(&str, i64, Option<i64>); 10] = [
+        ("Bronze", 0, Some(500)),
+        ("Silver", 500, Some(1500)),
+        ("Gold", 1500, Some(3000)),
+        ("Platinum", 3000, Some(4500)),
+        ("Diamond", 4500, Some(6000)),
+        ("Elite", 6000, Some(7500)),
+        ("Champion", 7500, Some(9000)),
+        ("Master", 9000, Some(11000)),
+        ("Grand Champion", 11000, Some(15000)),
+        ("Unreal", 15000, None),
+    ];
+    table
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (name, min_hype, max_hype))| ArenaDivision {
+            name: name.to_string(),
+            min_hype,
+            max_hype,
+            tier: (idx + 1) as u32,
+        })
+        .collect()
 }
 
 /// Era for a chapter track. Chapters 1-6 cover major boundaries; Chapter 7+
@@ -178,6 +147,15 @@ pub fn track_for_chapter(chapter: u32) -> ArenaTrack {
         playlist_id: playlist_id.to_string(),
         display_name: display,
         hype_per_elim,
+        siphon_per_elim: ARENA_SIPHON_PER_ELIM,
+        material_caps: ArenaMaterialCaps {
+            wood: ARENA_MATERIAL_CAP,
+            stone: ARENA_MATERIAL_CAP,
+            metal: ARENA_MATERIAL_CAP,
+        },
+        vbucks_multiplier: ARENA_VBUCKS_MULTIPLIER,
+        xp_multiplier: ARENA_XP_MULTIPLIER,
+        ranked_synced: modern,
         placement_scoring: "Top-15-only placement table (+65 win down to +22 for 13th-15th; 0 for 16th-100th)"
             .to_string(),
         divisions,
@@ -197,6 +175,7 @@ pub fn track_for_build(build: &str) -> ArenaTrack {
             track.playlist_id = "Playlist_RankedSolo".to_string();
             track.divisions = ranked_divisions();
             track.hype_per_elim = RANKED_HYPE_PER_ELIM;
+            track.ranked_synced = true;
         }
     }
     track
@@ -697,7 +676,25 @@ async fn http_record_match(
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or_else(Utc::now);
     match record_arena_match(state.store.db(), &submission, now) {
-        Ok(outcome) => (StatusCode::OK, Json(json!({ "ok": true, "match": outcome }))).into_response(),
+        Ok(outcome) => {
+            let rewards = if submission.is_bot {
+                json!({ "blocked": true, "reason": "bots cannot earn Arena/Ranked rewards" })
+            } else {
+                crate::arena_rewards::apply_arena_match_rewards(
+                    &state.store,
+                    &submission.account_id,
+                    &outcome,
+                    &submission.mode,
+                    now,
+                )
+                .unwrap_or_else(|err| json!({ "error": err }))
+            };
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "match": outcome, "rewards": rewards })),
+            )
+                .into_response()
+        }
         Err(err) => api_error(StatusCode::BAD_REQUEST, err).into_response(),
     }
 }
@@ -804,6 +801,23 @@ mod tests {
         assert_eq!(track_for_build("++Fortnite+Release-12.41-CL-1").mode, "Arena");
         assert!(tracks_through(10).len() == 10);
         assert!(all_tracks().len() >= 7);
+        let ch4 = track_for_chapter(4);
+        assert_eq!(ch4.divisions.len(), 10);
+        assert_eq!(ch4.divisions.first().unwrap().name, "Bronze");
+        assert_eq!(ch4.divisions.first().unwrap().min_hype, 0);
+        assert_eq!(ch4.divisions.last().unwrap().name, "Unreal");
+        assert_eq!(ch4.divisions.last().unwrap().min_hype, 15_000);
+        assert_eq!(ch4.divisions.last().unwrap().max_hype, None);
+        assert!(ch4.ranked_synced);
+        assert_eq!(ch4.siphon_per_elim, 50);
+        assert_eq!(ch4.material_caps.wood, 500);
+        assert_eq!(ch4.material_caps.stone, 500);
+        assert_eq!(ch4.material_caps.metal, 500);
+        assert!((ch4.vbucks_multiplier - 1.5).abs() < f64::EPSILON);
+        assert!((ch4.xp_multiplier - 1.25).abs() < f64::EPSILON);
+        let ch1 = track_for_chapter(1);
+        assert_eq!(ch1.divisions.len(), 10);
+        assert_eq!(ch1.divisions.last().unwrap().min_hype, 15_000);
     }
 
     #[test]
@@ -821,11 +835,11 @@ mod tests {
         };
         let outcome = record_arena_match(db, &human, now).unwrap();
         assert_eq!(outcome.placement_points, 65);
-        assert_eq!(outcome.elimination_hype, 100);
-        assert_eq!(outcome.hype_after, 165);
+        assert_eq!(outcome.elimination_hype, 250);
+        assert_eq!(outcome.hype_after, 315);
         assert_eq!(outcome.division_after, "Bronze");
         let progress = get_arena_progress(db, "arena_human", 4).unwrap();
-        assert_eq!(progress.hype, 165);
+        assert_eq!(progress.hype, 315);
         assert_eq!(progress.matches_played, 1);
         assert_eq!(progress.wins, 1);
 
@@ -843,7 +857,7 @@ mod tests {
         let board = arena_leaderboard(db, 4, 100).unwrap();
         assert_eq!(board.len(), 1);
         assert_eq!(board[0].account_id, "arena_human");
-        assert_eq!(board[0].hype, 165);
+        assert_eq!(board[0].hype, 315);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
