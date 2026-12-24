@@ -122,12 +122,20 @@ pub async fn http_shop_icon(Path(id): Path<String>) -> Response {
         .trim()
         .trim_end_matches(".png")
         .replace(['/', '\\', ':'], "_");
+    let roots = [
+        PathBuf::from("data/assets/icons"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/assets/icons"),
+    ];
     let mut candidates: Vec<PathBuf> = Vec::new();
-    candidates.push(PathBuf::from("data/assets/icons").join(format!("{clean}.png")));
-    if let Some((_, short)) = clean.split_once('_').or_else(|| clean.split_once(':')) {
-        candidates.push(PathBuf::from("data/assets/icons").join(format!("{short}.png")));
+    for root in &roots {
+        candidates.push(root.join(format!("{clean}.png")));
+        if let Some((_, short)) = clean.split_once('_').or_else(|| clean.split_once(':')) {
+            candidates.push(root.join(format!("{short}.png")));
+        }
     }
-    candidates.push(PathBuf::from("data/assets/icons").join("fallback.png"));
+    for root in &roots {
+        candidates.push(root.join("fallback.png"));
+    }
     let bytes = candidates
         .iter()
         .find_map(|path| std::fs::read(path).ok())
@@ -150,6 +158,35 @@ pub fn router() -> Router<crate::RouterState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn shop_icon_endpoint_serves_precomputed_real_artwork() {
+        let resp = http_shop_icon(Path("cid_ot1_released_outfit.png".to_string())).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("icon body");
+        let disk = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../data/assets/icons/cid_ot1_released_outfit.png"),
+        )
+        .expect("precomputed icon file");
+        assert_eq!(&body[..], &disk[..]);
+        assert!(body.len() > 2000);
+
+        let fallback_resp = http_shop_icon(Path("definitely_missing_tile.png".to_string())).await;
+        assert_eq!(fallback_resp.status(), StatusCode::OK);
+        let fallback_body = axum::body::to_bytes(fallback_resp.into_body(), usize::MAX)
+            .await
+            .expect("fallback body");
+        let fallback_disk = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../data/assets/icons/fallback.png"),
+        )
+        .expect("fallback icon file");
+        assert_eq!(&fallback_body[..], &fallback_disk[..]);
+        assert!(fallback_body.len() > 2000);
+    }
 
     #[test]
     fn generated_shop_icon_is_a_valid_nonblank_png() {
