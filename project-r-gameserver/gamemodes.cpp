@@ -50,6 +50,26 @@ std::vector<std::string> DefaultDowngradeChain() {
             "WID_Pistol_Default_Athena_Common", "WID_Pickaxe_Default"};
 }
 
+// Applies the subsystem transitions that SetPlaylist performs, without
+// changing the explicit-playlist flag. Version-pack default switches use the
+// same path so match state, STW/Creative/Metaverse and bot fill stay in sync.
+void ApplyPlaylistRuntime(const std::string& playlist_id, const PlaylistRules& rules) {
+    GameplayModern::Instance().ResetMatch();
+    MetaverseManager::Instance().Reset();
+    if (!rules.MetaverseKind.empty()) {
+        MetaverseManager::Instance().StartFromPlaylist(playlist_id);
+    }
+    if (rules.Stw) {
+        StwManager::Instance().StartMission(playlist_id, "", 0);
+    } else {
+        StwManager::Instance().EndMission();
+    }
+    if (rules.Creative) {
+        CreativeManager::Instance().ResetForMatch();
+    }
+    BotManager::Instance().ConfigureBotFill(static_cast<uint32_t>(std::clamp(rules.BotFillCap, 0, 99)));
+}
+
 } // namespace
 
 PlaylistFamily ClassifyPlaylistFamily(const std::string& raw_id) {
@@ -667,20 +687,7 @@ void GameModeManager::SetPlaylist(const std::string& playlist_id) {
         g_rules = rules;
         g_runtime.StormMaxPhases = g_rules.StormPhases;
     }
-    GameplayModern::Instance().ResetMatch();
-    MetaverseManager::Instance().Reset();
-    if (rules.MetaverseKind.empty() == false) {
-        MetaverseManager::Instance().StartFromPlaylist(playlist_id);
-    }
-    if (rules.Stw) {
-        StwManager::Instance().StartMission(playlist_id, "", 0);
-    } else {
-        StwManager::Instance().EndMission();
-    }
-    if (rules.Creative) {
-        CreativeManager::Instance().ResetForMatch();
-    }
-    BotManager::Instance().ConfigureBotFill(static_cast<uint32_t>(std::clamp(rules.BotFillCap, 0, 99)));
+    ApplyPlaylistRuntime(playlist_id, rules);
 }
 
 void GameModeManager::SetBuildVersion(const std::string& version) {
@@ -689,15 +696,28 @@ void GameModeManager::SetBuildVersion(const std::string& version) {
         g_build_version = version;
     }
     const VersionPackInfo pack = VersionPackStore::Instance().LoadForBuild(version);
-    if (!pack.Loaded) return;
-    PlaylistRegistry::Instance().ApplyVersionPack(pack);
-    if (g_playlist_explicit.load() || pack.DefaultPlaylist.empty()) return;
-    const PlaylistRules rules = BuildRulesForPlaylist(pack.DefaultPlaylist);
-    std::lock_guard<std::mutex> lock(g_playlist_mtx);
+    if (pack.Loaded) {
+        PlaylistRegistry::Instance().ApplyVersionPack(pack);
+    }
     if (g_playlist_explicit.load()) return;
-    g_playlist_id = pack.DefaultPlaylist;
-    g_rules = rules;
-    g_runtime.StormMaxPhases = g_rules.StormPhases;
+    // A build without a pack falls back to the default playlist so the
+    // previous pack's default and rules never leak into later matches.
+    const std::string default_playlist = (pack.Loaded && !pack.DefaultPlaylist.empty())
+                                            ? pack.DefaultPlaylist
+                                            : std::string("Playlist_DefaultSolo");
+    const PlaylistRules rules = BuildRulesForPlaylist(default_playlist);
+    std::string applied_playlist;
+    PlaylistRules applied_rules;
+    {
+        std::lock_guard<std::mutex> lock(g_playlist_mtx);
+        if (g_playlist_explicit.load()) return;
+        g_playlist_id = default_playlist;
+        g_rules = rules;
+        g_runtime.StormMaxPhases = g_rules.StormPhases;
+        applied_playlist = g_playlist_id;
+        applied_rules = g_rules;
+    }
+    ApplyPlaylistRuntime(applied_playlist, applied_rules);
 }
 
 std::string GameModeManager::CurrentBuildVersion() const {
@@ -708,6 +728,10 @@ std::string GameModeManager::CurrentBuildVersion() const {
 std::string GameModeManager::CurrentPlaylist() const {
     std::lock_guard<std::mutex> lock(g_playlist_mtx);
     return g_playlist_id;
+}
+
+bool GameModeManager::PlaylistExplicit() const {
+    return g_playlist_explicit.load();
 }
 
 GamePlaylistMode GameModeManager::CurrentMode() const {

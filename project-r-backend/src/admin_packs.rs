@@ -6,7 +6,7 @@ use crate::catalog::packs::{self, SpecialPack, GIFT_BOX_TEMPLATE};
 use crate::db::{DiscordLinkRecord, VaultStore};
 use crate::{api_error, AppState};
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -229,13 +229,40 @@ fn requested_pack(req: &PackActionRequest) -> Result<SpecialPack, String> {
         return Err("packId is too long.".to_string());
     }
     packs::find_pack_by_id(raw)
-        .or_else(|| packs::find_active_pack(raw))
+        .or_else(|| packs::find_pack_by_offer_id(raw))
         .ok_or_else(|| format!("Unknown special pack: {raw}"))
 }
 
-fn resolve_actor(link: Option<&DiscordLinkRecord>) -> String {
-    link.map(|l| format!("discord:{}", l.discord_id))
-        .unwrap_or_else(|| "admin-api".to_string())
+/// Resolve the audit actor from the authenticated admin request, never from
+/// the target account's Discord link.
+fn admin_actor(state: &AppState, headers: &HeaderMap) -> String {
+    let mut tokens: Vec<&str> = Vec::new();
+    if let Some(token) = crate::bearer_token(headers) {
+        tokens.push(token);
+    }
+    for name in ["x-admin-api-key", "x-admin-token"] {
+        if let Some(token) = headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+        {
+            if !token.is_empty() {
+                tokens.push(token);
+            }
+        }
+    }
+    for token in &tokens {
+        if let Some(claims) = crate::security::verify_session_jwt(state, token) {
+            if let Ok(Some(link)) = state.store.discord_get_by_account_id(&claims.sub) {
+                return format!("discord:{}", link.discord_id);
+            }
+            return format!("session:{}", claims.sub);
+        }
+        if crate::security::verify_admin_jwt(state, token) {
+            return "admin-jwt".to_string();
+        }
+    }
+    "admin-api".to_string()
 }
 
 /// Apply one admin pack grant through the SQLite store and build the XMPP
@@ -379,6 +406,7 @@ fn perform_revoke(
 /// account ID or linked Discord ID, with immediate GiftBox XMPP delivery.
 pub async fn grant_pack(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<PackActionRequest>,
 ) -> impl IntoResponse {
     let pack = match requested_pack(&req) {
@@ -393,13 +421,8 @@ pub async fn grant_pack(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
     };
-    match perform_grant(
-        &state.store,
-        &account_id,
-        link.as_ref(),
-        &pack,
-        &resolve_actor(link.as_ref()),
-    ) {
+    let actor = admin_actor(&state, &headers);
+    match perform_grant(&state.store, &account_id, link.as_ref(), &pack, &actor) {
         Ok((vault, stanza)) => {
             let _ = state.xmpp_tx.send(stanza);
             (
@@ -428,6 +451,7 @@ pub async fn grant_pack(
 /// granted items, GiftBox and V-Bucks bonus (clamped at zero).
 pub async fn revoke_pack(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<PackActionRequest>,
 ) -> impl IntoResponse {
     let pack = match requested_pack(&req) {
@@ -442,13 +466,8 @@ pub async fn revoke_pack(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
     };
-    match perform_revoke(
-        &state.store,
-        &account_id,
-        link.as_ref(),
-        &pack,
-        &resolve_actor(link.as_ref()),
-    ) {
+    let actor = admin_actor(&state, &headers);
+    match perform_revoke(&state.store, &account_id, link.as_ref(), &pack, &actor) {
         Ok((vault, stanza)) => {
             let _ = state.xmpp_tx.send(stanza);
             (

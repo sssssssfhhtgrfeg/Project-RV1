@@ -158,9 +158,11 @@ pub fn apply_style_to_vault(vault: &mut AccountVault, parsed: &ParsedStyle) {
             "set" | "add" => {
                 let owned = entry.owned.entry(channel.to_string()).or_default();
                 if !owned.iter().any(|tag| tag.eq_ignore_ascii_case(option)) {
+                    if owned.len() >= 64 {
+                        owned.remove(0);
+                    }
                     owned.push(option.to_string());
                 }
-                owned.truncate(64);
                 entry.active.insert(channel.to_string(), option.to_string());
                 entry
                     .hidden_channels

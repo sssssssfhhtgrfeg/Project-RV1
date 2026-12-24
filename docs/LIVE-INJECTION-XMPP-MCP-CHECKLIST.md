@@ -39,7 +39,7 @@ Checks:
 - `GET http://127.0.0.1:3551/health` returns `200` with `"status":"ok"`.
 - `GET http://127.0.0.1:3553/api/projectr/admin/vault` returns `401` without the admin key and `200` with `Authorization: Bearer <key>`.
 - `POST http://127.0.0.1:3553/api/admin/session` with `{"apiKey":"<key>"}` returns an admin JWT that also unlocks `/api/admin/*`.
-- `POST http://127.0.0.1:3551/api/projectr/match/reward` without `x-projectr-signature` returns `401`; a correctly HMAC-signed body returns `200`.
+- `POST http://127.0.0.1:3551/api/projectr/match/reward` without `x-projectr-signature` returns `401`; a body with a valid HMAC over `<x-projectr-nonce>.<raw body>` returns `200`.
 - Discord: run `/ping` and `/status`. The bot must answer within 3 seconds (a "thinking..." state is normal, then the embed replaces it). If Discord says "application did not respond", check the bot log for `Deferred callback failed` and confirm `DISCORD_BOT_TOKEN` and the gateway connection.
 
 ## 2. Hook and game server injection (legacy build: S7/S10)

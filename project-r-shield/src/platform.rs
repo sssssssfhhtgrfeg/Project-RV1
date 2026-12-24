@@ -100,8 +100,9 @@ impl Platform {
             "linux" | "linux_steam_deck" | "steam_deck" | "steamdeck" | "handheld_linux"
             | "linux_desktop" | "proton" | "wine" => Some(Self::Linux),
             "mac_apple_silicon" | "macos" | "mac" | "apple_silicon" | "m1" | "m2" | "m3" | "m4"
-            | "m5" | "m6" | "mac_intel" | "apple_intel" | "intel" | "x86_64_mac" | "crossover"
-            | "gptk" => Some(Self::MacAppleSilicon),
+            | "m5" | "m6" | "mac_intel" | "apple_intel" | "x86_64_mac" | "crossover" | "gptk" => {
+                Some(Self::MacAppleSilicon)
+            }
             "vm" | "virtual_machine" | "virtualmachine" | "virtual" | "vmware" | "virtualbox"
             | "hyper_v" | "hyperv" | "hyper-v" | "qemu" | "kvm" | "proxmox" | "parallels"
             | "cloud_vm" | "guest_vm" => Some(Self::VirtualMachine),

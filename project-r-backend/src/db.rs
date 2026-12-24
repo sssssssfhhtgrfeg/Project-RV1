@@ -11,6 +11,7 @@ use chrono::Utc;
 use project_r_shared::{
     AccountVault, ProgressionMode, ProjectRConfig, ShieldTelemetryEvent, ShopAiCatalog,
 };
+use redb::{Database, ReadableTable, TableDefinition};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -19,6 +20,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SCHEMA_SQL: &str = include_str!("../migrations/20261224_sqlite_wal.sql");
+
+const LEGACY_VAULT_MARKER: &str = "migration:legacy_vault_redb_imported";
+const LEGACY_ACCOUNTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("accounts");
+const LEGACY_SHOP_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shop_ai");
+const LEGACY_TELEMETRY_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("shield_telemetry");
+const LEGACY_STATE_TABLE: TableDefinition<&str, &str> = TableDefinition::new("backend_state");
 
 /// SQLite connection wrapper. One connection + mutex avoids `SQLITE_BUSY`
 /// storms while WAL still lets external readers inspect the database.
@@ -206,9 +214,170 @@ impl VaultStore {
             pool,
             config: config.clone(),
         });
+        store.import_legacy_redb(config)?;
         // Pre-warm the local default account if missing.
         let _ = store.get_or_create_account("ProjectR_OfflineUser", "ProjectRUser")?;
         Ok(store)
+    }
+
+    /// One-time import of the legacy `projectr_vault.redb` file configured in
+    /// `storage.database_file` into the SQLite WAL tables. Existing SQLite rows
+    /// win (`INSERT OR IGNORE`), a marker row makes the import single-shot, and
+    /// the redb file is renamed after the transaction commits.
+    fn import_legacy_redb(&self, config: &ProjectRConfig) -> Result<(), String> {
+        if self.state_get(LEGACY_VAULT_MARKER)?.is_some() {
+            return Ok(());
+        }
+        let configured_raw = config.storage.database_file.trim();
+        let db_dir_raw = config.storage.database_dir.trim();
+        if configured_raw.is_empty() || db_dir_raw.is_empty() {
+            return Ok(());
+        }
+        let configured = Path::new(configured_raw);
+        let db_dir = Path::new(db_dir_raw);
+        let trim_dot = |p: &Path| {
+            p.strip_prefix(".")
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|_| p.to_path_buf())
+        };
+        // Only migrate a redb file that lives beside the SQLite database_dir;
+        // this keeps test stores and custom overrides from importing an
+        // unrelated file.
+        if configured.extension().and_then(|ext| ext.to_str()) != Some("redb")
+            || configured.parent().map(trim_dot) != Some(trim_dot(db_dir))
+            || !configured.is_file()
+        {
+            return Ok(());
+        }
+        let legacy_path = configured.to_path_buf();
+        let db = Database::open(&legacy_path).map_err(|e| {
+            format!(
+                "Failed to open legacy vault redb {}: {e}",
+                legacy_path.display()
+            )
+        })?;
+        let mut accounts: Vec<(String, String)> = Vec::new();
+        let mut shop_rows: Vec<(String, String)> = Vec::new();
+        let mut telemetry_rows: Vec<(String, String, String)> = Vec::new();
+        let mut state_rows: Vec<(String, String)> = Vec::new();
+        {
+            let read_txn = db
+                .begin_read()
+                .map_err(|e| format!("Legacy vault redb begin_read failed: {e}"))?;
+            if let Ok(table) = read_txn.open_table(LEGACY_ACCOUNTS_TABLE) {
+                for entry in table
+                    .iter()
+                    .map_err(|e| format!("Legacy redb accounts scan failed: {e}"))?
+                {
+                    let (key, value) =
+                        entry.map_err(|e| format!("Legacy redb accounts read failed: {e}"))?;
+                    let value = value.value().to_string();
+                    serde_json::from_str::<serde_json::Value>(&value).map_err(|e| {
+                        format!("Corrupt legacy vault account {}: {e}", key.value())
+                    })?;
+                    accounts.push((key.value().to_string(), value));
+                }
+            }
+            if let Ok(table) = read_txn.open_table(LEGACY_SHOP_TABLE) {
+                for entry in table
+                    .iter()
+                    .map_err(|e| format!("Legacy redb shop scan failed: {e}"))?
+                {
+                    let (key, value) =
+                        entry.map_err(|e| format!("Legacy redb shop read failed: {e}"))?;
+                    let value = value.value().to_string();
+                    serde_json::from_str::<serde_json::Value>(&value).map_err(|e| {
+                        format!("Corrupt legacy vault shop row {}: {e}", key.value())
+                    })?;
+                    shop_rows.push((key.value().to_string(), value));
+                }
+            }
+            if let Ok(table) = read_txn.open_table(LEGACY_TELEMETRY_TABLE) {
+                for entry in table
+                    .iter()
+                    .map_err(|e| format!("Legacy redb telemetry scan failed: {e}"))?
+                {
+                    let (key, value) =
+                        entry.map_err(|e| format!("Legacy redb telemetry read failed: {e}"))?;
+                    let event_id = key.value().to_string();
+                    let event_json = value.value().to_string();
+                    let timestamp = serde_json::from_str::<serde_json::Value>(&event_json)
+                        .ok()
+                        .and_then(|v| {
+                            v.get("timestamp")
+                                .and_then(|t| t.as_str())
+                                .map(ToString::to_string)
+                        })
+                        .unwrap_or_else(|| Utc::now().to_rfc3339());
+                    telemetry_rows.push((event_id, event_json, timestamp));
+                }
+            }
+            if let Ok(table) = read_txn.open_table(LEGACY_STATE_TABLE) {
+                for entry in table
+                    .iter()
+                    .map_err(|e| format!("Legacy redb state scan failed: {e}"))?
+                {
+                    let (key, value) =
+                        entry.map_err(|e| format!("Legacy redb state read failed: {e}"))?;
+                    let value = value.value().to_string();
+                    serde_json::from_str::<serde_json::Value>(&value).map_err(|e| {
+                        format!("Corrupt legacy vault state row {}: {e}", key.value())
+                    })?;
+                    state_rows.push((key.value().to_string(), value));
+                }
+            }
+        }
+        drop(db);
+        let now = Utc::now().to_rfc3339();
+        let account_count = accounts.len();
+        self.pool.with_tx(|tx| {
+            for (account_id, vault_json) in &accounts {
+                tx.execute(
+                    "INSERT OR IGNORE INTO accounts (account_id, vault_json, updated_at) VALUES (?1, ?2, ?3)",
+                    params![account_id, vault_json, now.as_str()],
+                )
+                .map_err(|e| format!("SQLite legacy account import failed: {e}"))?;
+            }
+            for (key, value_json) in &shop_rows {
+                tx.execute(
+                    "INSERT OR IGNORE INTO shop_ai (key, value_json, updated_at) VALUES (?1, ?2, ?3)",
+                    params![key, value_json, now.as_str()],
+                )
+                .map_err(|e| format!("SQLite legacy shop import failed: {e}"))?;
+            }
+            for (event_id, event_json, timestamp) in &telemetry_rows {
+                tx.execute(
+                    "INSERT OR IGNORE INTO shield_telemetry (event_id, event_json, timestamp) VALUES (?1, ?2, ?3)",
+                    params![event_id, event_json, timestamp],
+                )
+                .map_err(|e| format!("SQLite legacy telemetry import failed: {e}"))?;
+            }
+            for (key, value_json) in &state_rows {
+                tx.execute(
+                    "INSERT OR IGNORE INTO backend_state (key, value_json, updated_at) VALUES (?1, ?2, ?3)",
+                    params![key, value_json, now.as_str()],
+                )
+                .map_err(|e| format!("SQLite legacy state import failed: {e}"))?;
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO backend_state (key, value_json, updated_at) VALUES (?1, ?2, ?3)",
+                params![LEGACY_VAULT_MARKER, "\"1\"", now.as_str()],
+            )
+            .map_err(|e| format!("SQLite legacy migration marker failed: {e}"))?;
+            Ok(())
+        })?;
+        let migrated_path = legacy_path.with_extension("redb.migrated");
+        match fs::rename(&legacy_path, &migrated_path) {
+            Ok(()) => tracing::info!(
+                "[ProjectR-Backend] Imported legacy vault redb ({account_count} accounts) into SQLite WAL and renamed {}",
+                legacy_path.display()
+            ),
+            Err(err) => tracing::warn!(
+                "[ProjectR-Backend] Imported legacy vault redb ({account_count} accounts) into SQLite WAL; could not rename {}: {err}",
+                legacy_path.display()
+            ),
+        }
+        Ok(())
     }
 
     #[allow(dead_code)]
@@ -429,15 +598,81 @@ impl VaultStore {
         })
     }
 
+    /// Atomically read and delete one JSON state value inside a single
+    /// `BEGIN IMMEDIATE` transaction. Returns `None` when the key is absent.
+    /// Used for one-time nonces (OAuth state, replays) so two concurrent
+    /// callers can never consume the same entry.
+    pub fn state_take(&self, key: &str) -> Result<Option<serde_json::Value>, String> {
+        self.pool.with_tx(|tx| {
+            let raw = tx
+                .query_row(
+                    "SELECT value_json FROM backend_state WHERE key = ?1",
+                    params![key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite state read failed: {e}"))?;
+            let Some(raw) = raw else {
+                return Ok(None);
+            };
+            tx.execute("DELETE FROM backend_state WHERE key = ?1", params![key])
+                .map_err(|e| format!("SQLite state delete failed: {e}"))?;
+            let value = serde_json::from_str(&raw)
+                .map_err(|e| format!("Corrupt backend state JSON for {key}: {e}"))?;
+            Ok(Some(value))
+        })
+    }
+
+    /// Atomically read-modify-write one JSON state value inside a single
+    /// `BEGIN IMMEDIATE` transaction. The updater receives the current value
+    /// (if any) and returns the replacement value.
+    pub fn state_update<F>(&self, key: &str, updater: F) -> Result<serde_json::Value, String>
+    where
+        F: FnOnce(Option<serde_json::Value>) -> Result<serde_json::Value, String>,
+    {
+        self.pool.with_tx(|tx| {
+            let existing_raw = tx
+                .query_row(
+                    "SELECT value_json FROM backend_state WHERE key = ?1",
+                    params![key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite state read failed: {e}"))?;
+            let existing = match existing_raw {
+                Some(raw) => Some(
+                    serde_json::from_str::<serde_json::Value>(&raw)
+                        .map_err(|e| format!("Corrupt backend state JSON for {key}: {e}"))?,
+                ),
+                None => None,
+            };
+            let next = updater(existing)?;
+            let json = serde_json::to_string(&next)
+                .map_err(|e| format!("Failed to serialize backend state: {e}"))?;
+            tx.execute(
+                "INSERT INTO backend_state (key, value_json, updated_at) VALUES (?1, ?2, ?3)\n\
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                params![key, json, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite state write failed: {e}"))?;
+            Ok(next)
+        })
+    }
+
     pub fn state_list_prefix(
         &self,
         prefix: &str,
     ) -> Result<Vec<(String, serde_json::Value)>, String> {
         self.pool.with_read(|conn| {
             let mut stmt = conn
-                .prepare("SELECT key, value_json FROM backend_state WHERE key LIKE ?1 ORDER BY key")
+                .prepare(
+                    "SELECT key, value_json FROM backend_state WHERE key LIKE ?1 ESCAPE '\\' ORDER BY key",
+                )
                 .map_err(|e| format!("SQLite prepare failed: {e}"))?;
-            let escaped = prefix.replace('%', "\\%").replace('_', "\\_");
+            let escaped = prefix
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
             let pattern = format!("{escaped}%");
             let rows = stmt
                 .query_map(params![pattern], |row| {
@@ -818,6 +1053,88 @@ mod multiplayer_enforcement_tests {
             seeded.profiles["common_core"].command_revision + u64::from(expected)
         );
         drop(store);
+        let _ = fs::remove_dir_all(&cfg.storage.database_dir);
+    }
+
+    #[test]
+    fn state_prefix_escapes_wildcards_and_state_update_is_atomic() {
+        let cfg = temp_config("state-escape");
+        let store = VaultStore::open(&cfg).expect("open store");
+        store
+            .state_put("ns_with_under:key%1", &serde_json::json!({ "ok": true }))
+            .expect("seed escaped key");
+        store
+            .state_put("nsXwithXunder:key%1", &serde_json::json!({ "ok": false }))
+            .expect("seed wildcard decoy");
+        let rows = store.state_list_prefix("ns_with_under:").expect("list");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "ns_with_under:key%1");
+
+        let bump = |key: &str| {
+            store.state_update(key, |current| {
+                let n = current
+                    .and_then(|v| v.get("n").and_then(|n| n.as_u64()))
+                    .unwrap_or(0);
+                Ok(serde_json::json!({ "n": n + 1 }))
+            })
+        };
+        assert_eq!(bump("counter:test").expect("first update")["n"], 1);
+        assert_eq!(bump("counter:test").expect("second update")["n"], 2);
+        drop(store);
+        let _ = fs::remove_dir_all(&cfg.storage.database_dir);
+    }
+
+    #[test]
+    fn legacy_vault_redb_is_imported_once_and_renamed() {
+        let mut cfg = temp_config("legacy-vault");
+        cfg.project.mode = "offline_single_player".to_string();
+        let dir = std::path::PathBuf::from(&cfg.storage.database_dir);
+        fs::create_dir_all(&dir).expect("create temp data dir");
+        let legacy_path = dir.join("projectr_vault.redb");
+        cfg.storage.database_file = legacy_path.to_string_lossy().to_string();
+        let mut legacy_vault = crate::catalog::build_default_vault(
+            "legacy_user",
+            "Legacy",
+            ProgressionMode::UnlockAll,
+            0,
+            0,
+        );
+        legacy_vault.vbucks = 123;
+        let vault_json = serde_json::to_string(&legacy_vault).expect("serialize legacy vault");
+        {
+            let db = Database::create(&legacy_path).expect("create legacy redb");
+            let write = db.begin_write().expect("begin write");
+            {
+                let mut accounts = write
+                    .open_table(LEGACY_ACCOUNTS_TABLE)
+                    .expect("open legacy accounts");
+                accounts
+                    .insert("legacy_user", vault_json.as_str())
+                    .expect("insert legacy account");
+            }
+            write.commit().expect("commit legacy redb");
+        }
+
+        let store = VaultStore::open(&cfg).expect("open store");
+        let imported = store
+            .get_account("legacy_user")
+            .expect("read imported account")
+            .expect("legacy account was imported");
+        assert_eq!(imported.vbucks, 123);
+        assert!(!legacy_path.exists());
+        assert!(dir.join("projectr_vault.redb.migrated").is_file());
+        assert!(store
+            .state_get(LEGACY_VAULT_MARKER)
+            .expect("read marker")
+            .is_some());
+        drop(store);
+        // A second open skips the import and keeps the imported data.
+        let reopened = VaultStore::open(&cfg).expect("reopen store");
+        assert!(reopened
+            .get_account("legacy_user")
+            .expect("read after reopen")
+            .is_some());
+        drop(reopened);
         let _ = fs::remove_dir_all(&cfg.storage.database_dir);
     }
 }

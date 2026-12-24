@@ -6,8 +6,9 @@
 //!   `x-admin-api-key` or `x-admin-token`; or
 //! - a short-lived HS256 admin JWT issued by `POST /api/admin/session`.
 //!
-//! Online match rewards must carry an HMAC-SHA256 signature over the raw JSON
-//! body (`x-projectr-signature: <hex>` or `sha256=<hex>`), keyed by
+//! Online match rewards must carry an HMAC-SHA256 signature over
+//! `<nonce>.<raw JSON body>` (`x-projectr-signature: <hex>` or `sha256=<hex>`)
+//! plus the matching `x-projectr-nonce` header, keyed by
 //! `PROJECTR_REWARD_HMAC_SECRET` (falls back to the per-install admin secret).
 
 use crate::shield::ShieldRuntime;
@@ -92,10 +93,17 @@ fn base64_url_decode(raw: &str) -> Option<Vec<u8>> {
 }
 
 fn session_secret_from(admin_token: &str) -> Vec<u8> {
-    env_non_empty("PROJECTR_ADMIN_SESSION_SECRET")
-        .or_else(|| env_non_empty("PROJECTR_ADMIN_API_KEY"))
-        .unwrap_or_else(|| admin_token.to_string())
-        .into_bytes()
+    if let Some(secret) = env_non_empty("PROJECTR_ADMIN_SESSION_SECRET") {
+        return secret.into_bytes();
+    }
+    let material = if !admin_token.trim().is_empty() {
+        admin_token.trim()
+    } else if let Some(api_key) = env_non_empty("PROJECTR_ADMIN_API_KEY") {
+        return hmac_sha256(b"project-r-admin-session-secret-v1", api_key.as_bytes()).to_vec();
+    } else {
+        return Vec::new();
+    };
+    hmac_sha256(b"project-r-admin-session-secret-v1", material.as_bytes()).to_vec()
 }
 
 pub fn session_secret(state: &AppState) -> Vec<u8> {
@@ -125,6 +133,9 @@ pub fn issue_admin_jwt_with_secret(
     if subject.trim().is_empty() {
         return Err("JWT subject is empty".to_string());
     }
+    if secret.is_empty() {
+        return Err("Session signing secret is not configured".to_string());
+    }
     let now = Utc::now().timestamp();
     let exp = now + ttl_seconds.max(60);
     let header = base64_url_encode(br#"{"alg":"HS256","typ":"JWT"}"#);
@@ -146,6 +157,9 @@ pub fn issue_admin_jwt(state: &AppState, subject: &str) -> Result<(String, i64),
 }
 
 pub fn verify_admin_jwt_with_secret(token: &str, secret: &[u8]) -> bool {
+    if secret.is_empty() {
+        return false;
+    }
     let parts: Vec<&str> = token.trim().split('.').collect();
     if parts.len() != 3 {
         return false;
@@ -228,6 +242,9 @@ pub fn issue_player_jwt_with_secret(
     if subject.trim().is_empty() {
         return Err("Session subject is empty".to_string());
     }
+    if secret.is_empty() {
+        return Err("Session signing secret is not configured".to_string());
+    }
     let now = Utc::now().timestamp();
     let exp = now + ttl_seconds.max(60);
     let privileged = is_bot_owner || matches!(role, "dev" | "admin");
@@ -236,7 +253,7 @@ pub fn issue_player_jwt_with_secret(
     let payload_json = json!({
         "sub": subject,
         "role": if privileged { "dev" } else { "player" },
-        "is_bot_owner": privileged,
+        "is_bot_owner": is_bot_owner,
         "display_name": display_name,
         "scope": scope,
         "iss": "project-r-backend",
@@ -269,6 +286,9 @@ pub fn issue_player_jwt(
 /// Verify a session JWT signature, expiry and subject. Returns `None` for any
 /// malformed, expired, tampered or wrongly-signed token.
 pub fn verify_session_jwt_with_secret(token: &str, secret: &[u8]) -> Option<SessionClaims> {
+    if secret.is_empty() {
+        return None;
+    }
     let parts: Vec<&str> = token.trim().split('.').collect();
     if parts.len() != 3 {
         return None;
@@ -461,14 +481,21 @@ pub fn reward_hmac_secret(state: &AppState) -> Vec<u8> {
         .into_bytes()
 }
 
-pub fn sign_reward_body(secret: &[u8], body: &[u8]) -> String {
-    hex_encode(&hmac_sha256(secret, body))
+/// Sign a reward request. The replay nonce is part of the signed input so a
+/// captured request cannot be replayed with a fresh nonce header.
+pub fn sign_reward_request(secret: &[u8], nonce: &str, body: &[u8]) -> String {
+    let mut data = Vec::with_capacity(nonce.len() + 1 + body.len());
+    data.extend_from_slice(nonce.as_bytes());
+    data.push(b'.');
+    data.extend_from_slice(body);
+    hex_encode(&hmac_sha256(secret, &data))
 }
 
-/// Verify `x-projectr-signature` / `x-signature` over the raw request body.
+/// Verify `x-projectr-signature` / `x-signature` over `<nonce>.<raw body>`.
 pub fn verify_reward_signature(
     state: &AppState,
     headers: &HeaderMap,
+    nonce: &str,
     body: &[u8],
 ) -> Result<(), String> {
     let header_value = headers
@@ -485,7 +512,7 @@ pub fn verify_reward_signature(
         .or_else(|| header_value.strip_prefix("hmac-sha256="))
         .unwrap_or(header_value)
         .trim();
-    let expected = sign_reward_body(&reward_hmac_secret(state), body);
+    let expected = sign_reward_request(&reward_hmac_secret(state), nonce, body);
     if !constant_time_eq(
         candidate.to_ascii_lowercase().as_bytes(),
         expected.as_bytes(),
@@ -521,7 +548,6 @@ pub fn verify_reward_request(
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<(), (StatusCode, String)> {
-    verify_reward_signature(state, headers, body).map_err(|err| (StatusCode::UNAUTHORIZED, err))?;
     let nonce = headers
         .get("x-projectr-nonce")
         .and_then(|v| v.to_str().ok())
@@ -534,6 +560,8 @@ pub fn verify_reward_request(
             )
         })?;
     validate_reward_nonce(nonce)?;
+    verify_reward_signature(state, headers, nonce, body)
+        .map_err(|err| (StatusCode::UNAUTHORIZED, err))?;
     let fresh = state
         .store
         .consume_nonce(nonce, 24 * 60 * 60)
@@ -654,15 +682,36 @@ mod tests {
     }
 
     #[test]
-    fn reward_hmac_is_deterministic_and_case_insensitive_hex() {
+    fn reward_hmac_binds_nonce_and_body() {
         let secret = b"reward-secret";
         let body = br#"{"account_id":"a","xp_earned":10}"#;
-        let sig = sign_reward_body(secret, body);
+        let sig = sign_reward_request(secret, "nonce-abc12345", body);
         assert_eq!(sig.len(), 64);
         assert!(constant_time_eq(
             sig.as_bytes(),
             sig.to_ascii_lowercase().as_bytes()
         ));
-        assert_ne!(sig, sign_reward_body(secret, b"{}"));
+        // A replay with a new nonce header produces a different signature.
+        assert_ne!(sig, sign_reward_request(secret, "nonce-abc12346", body));
+        assert_ne!(sig, sign_reward_request(secret, "nonce-abc12345", b"{}"));
+    }
+
+    #[test]
+    fn empty_session_secret_refuses_issue_and_verify() {
+        assert!(issue_admin_jwt_with_secret(b"", "admin", 600).is_err());
+        assert!(issue_player_jwt_with_secret(b"", "discord_1", "player", false, "P", 600).is_err());
+        assert!(!verify_admin_jwt_with_secret("a.b.c", b""));
+        assert!(verify_session_jwt_with_secret("a.b.c", b"").is_none());
+    }
+
+    #[test]
+    fn dev_non_owner_does_not_get_bot_owner_claim() {
+        let secret = b"claim-test-secret";
+        let (dev, _) =
+            issue_player_jwt_with_secret(secret, "discord_300", "dev", false, "DevUser", 600)
+                .unwrap();
+        let claims = verify_session_jwt_with_secret(&dev, secret).unwrap();
+        assert_eq!(claims.role, "dev");
+        assert!(!claims.is_bot_owner);
     }
 }

@@ -150,7 +150,7 @@ async function syncBackendEquip(slot: string, templateId: string): Promise<boole
     `http://127.0.0.1:${process.env['PROJECTR_HTTP_PORT'] || '3551'}`
   ).replace(/\/+$/, '');
   try {
-    const adminToken = (process.env['PROJECTR_ADMIN_TOKEN'] || '').trim();
+    const adminToken = (process.env['PROJECTR_ADMIN_TOKEN'] || process.env['PROJECTR_ADMIN_API_KEY'] || '').trim();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (adminToken) headers['Authorization'] = `Bearer ${adminToken}`;
     const resp = await fetch(`${base}/api/projectr/equip`, {

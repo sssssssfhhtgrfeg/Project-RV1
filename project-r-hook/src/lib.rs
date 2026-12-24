@@ -15,7 +15,13 @@ use std::sync::OnceLock;
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static ACTIVE_HOOK_COUNT: AtomicUsize = AtomicUsize::new(0);
 static TARGET_URL: OnceLock<CString> = OnceLock::new();
-static TRAINER_JSON: OnceLock<std::sync::Mutex<CString>> = OnceLock::new();
+
+thread_local! {
+    /// Per-thread trainer status buffer. A returned pointer stays valid until
+    /// the next call on the same thread replaces it.
+    static TRAINER_JSON: std::cell::RefCell<CString> =
+        std::cell::RefCell::new(CString::new("{}").expect("valid JSON"));
+}
 
 fn resolve_target_url() -> &'static CString {
     TARGET_URL.get_or_init(|| {
@@ -103,15 +109,17 @@ pub extern "C" fn ProjectR_Hook_RevokeAdmin() {
     shield_guard::revoke_admin_bypass();
 }
 
+/// Returns the trainer state JSON. The returned pointer is owned by the
+/// calling thread's cache and stays valid until the next call on that thread.
 #[no_mangle]
 pub extern "C" fn ProjectR_Hook_GetTrainerStateJson() -> *const c_char {
-    let lock = TRAINER_JSON.get_or_init(|| std::sync::Mutex::new(CString::new("{}").unwrap()));
     let json = trainer::snapshot_json();
-    if let Ok(mut guard) = lock.lock() {
-        *guard = CString::new(json).unwrap_or_else(|_| CString::new("{}").unwrap());
-        return guard.as_ptr();
-    }
-    c"{}".as_ptr()
+    let value = CString::new(json).unwrap_or_else(|_| CString::new("{}").expect("valid JSON"));
+    TRAINER_JSON.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        *guard = value;
+        guard.as_ptr()
+    })
 }
 
 #[cfg(windows)]

@@ -136,6 +136,14 @@ impl RegistryStore {
     /// restarting after a partial import is safe. The redb file is renamed so
     /// no process reads or writes it again.
     fn import_legacy_redb(&self, dir: &StdPath) -> Result<(), String> {
+        const IMPORT_MARKER_KEY: &str = "legacy_redb_imported";
+        if self
+            .kv_get(KvTable::RuntimeMeta, IMPORT_MARKER_KEY)?
+            .as_deref()
+            == Some("1")
+        {
+            return Ok(());
+        }
         let legacy_path = dir.join("project_r_universe.redb");
         if !legacy_path.is_file() {
             return Ok(());
@@ -148,35 +156,47 @@ impl RegistryStore {
                 .begin_read()
                 .map_err(|e| format!("Legacy redb begin_read failed: {e}"))?;
             for table in KvTable::all() {
-                let Ok(tbl) = read_txn.open_table(table_def(table.name())) else {
-                    continue;
+                let tbl = match read_txn.open_table(table_def(table.name())) {
+                    Ok(tbl) => tbl,
+                    Err(redb::TableError::TableDoesNotExist(_)) => continue,
+                    Err(err) => {
+                        return Err(format!(
+                            "Legacy redb open_table {} failed: {err}",
+                            table.name()
+                        ))
+                    }
                 };
-                let Ok(iter) = tbl.iter() else {
-                    continue;
-                };
+                let iter = tbl
+                    .iter()
+                    .map_err(|e| format!("Legacy redb scan {} failed: {e}", table.name()))?;
                 for entry in iter {
-                    let Ok((key, value)) = entry else {
-                        continue;
-                    };
+                    let (key, value) = entry
+                        .map_err(|e| format!("Legacy redb read {} failed: {e}", table.name()))?;
                     rows.push((table, key.value().to_string(), value.value().to_string()));
                 }
             }
         }
         drop(db);
         let imported = rows.len();
-        if imported > 0 {
-            self.pool.with_tx(|tx| {
-                for (table, key, value) in &rows {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO registry_kv (table_name, key, value, updated_at)\n\
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![table.name(), key, value, Utc::now().to_rfc3339()],
-                    )
-                    .map_err(|e| format!("SQLite legacy KV import failed: {e}"))?;
-                }
-                Ok(())
-            })?;
-        }
+        let now = Utc::now().to_rfc3339();
+        self.pool.with_tx(|tx| {
+            for (table, key, value) in &rows {
+                tx.execute(
+                    "INSERT OR IGNORE INTO registry_kv (table_name, key, value, updated_at)\n\
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![table.name(), key, value, now.as_str()],
+                )
+                .map_err(|e| format!("SQLite legacy KV import failed: {e}"))?;
+            }
+            // The marker commits with the imported rows, so a failed rename
+            // can never re-import (and resurrect deleted) rows on later starts.
+            tx.execute(
+                "INSERT OR IGNORE INTO registry_kv (table_name, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![KvTable::RuntimeMeta.name(), IMPORT_MARKER_KEY, "1", now.as_str()],
+            )
+            .map_err(|e| format!("SQLite legacy import marker failed: {e}"))?;
+            Ok(())
+        })?;
         let migrated_path = dir.join("project_r_universe.redb.migrated");
         if let Err(err) = fs::rename(&legacy_path, &migrated_path) {
             tracing::warn!(
@@ -216,6 +236,34 @@ impl RegistryStore {
             )
             .map_err(|e| format!("SQLite registry KV write failed: {e}"))?;
             Ok(())
+        })
+    }
+
+    /// Atomically read-modify-write one KV row inside a single `BEGIN IMMEDIATE`
+    /// transaction. The updater receives the current value (if any) and returns
+    /// the replacement value.
+    pub fn kv_update<F>(&self, table: KvTable, key: &str, updater: F) -> Result<String, String>
+    where
+        F: FnOnce(Option<&str>) -> Result<String, String>,
+    {
+        self.pool.with_tx(|tx| {
+            let existing = tx
+                .query_row(
+                    "SELECT value FROM registry_kv WHERE table_name = ?1 AND key = ?2",
+                    params![table.name(), key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite registry KV read failed: {e}"))?;
+            let next = updater(existing.as_deref())?;
+            tx.execute(
+                "INSERT INTO registry_kv (table_name, key, value, updated_at)\n\
+                 VALUES (?1, ?2, ?3, ?4)\n\
+                 ON CONFLICT(table_name, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![table.name(), key, next.as_str(), Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite registry KV write failed: {e}"))?;
+            Ok(next)
         })
     }
 

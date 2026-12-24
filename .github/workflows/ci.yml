@@ -135,9 +135,15 @@ jobs:
           EXE_OBJS=$(ls "$OUT"/*.o | grep -v '/dllmain\.o$')
           # shellcheck disable=SC2086
           "$CXX" -o "$OUT/ProjectR-E2E.exe" $EXE_OBJS -lwinhttp -lws2_32
-          OBJDUMP="$(command -v x86_64-w64-mingw32-objdump || command -v objdump)"
-          EXPORTS=$("$OBJDUMP" -p "$OUT/ProjectR_GS.dll" | grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u)
-          COUNT=$(printf '%s\n' "$EXPORTS" | grep -c .)
+          OBJDUMP="$(command -v x86_64-w64-mingw32-objdump || command -v objdump || true)"
+          if [ -z "$OBJDUMP" ]; then
+            echo "::error::objdump not found; cannot verify ProjectR_GS.dll exports."
+            exit 1
+          fi
+          EXPORTS=$("$OBJDUMP" -p "$OUT/ProjectR_GS.dll" | \
+            awk '/\[Ordinal\/Name Pointer\] Table/{in_table=1; next} in_table && /^[[:space:]]*\[[[:space:]]*[0-9]+\]/{print; next} in_table{exit}' | \
+            grep -oE 'ProjectR_GS_[A-Za-z0-9]+' | sort -u || true)
+          COUNT=$(printf '%s\n' "$EXPORTS" | grep -c . || true)
           echo "ProjectR_GS_* exports: $COUNT (expected 28)"
           if [ "$COUNT" -ne 28 ]; then
             echo "::error::Expected 28 ProjectR_GS_* exports, found $COUNT: $(echo "$EXPORTS" | tr '\n' ' ')"

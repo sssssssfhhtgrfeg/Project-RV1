@@ -419,11 +419,11 @@ export function isCosmeticReleased(raw: FortniteApiItem, nowMs = Date.now()): bo
     images.icon || images.smallIcon || images.featured || images.small || images.large || images.wide || raw.albumArt,
   );
   if (!hasArtwork) return false;
-  if (isTrack) return Boolean(name && (raw.albumArt || images.small || images.large));
   if (raw.added) {
     const addedMs = Date.parse(raw.added);
     if (Number.isFinite(addedMs) && addedMs > nowMs + 24 * 60 * 60 * 1000) return false;
   }
+  if (isTrack) return Boolean(name && (raw.albumArt || images.small || images.large));
   const hasIntro = Boolean(raw.introduction && raw.introduction.text && String(raw.introduction.text).trim());
   if (hasIntro) {
     const intro = String(raw.introduction?.text || '').toLowerCase();
@@ -787,7 +787,7 @@ export function getCosmeticCacheStats(): {
   if (fs.existsSync(META_CACHE_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(META_CACHE_FILE, 'utf8')) as CompactMetaIndex;
-      if ((parsed?.schemaVersion === 3 || parsed?.schemaVersion === 4) && parsed?.itemsById) {
+      if (parsed?.schemaVersion === 4 && parsed?.itemsById) {
         metaIndexMem = parsed;
         return summarizeIndex(parsed);
       }
@@ -809,9 +809,7 @@ function buildFallbackMeta(templateId: string, vaultItem?: LockerItem): Cosmetic
   const parts = templateId.split(':');
   const backendType = parts.length > 1 ? parts[0] : 'AthenaCharacter';
   const rawId = parts.length > 1 ? parts[1] : parts[0];
-  const category = vaultItem
-    ? backendTypeToCategory(backendType, templateId)
-    : backendTypeToCategory(backendType, templateId);
+  const category = backendTypeToCategory(backendType, templateId);
   const prettyName =
     vaultItem?.name ||
     rawId

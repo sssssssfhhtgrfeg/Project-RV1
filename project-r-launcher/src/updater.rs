@@ -230,15 +230,14 @@ pub fn auto_update_launcher(
         });
     }
     if info.download_url.trim().is_empty() {
-        return Ok(AutoUpdateReport {
-            update_available: true,
-            latest_version: info.latest_version.clone(),
-            staged_path: None,
-            message: format!(
-                "Update {} is available, but the manifest has no download URL.",
-                info.latest_version
-            ),
-        });
+        return Err(format!(
+            "Update {} is available, but the manifest has no download URL.",
+            info.latest_version
+        ));
+    }
+    let hash = info.sha256.trim();
+    if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Update manifest has no valid SHA-256; refusing to auto-update.".to_string());
     }
     let staged = download_update(&info, dest_dir)?;
     let message = apply_update_windows(&staged)?;
@@ -390,6 +389,32 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         drop(manifest_handle);
         drop(exe_handle);
+    }
+
+    #[test]
+    fn auto_update_rejects_missing_url_and_missing_or_invalid_sha256() {
+        let dir = std::env::temp_dir().join(format!(
+            "projectr_launcher_auto_reject_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+
+        let no_url = r#"{"version":"9.9.9","notes":"","sha256":""}"#;
+        let (url, _handle) = spawn_http_server(no_url.as_bytes().to_vec());
+        let err = auto_update_launcher(&url, "0.31.40", &dir).unwrap_err();
+        assert!(err.contains("download URL"), "{err}");
+
+        let no_sha = r#"{"version":"9.9.9","notes":"","url":"http://127.0.0.1:1/ProjectR-Launcher.exe","sha256":""}"#;
+        let (url, _handle) = spawn_http_server(no_sha.as_bytes().to_vec());
+        let err = auto_update_launcher(&url, "0.31.40", &dir).unwrap_err();
+        assert!(err.contains("SHA-256"), "{err}");
+
+        let short_sha = r#"{"version":"9.9.9","notes":"","url":"http://127.0.0.1:1/ProjectR-Launcher.exe","sha256":"ABCDEF"}"#;
+        let (url, _handle) = spawn_http_server(short_sha.as_bytes().to_vec());
+        let err = auto_update_launcher(&url, "0.31.40", &dir).unwrap_err();
+        assert!(err.contains("SHA-256"), "{err}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

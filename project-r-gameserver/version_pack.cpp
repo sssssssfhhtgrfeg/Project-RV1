@@ -23,8 +23,13 @@ std::string EnvVar(const char* name) {
 #ifdef _WIN32
     char buffer[1024]{};
     const DWORD length = GetEnvironmentVariableA(name, buffer, static_cast<DWORD>(sizeof(buffer)));
-    if (length == 0 || length >= static_cast<DWORD>(sizeof(buffer))) return std::string();
-    return std::string(buffer, length);
+    if (length == 0) return std::string();
+    if (length < static_cast<DWORD>(sizeof(buffer))) return std::string(buffer, length);
+    std::string big(length, '\0');
+    const DWORD got = GetEnvironmentVariableA(name, big.data(), length);
+    if (got == 0 || got >= length) return std::string();
+    big.resize(got);
+    return big;
 #else
     const char* value = std::getenv(name);
     return value ? std::string(value) : std::string();
@@ -516,12 +521,14 @@ VersionPackInfo VersionPackStore::LoadForBuild(const std::string& build_version,
         std::error_code ec;
         for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
             if (ec) break;
-            if (!entry.is_regular_file(ec)) continue;
+            std::error_code entry_ec;
+            if (!entry.is_regular_file(entry_ec)) continue;
             if (LowerCopy(entry.path().extension().string()) != ".json") continue;
             const std::string filename = LowerCopy(entry.path().filename().string());
             if (filename == "index.json" || (!filename.empty() && filename[0] == '_')) continue;
             VersionPackInfo pack;
             if (!ParsePackJson(ReadFile(entry.path()), pack)) continue;
+            pack.Version = NormalizeVersion(pack.Version);
             if (wanted_rank < 0) continue;
             const int rank = VersionRank(pack.Version);
             if (rank > wanted_rank || rank <= best_rank) continue;

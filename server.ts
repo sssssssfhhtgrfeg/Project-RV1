@@ -840,27 +840,32 @@ function readLocalAutoUpdateManifest(): Record<string, unknown> | null {
   return readLocalAutoUpdateManifestWithStamp().manifest;
 }
 
+function backendAdminKey(): string {
+  return (
+    process.env['PROJECTR_ADMIN_API_KEY'] ||
+    process.env['PROJECTR_ADMIN_TOKEN'] ||
+    ''
+  ).trim();
+}
+
 async function fetchBackendJson(
   pathname: string,
   init: RequestInit = {},
   timeoutMs = 4000,
+  options: { admin?: boolean } = {},
 ): Promise<{ ok: boolean; status: number; body: unknown }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Attach the admin key on the server side only, so portal browser code can
-    // use protected backend routes without ever seeing the secret.
-    const backendAdminKey = (
-      process.env['PROJECTR_ADMIN_API_KEY'] ||
-      process.env['PROJECTR_ADMIN_TOKEN'] ||
-      ''
-    ).trim();
+    // Attach the admin key only to explicit admin calls; public proxies must
+    // not elevate arbitrary client requests to backend admin access.
+    const adminKey = options.admin ? backendAdminKey() : '';
     const resp = await fetch(`${BACKEND_BASE_URL}${pathname}`, {
       ...init,
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        ...(backendAdminKey ? { Authorization: `Bearer ${backendAdminKey}` } : {}),
+        ...(adminKey ? { Authorization: `Bearer ${adminKey}` } : {}),
         ...(init.headers || {}),
       },
     });
@@ -1501,6 +1506,7 @@ async function syncBackendShop(
       body: JSON.stringify(payload ?? {}),
     },
     2500,
+    { admin: true },
   );
   return backend.ok;
 }
@@ -1541,18 +1547,15 @@ app.get('/api/shop/tile.png', async (req, res) => {
 
 
 async function syncBackendEquip(slot: string, templateId: string): Promise<boolean> {
-  const adminToken = process.env['PROJECTR_ADMIN_TOKEN']?.trim();
   const backend = await fetchBackendJson(
     '/api/projectr/equip',
     {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ slot, templateId }),
     },
     2500,
+    { admin: true },
   );
   return backend.ok;
 }

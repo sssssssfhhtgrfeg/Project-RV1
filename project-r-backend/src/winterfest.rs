@@ -266,22 +266,34 @@ pub async fn claim_present(
         .into_response();
     }
     let key = claimed_key(&account_id);
-    let mut existing = state
-        .store
-        .state_get(&key)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| json!({}));
-    let mut claimed: Vec<u32> = existing
-        .get("claimedDays")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_u64().map(|n| n as u32))
-                .collect()
-        })
-        .unwrap_or_default();
-    if claimed.contains(&day) {
+    let mut already_claimed = false;
+    let stored = match state.store.state_update(&key, |existing| {
+        let existing = existing.unwrap_or_else(|| json!({}));
+        let mut claimed: Vec<u32> = existing
+            .get("claimedDays")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_u64().map(|n| n as u32))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if claimed.contains(&day) {
+            already_claimed = true;
+            return Ok(existing);
+        }
+        claimed.push(day);
+        claimed.sort_unstable();
+        Ok(json!({
+            "accountId": account_id,
+            "claimedDays": claimed,
+            "updatedAt": Utc::now().to_rfc3339(),
+        }))
+    }) {
+        Ok(value) => value,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    if already_claimed {
         return (
             StatusCode::CONFLICT,
             Json(json!({
@@ -293,16 +305,15 @@ pub async fn claim_present(
         )
             .into_response();
     }
-    claimed.push(day);
-    claimed.sort_unstable();
-    existing = json!({
-        "accountId": account_id,
-        "claimedDays": claimed,
-        "updatedAt": Utc::now().to_rfc3339(),
-    });
-    if let Err(e) = state.store.state_put(&key, &existing) {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
-    }
+    let claimed: Vec<u32> = stored
+        .get("claimedDays")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as u32))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut payload = json!({
         "ok": true,
         "accountId": account_id,
@@ -378,7 +389,7 @@ fn tournament_defs() -> Vec<Value> {
 }
 
 fn registrations_key(tournament_id: &str) -> String {
-    format!("tournament:{tournament_id}:registrations")
+    format!("tournament:{tournament_id}:registration:")
 }
 
 /// `GET /api/projectr/tournaments`
@@ -512,7 +523,7 @@ pub async fn get_tournament(
     }
     let registrations = state
         .store
-        .state_list_prefix(&format!("tournament:{id}:registration:"))
+        .state_list_prefix(&registrations_key(&id))
         .unwrap_or_default()
         .into_iter()
         .map(|(_, v)| v)

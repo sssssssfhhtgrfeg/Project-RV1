@@ -229,6 +229,7 @@ public:
     void SetBuildVersion(const std::string& version);
     std::string CurrentBuildVersion() const;
     std::string CurrentPlaylist() const;
+    bool PlaylistExplicit() const;
     GamePlaylistMode CurrentMode() const;
     PlaylistRules CurrentRules() const;
     MatchRuntime Runtime() const;

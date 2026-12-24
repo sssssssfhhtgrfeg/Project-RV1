@@ -118,7 +118,7 @@ pub fn normalize_target(raw: &str) -> Result<&'static str, String> {
         | "guest_vm" => Ok("virtual_machine"),
         "linux" | "linux_steam_deck" | "steam_deck" | "steamdeck" | "proton" | "wine" => Ok("linux_steam_deck"),
         "mac" | "macos" | "apple_silicon" | "mac_apple_silicon" | "mac_intel" | "apple_intel"
-        | "intel" | "m6" | "crossover" | "gptk" => Ok("mac_apple_silicon"),
+        | "m6" | "crossover" | "gptk" => Ok("mac_apple_silicon"),
         "xbox" | "xbox_dev_mode" | "xbox_one" | "xbox_series" => Ok("xbox_dev_mode"),
         "ps4" | "ps5" | "ps4_ps5" | "ps4_ps5_jb" | "playstation" | "orbis" | "prospero" => Ok("ps4_ps5_jb"),
         "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone" | "ipad" => Ok("ios"),
