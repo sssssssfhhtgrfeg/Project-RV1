@@ -693,8 +693,14 @@ mod tests {
         cfg.orchestrator.headless_args = args;
         cfg.orchestrator.base_udp_port = 17777;
         cfg.orchestrator.max_instances = 2;
+        // Unique per test: tests run in parallel and each removes its own log
+        // directory, so a shared path can make a sibling test's restart fail.
         cfg.orchestrator.log_dir = std::env::temp_dir()
-            .join(format!("projectr_orch_test_{}", std::process::id()))
+            .join(format!(
+                "projectr_orch_test_{}_{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ))
             .display()
             .to_string();
         Orchestrator::new(&cfg)
