@@ -10,7 +10,7 @@
 ;   3. Output: ProjectR-Setup-Windows-x64.exe in the repository root.
 
 #define MyAppName "Project R"
-#define MyAppVersion "0.31.40"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Project R"
 #define MyAppExeName "ProjectR-Launcher.exe"
 

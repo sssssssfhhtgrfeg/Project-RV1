@@ -5,9 +5,136 @@ use project_r_shared::{
     is_supported_build_version, saved_dir_suffix_for_version, supported_season_presets,
     ProjectRConfig, TargetDevicePlatform, IOS_IPA_FILE_NAME, IOS_ROOT_CA_FILE_NAME,
 };
+use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::time::{Duration, SystemTime};
+
+/// Exact message shown when a staged DLL disappears before injection.
+pub const DLL_MISSING_BEFORE_INJECT: &str = "DLL missing right before injection (likely quarantined by Windows Defender). Add your Project-RV1 folder to Windows Security exclusions and rebuild/re-extract.";
+
+/// A DLL fingerprint recorded during launcher pre-flight staging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedDll {
+    pub name: String,
+    pub path: PathBuf,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    let mut file =
+        fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Record SHA-256 hashes and expected paths of the DLLs before launch.
+/// Missing files are recorded with an empty hash so the pre-injection check
+/// reports a quarantine/missing-DLL diagnostic instead of skipping them.
+pub fn record_staged_dlls(hook_dll: &Path, gs_dll: Option<&Path>) -> Vec<StagedDll> {
+    let mut out = Vec::new();
+    for (name, path) in [
+        ("ProjectR_Hook.dll", Some(hook_dll)),
+        ("ProjectR_GS.dll", gs_dll),
+    ] {
+        let Some(path) = path else { continue };
+        let (sha256, bytes) = match fs::metadata(path) {
+            Ok(meta) if meta.is_file() && meta.len() > 0 => {
+                (sha256_file_hex(path).unwrap_or_default(), meta.len())
+            }
+            Ok(meta) => (String::new(), meta.len()),
+            Err(_) => (String::new(), 0),
+        };
+        out.push(StagedDll {
+            name: name.to_string(),
+            path: path.to_path_buf(),
+            sha256,
+            bytes,
+        });
+    }
+    out
+}
+
+/// Non-blocking hint: true when Windows Defender has recent ProtectionHistory
+/// files. This never blocks a launch and never changes security settings.
+pub fn recent_defender_protection_history() -> bool {
+    let base = std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .map(|p| p.join("Microsoft/Windows Defender/ProtectionHistory"));
+    let Some(dir) = base else { return false };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(30 * 60))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    entries.flatten().any(|entry| {
+        entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|modified| modified >= cutoff)
+            .unwrap_or(false)
+    })
+}
+
+/// Re-verify existence, non-zero size and SHA-256 right before injection.
+pub fn verify_staged_dlls(dlls: &[StagedDll]) -> Result<(), String> {
+    for dll in dlls {
+        let meta = match fs::metadata(&dll.path) {
+            Ok(meta) if meta.is_file() && meta.len() > 0 => meta,
+            _ => {
+                return Err(format!(
+                    "{} is missing or empty ({}). {}",
+                    dll.name,
+                    dll.path.display(),
+                    DLL_MISSING_BEFORE_INJECT
+                ))
+            }
+        };
+        if dll.sha256.is_empty() || meta.len() != dll.bytes {
+            return Err(format!(
+                "{} changed after staging ({}). {}",
+                dll.name,
+                dll.path.display(),
+                DLL_MISSING_BEFORE_INJECT
+            ));
+        }
+        let actual = sha256_file_hex(&dll.path)?;
+        if actual != dll.sha256 {
+            return Err(format!(
+                "{} hash mismatch right before injection ({}: expected {}, got {}). {}",
+                dll.name,
+                dll.path.display(),
+                dll.sha256,
+                actual,
+                DLL_MISSING_BEFORE_INJECT
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn defender_note_for_missing_dll() -> String {
+    if recent_defender_protection_history() {
+        " Windows Defender ProtectionHistory has recent entries; check Windows Security > Virus & threat protection > Protection history.".to_string()
+    } else {
+        String::new()
+    }
+}
 
 /// Native macOS Fortnite client binary, relative to a Mac build folder.
 pub const MACOS_GAME_BINARY: &str =
@@ -608,17 +735,21 @@ pub fn launch_offline_session(
 
     let hook_dll = exe_dir.join(&cfg.launcher.hook_dll);
     let gs_dll = exe_dir.join(&cfg.launcher.gameserver_dll);
+    let gs_opt = if inject_gameserver {
+        Some(gs_dll.as_path())
+    } else {
+        None
+    };
+    // Pre-flight staging: fingerprint every DLL before the client starts.
+    let staged_dlls = record_staged_dlls(&hook_dll, gs_opt);
     let saved_suffix = saved_dir_suffix_for_version(build_version);
     let (client_child, inject_report) = spawn_client_with_hook(
         &client_exe,
         &launch_args,
         playlist.playlist_id(),
         &hook_dll,
-        if inject_gameserver {
-            Some(&gs_dll)
-        } else {
-            None
-        },
+        gs_opt,
+        &staged_dlls,
         build_version,
         &saved_suffix,
         cfg.network.http_eos_port,
@@ -654,11 +785,14 @@ fn spawn_client_with_hook(
     playlist_id: &str,
     hook_dll: &Path,
     gs_dll: Option<&Path>,
+    staged_dlls: &[StagedDll],
     build_version: &str,
     saved_suffix: &str,
     backend_http_port: u16,
     backend_xmpp_port: u16,
 ) -> Result<(Child, String), String> {
+    verify_staged_dlls(staged_dlls)
+        .map_err(|err| format!("{err}{}", defender_note_for_missing_dll()))?;
     let mut cmd = Command::new(client_exe);
     cmd.args(args);
     cmd.env("PROJECTR_BUILD_VERSION", build_version);
@@ -679,13 +813,19 @@ fn spawn_client_with_hook(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "ProjectR_Hook.dll".to_string());
+    // Re-check the staged fingerprint immediately before each injection.
+    // A file removed by Windows Defender between staging and here is caught
+    // with an actionable quarantine message instead of a generic inject error.
+    if let Err(err) = verify_staged_dlls(staged_dlls) {
+        return Ok((child, format!("{err}{}", defender_note_for_missing_dll())));
+    }
     if hook_dll.exists() {
         match inject_dll_into_pid(child.id(), hook_dll) {
             Ok(()) => report.push(format!("{hook_name}: injected")),
             Err(err) => report.push(format!("{hook_name}: injection failed ({err})")),
         }
     } else {
-        report.push(format!("{hook_name}: missing (not found next to launcher)"));
+        report.push(DLL_MISSING_BEFORE_INJECT.to_string());
     }
     match gs_dll {
         Some(gs) => {
@@ -699,7 +839,7 @@ fn spawn_client_with_hook(
                     Err(err) => report.push(format!("{gs_name}: injection failed ({err})")),
                 }
             } else {
-                report.push(format!("{gs_name}: missing (not found next to launcher)"));
+                report.push(format!("{gs_name}: {DLL_MISSING_BEFORE_INJECT}"));
             }
         }
         None => report.push("ProjectR_GS.dll: injection not requested".to_string()),
@@ -715,11 +855,14 @@ fn spawn_client_with_hook(
     playlist_id: &str,
     _hook_dll: &Path,
     _gs_dll: Option<&Path>,
+    staged_dlls: &[StagedDll],
     build_version: &str,
     saved_suffix: &str,
     backend_http_port: u16,
     backend_xmpp_port: u16,
 ) -> Result<(Child, String), String> {
+    verify_staged_dlls(staged_dlls)
+        .map_err(|err| format!("{err}{}", defender_note_for_missing_dll()))?;
     let child = Command::new(client_exe)
         .args(args)
         .env("PROJECTR_BUILD_VERSION", build_version)
@@ -793,6 +936,55 @@ mod launch_arg_tests {
                 .iter()
                 .any(|a| a == "-AUTH_LOGIN=ProjectRUser@projectr.local"));
         }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "projectr_dll_check_{}_{}_{}",
+            name,
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn staged_dll_hashes_verify_and_detect_quarantine_removal() {
+        let dir = temp_dir("missing");
+        let hook = dir.join("ProjectR_Hook.dll");
+        let gs = dir.join("ProjectR_GS.dll");
+        fs::write(&hook, b"hook-bytes").expect("write hook");
+        fs::write(&gs, b"gs-bytes").expect("write gs");
+        let staged = record_staged_dlls(&hook, Some(&gs));
+        assert_eq!(staged.len(), 2);
+        assert_eq!(staged[0].sha256.len(), 64);
+        verify_staged_dlls(&staged).expect("valid before injection");
+
+        // Defender-style quarantine removes the DLL between staging and injection.
+        fs::remove_file(&hook).expect("remove hook");
+        let err = verify_staged_dlls(&staged).expect_err("missing DLL must fail");
+        assert!(
+            err.contains(DLL_MISSING_BEFORE_INJECT),
+            "unexpected error: {err}"
+        );
+        assert!(err.contains("Windows Defender"), "actionable Defender text");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staged_dll_hash_change_is_rejected() {
+        let dir = temp_dir("changed");
+        let hook = dir.join("ProjectR_Hook.dll");
+        fs::write(&hook, b"hook-bytes-v1").expect("write hook");
+        let staged = record_staged_dlls(&hook, None);
+        fs::write(&hook, b"hook-bytes-v2").expect("overwrite hook");
+        let err = verify_staged_dlls(&staged).expect_err("changed DLL must fail");
+        assert!(err.contains("hash mismatch"), "unexpected error: {err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

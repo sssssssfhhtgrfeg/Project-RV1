@@ -34,7 +34,7 @@ uintptr_t Addr(const void* ptr) { return reinterpret_cast<uintptr_t>(ptr); }
 struct Fixture {
     static constexpr int32_t kChunkItems = 4;
 
-    alignas(16) std::array<std::uint8_t, 0x200> image{};
+    alignas(16) std::array<std::uint8_t, 0x600> image{};
     alignas(8) UObject objects[2]{};
     alignas(8) FUObjectItem chunk[kChunkItems]{};
     alignas(8) std::uintptr_t chunk_table[2]{};
@@ -219,6 +219,34 @@ void TestProcessEventPrologues() {
     Check(r.TestProbeProcessEvent(Addr(fx.process_event.data())), "mov rbx,rsp prologue accepted");
 }
 
+void TestProcessEventFallbackAndVerification() {
+    Fixture fx;
+    auto& r = ReflectionResolver::Instance();
+    r.TestResetProbeState(Addr(fx.image.data()), fx.image.size());
+    Check(r.TestProbeObjectArray(Addr(fx.gobjects.data())), "fallback fixture object array");
+    // Put the valid prologue in an adjacent vtable slot (fallback range 58..78).
+    std::uintptr_t process_event_addr = Addr(fx.process_event.data());
+    std::memcpy(fx.image.data() + 70 * sizeof(std::uintptr_t), &process_event_addr,
+                sizeof(process_event_addr));
+    fx.objects[0].VTable = reinterpret_cast<void**>(fx.image.data());
+    r.TestSetProcessEventCandidate(0x10); // invalid scanned pointer
+    Check(r.ValidateAndResolveProcessEvent(66), "adjacent vtable slot fallback resolves");
+    Check(r.ProcessEventAddress() == process_event_addr, "fallback picks slot 70");
+    Check(r.IsProcessEventValidated(), "fallback pointer validates");
+    Check(r.ProcessEventHookState() == "resolved_waiting", "hook waits for UFunctions");
+    r.TestExpireProcessEventVerificationWindow();
+    r.TickProcessEventVerification();
+    Check(r.ProcessEventHookState() == "warning_no_ufunction", "startup window warning emitted");
+    const_cast<ReflectionResolver&>(r).RecordObservedProcessEventFunction("ReceiveBeginPlay");
+    const_cast<ReflectionResolver&>(r).RecordObservedProcessEventFunction("ReceiveBeginPlay");
+    const_cast<ReflectionResolver&>(r).RecordObservedProcessEventFunction("Tick");
+    const_cast<ReflectionResolver&>(r).RecordObservedProcessEventFunction("Tick");
+    const_cast<ReflectionResolver&>(r).RecordObservedProcessEventFunction("OnRep_PlayerState");
+    Check(r.ProcessEventHookState() == "verified", "three distinct UFunctions verify hook");
+    Check(r.ReflectionStatusJson().find("\"processEventHookState\":\"verified\"") != std::string::npos,
+          "status reports verified hook state");
+}
+
 void TestStatusAndMemoryGuard() {
     Fixture fx;
     auto& r = ReflectionResolver::Instance();
@@ -253,6 +281,7 @@ int main() {
     TestNamePool();
     TestLegacyNameArray();
     TestProcessEventPrologues();
+    TestProcessEventFallbackAndVerification();
     TestStatusAndMemoryGuard();
     if (g_failures != 0) {
         std::cerr << "reflection_probe_test: " << g_failures << " failure(s)\n";

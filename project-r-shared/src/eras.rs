@@ -250,6 +250,29 @@ pub fn builtin_eras_config() -> EraConfig {
     }
 }
 
+/// Write the built-in era matrix to `path` when it does not exist.
+pub fn ensure_default_eras_file(path: &Path) -> Result<bool, String> {
+    if path.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+    }
+    let parsed = builtin_eras_config();
+    let mut text = toml::to_string_pretty(&parsed)
+        .map_err(|e| format!("Failed to serialize default eras.toml: {e}"))?;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    // Validate the generated file before writing it to disk.
+    parse_eras_toml(&text)?;
+    std::fs::write(path, text).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    Ok(true)
+}
+
 pub fn parse_eras_toml(text: &str) -> Result<EraConfig, String> {
     let cfg: EraConfig = toml::from_str(text).map_err(|e| format!("Invalid eras config: {e}"))?;
     if cfg.eras.is_empty() {

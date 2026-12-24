@@ -498,8 +498,9 @@ bool ReflectionResolver::ProbeObjectArray(uintptr_t addr) {
     return false;
 }
 
-bool ReflectionResolver::ProbeProcessEvent(uintptr_t addr) {
+bool ReflectionResolver::LooksLikeProcessEvent(uintptr_t addr) const {
     if (!addr) return false;
+    if ((addr & 0x1) != 0) return false;
     uint8_t code[16]{};
     if (!IsExecutable(reinterpret_cast<const void*>(addr), sizeof(code))) return false;
     if (!ReadBytes(reinterpret_cast<const void*>(addr), code, sizeof(code))) return false;
@@ -509,11 +510,181 @@ bool ReflectionResolver::ProbeProcessEvent(uintptr_t addr) {
     const bool mov_prologue = code[0] == 0x48 && code[1] == 0x89 && code[2] == 0x5C;
     const bool mov_rax_prologue = code[0] == 0x48 && code[1] == 0x8B && code[2] == 0xC4;
     const bool mov_rbx_prologue = code[0] == 0x4C && code[1] == 0x8B && code[2] == 0xDC;
-    if (push_prologue || mov_prologue || mov_rax_prologue || mov_rbx_prologue) {
-        ProcessEventAddr_ = addr;
+    return push_prologue || mov_prologue || mov_rax_prologue || mov_rbx_prologue;
+}
+
+bool ReflectionResolver::ProbeProcessEvent(uintptr_t addr) {
+    if (!LooksLikeProcessEvent(addr)) return false;
+    ProcessEventAddr_ = addr;
+    return true;
+}
+
+void ReflectionResolver::LogProcessEvent(const std::string& message) const {
+    const std::string line = "[ProjectR][ProcessEvent] " + message;
+#ifndef PROJECTR_SYNTAX_CHECK
+    OutputDebugStringA((line + "\n").c_str());
+#endif
+    std::fprintf(stderr, "%s\n", line.c_str());
+}
+
+bool ReflectionResolver::ValidateProcessEventPointer(uintptr_t addr) const {
+    if (!addr || (addr & 0x1) != 0) return false;
+#ifdef PROJECTR_SYNTAX_CHECK
+    return LooksLikeProcessEvent(addr);
+#else
+    if (!IsExecutable(reinterpret_cast<const void*>(addr), 16)) return false;
+    if (IsBadReadPtr(reinterpret_cast<LPCVOID>(addr), 1)) return false;
+    return LooksLikeProcessEvent(addr);
+#endif
+}
+
+bool ReflectionResolver::ValidateAndResolveProcessEvent(int32_t hint_index) {
+    int32_t hint = hint_index;
+    if (hint < 0) {
+        if (const char* env = std::getenv("PROJECTR_PE_VTABLE_INDEX")) {
+            char* end = nullptr;
+            const long parsed = std::strtol(env, &end, 10);
+            if (end && end != env && parsed >= 0 && parsed < 4096) {
+                hint = static_cast<int32_t>(parsed);
+            }
+        }
+    }
+    if (hint < 0) hint = 66; // UE4.25 / Chapter 2 Season 3 default hint.
+
+    // 1. Primary path: keep the configured/scanned pointer when it is valid.
+    if (ProcessEventAddr_ && ValidateProcessEventPointer(ProcessEventAddr_)) {
+        {
+            std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+            ProcessEventValidated_ = true;
+            ProcessEventVtableIndex_ = hint;
+            ProcessEventResolveTime_ = std::chrono::steady_clock::now();
+            ProcessEventVerified_ = false;
+            ProcessEventWarningEmitted_ = false;
+            ObservedProcessEventFunctions_.clear();
+        }
+        LogProcessEvent("validated scanned pointer at 0x" + [&] {
+            char b[32]{};
+            std::snprintf(b, sizeof(b), "%llX", static_cast<unsigned long long>(ProcessEventAddr_));
+            return std::string(b);
+        }() + " (vtable hint " + std::to_string(hint) + ")");
         return true;
     }
+
+    // 2. Fallback path: guarded probe of adjacent vtable slots then 58..78.
+    std::vector<int32_t> indices;
+    auto add_index = [&indices](int32_t index) {
+        if (index < 0 || index >= 4096) return;
+        if (std::find(indices.begin(), indices.end(), index) == indices.end()) {
+            indices.push_back(index);
+        }
+    };
+    add_index(hint);
+    for (int32_t delta = 1; delta <= 4; ++delta) {
+        add_index(hint - delta);
+        add_index(hint + delta);
+    }
+    for (int32_t idx = 58; idx <= 78; ++idx) add_index(idx);
+
+    const int32_t object_count = std::min<int32_t>(NumObjects(), 64);
+    for (int32_t obj_index = 0; obj_index < object_count; ++obj_index) {
+        const UObject* obj = ObjectAt(obj_index);
+        if (!obj) continue;
+        void** vtable = nullptr;
+        if (!Read(reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(obj) + offsetof(UObject, VTable)), vtable) || !vtable) {
+            continue;
+        }
+        if (!IsReadable(vtable, sizeof(void*) * 2)) continue;
+        for (int32_t slot : indices) {
+            const void* slot_addr = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(vtable) + static_cast<uintptr_t>(slot) * sizeof(void*));
+            if (!IsReadable(slot_addr, sizeof(void*))) break;
+            void* candidate = nullptr;
+            if (!Read(slot_addr, candidate) || !candidate) continue;
+            const uintptr_t addr = reinterpret_cast<uintptr_t>(candidate);
+            if (!ValidateProcessEventPointer(addr)) continue;
+            ProcessEventAddr_ = addr;
+            {
+                std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+                ProcessEventValidated_ = true;
+                ProcessEventVtableIndex_ = slot;
+                ProcessEventResolveTime_ = std::chrono::steady_clock::now();
+                ProcessEventVerified_ = false;
+                ProcessEventWarningEmitted_ = false;
+                ObservedProcessEventFunctions_.clear();
+            }
+            LogProcessEvent("signature scan missed; resolved adjacent vtable slot " + std::to_string(slot) + " at 0x" + [&] {
+                char b[32]{};
+                std::snprintf(b, sizeof(b), "%llX", static_cast<unsigned long long>(addr));
+                return std::string(b);
+            }());
+            return true;
+        }
+    }
+
+    ProcessEventAddr_ = 0;
+    {
+        std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+        ProcessEventValidated_ = false;
+        ProcessEventVtableIndex_ = -1;
+    }
+    LogProcessEvent("WARNING: no valid ProcessEvent pointer found (signature scan and vtable slots " + std::to_string(hint) + " +-4 / 58..78 failed)");
     return false;
+}
+
+bool ReflectionResolver::IsProcessEventValidated() const {
+    std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+    return ProcessEventValidated_ && ProcessEventAddr_ != 0 && ValidateProcessEventPointer(ProcessEventAddr_);
+}
+
+void ReflectionResolver::RecordObservedProcessEventFunction(const std::string& function_name) const {
+    if (function_name.empty()) return;
+    int count = 0;
+    {
+        std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+        if (!ProcessEventValidated_) return;
+        if (std::find(ObservedProcessEventFunctions_.begin(), ObservedProcessEventFunctions_.end(), function_name) !=
+            ObservedProcessEventFunctions_.end()) {
+            return;
+        }
+        if (ObservedProcessEventFunctions_.size() >= 3) return;
+        ObservedProcessEventFunctions_.push_back(function_name);
+        count = static_cast<int>(ObservedProcessEventFunctions_.size());
+        ProcessEventVerified_ = true;
+    }
+    LogProcessEvent("observed UFunction " + std::to_string(count) + "/3: " + function_name);
+    if (count == 1) {
+        LogProcessEvent("hook VERIFIED (first valid UFunction: " + function_name + ")");
+    } else if (count == 3) {
+        LogProcessEvent("hook VERIFIED with 3 distinct UFunction names");
+    }
+}
+
+void ReflectionResolver::TickProcessEventVerification() {
+    bool should_warn = false;
+    uintptr_t addr = 0;
+    {
+        std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+        if (ProcessEventValidated_ && !ProcessEventVerified_ && !ProcessEventWarningEmitted_ &&
+            ProcessEventResolveTime_.time_since_epoch().count() != 0 &&
+            std::chrono::steady_clock::now() - ProcessEventResolveTime_ >= std::chrono::seconds(15)) {
+            ProcessEventWarningEmitted_ = true;
+            should_warn = true;
+            addr = ProcessEventAddr_;
+        }
+    }
+    if (should_warn) {
+        char b[32]{};
+        std::snprintf(b, sizeof(b), "0x%llX", static_cast<unsigned long long>(addr));
+        LogProcessEvent(std::string("WARNING: ProcessEvent resolved at ") + b +
+                        " but no valid UFunction was observed within the 15s startup window; verify the vtable index/build");
+    }
+}
+
+std::string ReflectionResolver::ProcessEventHookState() const {
+    std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+    if (!ProcessEventValidated_) return "unresolved";
+    if (ProcessEventVerified_) return "verified";
+    if (ProcessEventWarningEmitted_) return "warning_no_ufunction";
+    return "resolved_waiting";
 }
 
 bool ReflectionResolver::ProbeVersionFamily() {
@@ -540,6 +711,15 @@ bool ReflectionResolver::InitializeRuntime() {
     GObjectsAddr_ = 0;
     GNamesAddr_ = 0;
     ProcessEventAddr_ = 0;
+    {
+        std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+        ProcessEventVtableIndex_ = -1;
+        ProcessEventValidated_ = false;
+        ProcessEventVerified_ = false;
+        ProcessEventWarningEmitted_ = false;
+        ObservedProcessEventFunctions_.clear();
+        ProcessEventResolveTime_ = {};
+    }
     ObjectLayout_ = EObjectArrayLayout::Unknown;
     NameLayout_ = ENamePoolLayout::Unknown;
     ObjectArrayOffset_ = 0;
@@ -633,6 +813,9 @@ bool ReflectionResolver::InitializeRuntime() {
         }
         if (ProcessEventAddr_) break;
     }
+    // Validate the scanned pointer, or probe adjacent vtable slots if the
+    // signature scan missed on this build (for example v13.40 / UE 4.25).
+    ValidateAndResolveProcessEvent();
 
     const bool ready = ObjectLayout_ != EObjectArrayLayout::Unknown && NameLayout_ != ENamePoolLayout::Unknown;
     Initialized_ = ready;
@@ -663,17 +846,25 @@ std::string ReflectionResolver::ReflectionStatusJson() const {
         case EUeVersionFamily::Ue5Modern: family = "ue5Modern"; break;
         default: break;
     }
-    char buf[512]{};
+    int32_t pe_index = -1;
+    {
+        std::lock_guard<std::mutex> lock(ProcessEventMutex_);
+        pe_index = ProcessEventVtableIndex_;
+    }
+    const std::string pe_state = ProcessEventHookState();
+    const bool pe_validated = IsProcessEventValidated();
+    char buf[768]{};
     std::snprintf(
         buf, sizeof(buf),
-        "{\"initialized\":%s,\"imageBase\":\"0x%llX\",\"imageSize\":%llu,\"gObjects\":\"0x%llX\",\"gNames\":\"0x%llX\",\"processEvent\":\"0x%llX\",\"processEventReady\":%s,\"objectLayout\":\"%s\",\"nameLayout\":\"%s\",\"versionFamily\":\"%s\",\"objectCount\":%d,\"objectCountOffset\":%u}",
+        "{\"initialized\":%s,\"imageBase\":\"0x%llX\",\"imageSize\":%llu,\"gObjects\":\"0x%llX\",\"gNames\":\"0x%llX\",\"processEvent\":\"0x%llX\",\"processEventReady\":%s,\"processEventValidated\":%s,\"processEventVtableIndex\":%d,\"processEventHookState\":\"%s\",\"objectLayout\":\"%s\",\"nameLayout\":\"%s\",\"versionFamily\":\"%s\",\"objectCount\":%d,\"objectCountOffset\":%u}",
         Initialized_ ? "true" : "false",
         static_cast<unsigned long long>(ImageBase_),
         static_cast<unsigned long long>(ImageSize_),
         static_cast<unsigned long long>(GObjectsAddr_),
         static_cast<unsigned long long>(GNamesAddr_),
         static_cast<unsigned long long>(ProcessEventAddr_),
-        ProcessEventAddr_ ? "true" : "false", object_layout, name_layout, family, NumObjects(),
+        ProcessEventAddr_ ? "true" : "false", pe_validated ? "true" : "false", pe_index,
+        pe_state.c_str(), object_layout, name_layout, family, NumObjects(),
         static_cast<unsigned>(ObjectCountOffset_));
     return std::string(buf);
 }
@@ -1349,7 +1540,11 @@ void ReflectionResolver::ProcessEvent(UObject* obj, UObject* function, void* par
     if (!EqualsIgnoreCase(GetClassName(function), "Function")) return;
     // Track the active object/function for the crash handler before entering
     // game code (GetObjectPath only performs safe reads).
-    RecordReflectionOperation(GetObjectPath(obj), GetObjectPath(function));
+    if (!ValidateProcessEventPointer(ProcessEventAddr_)) return;
+    const std::string object_path = GetObjectPath(obj);
+    const std::string function_path = GetObjectPath(function);
+    RecordReflectionOperation(object_path, function_path);
+    RecordObservedProcessEventFunction(GetObjectName(function));
     using ProcessEventFn = void(__fastcall*)(UObject*, UObject*, void*);
     auto fn = reinterpret_cast<ProcessEventFn>(ProcessEventAddr_);
     fn(obj, function, params);
@@ -1381,6 +1576,7 @@ bool ReflectionResolver::ResolveFunctionParams(const UObject* function, std::vec
 bool ReflectionResolver::CallFunctionOn(UObject* obj, UObject* function, const std::vector<FunctionArg>& args,
                                         std::vector<uint8_t>* out_params) const {
     if (!Initialized_ || !obj || !function || !ProcessEventAddr_) return false;
+    if (!ValidateProcessEventPointer(ProcessEventAddr_)) return false;
     if (!IsValidObject(obj) || !IsValidObject(function)) return false;
     if (!EqualsIgnoreCase(GetClassName(function), "Function")) return false;
     RecordReflectionOperation(GetObjectPath(obj), GetObjectPath(function));

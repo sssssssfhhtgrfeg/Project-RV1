@@ -15,11 +15,12 @@ use redb::{Database, ReadableTable, TableDefinition};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SCHEMA_SQL: &str = include_str!("../migrations/20261224_sqlite_wal.sql");
+const MIGRATIONS: &[(i64, &str, &str)] = &[(1, "sqlite_wal_base", SCHEMA_SQL)];
 
 const LEGACY_VAULT_MARKER: &str = "migration:legacy_vault_redb_imported";
 const LEGACY_ACCOUNTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("accounts");
@@ -40,7 +41,8 @@ impl DbPool {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
         }
-        let conn = Connection::open(path)
+        let existed = fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+        let mut conn = Connection::open(path)
             .map_err(|e| format!("Failed to open SQLite {}: {e}", path.display()))?;
         conn.busy_timeout(Duration::from_millis(5000))
             .map_err(|e| format!("SQLite busy_timeout failed: {e}"))?;
@@ -51,8 +53,84 @@ impl DbPool {
              PRAGMA foreign_keys = ON;",
         )
         .map_err(|e| format!("SQLite WAL setup failed: {e}"))?;
-        conn.execute_batch(SCHEMA_SQL)
-            .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
+
+        // Versioned migrations: discover applied versions without changing an
+        // existing database first, so the backup is taken before any DDL.
+        let mut applied: Vec<i64> = Vec::new();
+        let has_migrations_table: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+                [],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| format!("SQLite migration table probe failed: {e}"))?
+            .unwrap_or(false);
+        if has_migrations_table {
+            let mut stmt = conn
+                .prepare("SELECT version FROM schema_migrations ORDER BY version")
+                .map_err(|e| format!("SQLite migration query failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, i64>(0))
+                .map_err(|e| format!("SQLite migration read failed: {e}"))?;
+            for row in rows {
+                applied.push(row.map_err(|e| format!("SQLite migration row failed: {e}"))?);
+            }
+        }
+        let pending: Vec<&(i64, &str, &str)> = MIGRATIONS
+            .iter()
+            .filter(|(version, _, _)| !applied.contains(version))
+            .collect();
+        if !pending.is_empty() && existed {
+            let has_user_tables: bool = conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1",
+                    [],
+                    |_| Ok(true),
+                )
+                .optional()
+                .map_err(|e| format!("SQLite table probe failed: {e}"))?
+                .unwrap_or(false);
+            if has_user_tables {
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+                let backup = PathBuf::from(format!("{}.bak", path.display()));
+                fs::copy(path, &backup).map_err(|e| {
+                    format!(
+                        "SQLite pre-migration backup failed ({}): {e}",
+                        backup.display()
+                    )
+                })?;
+                tracing::info!(
+                    "[ProjectR-Backend] SQLite pre-migration backup written to {}",
+                    backup.display()
+                );
+            }
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (\
+                 version INTEGER PRIMARY KEY,\
+                 name TEXT NOT NULL,\
+                 applied_at TEXT NOT NULL\
+             );",
+        )
+        .map_err(|e| format!("SQLite migration table create failed: {e}"))?;
+        for (version, name, sql) in pending {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| format!("SQLite migration {version} begin failed: {e}"))?;
+            tx.execute_batch(sql)
+                .map_err(|e| format!("SQLite migration {version} ({name}) failed: {e}"))?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+                params![version, name, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| format!("SQLite migration {version} record failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("SQLite migration {version} commit failed: {e}"))?;
+        }
+        let latest = MIGRATIONS.iter().map(|(v, _, _)| *v).max().unwrap_or(0);
+        conn.pragma_update(None, "user_version", latest)
+            .map_err(|e| format!("SQLite user_version update failed: {e}"))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -208,7 +286,38 @@ impl VaultStore {
         let db_dir = Path::new(&config.storage.database_dir);
         fs::create_dir_all(db_dir)
             .map_err(|e| format!("Failed to create {}: {e}", db_dir.display()))?;
-        let db_path = db_dir.join("project_r.sqlite");
+        let db_path = db_dir.join("projectr.db");
+        // Seamless upgrade from the older SQLite filename. WAL/SHM siblings
+        // are renamed with the main file so committed rows are preserved.
+        let legacy_sqlite = db_dir.join("project_r.sqlite");
+        if !db_path.exists() && legacy_sqlite.is_file() {
+            for (from, to) in [
+                (legacy_sqlite.clone(), db_path.clone()),
+                (
+                    PathBuf::from(format!("{}-wal", legacy_sqlite.display())),
+                    PathBuf::from(format!("{}-wal", db_path.display())),
+                ),
+                (
+                    PathBuf::from(format!("{}-shm", legacy_sqlite.display())),
+                    PathBuf::from(format!("{}-shm", db_path.display())),
+                ),
+            ] {
+                if from.exists() {
+                    fs::rename(&from, &to).map_err(|e| {
+                        format!(
+                            "Failed to migrate {} to {}: {e}",
+                            from.display(),
+                            to.display()
+                        )
+                    })?;
+                }
+            }
+            tracing::info!(
+                "[ProjectR-Backend] Migrated legacy SQLite filename {} to {}",
+                legacy_sqlite.display(),
+                db_path.display()
+            );
+        }
         let pool = DbPool::open(&db_path)?;
         let store = Arc::new(Self {
             pool,
@@ -1142,5 +1251,53 @@ mod multiplayer_enforcement_tests {
             .is_some());
         drop(reopened);
         let _ = fs::remove_dir_all(&cfg.storage.database_dir);
+    }
+
+    #[test]
+    fn versioned_migration_backs_up_existing_database_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "projectr_migration_backup_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("projectr.db");
+        {
+            let conn = Connection::open(&path).expect("create legacy db");
+            conn.execute_batch(
+                "CREATE TABLE accounts (account_id TEXT PRIMARY KEY, vault_json TEXT NOT NULL, updated_at TEXT NOT NULL);\
+                 INSERT INTO accounts VALUES ('old_user', '{}', '2026-01-01T00:00:00Z');",
+            )
+            .expect("seed legacy schema");
+        }
+        let pool = DbPool::open(&path).expect("open with migrations");
+        let backup = PathBuf::from(format!("{}.bak", path.display()));
+        assert!(backup.is_file(), "pre-migration backup must exist");
+        let (version, name): (i64, String) = pool
+            .with_read(|conn| {
+                conn.query_row(
+                    "SELECT version, name FROM schema_migrations ORDER BY version DESC LIMIT 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .expect("migration row");
+        assert_eq!(version, 1);
+        assert_eq!(name, "sqlite_wal_base");
+        drop(pool);
+        // A second open has no pending migrations and keeps the same schema.
+        let reopened = DbPool::open(&path).expect("reopen");
+        let applied: i64 = reopened
+            .with_read(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                    row.get(0)
+                })
+                .map_err(|e| e.to_string())
+            })
+            .expect("count migrations");
+        assert_eq!(applied, 1);
+        drop(reopened);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

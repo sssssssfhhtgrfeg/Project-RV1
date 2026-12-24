@@ -4319,6 +4319,13 @@ fn run_scan_auto_update_cli(args: &[String]) -> i32 {
 #[tokio::main]
 async fn main() {
     load_local_dotenv();
+    // Clean-machine bootstrap: create ProjectR.toml and config/eras.toml when
+    // the backend is started in an empty folder. SQLite schema creation runs
+    // in VaultStore::open below.
+    if let Err(err) = project_r_shared::bootstrap_runtime_files(StdPath::new(".")) {
+        eprintln!("[ProjectR-Backend] Startup bootstrap failed: {err}");
+        std::process::exit(1);
+    }
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     if cli_args.iter().any(|a| a == "--scan-auto-update") {
         let code = run_scan_auto_update_cli(&cli_args);

@@ -693,6 +693,7 @@ void GameServerNet::RunHookTick(double delta_seconds) {
             if (reflection.InitializeRuntime()) InstallReflectionHooks();
         }
     }
+    if (reflection.IsProcessEventValidated()) reflection.TickProcessEventVerification();
     HookAccumulator_ += delta_seconds;
     if (HookAccumulator_ < 0.05) return;
     const double step = HookAccumulator_;

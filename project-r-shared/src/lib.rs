@@ -1422,6 +1422,46 @@ impl ProjectRConfig {
             self.network.gameserver_udp_port
         )
     }
+
+    /// Serialize the built-in default configuration as valid TOML.
+    pub fn default_toml() -> Result<String, String> {
+        toml::to_string_pretty(&Self::default())
+            .map_err(|e| format!("Failed to serialize default ProjectR.toml: {e}"))
+    }
+
+    /// Write a default config file when it does not exist. Returns true when
+    /// the file was created and false when an existing file was left alone.
+    pub fn ensure_default_file(path: &Path) -> Result<bool, String> {
+        if path.exists() {
+            return Ok(false);
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+            }
+        }
+        let mut text = Self::default_toml()?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        fs::write(path, text).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        Ok(true)
+    }
+}
+
+/// Clean-machine bootstrap: create default ProjectR.toml and config/eras.toml
+/// in an empty working directory before the backend opens SQLite.
+pub fn bootstrap_runtime_files(root: &Path) -> Result<(), String> {
+    let config_path = root.join("ProjectR.toml");
+    if ProjectRConfig::ensure_default_file(&config_path)? {
+        eprintln!("[ProjectR] Created default {}", config_path.display());
+    }
+    let eras_path = root.join(eras::DEFAULT_ERAS_PATH);
+    if eras::ensure_default_eras_file(&eras_path)? {
+        eprintln!("[ProjectR] Created default {}", eras_path.display());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]

@@ -1751,7 +1751,7 @@ app.get('/api/bot/guilds', async (_req, res) => {
     const resp = await fetch(`${DISCORD_API_BASE}/users/@me/guilds`, {
       headers: {
         Authorization: `Bot ${botToken}`,
-        'User-Agent': 'DiscordBot (ProjectR, 0.31.40)',
+        'User-Agent': 'DiscordBot (ProjectR, 1.0.0)',
       },
     });
     if (!resp.ok) {
@@ -1786,7 +1786,7 @@ async function syncDiscordCommands(
   const headers = {
     Authorization: `Bot ${botToken}`,
     'Content-Type': 'application/json',
-    'User-Agent': 'DiscordBot (ProjectR, 0.31.40)',
+    'User-Agent': 'DiscordBot (ProjectR, 1.0.0)',
   };
 
   const rawGuildId = options.guildId?.trim() || '';
