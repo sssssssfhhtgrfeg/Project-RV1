@@ -97,6 +97,9 @@ pub struct ArchiveScanOptions {
     pub include_strings: bool,
     pub include_item_ids: bool,
     pub parse_zen: bool,
+    /// Extra candidate paths or asset IDs used to resolve stripped path-hash
+    /// `.pak` entries when no full directory index is present.
+    pub extra_candidates: Vec<String>,
 }
 
 impl Default for ArchiveScanOptions {
@@ -110,6 +113,7 @@ impl Default for ArchiveScanOptions {
             include_strings: true,
             include_item_ids: true,
             parse_zen: true,
+            extra_candidates: Vec::new(),
         }
     }
 }
@@ -122,6 +126,8 @@ pub struct ArchiveScanResult {
     pub entries_scanned: usize,
     pub bytes_read: u64,
     pub skipped_entries: usize,
+    /// Path-hash index entries that no candidate path could resolve.
+    pub unmapped_hashed_entries: usize,
     pub items: Vec<ScannedItem>,
     pub issues: Vec<ArchiveIssue>,
     pub truncated: bool,
@@ -221,11 +227,12 @@ fn scan_pak(
     keys: &[[u8; 32]],
     options: &ArchiveScanOptions,
 ) -> Result<ArchiveScanResult, ArchiveError> {
-    let archive = PakArchive::open_with_keys(path, keys)?;
+    let archive = PakArchive::open_with_keys_and_seeds(path, keys, &options.extra_candidates)?;
     let archive_label = archive_name(path);
     let mut result = ArchiveScanResult {
         archive: path.to_path_buf(),
         container: ArchiveContainer::Pak,
+        unmapped_hashed_entries: archive.unmapped_hashed_entries(),
         ..ArchiveScanResult::default()
     };
     for issue in archive.issues() {

@@ -1681,6 +1681,39 @@ fn scan_utoc_index(
     (None, false)
 }
 
+fn archive_seed_candidates(manifest: &AutoUpdateManifest) -> Vec<String> {
+    let mut seeds = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut push_asset = |asset: &AutoAsset| {
+        if !asset.id.trim().is_empty() && seen.insert(asset.id.clone()) {
+            seeds.push(asset.id.clone());
+        }
+        if let Some(template_id) = &asset.template_id {
+            if !template_id.trim().is_empty() && seen.insert(template_id.clone()) {
+                seeds.push(template_id.clone());
+            }
+        }
+        if !asset.path.trim().is_empty() && seen.insert(asset.path.clone()) {
+            seeds.push(asset.path.clone());
+        }
+    };
+    for asset in manifest
+        .cosmetics
+        .iter()
+        .chain(manifest.passes.iter())
+        .chain(manifest.storefront.iter())
+        .chain(manifest.gameplay.weapons.iter())
+        .chain(manifest.gameplay.bots.iter())
+        .chain(manifest.gameplay.bosses.iter())
+        .chain(manifest.gameplay.vehicles.iter())
+        .chain(manifest.gameplay.sidekicks.iter())
+        .chain(manifest.gameplay.abilities.iter())
+    {
+        push_asset(asset);
+    }
+    seeds
+}
+
 fn fingerprint_from_metadata(meta: &fs::Metadata) -> Option<AutoUpdateFileFingerprint> {
     if !meta.is_file() {
         return None;
@@ -1728,6 +1761,10 @@ pub fn scan_auto_update_manifest(
 ) -> AutoUpdateManifest {
     let previous = previous.cloned().unwrap_or_default();
     let previous_cache = previous.file_cache.clone();
+    let archive_options = crate::archive::ArchiveScanOptions {
+        extra_candidates: archive_seed_candidates(&previous),
+        ..crate::archive::ArchiveScanOptions::default()
+    };
     let mut new_cache: BTreeMap<String, AutoUpdateScanCacheEntry> = BTreeMap::new();
     let mut collector = ScanCollector::new(previous.clone());
 
@@ -1933,8 +1970,7 @@ pub fn scan_auto_update_manifest(
         // the scanner and skipped; an unsupported archive leaves the existing
         // unpak/retoc results untouched.
         if lower.ends_with(".pak") || lower.ends_with(".utoc") {
-            let options = crate::archive::ArchiveScanOptions::default();
-            if let Ok(scan) = crate::archive::scan_archive_path(path, &aes_keys, &options) {
+            if let Ok(scan) = crate::archive::scan_archive_path(path, &aes_keys, &archive_options) {
                 if scan.entries_scanned > 0 {
                     indexed = true;
                 }

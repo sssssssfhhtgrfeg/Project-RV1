@@ -18,12 +18,20 @@
 pub mod decompress;
 pub mod iostore;
 pub mod pak;
+pub mod path_hash;
 pub mod scan;
 pub mod zen;
 
 pub use decompress::{decompress_block, BlockError, CompressionMethod, MAX_BLOCK_SIZE};
 pub use iostore::{IostoreArchive, IostoreTocHeader};
-pub use pak::{PakArchive, PakEntry, PakFooter};
+pub use pak::{PakArchive, PakEntry, PakFooter, PakPathHashIndex, PAK_MAGIC};
+pub use path_hash::{
+    candidate_paths_from_ids, city_hash64, city_hash64_with_seed, city_hash_path,
+    city_hash_path_with_seed, collect_candidate_paths, fnv1a_64, legacy_fnv64,
+    matches_iostore_chunk_id, normalized_pak_relative_path, pak_path_hash,
+    pak_path_hash_candidates, ue_hash_string, ue_hash_string_with_seed, FORTNITE_VIRTUAL_PREFIXES,
+    MAX_CANDIDATE_PATHS,
+};
 pub use scan::{scan_archive_path, ArchiveScanOptions, ArchiveScanResult};
 pub use zen::{parse_zen_package_header, ZenNameBatch, ZenPackageHeader};
 

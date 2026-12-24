@@ -1,4 +1,4 @@
-name: CI (Linux tests)
+name: CI
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-linux-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -105,6 +105,53 @@ jobs:
           bash -n build_release.sh build_multiplayer.sh installers/install-projectr.sh installers/setup-remote-backend.sh installers/setup-multiplayer-server.sh packaging/multiplayer/Launch-ProjectR-Multiplayer.sh tools/ps-payload/build_payload.sh installers/sign-macos-bundle.sh && node --check scripts/build-sprite-pack.mjs
           python3 -m py_compile installers/patch_ios_ipa.py installers/patch_android_apk.py
           echo "scripts OK"
+
+  macos:
+    name: macOS Rust tests (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    continue-on-error: true
+    env:
+      PROJECT_R_TEST_PAK_URL: ${{ vars.PROJECT_R_TEST_PAK_URL || secrets.PROJECT_R_TEST_PAK_URL }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            target: aarch64-apple-darwin
+          - runner: macos-13
+            target: x86_64-apple-darwin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.target }}
+
+      - name: Test cross-platform crates on macOS
+        run: cargo test --workspace --exclude project-r-hook --exclude project-r-gameserver --target ${{ matrix.target }}
+
+      - name: Download optional real archive fixture
+        if: env.PROJECT_R_TEST_PAK_URL != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/real_paks"
+          file_name="$(basename "${PROJECT_R_TEST_PAK_URL%%\?*}")"
+          case "$file_name" in
+            *.pak|*.utoc|*.ucas) ;;
+            *) file_name="fixture.pak" ;;
+          esac
+          curl -fsSL "$PROJECT_R_TEST_PAK_URL" -o "$RUNNER_TEMP/real_paks/$file_name"
+
+      - name: Run real archive fixture test
+        if: env.PROJECT_R_TEST_PAK_URL != ''
+        run: PROJECT_R_REAL_PAKS_DIR=$RUNNER_TEMP/real_paks cargo test --test pak_path_hash_tests -- --nocapture
 
   windows-cross:
     name: Windows C++ cross-compile check (mingw-w64 on Linux)
