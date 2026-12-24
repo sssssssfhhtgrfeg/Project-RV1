@@ -3867,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-backend"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3897,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-discord"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ab_glyph",
  "futures-util",
@@ -3914,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-hook"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "project-r-shared",
  "retour",
@@ -3925,7 +3925,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-launcher"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "eframe",
@@ -3939,7 +3939,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-shared"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aes",
  "chrono",
@@ -3958,7 +3958,7 @@ dependencies = [
 
 [[package]]
 name = "project-r-shield"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

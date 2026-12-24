@@ -42,7 +42,7 @@
         <nav class="nav-links" id="nav-links" data-nav-links aria-label="Main">
           <a href="#holiday" data-season-link>🎄 Holiday</a>
           <a href="#features">Features</a>
-          <a href="#launch">v1.1 Update</a>
+          <a href="#launch">v1.2 Update</a>
           <a href="#locker-studio">Locker Studio</a>
           <a href="#download">Download</a>
           <a href="#platforms">Platforms</a>
@@ -137,9 +137,9 @@
       <section class="section" id="launch">
         <div class="wrap">
           <div class="section-head">
-            <p class="kicker">Launch readiness · v1.1</p>
+            <p class="kicker">Shield hardening · v1.2</p>
             <h2>What is new in this release</h2>
-            <p class="section-lead">The v1.1 update finishes the shop, season, sprite, and safety systems. Everything runs on loopback by default and uses your own game files.</p>
+            <p class="section-lead">The v1.2 update wires live shield checks into the game server, closes the respawn teleport bypass, adds anticheat host tests and Windows C++ CI, and refreshes every platform guide. Everything runs on loopback by default and uses your own game files.</p>
           </div>
           <div class="grid-3">
             <article class="card">
@@ -166,7 +166,8 @@
               <ul>
                 <li><code>POST /api/sprites/extract</code> is the only sprite collection write path, with duplicate L5 Dust rewards and mastery cosmetics</li>
                 <li>16,717 released sprites ship in the sprite pack and install into the local cache</li>
-                <li>C++ safety hooks run through <code>RpcGuard</code>, SEH-safe <code>ProcessEvent</code>, and <code>ProjectRShield</code> exports</li>
+                <li>Live <code>ServerShield</code> + <code>ProjectRShield</code> checks now guard movement and fire packets, and respawns use a server-controlled spawn point</li>
+                <li>C++ safety hooks run through <code>RpcGuard</code>, SEH-safe <code>ProcessEvent</code>, and <code>ProjectRShield</code> exports, with host tests and Windows C++ CI</li>
               </ul>
             </article>
           </div>
@@ -206,7 +207,7 @@
                 <li>⚙️ <strong>Auto-tuning hardware layer</strong> — detects CPU/NUMA, GPU/VRAM, RAM, and storage, then picks safe budgets (8 GB laptops to multi-GPU workstations).</li>
                 <li>🖼️ <strong>Real shop art</strong> — all 24 sample shop tiles plus 454 Mega-Shop icons and bundle tiles use real Fortnite artwork, not generated placeholders.</li>
                 <li>🏪 <strong>Permanent Mega-Shop</strong> — 26 sections and 260 released offers stay live through 2099, with real PNGs from the local CDN.</li>
-                <li>🛡️ <strong>Safety hooks and sprites</strong> — C++ RpcGuard, SEH-safe ProcessEvent, and ProjectRShield exports are wired; sprite extraction and mastery rewards are included.</li>
+                <li>🛡️ <strong>Shield hardening</strong> — live movement/fire validation, server-authoritative respawns, anticheat host tests, and Windows C++ CI are in v1.2; sprite extraction and mastery rewards are included.</li>
               </ul>
               <div class="actions">
                 <a class="btn btn-primary" href="https://fortforge.co.uk" target="_blank" rel="noopener noreferrer">Visit FortForge ↗</a>
@@ -617,7 +618,7 @@ apksigner sign --ks my-key.jks --out ProjectR-Fortnite-signed.apk ProjectR-Fortn
                 <li><strong>Never blocks</strong> an OS, hardware, handheld overlay, Wine/Proton/DXVK, CrossOver/GPTK, jailbreak, or VM/hypervisor</li>
                 <li>Configured in <code>ProjectR.toml</code> <code>[anticheat]</code> + <code>projectr_anticheat.toml</code>; disable with <code>enabled = false</code> or <code>PROJECTR_ANTICHEAT_ENABLED=0</code></li>
                 <li>Admin Anti-Cheat tab, heartbeat view, manual bans, and crash reports remain</li>
-                <li>C++ RpcGuard, SEH-safe ProcessEvent, and ProjectRShield server checks are wired</li>
+                <li>C++ RpcGuard, SEH-safe ProcessEvent, and live ProjectRShield movement/fire checks are wired; respawns are server-controlled</li>
               </ul>
             </article>
             <article class="card">

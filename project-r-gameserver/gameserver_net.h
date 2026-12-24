@@ -95,7 +95,10 @@ struct NetPlayer {
     double LastPacketTime = 0.0;
     double LastAckTime = 0.0;
     double LastMoveTime = 0.0;
+    double LastShotTime = -10.0;
     double ConnectedAt = 0.0;
+    bool HasValidPosition = false;
+    uint64_t ShieldTick = 0;
     uint32_t LastSequence = 0;
     uint32_t OutSequence = 0;
     uint32_t AcksSent = 0;

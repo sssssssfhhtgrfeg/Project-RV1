@@ -108,6 +108,10 @@ public:
     bool ValidateFireRate(const std::string& player_id,
                           double seconds_since_last_shot,
                           double min_weapon_interval);
+    /// Authorize one teleport to a server-chosen respawn location. Client
+    /// movement packets must match this location within the tolerance and the
+    /// approval expires after a few seconds.
+    void ApproveRespawn(const std::string& player_id, const ProjectR::UE::FVector& location);
     uint64_t BlockedViolations() const;
 
     // ----- Platform + translation layers -----

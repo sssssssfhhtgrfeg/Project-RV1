@@ -21,6 +21,7 @@
 #include "stw.h"
 #include "ue_helpers.h"
 #include "src/rpc/ProcessEventRpcBindings.h"
+#include "src/security/SafetyHooks.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -118,6 +119,15 @@ uint32_t ReadU32(const uint8_t* p) {
 
 double ElapsedNow() {
     return GameModeManager::Instance().Runtime().Elapsed;
+}
+
+ProjectR::Shield::Vec3 ToShieldVec(const FVector& v) {
+    return ProjectR::Shield::Vec3{v.X, v.Y, v.Z};
+}
+
+FVector ServerRespawnLocation() {
+    // Clients may request a respawn, but the server chooses the coordinates.
+    return FVector(0.0, 0.0, 2500.0);
 }
 
 bool IsZeroEndpoint(const sockaddr_in& addr) {
@@ -421,6 +431,9 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
             }
             existing->Connected = true;
             existing->LastPacketTime = ElapsedNow();
+            existing->HasValidPosition = false;
+            existing->LastMoveTime = 0.0;
+            existing->LastShotTime = -10.0;
             existing->PlatformId = platform_id;
             if (!Trim(display_name).empty() && !verified_display.empty() && verified_display != account) {
                 existing->DisplayName = verified_display;
@@ -451,6 +464,10 @@ uint32_t GameServerNet::HandleHello(const std::string& account_id, const std::st
     }
     // Tell the shield layer which platform (and translation layer) this client uses.
     ServerShield::Instance().SetClientPlatform(account, platform_id);
+    // Register the live Shield validator for this account. The first State
+    // packet establishes the join spawn baseline.
+    ProjectR::Security::GlobalSafetyHooks().shield.RegisterPlayer(
+        account, welcome.DisplayName, false, ToShieldVec(welcome.Location), welcome.ShieldTick);
     std::ostringstream os;
     os << "Welcome\n" << welcome.PlayerId << "\n" << MatchKey() << "\n"
        << GameModeManager::Instance().CurrentPlaylist() << "\n" << (welcome.Host ? 1 : 0) << "\n"
@@ -522,11 +539,18 @@ bool GameServerNet::HandleJoin(uint32_t player_id, const std::string& playlist_i
 }
 
 bool GameServerNet::HandleDisconnect(uint32_t player_id) {
-    std::lock_guard<std::mutex> lock(Mutex_);
-    auto it = std::remove_if(Players_.begin(), Players_.end(),
-                             [player_id](const NetPlayer& p) { return p.PlayerId == player_id; });
-    if (it == Players_.end()) return false;
-    Players_.erase(it, Players_.end());
+    std::string account;
+    {
+        std::lock_guard<std::mutex> lock(Mutex_);
+        auto it = std::find_if(Players_.begin(), Players_.end(),
+                               [player_id](const NetPlayer& p) { return p.PlayerId == player_id; });
+        if (it == Players_.end()) return false;
+        account = it->AccountId;
+        Players_.erase(it);
+    }
+    if (!account.empty()) {
+        ProjectR::Security::GlobalSafetyHooks().shield.UnregisterPlayer(account);
+    }
     return true;
 }
 
@@ -608,10 +632,34 @@ bool GameServerNet::ProcessIncomingDatagram(const uint8_t* data, size_t len, con
                 std::lock_guard<std::mutex> lock(Mutex_);
                 NetPlayer* player = FindPlayerLocked(player_id);
                 if (!player || !player->Connected) return false;
+                if (!player->HasValidPosition) {
+                    // First State after Hello/spawn establishes the server baseline.
+                    player->HasValidPosition = true;
+                    player->Location = position;
+                    player->Rotation = rotation;
+                    player->Velocity = velocity;
+                    player->LastMoveTime = now;
+                    player->LastPacketTime = now;
+                    player->LastSequence = sequence;
+                    ++player->ShieldTick;
+                    ProjectR::Security::GlobalSafetyHooks().shield.SetPlayerPosition(
+                        player->AccountId, ToShieldVec(position), player->ShieldTick);
+                    return true;
+                }
                 const double delta = std::max(0.001, now - player->LastMoveTime);
                 if (!ServerShield::Instance().ValidatePlayerMovement(player->AccountId, player->Location,
                                                                      position, delta)) {
                     // Rejected by the anti-cheat layer: keep the previous position.
+                    player->LastPacketTime = now;
+                    return false;
+                }
+                ProjectR::Shield::Vec3 corrected{};
+                const auto action = ProjectR::Security::GlobalSafetyHooks().shield.ValidateMovement(
+                    player->AccountId, ToShieldVec(position), ProjectR::Shield::MovementState::Vehicle,
+                    delta, ++player->ShieldTick, corrected);
+                if (action != ProjectR::Shield::EnforcementAction::Allow) {
+                    // CorrectPosition / FlagForReview / RejectAction / KickPlayer all
+                    // reject this movement packet and keep the last valid position.
                     player->LastPacketTime = now;
                     return false;
                 }
@@ -838,6 +886,10 @@ void GameServerNet::RunHookTick(double delta_seconds) {
         if (NetPlayer* p = FindPlayerLocked(id)) {
             p->Location = loc;
             p->Velocity = vel;
+            p->HasValidPosition = true;
+            ++p->ShieldTick;
+            ProjectR::Security::GlobalSafetyHooks().shield.SetPlayerPosition(
+                p->AccountId, ToShieldVec(loc), p->ShieldTick);
         }
     }
     BroadcastState(step);
@@ -1133,6 +1185,23 @@ bool GameServerNet::ReplicateFire(uint32_t player_id, const FVector& origin, con
         std::lock_guard<std::mutex> lock(Mutex_);
         NetPlayer* player = FindPlayerLocked(player_id);
         if (!player || !player->Connected || !player->Authorized) return false;
+        const double now = ElapsedNow();
+        // Live fire-rate enforcement: legacy platform-aware check plus the
+        // ServerValidator suspicion/action path. The caller's weapon ID is
+        // hashed to a stable numeric ID for the validator.
+        constexpr double kMinFireIntervalSeconds = 0.06;
+        if (!ServerShield::Instance().ValidateFireRate(player->AccountId, now - player->LastShotTime,
+                                                       kMinFireIntervalSeconds)) {
+            return false;
+        }
+        const uint32_t weapon_hash = StableHash(weapon_id.empty() ? std::string("default") : weapon_id);
+        auto& safety = ProjectR::Security::GlobalSafetyHooks();
+        safety.shield.SyncWeaponEquip(player->AccountId, weapon_hash, 1000000);
+        const ProjectR::Shield::Vec3 origin_vec = ToShieldVec(origin);
+        const auto action = safety.shield.ValidateWeaponFire(
+            player->AccountId, weapon_hash, 16.0, 0.0, origin_vec, origin_vec, true, now);
+        if (action != ProjectR::Shield::EnforcementAction::Allow) return false;
+        player->LastShotTime = now;
     }
     std::ostringstream os;
     os << "Fire\n" << player_id << "\n" << weapon_id << "\n" << FormatDouble(origin.X) << "\n"
@@ -1143,17 +1212,29 @@ bool GameServerNet::ReplicateFire(uint32_t player_id, const FVector& origin, con
 }
 
 bool GameServerNet::ReplicateRespawn(uint32_t player_id, const FVector& location) {
+    // Client-supplied respawn coordinates are not trusted. The server picks
+    // the spawn point so a Respawn packet cannot be used as a teleport.
+    (void)location;
+    const FVector spawn = ServerRespawnLocation();
     NetPlayer copy;
     {
         std::lock_guard<std::mutex> lock(Mutex_);
         NetPlayer* player = FindPlayerLocked(player_id);
-        if (!player) return false;
-        player->Location = location;
+        if (!player || !player->Connected || !player->Authorized) return false;
+        player->Location = spawn;
+        player->Velocity = FVector(0.0, 0.0, 0.0);
+        player->HasValidPosition = true;
+        player->LastMoveTime = ElapsedNow();
+        player->LastShotTime = -10.0;
+        ++player->ShieldTick;
+        ServerShield::Instance().ApproveRespawn(player->AccountId, spawn);
         copy = *player;
     }
+    ProjectR::Security::GlobalSafetyHooks().shield.SetPlayerPosition(
+        copy.AccountId, ToShieldVec(spawn), copy.ShieldTick);
     std::ostringstream os;
-    os << "Respawn\n" << player_id << "\n" << FormatDouble(location.X) << "\n" << FormatDouble(location.Y)
-       << "\n" << FormatDouble(location.Z);
+    os << "Respawn\n" << player_id << "\n" << FormatDouble(spawn.X) << "\n" << FormatDouble(spawn.Y)
+       << "\n" << FormatDouble(spawn.Z);
     Broadcast(NetMessageType::Respawn, os.str());
     SendMessage(copy, NetMessageType::Respawn, "RespawnSelf\n" + os.str());
     return true;
@@ -1167,7 +1248,14 @@ void GameServerNet::RebootMatch() {
             if (!p.Connected) continue;
             p.Connected = true;
             p.Authorized = true;
-            p.Location = FVector(0.0, 0.0, 2500.0);
+            p.Location = ServerRespawnLocation();
+            p.Velocity = FVector(0.0, 0.0, 0.0);
+            p.HasValidPosition = true;
+            p.LastMoveTime = ElapsedNow();
+            p.LastShotTime = -10.0;
+            ++p.ShieldTick;
+            ProjectR::Security::GlobalSafetyHooks().shield.SetPlayerPosition(
+                p.AccountId, ToShieldVec(p.Location), p.ShieldTick);
             targets.push_back(p);
         }
     }
@@ -1365,13 +1453,23 @@ void GameServerNet::HookServerAcknowledgePossession(ProjectR::UE::UObject* playe
         existing->Controller = player_controller;
         existing->Pawn = pawn;
         existing->Location = location;
+        existing->Velocity = FVector(0.0, 0.0, 0.0);
+        existing->HasValidPosition = true;
+        existing->LastMoveTime = ElapsedNow();
+        existing->LastShotTime = -10.0;
+        ++existing->ShieldTick;
         existing->LastPacketTime = ElapsedNow();
         display = SanitizeDisplayName(existing->DisplayName, account);
         existing->DisplayName = display;
         roster_target = *existing;
         roster_ready = true;
     }
-    if (roster_ready) SendBotRoster(roster_target);
+    if (roster_ready) {
+        ServerShield::Instance().SetClientPlatform(account, roster_target.PlatformId);
+        ProjectR::Security::GlobalSafetyHooks().shield.RegisterPlayer(
+            account, roster_target.DisplayName, false, ToShieldVec(roster_target.Location), roster_target.ShieldTick);
+        SendBotRoster(roster_target);
+    }
     // PostLogin / possession: set PlayerState.PlayerNamePrivate and call
     // OnRep_PlayerName before the gameplay spawn hooks inspect the player.
     ProjectR::UE::HydratePlayerDisplayName(player_controller, display);

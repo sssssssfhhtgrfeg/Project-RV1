@@ -13,7 +13,7 @@
     <header class="topbar">
       <span class="brand">Project R <b>Multiplayer</b></span>
       <nav aria-label="Page sections">
-        <a href="#new">v1.1</a>
+        <a href="#new">v1.2</a>
         <a href="#start">Start</a>
         <a href="#play">Play</a>
         <a href="#host">Host</a>
@@ -42,7 +42,7 @@
               <a class="btn" href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases/latest/download/ProjectR-Released-Sprites.zip" target="_blank" rel="noopener noreferrer">Sprite pack</a>
             </div>
             <p class="note">Downloads use the latest GitHub release. If a file is missing, the current release build is still running. Check the <a href="https://github.com/sssssssfhhtgrfeg/Project-RV1/releases" target="_blank" rel="noopener noreferrer">Releases page</a>.</p>
-            <p class="note"><strong>Readiness:</strong> alpha/beta online/LAN multiplayer is available to test now through this separate edition. Treat it as an early test build. Separate installers, configs, ports, progression rules, and local APIs are implemented. <strong>v1.1 adds the permanent Mega-Shop, season calendar, online cosmetic locks, sprite extraction, and wired C++ safety hooks.</strong> Live two-client matches, equipped cosmetics in the lobby or in game, friends-list icons, and real Windows/Linux installs are not verified yet.</p>
+            <p class="note"><strong>Readiness:</strong> alpha/beta online/LAN multiplayer is available to test now through this separate edition. Treat it as an early test build. Separate installers, configs, ports, progression rules, and local APIs are implemented. <strong>v1.2 adds live shield movement and fire checks, a server-controlled respawn path, anticheat host tests, and Windows C++ CI on top of the permanent Mega-Shop, season calendar, online cosmetic locks, sprite extraction, and wired C++ safety hooks.</strong> Live two-client matches, equipped cosmetics in the lobby or in game, friends-list icons, and real Windows/Linux installs are not verified yet.</p>
           </div>
           <div class="hero-art" aria-hidden="true">
             <img src="/art/renegade-raider.png" alt="" width="640" height="360" />
@@ -88,7 +88,7 @@
       </section>
 
       <section id="new" class="section">
-        <p class="kicker">v1.1 update</p>
+        <p class="kicker">v1.2 update</p>
         <h2>What is new in Multiplayer</h2>
         <div class="grid">
           <article>
@@ -105,7 +105,7 @@
           </article>
           <article>
             <h3>Wired C++ safety hooks</h3>
-            <p><code>RpcGuard</code> checks pointers, buffers, RPC rate limits, and cosmetic policy. <code>SafeProcessEvent</code> wraps native calls with SEH protection. <code>ProjectRShield</code> exposes movement, weapon, and invalid-RPC validation through DLL exports.</p>
+            <p><code>RpcGuard</code> checks pointers, buffers, RPC rate limits, and cosmetic policy. <code>SafeProcessEvent</code> wraps native calls with SEH protection. <code>ProjectRShield</code> validates live movement and fire packets, and respawns ignore client coordinates and use a server spawn point.</p>
           </article>
         </div>
       </section>

@@ -1,21 +1,21 @@
-# Project R — Launch Readiness Update (v1.1.0)
+# Project R — Shield Hardening Update (v1.2.0)
 
 ## What's new
 
-- **Permanent 26-section Mega-Shop** — 260 offers with `expiration = 2099-12-31T23:59:59.999Z`, released-only grants, legacy-safe `DisplayAsset` resolution (DAv2 stripped before v15), and real per-tile artwork. All 454 shop icons/bundle tiles are precomputed PNGs built from cached Fortnite cosmetic artwork; `/api/cdn/shop-icons/:id.png` serves them with a real `fallback.png`.
-- **Season engine** — 365-day chapter rotation anchored to first boot (`LAUNCH_TIMESTAMP_UTC` override), one active Chapter Finale build online, 2026 inaugural Winter Cup with a 7-day shop release delay, monthly 2027 Cups, quarterly FNCS/Arena splits, Winterfest Dec 24–Jan 7, and admin `/season advance` / `/season extend <days>`.
-- **Strict offline vs online isolation** — cosmetic locks are enforced in Online Multiplayer and bypassed in Offline Local. Shared `CosmeticLockTable`, Rust equip paths, `GET /api/cosmetics/locks`, and C++ `CosmeticLockPolicy` are wired together; `PROJECTR_ENFORCE_COSMETIC_LOCKS=0` is available for diagnostics.
-- **Cosmetic sprite pipeline** — `POST /api/sprites/extract` is the only collection write path, with duplicate L5 extraction Dust rewards, mastery cosmetics, signed pack verification, and the C++ `SpriteSystem` runtime with SEH guards.
-- **C++ safety hooks wired** — `RpcGuard` pointer/buffer/rate-limit/cosmetic checks, `SafeProcessEvent` SEH-protected native invocation, and `ProjectRShield` movement/weapon/RPC validation now run through `SafetyHooks.hpp`, the ProcessEvent RPC bridge, `ue_reflection`, and new `ProjectR_GS_*` DLL exports.
-- **Tests** — added `tests/shop_icons_test.rs` real-artwork coverage, Rust cosmetic-lock tests, and host C++ `tests/safety_hooks_test.cpp` (pointer/buffer validation, rate limits, cosmetic policy, SafeInvoker, ServerValidator). CI runs the sprite and safety host tests.
-- **GitHub issues** — no open issues were present at release time.
+- **Live shield checks wired** — `gameserver_net.cpp` now runs both the legacy `ServerShield` and the new `ProjectR::Shield::ServerValidator` on live movement and fire packets. The first movement packet after Hello sets the join baseline, rejected movement keeps the last valid position, and rejected fire is never broadcast.
+- **Respawn bypass closed** — removed the `dist > 20000` auto-allow rule from `ServerShield::ValidatePlayerMovement`. `ReplicateRespawn` now requires a connected and authorized player, ignores client-supplied coordinates, spawns at the server location `(0, 0, 2500)`, and syncs the live validator. `ApproveRespawn` is a one-shot, short-lived approval for legitimate respawn teleports.
+- **Anticheat host tests** — new `project-r-gameserver/tests/anticheat_test.cpp` covers platform detection, translation-layer whitelists, frame normalization, normal/speed/NaN/>20k movement rejection, one-shot respawn approvals, fire rate, admin whitelist/revoke, signed session tokens, heartbeat flags, and `PROJECTR_ANTICHEAT_ENABLED=0`. Added to CMake and Linux CI.
+- **Windows C++ CI** — new `.github/workflows/windows-cpp.yml` runs MSVC host tests, builds `ProjectR_GS.dll` and `ProjectR-E2E.exe` with MSBuild, and checks all 47 `ProjectR_GS_*` exports. Existing `windows-build.yml` and Linux cross-compile checks now match 47 exports.
+- **README and sites refresh** — full README rewrite with every platform, hardware type, system, endpoint, check command, and release note. Landing pages, multiplayer site, and portal badge updated to v1.2.
+- **Follow-up ideas** — see `docs/FOLLOW-UPS.md` for gameserver integration tests, signed respawn tickets, admin shield feed, translation-layer regression matrix, and more.
+- **Version** — workspace bumped to `1.2.0`.
 
 ## Easy Windows install
 
 1. Download **ProjectR-Windows-PC-Handheld.zip** below.
 2. Extract the zip to a folder you can write to.
 3. Run `Install-ProjectR-Prereqs.ps1` once (VC++ / DirectX / .NET), then double-click **Install-ProjectR.bat** (or **Launch-ProjectR.bat** to run in place).
-4. Open **ProjectR-Launcher.exe**, select **Windows Desktop (x64)**, pick your legally obtained Fortnite build folder, click **Prepare & Clone Client**, then click **Play Offline Session**.
+4. Open **ProjectR-Launcher.exe**, select **Windows Desktop (x64)** or **Windows Handheld**, pick your legally obtained Fortnite build folder, click **Prepare & Clone Client**, then click **Play Offline Session**.
 
 ## Direct downloads
 

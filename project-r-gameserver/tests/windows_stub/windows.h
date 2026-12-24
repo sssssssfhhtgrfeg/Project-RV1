@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 #ifndef __fastcall
 #define __fastcall
@@ -49,6 +51,16 @@ struct MEMORY_BASIC_INFORMATION {
 };
 
 inline DWORD VirtualQuery(LPCVOID, MEMORY_BASIC_INFORMATION*, SIZE_T) { return 0; }
+inline DWORD GetEnvironmentVariableA(const char* name, char* buffer, DWORD size) {
+    if (!name) return 0;
+    const char* value = std::getenv(name);
+    if (!value) return 0;
+    const size_t len = std::strlen(value);
+    if (!buffer || size == 0) return static_cast<DWORD>(len + 1);
+    if (size < len + 1) return static_cast<DWORD>(len + 1);
+    std::memcpy(buffer, value, len + 1);
+    return static_cast<DWORD>(len);
+}
 inline HMODULE GetModuleHandleW(const wchar_t*) { return nullptr; }
 
 struct IMAGE_DOS_HEADER {
