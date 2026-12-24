@@ -117,7 +117,8 @@ pub fn normalize_target(raw: &str) -> Result<&'static str, String> {
         | "hyperv" | "hyper_v" | "qemu" | "kvm" | "proxmox" | "parallels" | "cloud_vm"
         | "guest_vm" => Ok("virtual_machine"),
         "linux" | "linux_steam_deck" | "steam_deck" | "steamdeck" | "proton" | "wine" => Ok("linux_steam_deck"),
-        "mac" | "macos" | "apple_silicon" | "mac_apple_silicon" | "crossover" | "gptk" => Ok("mac_apple_silicon"),
+        "mac" | "macos" | "apple_silicon" | "mac_apple_silicon" | "mac_intel" | "apple_intel"
+        | "intel" | "m6" | "crossover" | "gptk" => Ok("mac_apple_silicon"),
         "xbox" | "xbox_dev_mode" | "xbox_one" | "xbox_series" => Ok("xbox_dev_mode"),
         "ps4" | "ps5" | "ps4_ps5" | "ps4_ps5_jb" | "playstation" | "orbis" | "prospero" => Ok("ps4_ps5_jb"),
         "ios" | "ios_ipa" | "ios_s3" | "ios_ch1_s3" | "ios_chapter1_s3" | "iphone" | "ipad" => Ok("ios"),
@@ -244,7 +245,8 @@ pub fn build_connection_plan(
             env.insert("PROJECTR_BACKEND_URL".into(), backend_base.clone());
             env.insert("CX_BOTTLE".into(), "ProjectR".to_string());
             (
-                "Project R — Apple Silicon Mac (CrossOver / GPTK / Rosetta 2)".to_string(),
+                "Project R — Mac, Apple Silicon M1–M6+ and Intel (CrossOver / GPTK / Rosetta 2)"
+                    .to_string(),
                 Platform::MacAppleSilicon.id().to_string(),
                 "pc".to_string(),
                 "crossover_gptk".to_string(),

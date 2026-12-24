@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Project R - optional macOS codesign + notarization for
-# dist/ProjectR-Mac-AppleSilicon.zip.
+# dist/ProjectR-Mac-AppleSilicon.zip and dist/ProjectR-Mac-Intel.zip.
 #
 # Called by build_release.sh on macOS when signing secrets are set. On Linux
 # or without a signing identity it prints a skip message and exits 0.

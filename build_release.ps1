@@ -496,7 +496,7 @@ if ($LASTEXITCODE -ne 0) { throw "[build_release] ERROR: tar failed for ProjectR
 Write-Log "Built dist\ProjectR-Linux-SteamDeck.tar.gz"
 
 # ---------------------------------------------------------------------------
-# 5. Apple Silicon Mac bundle
+# 5. macOS bundle (Apple Silicon M1-M6+; the Intel zip is built on an Intel Mac)
 # ---------------------------------------------------------------------------
 
 $Mac = Join-Path $Staging "ProjectR-Mac-AppleSilicon"
@@ -513,7 +513,7 @@ foreach ($name in @("ProjectR-Backend", "ProjectR-Bot", "ProjectR-Launcher", "Pr
 }
 $macLaunch = @'
 #!/usr/bin/env bash
-# Project R - Apple Silicon launcher helper for CrossOver / GPTK / Rosetta 2.
+# Project R - macOS launcher helper for CrossOver / GPTK / Rosetta 2 (Apple Silicon and Intel).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -525,7 +525,7 @@ if [ -z "$GAME" ] || [ ! -x "$GAME" ]; then
     echo "   or: PROJECTR_GAME_EXE=/path/to/exe ./launch-crossover.sh"
     echo
     echo "Steps:"
-    echo "  1. Install CrossOver or the Game Porting Toolkit on this Apple Silicon Mac (M1-M5)."
+    echo "  1. Install CrossOver (or the Game Porting Toolkit on Apple Silicon Macs, M1-M6+)."
     echo "  2. Patch your bottle: ./patch-crossover-bottle.sh --bottle \"\$HOME/Library/Application Support/CrossOver/Bottles/ProjectR\""
     echo "  3. Start a backend on 127.0.0.1:3551 or set PROJECTR_BACKEND_URL=http://<lan-ip>:3551."
     echo "  4. Run this script with the path to your Fortnite Windows executable inside the bottle."
@@ -569,7 +569,7 @@ exit 1
 '@
 $macPatch = @'
 #!/usr/bin/env bash
-# Project R - CrossOver bottle patcher (Apple Silicon).
+# Project R - CrossOver bottle patcher (Apple Silicon and Intel).
 # Usage: ./patch-crossover-bottle.sh [--bottle <bottle-path>]
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -627,7 +627,7 @@ Write-LfText (Join-Path $Mac "patch-crossover-bottle.sh") $macPatch
 $instCmd = (Get-Content -LiteralPath (Join-Path $Root "installers/Install-ProjectR.command") -Raw) -replace "`r`n", "`n"
 Write-LfText (Join-Path $Mac "Install-ProjectR.command") $instCmd
 Copy-Item -Force -LiteralPath (Join-Path $Root "packaging/mac/CROSSOVER-NOTES.md") -Destination (Join-Path $Mac "CROSSOVER-NOTES.md")
-Write-BundleReadme $Mac "Apple Silicon Mac (M1-M5, CrossOver / GPTK / Rosetta 2)" "mac_apple_silicon" ($macBins -join "`r`n") "- Easiest setup: extract, then run ./Install-ProjectR.command (copies files to ~/Applications/Project R, clears quarantine and prints next steps) or use the files in this folder directly.`r`n- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps.`r`n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.`r`n- Build the Rust workspace on macOS (cargo build --release --workspace) to get native ProjectR-Backend, ProjectR-Bot, ProjectR-Launcher and ProjectR-Shield binaries; a zip built on Linux/Windows has scripts only.`r`n- Anti-cheat is cross-platform: it only flags injected cheat modules or impossible gameplay and never blocks Linux, Wine/Proton, macOS/CrossOver/GPTK/Rosetta, virtual machines or any hardware.`r`n- See CROSSOVER-NOTES.md."
+Write-BundleReadme $Mac "Apple Silicon Mac (M1-M6+, CrossOver / GPTK / Rosetta 2)" "mac_apple_silicon" ($macBins -join "`r`n") "- Easiest setup: extract, then run ./Install-ProjectR.command (copies files to ~/Applications/Project R, clears quarantine and prints next steps) or use the files in this folder directly.`r`n- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps.`r`n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.`r`n- Build the Rust workspace on macOS (cargo build --release --workspace) to get native ProjectR-Backend, ProjectR-Bot, ProjectR-Launcher and ProjectR-Shield binaries; a zip built on Linux/Windows has scripts only.`r`n- Anti-cheat is cross-platform: it only flags injected cheat modules or impossible gameplay and never blocks Linux, Wine/Proton, macOS/CrossOver/GPTK/Rosetta, virtual machines or any hardware.`r`n- See CROSSOVER-NOTES.md."
 New-ZipBundle "ProjectR-Mac-AppleSilicon" "ProjectR-Mac-AppleSilicon.zip"
 
 # ---------------------------------------------------------------------------

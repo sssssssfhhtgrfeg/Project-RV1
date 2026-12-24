@@ -4,7 +4,8 @@
 # Produces seven connection bundles in dist/:
 #   ProjectR-Windows-PC-Handheld.zip
 #   ProjectR-Linux-SteamDeck.tar.gz
-#   ProjectR-Mac-AppleSilicon.zip
+#   ProjectR-Mac-AppleSilicon.zip   (Apple Silicon M1-M6+)
+#   ProjectR-Mac-Intel.zip          (Intel Macs)
 #   ProjectR-Xbox-DevMode.zip
 #   ProjectR-PS4-PS5-JB.zip
 #   ProjectR-iOS-iPhone-iPad.zip
@@ -16,6 +17,7 @@
 #   PROJECTR_BUILD_LAUNCHER=1      also build the eframe/egui launcher (slow)
 #   PROJECTR_BUNDLES_ONLY=all|windows|linux|macos
 #                                  build only one platform set (linux includes utility bundles)
+#   PROJECTR_MAC_ARCH=arm64|intel  macOS bundle target (default: host arch on macOS, arm64 elsewhere)
 #
 # Optional code signing (see installers/sign-macos-bundle.sh and
 # installers/sign-windows.ps1):
@@ -450,12 +452,37 @@ log "Built dist/ProjectR-Linux-SteamDeck.tar.gz"
 fi # linux
 
 # ---------------------------------------------------------------------------
-# 6. Apple Silicon Mac bundle
+# 6. macOS bundle (Apple Silicon M1-M6+ or Intel)
 # ---------------------------------------------------------------------------
+
+MAC_SLUG="ProjectR-Mac-AppleSilicon"
+MAC_ARCH="${PROJECTR_MAC_ARCH:-}"
+if [ -z "$MAC_ARCH" ]; then
+    if [ "$HOST_OS" = "Darwin" ]; then
+        case "$(uname -m)" in
+            x86_64|amd64) MAC_ARCH="intel" ;;
+            *) MAC_ARCH="arm64" ;;
+        esac
+    else
+        MAC_ARCH="arm64"
+    fi
+fi
+case "$MAC_ARCH" in
+    intel|x86_64|amd64)
+        MAC_ARCH="intel"
+        MAC_SLUG="ProjectR-Mac-Intel"
+        MAC_TITLE="Intel Mac (x86_64, CrossOver / Wine)"
+        ;;
+    *)
+        MAC_ARCH="arm64"
+        MAC_SLUG="ProjectR-Mac-AppleSilicon"
+        MAC_TITLE="Apple Silicon Mac (M1-M6+, CrossOver / GPTK / Rosetta 2)"
+        ;;
+esac
 
 if want_bundle macos; then
 
-MAC="$STAGING/ProjectR-Mac-AppleSilicon"
+MAC="$STAGING/$MAC_SLUG"
 bundle_common "$MAC" "mac_apple_silicon"
 mac_bins=""
 for name in ProjectR-Backend ProjectR-Bot ProjectR-Launcher ProjectR-Shield; do
@@ -470,7 +497,7 @@ for name in ProjectR-Backend ProjectR-Bot ProjectR-Launcher ProjectR-Shield; do
 done
 cat >"$MAC/launch-crossover.sh" <<'EOF'
 #!/usr/bin/env bash
-# Project R - Apple Silicon launcher helper for CrossOver / GPTK / Rosetta 2.
+# Project R - macOS launcher helper for CrossOver / GPTK / Rosetta 2 (Apple Silicon and Intel).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -482,7 +509,7 @@ if [ -z "$GAME" ] || [ ! -x "$GAME" ]; then
     echo "   or: PROJECTR_GAME_EXE=/path/to/exe ./launch-crossover.sh"
     echo
     echo "Steps:"
-    echo "  1. Install CrossOver or the Game Porting Toolkit on this Apple Silicon Mac (M1-M5)."
+    echo "  1. Install CrossOver (or the Game Porting Toolkit on Apple Silicon Macs, M1-M6+)."
     echo "  2. Patch your bottle: ./patch-crossover-bottle.sh --bottle \"\$HOME/Library/Application Support/CrossOver/Bottles/ProjectR\""
     echo "  3. Start a backend on 127.0.0.1:3551 or set PROJECTR_BACKEND_URL=http://<lan-ip>:3551."
     echo "  4. Run this script with the path to your Fortnite Windows executable inside the bottle."
@@ -526,7 +553,7 @@ exit 1
 EOF
 cat >"$MAC/patch-crossover-bottle.sh" <<'EOF'
 #!/usr/bin/env bash
-# Project R - CrossOver bottle patcher (Apple Silicon).
+# Project R - CrossOver bottle patcher (Apple Silicon and Intel).
 # Usage: ./patch-crossover-bottle.sh [--bottle <bottle-path>]
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -583,12 +610,12 @@ chmod +x "$MAC/launch-crossover.sh" "$MAC/patch-crossover-bottle.sh"
 cp -f "$ROOT/installers/Install-ProjectR.command" "$MAC/Install-ProjectR.command"
 chmod +x "$MAC/Install-ProjectR.command"
 cp -f "$ROOT/packaging/mac/CROSSOVER-NOTES.md" "$MAC/CROSSOVER-NOTES.md"
-write_readme "$MAC" "Apple Silicon Mac (M1-M5, CrossOver / GPTK / Rosetta 2)" "mac_apple_silicon" "$mac_bins" \
+write_readme "$MAC" "$MAC_TITLE" "mac_apple_silicon" "$mac_bins" \
 "$(printf -- '- Easiest setup: extract, then run ./Install-ProjectR.command (copies files to ~/Applications/Project R, clears quarantine and prints the next steps) or use the files in this folder directly.\n- launch-crossover.sh runs the game through CrossOver/GPTK wine64 with -saveddirsuffix=ProjectR, or prints setup steps when the game path or loader is missing.\n- patch-crossover-bottle.sh --bottle <path> writes projectr-bottle-env.sh and copies ProjectR_RootCA.crt into the bottle etc/ssl/certs/.\n- Build the Rust workspace on macOS (cargo build --release --workspace) to get native ProjectR-Backend, ProjectR-Bot, ProjectR-Launcher and ProjectR-Shield binaries; a zip built on Linux/Windows has scripts only.\n- Anti-cheat is cross-platform: it only flags injected cheat modules or impossible gameplay and never blocks Linux, Wine/Proton, macOS/CrossOver/GPTK/Rosetta, virtual machines or any hardware.\n- See CROSSOVER-NOTES.md.\n')"
-(cd "$STAGING" && zip -qr "$DIST/ProjectR-Mac-AppleSilicon.zip" "ProjectR-Mac-AppleSilicon")
-log "Built dist/ProjectR-Mac-AppleSilicon.zip"
+(cd "$STAGING" && zip -qr "$DIST/$MAC_SLUG.zip" "$MAC_SLUG")
+log "Built dist/$MAC_SLUG.zip ($MAC_ARCH)"
 if [ "$HOST_OS" = "Darwin" ]; then
-    bash "$ROOT/installers/sign-macos-bundle.sh" "$DIST/ProjectR-Mac-AppleSilicon.zip" || die "macOS signing/notarization failed."
+    bash "$ROOT/installers/sign-macos-bundle.sh" "$DIST/$MAC_SLUG.zip" || die "macOS signing/notarization failed."
 fi
 
 fi # macos
@@ -773,7 +800,7 @@ fi # utilities
 ARCHIVES=()
 if want_bundle windows; then ARCHIVES+=("$DIST/ProjectR-Windows-PC-Handheld.zip"); fi
 if want_bundle linux; then ARCHIVES+=("$DIST/ProjectR-Linux-SteamDeck.tar.gz"); fi
-if want_bundle macos; then ARCHIVES+=("$DIST/ProjectR-Mac-AppleSilicon.zip"); fi
+if want_bundle macos; then ARCHIVES+=("$DIST/$MAC_SLUG.zip"); fi
 if want_bundle utilities; then
     ARCHIVES+=(
         "$DIST/ProjectR-Xbox-DevMode.zip"

@@ -58,7 +58,7 @@ impl Platform {
             Self::WindowsPc => "Windows PC",
             Self::WindowsHandheld => "Windows Handheld",
             Self::Linux => "Linux / Steam Deck",
-            Self::MacAppleSilicon => "Apple Silicon Mac",
+            Self::MacAppleSilicon => "Mac (Apple Silicon / Intel)",
             Self::VirtualMachine => "Virtual Machine",
             Self::XboxOne => "Xbox One",
             Self::XboxSeries => "Xbox Series X|S",
@@ -143,7 +143,8 @@ impl Platform {
             "linux" | "linux_steam_deck" | "steam_deck" | "steamdeck" | "handheld_linux"
             | "linux_desktop" | "proton" | "wine" => Some(Self::Linux),
             "mac_apple_silicon" | "macos" | "mac" | "apple_silicon" | "m1" | "m2" | "m3" | "m4"
-            | "m5" | "crossover" | "gptk" => Some(Self::MacAppleSilicon),
+            | "m5" | "m6" | "mac_intel" | "apple_intel" | "intel" | "x86_64_mac" | "crossover"
+            | "gptk" => Some(Self::MacAppleSilicon),
             "virtual_machine" | "vm" | "vmware" | "virtualbox" | "vbox" | "hyper-v" | "hyperv"
             | "qemu" | "kvm" | "proxmox" | "parallels" | "cloud_vm" => Some(Self::VirtualMachine),
             "xbox_one" | "xboxone" | "xbox" | "durango" => Some(Self::XboxOne),

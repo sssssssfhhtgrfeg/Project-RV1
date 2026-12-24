@@ -28,7 +28,7 @@ linux_libs = [
   "mangohud", "vkbasalt", "gamemode", "esync", "fsync", "fshack", "steam-runtime",
   "sniper", "steam", "libx11", "libwayland", "libpipewire", "libpulse", "proton",
 ]
-# Apple Silicon (M1-M5) via CrossOver / Game Porting Toolkit / Rosetta 2.
+# macOS: Intel and Apple Silicon (M1-M6+) via CrossOver / GPTK / Rosetta 2 / Wine.
 macos_libs = [
   "libmoltenvk", "moltenvk", "d3dmetal", "d3d12", "metal", "wine64-preloader",
   "wine-preloader", "libwine", "wine32on64", "ntdll.so", "crossover", "cxoffice",

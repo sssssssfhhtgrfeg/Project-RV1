@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Project R - macOS installer (Apple Silicon).
-# Run from inside the extracted ProjectR-Mac-AppleSilicon bundle folder.
+# Project R - macOS installer (Intel and Apple Silicon M1-M6+).
+# Run from inside the extracted ProjectR-Mac-AppleSilicon or ProjectR-Mac-Intel bundle folder.
 set -euo pipefail
 
 echo "=============================================="
-echo "  Project R - macOS installer (Apple Silicon)"
+echo "  Project R - macOS installer (Intel and Apple Silicon)"
 echo "=============================================="
 echo ""
 
@@ -18,7 +18,7 @@ pause_close() {
 }
 
 if [[ ! -f "$SRC/ProjectR-Launcher" && ! -f "$SRC/launch-crossover.sh" && ! -f "$SRC/ProjectR-Backend" ]]; then
-  echo "Extract ProjectR-Mac-AppleSilicon.zip first, then run Install-ProjectR.command from inside that folder."
+  echo "Extract ProjectR-Mac-AppleSilicon.zip or ProjectR-Mac-Intel.zip first, then run Install-ProjectR.command from inside that folder."
   pause_close
   exit 1
 fi
