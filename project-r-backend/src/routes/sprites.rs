@@ -847,3 +847,50 @@ pub fn router() -> Router<crate::RouterState> {
         .route("/api/sprites/mark-lost", post(http_mark_lost))
         .route("/api/sprites/service-station", post(http_service_station))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dust_cost_scales_with_rarity_variant_and_loss() {
+        assert_eq!(dust_cost_for_summon("legendary", "Base", false), 0);
+        assert_eq!(dust_cost_for_summon("rare", "Base", true), 500);
+        assert_eq!(dust_cost_for_summon("epic", "Gold", true), 2500);
+        assert_eq!(dust_cost_for_summon("legendary", "Gummy", true), 5000);
+        assert_eq!(dust_cost_for_summon("mythic", "Gold", true), 10000);
+        assert!(dust_cost_for_summon("mythic", "Gold", true) <= 10_000);
+    }
+
+    #[test]
+    fn signed_sprite_pack_verifies_and_rejects_bad_key() {
+        let dir = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sprites");
+        let ok = verify_sprite_pack(&dir, "project-r-dev-sprite-signing-key");
+        assert!(ok.verified, "{:?}", ok.mismatched);
+        assert!(ok.checked_count >= 34);
+        assert_eq!(ok.catalog_count, 33);
+        let bad = verify_sprite_pack(&dir, "wrong-key");
+        assert!(!bad.verified);
+        assert!(bad.mismatched.iter().any(|m| m.contains("signature")));
+    }
+
+    #[test]
+    fn extract_validation_rules_and_catalog_shape() {
+        assert_eq!(VALID_METHODS.len(), 4);
+        for method in VALID_METHODS {
+            assert!(method.starts_with("extraction") || method.contains("extract") || method.contains("crate") || method.contains("victory"));
+        }
+        let dir = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sprites");
+        let raw = fs::read_to_string(dir.join("catalog.json")).expect("catalog.json");
+        let value: Value = serde_json::from_str(&raw).expect("valid catalog json");
+        let entries = value.as_array().or_else(|| value.get("sprites").and_then(Value::as_array)).expect("catalog array");
+        assert_eq!(entries.len(), 33);
+        for entry in entries {
+            let id = entry.get("id").and_then(Value::as_str).expect("sprite id");
+            assert!(entry.get("rarity").and_then(Value::as_str).is_some(), "{entry}");
+            assert!(entry.get("variants").and_then(Value::as_array).is_some(), "{entry}");
+            assert!(dir.join("icons").join(format!("{id}.svg")).is_file(), "missing icon for {id}");
+        }
+    }
+}

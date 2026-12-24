@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Datelike, Duration, Utc, Weekday};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use project_r_shared::season_timeline::{
     finale_by_code, first_finale, next_chapter_code, ChapterFinale, TOTAL_FINALE_PHASES,
 };
@@ -130,7 +130,16 @@ pub fn load_server_state(db: &DbPool) -> Result<CommunityServerState, String> {
         .optional()
         .map_err(|e| format!("server_state read failed: {e}"))
     })?;
-    if let Some(state) = state {
+    if let Some(mut state) = state {
+        // Fresh installs get their 365-day timer anchored on the first load
+        // after launch (LAUNCH_TIMESTAMP_UTC when provided).
+        if state.chapter_started_at.trim().is_empty() || state.chapter_ends_at.trim().is_empty() {
+            let started = launch_timestamp().unwrap_or_else(Utc::now);
+            state.chapter_started_at = started.to_rfc3339();
+            state.chapter_ends_at =
+                (started + Duration::seconds(CHAPTER_DURATION_SECONDS)).to_rfc3339();
+            save_server_state(db, &state)?;
+        }
         return Ok(state);
     }
     let first = first_finale();
@@ -378,7 +387,7 @@ pub fn inaugural_cup_schedule(started: DateTime<Utc>) -> InauguralCupSchedule {
     let days_until_sat = match started.weekday() {
         Weekday::Sat => 0,
         Weekday::Sun => 6,
-        other => 6 - other.num_days_from_monday() as i64,
+        other => 5 - other.num_days_from_monday() as i64,
     };
     let sat = started + Duration::days(days_until_sat);
     let starts = sat
@@ -400,6 +409,107 @@ pub fn inaugural_cup_schedule(started: DateTime<Utc>) -> InauguralCupSchedule {
     }
 }
 
+fn first_weekend_cup(
+    year: i32,
+    month: u32,
+    cup_id: String,
+    name: String,
+    chapter_code: &str,
+    build_version: &str,
+) -> InauguralCupSchedule {
+    let first = NaiveDate::from_ymd_opt(year, month, 1).unwrap_or_else(|| chrono::Utc::now().date_naive());
+    let offset = match first.weekday() {
+        Weekday::Sat => 0,
+        Weekday::Sun => 6,
+        other => 5 - other.num_days_from_monday() as i64,
+    };
+    let sat = first + Duration::days(offset);
+    let starts = DateTime::<Utc>::from_naive_utc_and_offset(
+        sat.and_hms_opt(0, 0, 0).unwrap_or_default(),
+        Utc,
+    );
+    let ends = starts + Duration::days(2) - Duration::seconds(1);
+    let release = ends + Duration::days(7);
+    InauguralCupSchedule {
+        cup_id,
+        name,
+        starts_at: starts.to_rfc3339(),
+        ends_at: ends.to_rfc3339(),
+        shop_release_at: release.to_rfc3339(),
+        shop_release_ts: release.timestamp(),
+        chapter_code: chapter_code.to_string(),
+        build_version: build_version.to_string(),
+    }
+}
+
+/// Monthly Cup schedule for the year after the inaugural Cup: January through
+/// December 2027, each on the first weekend, with shop release 7 days after the
+/// Cup ends. Each monthly Cup awards its exclusive bundle in the shop.
+pub fn monthly_cup_schedules_2027() -> Vec<InauguralCupSchedule> {
+    let names = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ];
+    (1..=12u32)
+        .map(|month| {
+            first_weekend_cup(
+                2027,
+                month,
+                format!("fncs_cup_2027_{month:02}"),
+                format!("{} 2027 Monthly Cup", names[(month - 1) as usize]),
+                "CH2",
+                "18.40",
+            )
+        })
+        .collect()
+}
+
+/// Quarterly FNCS Major schedule for the 2027 competitive year.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarterlyFncsMajor {
+    pub event_id: String,
+    pub name: String,
+    pub quarter: u32,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub first_prize_vbucks: i64,
+    pub chapter_code: String,
+}
+
+pub fn quarterly_fncs_majors_2027() -> Vec<QuarterlyFncsMajor> {
+    let quarters = [
+        (1, 3, "fncs_major_2027_q1", "FNCS Major 1 2027"),
+        (2, 6, "fncs_major_2027_q2", "FNCS Major 2 2027"),
+        (3, 9, "fncs_major_2027_q3", "FNCS Major 3 2027"),
+        (4, 12, "fncs_major_2027_q4", "FNCS Major 4 2027"),
+    ];
+    quarters
+        .into_iter()
+        .map(|(quarter, month, id, name)| {
+            let cup = first_weekend_cup(
+                2027,
+                month,
+                id.to_string(),
+                name.to_string(),
+                "CH2",
+                "18.40",
+            );
+            let starts = parse_timestamp(&cup.starts_at).unwrap_or_else(Utc::now);
+            let ends = starts + Duration::days(3);
+            QuarterlyFncsMajor {
+                event_id: id.to_string(),
+                name: name.to_string(),
+                quarter,
+                starts_at: starts.to_rfc3339(),
+                ends_at: ends.to_rfc3339(),
+                first_prize_vbucks: FNCS_MAJOR_1ST_PRIZE_VBUCKS,
+                chapter_code: "CH2".to_string(),
+            }
+        })
+        .collect()
+}
+
 pub fn chapter_timing(state: &CommunityServerState) -> ChapterTiming {
     chapter_timing_at(state, Utc::now())
 }
@@ -415,6 +525,8 @@ pub fn status_json_at(state: &CommunityServerState, client_build: Option<&str>, 
     let dll = effective_dll_name(state);
     let allowed = active_allowed_builds(state);
     let timing = chapter_timing_at(state, now);
+    let monthly_cups = serde_json::to_value(monthly_cup_schedules_2027()).unwrap_or_default();
+    let fncs_majors = serde_json::to_value(quarterly_fncs_majors_2027()).unwrap_or_default();
     let build_accepted = client_build
         .map(|raw| {
             gate_client_build_from_state(state, raw)
@@ -422,7 +534,7 @@ pub fn status_json_at(state: &CommunityServerState, client_build: Option<&str>, 
                 .unwrap_or(false)
         })
         .unwrap_or(true);
-    json!({
+    let mut payload = json!({
         "ok": true,
         "activeChapterCode": state.active_chapter_code,
         "activeChapter": state.active_chapter,
@@ -467,14 +579,23 @@ pub fn status_json_at(state: &CommunityServerState, client_build: Option<&str>, 
         "remaining_seconds": timing.remaining_seconds,
         "countdownLabel": timing.countdown_label,
         "winterfestActive": winterfest_event_active(now),
-        "inauguralCup": inaugural_cup_schedule(chapter_window(state, now).0),
         "annualSchedule": {
             "monthlyCupsPerYear": MONTHLY_CUPS_PER_YEAR,
             "fncsMajorsPerYear": FNCS_MAJORS_PER_YEAR,
             "arenaSplitsPerYear": ARENA_SPLITS_PER_YEAR,
             "fncsMajorFirstPrizeVbucks": FNCS_MAJOR_1ST_PRIZE_VBUCKS,
         },
-    })
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "inauguralCup".to_string(),
+            serde_json::to_value(inaugural_cup_schedule(chapter_window(state, now).0))
+                .unwrap_or(Value::Null),
+        );
+        obj.insert("monthlyCups2027".to_string(), monthly_cups);
+        obj.insert("fncsMajors2027".to_string(), fncs_majors);
+    }
+    payload
 }
 
 fn active_allowed_builds(state: &CommunityServerState) -> Vec<String> {
@@ -1413,6 +1534,7 @@ pub fn router() -> Router<crate::RouterState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     fn temp_store() -> (std::sync::Arc<VaultStore>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
@@ -1578,4 +1700,78 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn chapter_timer_counts_down_extends_and_auto_rotates() {
+        let (store, dir) = temp_store();
+        let db = store.db();
+        let state = load_server_state(db).unwrap();
+        let started = parse_timestamp(&state.chapter_started_at).expect("started timestamp");
+        let ends = parse_timestamp(&state.chapter_ends_at).expect("ends timestamp");
+        assert_eq!((ends - started).num_days(), 365);
+        let mid = started + Duration::days(100);
+        let timing = chapter_timing_at(&state, mid);
+        assert_eq!(timing.days_remaining, 265);
+        assert_eq!(timing.remaining_seconds, 265 * 86_400);
+        assert_eq!(timing.next_chapter_build, "18.40");
+        assert!(timing.countdown_label.contains("265 Days"));
+        let status = status_json_at(&state, None, mid);
+        assert_eq!(status["days_remaining"], json!(265));
+        assert_eq!(status["next_chapter_build"], json!("18.40"));
+        assert_eq!(status["monthlyCups2027"].as_array().unwrap().len(), 12);
+        assert_eq!(status["fncsMajors2027"].as_array().unwrap().len(), 4);
+        for cup in monthly_cup_schedules_2027() {
+            assert_eq!(cup.shop_release_ts, parse_timestamp(&cup.ends_at).unwrap().timestamp() + 7 * 86_400);
+            assert!(cup.starts_at.contains("2027-"));
+        }
+        for major in quarterly_fncs_majors_2027() {
+            assert_eq!(major.first_prize_vbucks, FNCS_MAJOR_1ST_PRIZE_VBUCKS);
+        }
+
+        // Manual extend adds 30 days and shifts the countdown; zero is rejected.
+        let extended = extend_chapter(db, 30, mid).unwrap();
+        let new_ends = parse_timestamp(&extended.chapter_ends_at).unwrap();
+        assert_eq!((new_ends - ends).num_days(), 30);
+        assert_eq!(chapter_timing_at(&extended, mid).days_remaining, 295);
+        assert!(extend_chapter(db, 0, mid).is_err());
+
+        // Scheduler just before the (extended) end does nothing, at/after it
+        // rotates once to CH2, archives, and starts a new 365-day timer.
+        let before_end = new_ends - Duration::seconds(1);
+        assert!(scheduler_tick(&store, before_end).unwrap().advanced.is_none());
+        let rotated = scheduler_tick(&store, new_ends).unwrap().advanced.expect("auto rotation");
+        assert_eq!(rotated.previous_chapter_code, "CH1");
+        assert_eq!(rotated.active_chapter_code, "CH2");
+        assert_eq!(rotated.archive.sequence, 1);
+        let after = load_server_state(db).unwrap();
+        assert_eq!(after.active_chapter_code, "CH2");
+        let after_start = parse_timestamp(&after.chapter_started_at).unwrap();
+        let after_end = parse_timestamp(&after.chapter_ends_at).unwrap();
+        assert_eq!((after_end - after_start).num_days(), 365);
+        assert!(scheduler_tick(&store, new_ends + Duration::seconds(5)).unwrap().advanced.is_none());
+
+        // Quarter boundary resets the Ranked split index once.
+        let quarter_point = after_start + Duration::seconds(QUARTER_DURATION_SECONDS) + Duration::seconds(5);
+        let split = maybe_reset_ranked_split(db, quarter_point).unwrap().expect("split reset");
+        assert_eq!(split.split_index, 1);
+        assert!(split.cosmetics_preserved && split.vbucks_preserved);
+        assert!(maybe_reset_ranked_split(db, quarter_point + Duration::seconds(5)).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inaugural_cup_and_winterfest_windows_follow_calendar() {
+        let started = Utc.with_ymd_and_hms(2026, 12, 24, 18, 0, 0).unwrap();
+        let cup = inaugural_cup_schedule(started);
+        let starts = parse_timestamp(&cup.starts_at).unwrap();
+        let ends = parse_timestamp(&cup.ends_at).unwrap();
+        assert_eq!(starts.weekday(), Weekday::Sat);
+        assert_eq!(cup.shop_release_ts, ends.timestamp() + 7 * 86_400);
+        assert_eq!(&cup.shop_release_at, &(ends + Duration::days(7)).to_rfc3339());
+        assert!(starts > started);
+        assert!(winterfest_event_active(started));
+        assert!(winterfest_event_active(Utc.with_ymd_and_hms(2027, 1, 7, 23, 59, 0).unwrap()));
+        assert!(!winterfest_event_active(Utc.with_ymd_and_hms(2027, 1, 8, 0, 0, 0).unwrap()));
+        assert!(!winterfest_event_active(Utc.with_ymd_and_hms(2026, 12, 23, 23, 59, 0).unwrap()));
+    }
+
 }

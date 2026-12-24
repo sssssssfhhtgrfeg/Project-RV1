@@ -25,6 +25,7 @@ mod mcp;
 mod middleware;
 mod orchestrator;
 mod passes;
+mod permanent_shop;
 mod portal_profile;
 mod progression;
 mod registry;
@@ -63,7 +64,7 @@ use project_r_shared::{
     supported_season_presets, AccountVault, AdminLockerCommand, AdminModeToggleRequest,
     AdminSeasonRequest, LauncherRemoteRequest, LauncherRemoteState, LockerV4Loadout,
     LockerV4SlotEntry, MatchRewardRequest, McpItem, McpProfileId, ProjectRConfig,
-    PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus,
+    PurchaseCatalogRequest, RefundMtxRequest, ShieldIntegrityReport, ShieldStatus, StorageMode,
     ShieldTelemetryEvent, TargetDevicePlatform, VariantSelection,
 };
 use serde::Deserialize;
@@ -1390,7 +1391,8 @@ async fn storefront_catalog(
         let now = Utc::now();
         match procedural_shop_for_client(&state, &client_version, now) {
             Ok((shop, _catalog)) => {
-                let body = shop_engine::build_storefront_json(&shop);
+                let mut body = shop_engine::build_storefront_json(&shop);
+                permanent_shop::append_mega_storefronts(&mut body, &client_version);
                 return (StatusCode::OK, Json(body)).into_response();
             }
             Err(err) => {
@@ -1409,6 +1411,7 @@ async fn storefront_catalog(
                 crate::catalog::packs::SPECIAL_OFFERS_SECTION
             };
             append_special_pack_entries(&mut catalog, section, &era);
+            permanent_shop::append_mega_storefronts(&mut catalog, &client_version);
             (StatusCode::OK, Json(catalog)).into_response()
         }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
@@ -1705,8 +1708,9 @@ async fn portal_equip(
         Ok(id) => id,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, err).into_response(),
     };
+    let enforce_locks = cosmetic_locks_enforced(&state);
     let updated = state.store.mutate_account(&account_id, |vault| {
-        apply_equip_to_vault(vault, mcp_slot, template_id, 0, true)
+        apply_equip_to_vault_with_locks(vault, mcp_slot, template_id, 0, true, enforce_locks)
     });
     match updated {
         Ok(vault) => {
@@ -1884,17 +1888,71 @@ fn is_known_mcp_equip_slot(slot: &str) -> bool {
     )
 }
 
+/// Online Multiplayer enforces cosmetic compatibility locks by default.
+/// Offline local sandbox disables enforcement.
+fn cosmetic_locks_enforced(state: &AppState) -> bool {
+    state.config.storage.effective_mode(&state.config.project) == StorageMode::OnlineMultiplayer
+}
+
+fn equipped_outfit_for_locks(vault: &AccountVault) -> String {
+    if let Some(entry) = vault
+        .locker_v4_loadouts
+        .get(&vault.active_locker_v4_id)
+        .and_then(|loadout| loadout.slots.character.as_ref())
+    {
+        if !entry.template_id.trim().is_empty() {
+            return entry.template_id.clone();
+        }
+    }
+    vault
+        .profiles
+        .get("athena")
+        .and_then(|profile| profile.stats.get("attributes"))
+        .and_then(|attrs| attrs.get("favorite_character"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn enforce_cosmetic_lock(
+    vault: &AccountVault,
+    slot: &str,
+    template_id: &str,
+    enforce_locks: bool,
+) -> Result<(), String> {
+    if !enforce_locks || slot.eq_ignore_ascii_case("Character") || template_id.trim().is_empty() {
+        return Ok(());
+    }
+    let table = cosmetic_locks::CosmeticLockTable::load_from_catalog(StdPath::new(
+        "assets/cosmetics/catalog.json",
+    ));
+    let outfit = equipped_outfit_for_locks(vault);
+    table.enforce_equip(slot, template_id, &outfit, true)
+}
+
 /// Apply one equipped item to every Athena view the client reads: favorite
 /// stats, the legacy CosmeticLocker item, and the active Locker V4 loadout.
 /// `allow_grant` is true only for the trusted portal/Discord equip path; game
 /// profile `EquipBattleRoyaleCustomization` calls must use an item already in
 /// the account's Athena inventory.
+#[cfg(test)]
 fn apply_equip_to_vault(
     vault: &mut AccountVault,
     slot: &str,
     template_id: &str,
     index: usize,
     allow_grant: bool,
+) -> Result<(), String> {
+    apply_equip_to_vault_with_locks(vault, slot, template_id, index, allow_grant, true)
+}
+
+fn apply_equip_to_vault_with_locks(
+    vault: &mut AccountVault,
+    slot: &str,
+    template_id: &str,
+    index: usize,
+    allow_grant: bool,
+    enforce_locks: bool,
 ) -> Result<(), String> {
     if !is_known_mcp_equip_slot(slot) {
         return Err(format!("Unknown loadout slot: {slot}"));
@@ -1912,6 +1970,9 @@ fn apply_equip_to_vault(
             return Err(format!("Item {template_id} is not owned by this account."));
         }
     }
+    // Check compatibility before any mutation so a rejected equip leaves the
+    // locker, favorite stats and inventory untouched.
+    enforce_cosmetic_lock(vault, slot, template_id, enforce_locks)?;
 
     let loadout_id = vault.active_locker_v4_id.clone();
     if let Some(loadout) = vault.locker_v4_loadouts.get_mut(&loadout_id) {
@@ -2499,12 +2560,26 @@ async fn mcp_client_command(
                     .and_then(|v| v.as_str())
                     .map(ToString::to_string),
             };
-            let catalog = match get_or_refresh_shop(&state).await {
-                Ok(c) => c,
-                Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
-            };
             let manifest = manifest_snapshot(&state);
             let build = auto_update::active_build_version(&state);
+            let catalog = if let Some(permanent_offer) =
+                permanent_shop::find_offer(offer_id, &build)
+            {
+                project_r_shared::ShopAiCatalog {
+                    rotation_id: permanent_shop::PERMANENT_SHOP_ID.to_string(),
+                    generated_at: Utc::now(),
+                    expires_at: permanent_shop::permanent_expiration_utc(),
+                    curator_summary: "Permanent 26-section Mega-Shop".to_string(),
+                    featured: vec![permanent_shop::offer_as_shop_ai_entry(&permanent_offer)],
+                    daily: Vec::new(),
+                    curated_bundles: Vec::new(),
+                }
+            } else {
+                match get_or_refresh_shop(&state).await {
+                    Ok(c) => c,
+                    Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+                }
+            };
             let mut receipt = None;
             let updated = state.store.mutate_account(&account_id, |vault| {
                 catalog::sync_vault_to_build(vault, &build, Some(manifest.as_ref()));
@@ -2841,7 +2916,9 @@ async fn mcp_client_command(
                 .unwrap_or("CosmeticLocker:cosmeticlocker_athena")
                 .to_string();
 
+            let enforce_locks = cosmetic_locks_enforced(&state);
             let updated = state.store.mutate_account(&account_id, |vault| {
+                enforce_cosmetic_lock(vault, &category, &item_to_slot, enforce_locks)?;
                 let athena = vault
                     .profiles
                     .get_mut("athena")
@@ -2936,8 +3013,16 @@ async fn mcp_client_command(
                 );
             }
 
+            let enforce_locks = cosmetic_locks_enforced(&state);
             let updated = state.store.mutate_account(&account_id, |vault| {
-                apply_equip_to_vault(vault, slot_name, &item_to_slot, index, false)
+                apply_equip_to_vault_with_locks(
+                    vault,
+                    slot_name,
+                    &item_to_slot,
+                    index,
+                    false,
+                    enforce_locks,
+                )
             });
             match updated {
                 Ok(vault) => {
@@ -4984,6 +5069,7 @@ fn extra_routes() -> Router<RouterState> {
         .merge(season_timeline::router())
         .merge(routes::sprites::router())
         .merge(routes::router())
+        .merge(permanent_shop::router())
         .merge(gs_manager::router())
         .merge(arena_rewards::router())
         .merge(tournaments::router())
@@ -5698,4 +5784,35 @@ mod tests {
             Some(track)
         );
     }
+    #[test]
+    fn cosmetic_locks_block_wrong_outfit_and_allow_owner() {
+        let mut vault = test_vault();
+        // Test vault equips Midas, so Wolverine's claws must be rejected and
+        // leave every equipped slot unchanged.
+        let claws = "AthenaPickaxe:Pickaxe_ID_WolverineClaws";
+        let err = apply_equip_to_vault(&mut vault, "Pickaxe", claws, 0, true).unwrap_err();
+        assert!(err.contains("locked to outfit"), "{err}");
+        assert_ne!(
+            vault.profiles["athena"].stats["attributes"]["favorite_pickaxe"],
+            json!(claws)
+        );
+        // Offline mode bypasses enforcement.
+        apply_equip_to_vault_with_locks(&mut vault, "Pickaxe", claws, 0, true, false).unwrap();
+        // Switching the outfit first makes the claws valid online.
+        let wolverine = "AthenaCharacter:CID_408_Athena_Commando_M_Wolverine";
+        apply_equip_to_vault(&mut vault, "Character", wolverine, 0, true).unwrap();
+        apply_equip_to_vault(&mut vault, "Pickaxe", claws, 0, true).unwrap();
+        assert_eq!(
+            vault.profiles["athena"].stats["attributes"]["favorite_pickaxe"],
+            json!(claws)
+        );
+
+        let table = crate::cosmetic_locks::CosmeticLockTable::load_from_catalog(StdPath::new(
+            "assets/cosmetics/catalog.json",
+        ));
+        assert!(!table.is_allowed_for_outfit(claws, "CID_842_Athena_Commando_M_HightowerSquash", true));
+        assert!(table.is_allowed_for_outfit(claws, "CID_408_Athena_Commando_M_Wolverine", true));
+        assert!(table.is_allowed_for_outfit(claws, "CID_Any", false));
+    }
+
 }

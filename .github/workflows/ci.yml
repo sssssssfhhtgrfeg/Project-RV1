@@ -99,6 +99,11 @@ jobs:
             project-r-gameserver/tests/display_name_roster_test.cpp \
             -o /tmp/display_name_roster_test
           /tmp/display_name_roster_test
+          g++ -std=c++20 -Wall -Wextra -Werror -Iproject-r-gameserver/src \
+            project-r-gameserver/src/sprites/SpriteSystem.cpp \
+            project-r-gameserver/tests/sprite_system_test.cpp \
+            -o /tmp/sprite_system_test
+          /tmp/sprite_system_test
 
       - name: Check shell scripts and Python patch tools
         run: |

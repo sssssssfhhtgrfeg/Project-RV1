@@ -63,6 +63,12 @@ void ConfigureFromEnvironment() {
     ProjectR::Server::HardwareScaler::Instance().ConfigureFromEnvironment();
     // Auto-updated manifest: data/auto_update_manifest.json or ProjectR_Data mirror.
     ProjectR::Server::AutoUpdateManifestStore::Instance().Reload();
+    // Sprites: teammate stealing is off by default; enable only through server policy.
+    char sprite_steal[16]{};
+    length = GetEnvironmentVariableA("PROJECTR_ALLOW_TEAMMATE_SPRITE_STEAL", sprite_steal, static_cast<DWORD>(sizeof(sprite_steal)));
+    if (length > 0 && length < static_cast<DWORD>(sizeof(sprite_steal))) {
+        ProjectR::Sprites::GlobalSpriteManager().SetAllowTeammateSteal(std::strcmp(sprite_steal, "1") == 0);
+    }
 }
 
 } // namespace

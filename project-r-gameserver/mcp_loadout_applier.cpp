@@ -1,6 +1,7 @@
 #include "mcp_loadout_applier.h"
 
 #include "gameserver_net.h"
+#include "src/cosmetics/CosmeticLockPolicy.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -185,6 +186,24 @@ bool McpLoadoutApplier::ApplyLoadoutToPlayer(void* player_controller,
         verify(filtered.LoadingScreenId, filtered.LoadingScreenId);
         verify(filtered.BannerIconId, filtered.BannerIconId);
         verify(filtered.BannerColorId, filtered.BannerColorId);
+
+        // Enforce outfit-exclusive cosmetic locks on the game server as well as
+        // the backend. A locked item owned by the player is skipped (never
+        // applied) unless the active outfit is one of its allowed owners.
+        const auto lock_policy = ProjectR::Cosmetics::CosmeticLockPolicy::Default();
+        auto enforce_lock = [&](const std::string& template_id, std::string& field) {
+            if (template_id.empty()) return;
+            if (lock_policy.IsAllowed(template_id, filtered.CharacterId)) return;
+            report.SkippedTemplates.push_back(template_id);
+            field.clear();
+            auto applied = std::find(report.AppliedTemplates.begin(), report.AppliedTemplates.end(), template_id);
+            if (applied != report.AppliedTemplates.end()) report.AppliedTemplates.erase(applied);
+        };
+        enforce_lock(filtered.BackpackId, filtered.BackpackId);
+        enforce_lock(filtered.PickaxeId, filtered.PickaxeId);
+        enforce_lock(filtered.GliderId, filtered.GliderId);
+        enforce_lock(filtered.WrapId, filtered.WrapId);
+        enforce_lock(filtered.ContrailId, filtered.ContrailId);
         for (const auto& template_id : loadout.TemplateIds) {
             if (template_id.empty()) continue;
             if (IsTemplateVerifiedLocked(NormalizeTemplate(template_id))) {

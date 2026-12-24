@@ -38,7 +38,9 @@ add_library(ProjectR_GS SHARED
     src/stw/StwCampaignManager.cpp
     src/gameplay/ModernMechanics.cpp
     src/rpc/ProcessEventRpcBindings.cpp
+    src/sprites/SpriteSystem.cpp
     src/stw/StwCampaignManager.h
+    src/sprites/SpriteSystem.hpp
     mcp_loadout_applier.h
     src/gameplay/ModernMechanics.h
     src/rpc/ProcessEventRpcBindings.h
@@ -51,8 +53,18 @@ target_include_directories(ProjectR_GS PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/stw
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rpc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/sprites
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/security
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/reflection
 )
 
 if(WIN32)
     target_link_libraries(ProjectR_GS PRIVATE winhttp ws2_32)
+endif()
+
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(sprite_system_test tests/sprite_system_test.cpp src/sprites/SpriteSystem.cpp)
+    target_include_directories(sprite_system_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME sprite_system_test COMMAND sprite_system_test)
 endif()

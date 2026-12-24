@@ -88,7 +88,9 @@ impl CosmeticLockTable {
         }
     }
 
-    #[allow(dead_code)]
+    /// Returns true when `cosmetic_template_id` is unrestricted or the
+    /// equipped outfit is one of its allowed owners. Locked items owned by an
+    /// account can still be worn with the correct outfit.
     pub fn is_allowed_for_outfit(
         &self,
         cosmetic_template_id: &str,
@@ -103,6 +105,43 @@ impl CosmeticLockTable {
             return true;
         };
         allowed.contains(&Self::strip_prefix(equipped_outfit_id))
+    }
+
+    /// Enforce a lock for a loadout slot. Character changes are always allowed;
+    /// every other slot must be compatible with the equipped outfit.
+    pub fn enforce_equip(
+        &self,
+        slot: &str,
+        cosmetic_template_id: &str,
+        equipped_outfit_id: &str,
+        enforce_locks: bool,
+    ) -> Result<(), String> {
+        if !enforce_locks
+            || slot.eq_ignore_ascii_case("Character")
+            || cosmetic_template_id.trim().is_empty()
+            || self.is_allowed_for_outfit(cosmetic_template_id, equipped_outfit_id, true)
+        {
+            return Ok(());
+        }
+        let owners = self
+            .exclusive_locks
+            .get(&Self::strip_prefix(cosmetic_template_id))
+            .map(|set| {
+                let mut list: Vec<String> = set.iter().cloned().collect();
+                list.sort();
+                list.join(", ")
+            })
+            .unwrap_or_default();
+        Err(format!(
+            "Cosmetic '{}' is locked to outfit(s): {}. Equip a matching outfit first (current: '{}').",
+            cosmetic_template_id,
+            owners,
+            if equipped_outfit_id.trim().is_empty() {
+                "none"
+            } else {
+                equipped_outfit_id
+            }
+        ))
     }
 
     pub fn strip_prefix(template_id: &str) -> String {

@@ -54,5 +54,3 @@ ALTER TABLE server_state ADD COLUMN chapter_started_at TEXT;
 ALTER TABLE server_state ADD COLUMN chapter_ends_at TEXT;
 ALTER TABLE server_state ADD COLUMN ranked_split_index INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE fncs_grants ADD COLUMN archived_sequence INTEGER NOT NULL DEFAULT 0;
-UPDATE server_state SET chapter_started_at = COALESCE(chapter_started_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')),
-    chapter_ends_at = COALESCE(chapter_ends_at, strftime('%Y-%m-%dT%H:%M:%SZ','now','+31536000 seconds'));

@@ -15,6 +15,7 @@ pub mod catalog {
 }
 
 pub mod era_catalog;
+pub mod permanent_shop;
 pub mod shop_engine;
 
 pub use era_catalog::EraCatalogFilter;
